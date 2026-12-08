@@ -23,7 +23,9 @@ import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/begin_takeout_import.req.gql.dart';
 import '../../graphql/queries/__generated__/cancel_photo_import.req.gql.dart';
 import '../../graphql/queries/__generated__/photo_imports.req.gql.dart';
+import '../../graphql/queries/__generated__/photo_imports_live.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/photo_import_fields.data.gql.dart';
+import '../../graphql/query.dart';
 import '../../services/graphql.dart';
 import '../../services/nav_service.dart';
 import '../../services/toast_service.dart';
@@ -201,7 +203,7 @@ class _TakeoutSheet extends StatefulWidget {
 
 class _TakeoutSheetState extends State<_TakeoutSheet> {
   final _chosen = signal<List<File>>(const []);
-  Timer? _poll;
+  void Function()? _stopFollow;
 
   TakeoutSender get _sender => getIt<PhotosService>().takeout;
 
@@ -209,21 +211,46 @@ class _TakeoutSheetState extends State<_TakeoutSheet> {
   void initState() {
     super.initState();
     unawaited(_sender.refresh().catchError((Object _) {}));
-    // Imports run on the server; while one does, its counts are asked after.
-    _poll = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (!_sender.active.value) return;
-      unawaited(
-        _sender
-            .refresh()
-            .then((_) => getIt<PhotosService>().landed())
-            .catchError((Object _) {}),
-      );
-    });
+    if (!getIt.isRegistered<GraphqlService>()) return;
+    var previousImported = _sender.imports.peek().fold<int>(
+      0,
+      (sum, item) => sum + item.imported,
+    );
+    _stopFollow = followSubscription(
+      getIt<GraphqlService>(),
+      GPhotoImportsLiveReq(),
+      onData: (data) {
+        if (!mounted) return;
+        final next = data.photoImports.toList();
+        _sender.imports.value = next;
+        final imported = next.fold<int>(0, (sum, item) => sum + item.imported);
+        final stillRunning = next.any(
+          (item) =>
+              item.state == GPhotoImportState.QUEUED ||
+              item.state == GPhotoImportState.RUNNING,
+        );
+        if (imported != previousImported || !stillRunning) {
+          previousImported = imported;
+          getIt<PhotosService>().landed();
+        }
+      },
+      fallBack: () {
+        if (!mounted || !_sender.active.peek()) return;
+        unawaited(
+          _sender
+              .refresh()
+              .then((_) => getIt<PhotosService>().landed())
+              .catchError((Object _) {}),
+        );
+      },
+      every: const Duration(seconds: 2),
+    );
   }
 
   @override
   void dispose() {
-    _poll?.cancel();
+    _stopFollow?.call();
+    _stopFollow = null;
     super.dispose();
   }
 

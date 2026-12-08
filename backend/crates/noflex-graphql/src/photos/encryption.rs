@@ -67,5 +67,6 @@ pub(super) async fn set(
         .await
         .map_err(gql_err)?;
     wake(ctx);
+    super::events::conversion_changed(ctx, photos.library_id);
     Ok(())
 }

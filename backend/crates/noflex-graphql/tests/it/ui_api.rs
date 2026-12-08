@@ -559,7 +559,8 @@ async fn watch_room_work_is_null_when_inaccessible() {
         let room = WatchRoom {
             id: WatchRoomId::new(),
             host_user_id: f.viewer.id,
-            media_file_id: m.id,
+            edition_id: e.id,
+            media_file_id: Some(m.id),
             state: WatchRoomState::Waiting,
             position_ms: 0,
             sequence: 0,
@@ -698,8 +699,8 @@ async fn watch_room_stream_ends_after_subscriber_leaves() {
         f.schema
             .execute(as_user(
                 format!(
-                    r#"mutation {{ createWatchRoom(mediaFileId: "{}") {{ id }} }}"#,
-                    m.id
+                    r#"mutation {{ createWatchRoom(editionId: "{}", mediaFileId: "{}") {{ id }} }}"#,
+                    e.id, m.id
                 ),
                 &f.viewer,
             ))

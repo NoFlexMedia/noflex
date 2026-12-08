@@ -26,7 +26,7 @@ NoFlex is a self-hosted media server for movies, shows, music, live TV and photo
 ### Better with friends
 
 - **Linked servers.** Add a friend's server and browse, search, stream and download from it beside your own. Your app talks to each server directly; the servers never talk to each other, and nothing passes through us.
-- **Watch state that follows you.** The web client carries what you've watched between servers, so what you finish on a friend's is marked watched on yours.
+- **Watch state that follows you.** NoFlex clients carry what you've watched between servers, so what you finish on a friend's is marked watched on yours.
 - **Watch together.** Open a room, share the link, and play, pause and seek in sync.
 
 ### Smart and private

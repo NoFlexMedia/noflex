@@ -2,10 +2,11 @@
 <script>
   import FileZip from "phosphor-svelte/lib/FileZip";
   import { onMount, untrack } from "svelte";
-  import { CancelPhotoImportStore } from "$houdini";
+  import { CancelPhotoImportStore, PhotoImportsLiveStore } from "$houdini";
   import { bytes, date } from "$lib/format.js";
   import { request } from "$lib/graphql.js";
-  import { attempt, poll } from "$lib/ui.svelte.js";
+  import { followSubscription } from "$lib/live.js";
+  import { attempt } from "$lib/ui.svelte.js";
   import Dialog from "$components/ui/Dialog.svelte";
   import { takeout } from "./takeout.svelte.js";
 
@@ -15,17 +16,34 @@
   let picker = $state();
   let chosen = $state([]);
 
-  // Imports run on the server, for hours on a big library; while one does,
-  // its counts are asked after with the sheet shut too, so the timeline
-  // under it keeps filling. One under way when the page opens is found once.
+  // Imports run on the server, for hours on a big library; follow live
+  // updates over the WebSocket while active or open, with polling only as
+  // a WebSocket-down fallback.
   onMount(() => void takeout.refresh().catch(() => {}));
   let following = $derived(open || takeout.active);
   $effect(() => {
     if (!following) return;
     if (untrack(() => open)) void takeout.refresh().catch(() => {});
-    return poll(() => {
-      if (takeout.active) void takeout.refresh().then(() => onimported?.()).catch(() => {});
-    }, 2000);
+    let previousImported = takeout.imports.reduce((sum, item) => sum + item.imported, 0);
+    const live = new PhotoImportsLiveStore();
+    return followSubscription(
+      live,
+      (data) => {
+        const next = data?.photoImports;
+        if (!next) return;
+        takeout.imports = next;
+        const imported = next.reduce((sum, item) => sum + item.imported, 0);
+        const stillRunning = next.some((item) => item.state === "QUEUED" || item.state === "RUNNING");
+        if (imported !== previousImported || !stillRunning) {
+          previousImported = imported;
+          onimported?.();
+        }
+      },
+      () => {
+        if (takeout.active) void takeout.refresh().then(() => onimported?.()).catch(() => {});
+      },
+      2000,
+    );
   });
 
   function pick(event) {

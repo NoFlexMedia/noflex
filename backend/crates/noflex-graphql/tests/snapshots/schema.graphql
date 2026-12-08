@@ -4486,6 +4486,13 @@ type Mutation {
 	"""
 	changePassword(currentPassword: String!, newPassword: String!): Boolean!
 	"""
+	Reset any user's password as an administrator, revoking all of their
+	existing sessions so signed-in devices must authenticate again. If
+	targeting the caller's own account, the caller's current session stays
+	active. Admin only.
+	"""
+	resetUserPassword(id: ID!, newPassword: String!): Boolean!
+	"""
 	Set what the caller is called. Blank goes back to their username.
 	"""
 	updateProfile(name: String!): User!
@@ -4799,6 +4806,18 @@ type Mutation {
 	"""
 	removePluginData(pluginId: String!): PluginDataRemoval!
 	"""
+	Enable or disable a plugin at runtime and persist the choice. When
+	disabled, the plugin is unloaded immediately and stays off across
+	server restarts. Plugins disabled in server config cannot be enabled
+	here. Admin only.
+	"""
+	setPluginEnabled(pluginId: String!, enabled: Boolean!): Plugin!
+	"""
+	Re-instantiate an enabled plugin from disk, resetting its circuit
+	breaker and instance restart counter. Admin only.
+	"""
+	reloadPlugin(pluginId: String!): Plugin!
+	"""
 	Make the caller a URL for a per-user webhook route, replacing any they
 	had, which stops working at once. The URL is answered this once.
 	"""
@@ -4821,7 +4840,13 @@ type Mutation {
 	"""
 	revokeUserSessions(userId: ID!): [Session!]!
 	setUserRestrictions(userId: ID!, input: UserRestrictionsInput!): UserRestrictions!
-	createWatchRoom(mediaFileId: ID!): WatchRoom!
+	createWatchRoom(editionId: ID!, mediaFileId: ID): WatchRoom!
+	"""
+	Lock a room to a specific file of its edition (`mediaFileId` set) or
+	unlock it (`mediaFileId` null) so each participant picks their own best
+	copy of the edition. Host only.
+	"""
+	setWatchRoomMediaFile(roomId: ID!, mediaFileId: ID): WatchRoom!
 	joinWatchRoom(roomId: ID!): WatchRoom!
 	leaveWatchRoom(roomId: ID!): Boolean!
 	controlWatchRoom(roomId: ID!, action: WatchRoomAction!, positionMs: Int): WatchRoom!
@@ -6827,6 +6852,16 @@ type PhotoLibrary {
 	library: Library
 }
 
+"""
+Pushed by `Subscription.photoConversion` with the current encryption mode and
+conversion progress (`null` conversion once every file matches `encrypted`).
+"""
+type PhotoLibraryConversion {
+	libraryId: ID!
+	encrypted: Boolean!
+	conversion: PhotoConversion
+}
+
 input PhotoLibrarySettingsInput {
 	defaultFidelity: PhotoFidelity!
 	"""
@@ -6861,6 +6896,31 @@ input PhotoLibrarySettingsInput {
 	`videoChoices.maxEffort`; null leaves it.
 	"""
 	videoEffort: PhotoVideoEffort
+}
+
+"""
+Pushed by `Subscription.photoLibraryEvents` when a visible photo finishes
+background derivation or edit rendering.
+"""
+type PhotoLibraryUpdate {
+	libraryId: ID!
+	kind: PhotoLibraryUpdateKind!
+	workId: ID!
+	month: String
+}
+
+"""
+What background change happened to a photo asset.
+"""
+enum PhotoLibraryUpdateKind {
+	"""
+	Its thumbnail, preview, or ThumbHash just finished deriving.
+	"""
+	ASSET_DERIVED
+	"""
+	Its background still-image edit render just settled or cleared.
+	"""
+	EDIT_SETTLED
 }
 
 """
@@ -7814,6 +7874,15 @@ type Plugin {
 	"""
 	memoryLimitBytes: Int!
 	"""
+	Whether the plugin is currently active (`true`) or disabled (`false`).
+	"""
+	enabled: Boolean!
+	"""
+	True when `[plugin.overrides.<id>] disabled = true` in server config
+	keeps the plugin off; administrators cannot override it from the UI.
+	"""
+	disabledByConfig: Boolean!
+	"""
 	The settings the plugin's manifest declares, each with its value now
 	and where that comes from. A secret's value is never included.
 	"""
@@ -8650,7 +8719,7 @@ type PublicPhotoShare {
 type Query {
 	serverInfo: ServerInfo!
 	"""
-	List all plugins currently loaded by the WASM plugin runtime.
+	List all plugins known to the WASM plugin runtime (active and disabled).
 	Returns an empty list if no PluginRegistry has been wired into the
 	schema context (e.g. a build without the plugin runtime enabled).
 	"""
@@ -11210,6 +11279,21 @@ type Subscription {
 	"""
 	photoAlbumActivity(id: ID!, first: Int! = 50): [AlbumActivity!]!
 	"""
+	Background Photos asset updates visible to the caller: thumbnail/preview
+	derivations and settled still-image edits.
+	"""
+	photoLibraryEvents: PhotoLibraryUpdate!
+	"""
+	The caller's Photos imports now, and again whenever an import makes
+	progress, finishes, or is cancelled.
+	"""
+	photoImports: [PhotoImport!]!
+	"""
+	The caller's Photos library encryption mode and conversion progress now,
+	and again whenever conversion advances or finishes.
+	"""
+	photoConversion: PhotoLibraryConversion!
+	"""
 	Live host/process samples for admin gauges: the latest sample
 	on subscribe, then one per sampler tick. Administrator only.
 	"""
@@ -12134,17 +12218,27 @@ enum VideoRange {
 type WatchRoom {
 	id: ID!
 	hostUserId: ID!
-	mediaFileId: ID!
+	editionId: ID!
+	"""
+	When set, the host locked the room to this specific media file; when
+	null, each participant picks their own best copy of `edition_id`.
+	"""
+	mediaFileId: ID
 	state: WatchRoomState!
 	positionMs: Int!
 	sequence: Int!
 	createdAt: DateTime!
 	updatedAt: DateTime!
 	"""
-	The work behind this room's media file. Null when it no longer
-	exists or the viewer can't access it.
+	The work behind this room's edition. Null when it no longer exists or
+	the viewer can't access it.
 	"""
 	work: Work
+	"""
+	The edition this room is bound to. Null when the underlying work is
+	missing or inaccessible to the viewer.
+	"""
+	edition: Edition
 	"""
 	Who's in the room, host first and then in the order they joined. Only a
 	member is told.
@@ -12157,6 +12251,7 @@ enum WatchRoomAction {
 	PAUSE
 	SEEK
 	STOP
+	SET_MEDIA_FILE
 }
 
 type WatchRoomEvent {

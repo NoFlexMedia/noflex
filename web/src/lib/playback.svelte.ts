@@ -298,18 +298,28 @@ export async function playRoom(room: any, isHost: boolean): Promise<void> {
   if (player.preparing) return;
   player.preparing = room.id;
   try {
-    const session = await startSession(room.mediaFileId, null, room.positionMs ?? 0);
     const work = room.work;
-    const detail = work ? await request(new WorkDetailStore(), { id: work.id }, { policy: CachePolicy.CacheOrNetwork }).catch(() => null) : null;
+    if (!work) throw new Error("This watch room’s title is unavailable.");
+    const { detail, edition, mediaFileId, audioStream, subtitleIndex, burnedSubtitle } = await resolvePlayable(work, {
+      editionId: room.editionId,
+      mediaFileId: room.mediaFileId ?? undefined,
+      positionMs: room.positionMs ?? 0,
+    });
+    const quality = qualityChoice();
+    const session = await startSession(mediaFileId, burnedSubtitle, room.positionMs ?? 0, audioStream, undefined, sessionQuality(quality, null));
     await showPlayback({
       ...session,
-      workId: work?.id ?? null,
-      title: work?.title ?? "Watch room",
-      subtitle: subtitleFor(work),
-      work,
+      workId: work.id,
+      title: detail.work?.title ?? work.title,
+      subtitle: subtitleFor(detail.work ?? work),
+      work: detail.work ?? work,
       resumeMs: room.positionMs ?? 0,
-      edition: detail?.editions?.[0],
-      mediaFileId: room.mediaFileId,
+      edition,
+      mediaFileId,
+      audioStream,
+      subtitleIndex,
+      burnedSubtitle,
+      quality,
       room: { id: room.id, isHost },
     });
   } catch (cause) {

@@ -285,6 +285,7 @@ async fn receive_archive(
         let mut queued = import.clone();
         queued.state = PhotoImportState::Queued;
         if vault.storage.update_photo_import(&queued).await? == PhotoImportState::Queued {
+            vault.emit_import(import.library_id);
             vault.imports_queued.notify_one();
         }
     }
@@ -669,6 +670,7 @@ impl Run<'_> {
         match self.vault.storage.update_photo_import(&self.import).await {
             Ok(state) => {
                 self.import.state = state;
+                self.vault.emit_import(self.import.library_id);
                 state != PhotoImportState::Cancelled
             }
             Err(error) => {
@@ -917,7 +919,7 @@ impl PhotoVault {
             .create_photo_import(&import, &records, quota)
             .await
         {
-            Ok(()) => {}
+            Ok(()) => self.emit_import(caller.library),
             Err(StorageError::Conflict(why)) => return Err(PhotoVaultError::Invalid(why)),
             Err(error) => return Err(storage_error(error)),
         }
@@ -959,6 +961,7 @@ impl PhotoVault {
             .update_photo_import(&import)
             .await
             .map_err(storage_error)?;
+        self.emit_import(import.library_id);
         // A running import stops at its next report and clears up itself.
         if !running {
             self.remove_archives(id).await;
@@ -1112,6 +1115,8 @@ impl PhotoVault {
         import.finished_at = Some(OffsetDateTime::now_utc());
         if let Err(error) = self.storage.update_photo_import(&import).await {
             tracing::warn!(import = %import.id, %error, "photos: recording an import's end failed");
+        } else {
+            self.emit_import(import.library_id);
         }
         self.remove_archives(import.id).await;
         tracing::info!(

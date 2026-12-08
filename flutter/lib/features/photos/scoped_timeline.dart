@@ -12,8 +12,11 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
+import '../../graphql/queries/__generated__/photo_library_events.data.gql.dart';
+import '../../graphql/queries/__generated__/photo_library_events.req.gql.dart';
 import '../../graphql/queries/__generated__/photo_month.req.gql.dart';
 import '../../graphql/queries/__generated__/photo_timeline.req.gql.dart';
+import '../../graphql/query.dart';
 import '../../services/graphql.dart';
 import 'photo_models.dart';
 
@@ -100,12 +103,33 @@ const _pendingRetry = Duration(milliseconds: 2500);
 const _pendingRetries = 12;
 
 class ScopedTimeline {
-  ScopedTimeline(this.scope, {TimelineApi? api, this._local})
-    : _api = api ?? getIt<TimelineApi>();
+  ScopedTimeline(
+    this.scope, {
+    TimelineApi? api,
+    GraphqlService? graphql,
+    this._local,
+  }) : _api = api ?? getIt<TimelineApi>(),
+       _graphql =
+           graphql ??
+           (api == null && getIt.isRegistered<GraphqlService>()
+               ? getIt<GraphqlService>()
+               : null) {
+    if (_graphql case final client?) {
+      _stopLive = followSubscription(
+        client,
+        GPhotoLibraryEventsReq(),
+        onData: _onLibraryEvent,
+        fallBack: _pollPendingMonths,
+        every: _pendingRetry,
+      );
+    }
+  }
 
   final PhotoScope scope;
   final TimelineApi _api;
+  final GraphqlService? _graphql;
   final ReadonlySignal<List<LocalPhoto>>? _local;
+  void Function()? _stopLive;
 
   final months = signal<List<RemoteMonth>>(const []);
 
@@ -217,16 +241,47 @@ class ScopedTimeline {
     }
   }
 
-  /// Pictures are made just after an upload lands and nothing announces them
-  /// yet, so a month showing photos without them asks again shortly.
+  bool _hasPending(List<RemotePhoto> assets) => assets.any(
+    (asset) => !asset.isVideo && (asset.thumbUrl == null || asset.editPending),
+  );
+
+  void _onLibraryEvent(GPhotoLibraryEventsData data) {
+    if (_disposed) return;
+    final update = data.photoLibraryEvents;
+    final monthKey = update.month;
+    final target = monthKey != null
+        ? _find(monthKey)
+        : [
+            for (final month in months.peek())
+              if (month.assets?.any((a) => a.workId == update.workId) ?? false)
+                month,
+          ].firstOrNull;
+    if (target?.assets != null) {
+      _retries.remove(target!.month);
+      unawaited(loadMonth(target.month, again: true));
+    }
+  }
+
+  void _pollPendingMonths() {
+    if (_disposed) return;
+    for (final month in months.peek()) {
+      final assets = month.assets;
+      if (assets == null || !_hasPending(assets)) continue;
+      final tries = _retries[month.month] ?? 0;
+      if (tries >= _pendingRetries) continue;
+      _retries[month.month] = tries + 1;
+      unawaited(loadMonth(month.month, again: true));
+    }
+  }
+
+  /// Pictures are made just after an upload or edit lands; ask again only when
+  /// the live subscription cannot deliver updates.
   void _followPending(String key, List<RemotePhoto> assets) {
-    final pending = assets.any(
-      (asset) => !asset.isVideo && asset.thumbUrl == null,
-    );
-    if (!pending) {
+    if (!_hasPending(assets)) {
       _retries.remove(key);
       return;
     }
+    if (_stopLive != null) return;
     final tries = _retries[key] ?? 0;
     if (tries >= _pendingRetries) return;
     _retries[key] = tries + 1;
@@ -301,6 +356,8 @@ class ScopedTimeline {
 
   void dispose() {
     _disposed = true;
+    _stopLive?.call();
+    _stopLive = null;
     for (final timer in _timers) {
       timer.cancel();
     }

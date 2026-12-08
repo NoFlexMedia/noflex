@@ -15,6 +15,7 @@ import type { Library, Profile, ServerInfo, Viewer } from "$lib/types.js";
 import { resetIndexing } from "$lib/indexing.svelte.js";
 import { resetWatch } from "$lib/watch.svelte.js";
 import { findLocalRoute } from "$lib/localRoute.js";
+import { setLinkedServers, syncWatchState } from "$lib/sync.svelte.js";
 
 /** Preference key: list libraries in the navigation alongside content types. */
 const SHOW_LIBRARIES_KEY = "browse.showLibraries";
@@ -76,6 +77,7 @@ function dropViewerState(): void {
   resetLive();
   resetWatch();
   resetIndexing();
+  setLinkedServers([]);
   app.viewer = null;
   app.playbackPrefs = DEFAULT_PLAYBACK_PREFERENCES;
   app.libraries = [];
@@ -144,12 +146,14 @@ async function bootstrap(): Promise<void> {
     app.showLibraries = data.preferences.some((item: { key: string; value: unknown }) => item.key === SHOW_LIBRARIES_KEY && item.value === true);
     app.playbackPrefs = data.playbackPreferences;
     app.navigation = data.navigationPreferences;
+    setLinkedServers(data.linkedServers);
     updateAccount(data.viewer.id, { name: data.viewer.name, hasPin: data.viewer.hasPin });
     syncProfiles();
     app.authError = "";
     app.rejoining = null;
     app.phase = "app";
     void registerThisDevice();
+    void syncWatchState();
     const origin = serverOrigin();
     void findLocalRoute(data.serverInfo.id, data.serverInfo.localUrls ?? []).then((base) => { if (serverOrigin() === origin) useLocalRoute(base); });
   } catch (cause) {

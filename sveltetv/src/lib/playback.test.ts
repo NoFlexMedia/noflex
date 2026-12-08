@@ -92,7 +92,7 @@ beforeEach(() => {
     Login: () => data({ login: { __typename: "LoginResult", ...credentials("vera-new"), user: { __typename: "User", ...vera } } }),
     Bootstrap: (auth) => {
       const viewer = auth === "Bearer kit-access" ? kit : vera;
-      return data({ viewer: { __typename: "User", ...viewer, username: viewer.id, avatarUrl: null, isAdmin: false }, libraries: [], contentCategories: [], preferences: [], playbackPreferences: { __typename: "PlaybackPreferences", ...DEFAULT_PLAYBACK_PREFERENCES, skip: { __typename: "SegmentSkip", ...DEFAULT_SKIP } }, navigationPreferences: { __typename: "NavigationPreferences", order: [], hidden: [] }, serverInfo });
+      return data({ viewer: { __typename: "User", ...viewer, username: viewer.id, avatarUrl: null, isAdmin: false }, libraries: [], contentCategories: [], preferences: [], playbackPreferences: { __typename: "PlaybackPreferences", ...DEFAULT_PLAYBACK_PREFERENCES, skip: { __typename: "SegmentSkip", ...DEFAULT_SKIP } }, navigationPreferences: { __typename: "NavigationPreferences", order: [], hidden: [] }, linkedServers: [], serverInfo });
     },
     RegisterDevice: () => data({ registerDevice: { __typename: "Device", id: "tv" } }),
   };

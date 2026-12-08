@@ -18,6 +18,14 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
         "0002_device_series_subscriptions.sql",
         include_str!("../migrations/0002_device_series_subscriptions.sql"),
     ),
+    (
+        "0003_disabled_plugins.sql",
+        include_str!("../migrations/0003_disabled_plugins.sql"),
+    ),
+    (
+        "0004_watch_room_editions.sql",
+        include_str!("../migrations/0004_watch_room_editions.sql"),
+    ),
 ];
 
 const META_KEY_PREFIX: &str = "migration:";
@@ -136,9 +144,12 @@ mod tests {
         };
 
         let store = TursoStore::open(&path).await.expect("reopen v1");
-        store.migrate().await.expect("migrate to v2");
+        store.migrate().await.expect("migrate to latest");
         store.migrate().await.expect("repeat migration");
-        assert_eq!(store.health().await.expect("v2 health").schema_version, 2);
+        assert_eq!(
+            store.health().await.expect("latest health").schema_version,
+            MIGRATIONS.len() as u32
+        );
         let after = store
             .get_device(device)
             .await
@@ -155,5 +166,60 @@ mod tests {
                 .expect("list subscriptions")
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn watch_room_editions_migration_backfills_edition_id() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("watch_rooms_upgrade.db");
+        let room_id = noflex_core::WatchRoomId::from_uuid(uuid::Uuid::from_u128(10));
+        let host_id = noflex_core::UserId::from_uuid(uuid::Uuid::from_u128(11));
+        let edition_id = noflex_core::EditionId::from_uuid(uuid::Uuid::from_u128(12));
+        let media_id = noflex_core::MediaFileId::from_uuid(uuid::Uuid::from_u128(13));
+        {
+            let store = TursoStore::open(&path).await.expect("open pre-0004");
+            let conn = store.writers.acquire().await.expect("writer");
+            for (name, sql) in &MIGRATIONS[..3] {
+                conn.execute_batch(sql).await.expect("apply migration");
+                record_applied(&conn, name).await.expect("record migration");
+            }
+            conn.execute_batch(
+                "INSERT INTO users (id, username, password_hash, is_admin, created_at) \
+                 VALUES (X'0000000000000000000000000000000b', 'host', '', 1, '2026-01-01T00:00:00Z'); \
+                 INSERT INTO libraries (id, name, kind, paths_json) \
+                 VALUES (X'00000000000000000000000000000020', 'Films', 'movie', '[\"/films\"]'); \
+                 INSERT INTO works (id, library_id, kind, title, sort_title, added_at, updated_at) \
+                 VALUES (X'00000000000000000000000000000021', X'00000000000000000000000000000020', 'movie', 'Film', 'Film', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'); \
+                 INSERT INTO editions (id, work_id, name) \
+                 VALUES (X'0000000000000000000000000000000c', X'00000000000000000000000000000021', 'Theatrical'); \
+                 INSERT INTO media_files (id, edition_id, path, size_bytes, mtime) \
+                 VALUES (X'0000000000000000000000000000000d', X'0000000000000000000000000000000c', '/films/film.mkv', 100, '2026-01-01T00:00:00Z'); \
+                 INSERT INTO watch_rooms (id, host_user_id, media_file_id, state, position_ms, sequence, created_at, updated_at) \
+                 VALUES (X'0000000000000000000000000000000a', X'0000000000000000000000000000000b', X'0000000000000000000000000000000d', 'paused', 42000, 3, '2026-01-01T00:00:00Z', '2026-01-01T00:01:00Z'); \
+                 INSERT INTO watch_room_members (room_id, user_id, joined_at) \
+                 VALUES (X'0000000000000000000000000000000a', X'0000000000000000000000000000000b', '2026-01-01T00:00:00Z');"
+            )
+            .await
+            .expect("seed v3 watch room");
+        }
+
+        let store = TursoStore::open(&path).await.expect("reopen");
+        store.migrate().await.expect("migrate to 0004");
+        let room = store
+            .get_watch_room(room_id)
+            .await
+            .expect("get room")
+            .expect("room kept");
+        assert_eq!(room.host_user_id, host_id);
+        assert_eq!(room.edition_id, edition_id);
+        assert_eq!(room.media_file_id, Some(media_id));
+        assert_eq!(room.position_ms, 42_000);
+        assert_eq!(room.sequence, 3);
+        let members = store
+            .list_watch_room_members(room_id)
+            .await
+            .expect("members");
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].user_id, host_id);
     }
 }

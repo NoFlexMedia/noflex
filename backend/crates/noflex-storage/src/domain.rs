@@ -909,7 +909,10 @@ pub enum WatchRoomState {
 pub struct WatchRoom {
     pub id: WatchRoomId,
     pub host_user_id: UserId,
-    pub media_file_id: MediaFileId,
+    pub edition_id: EditionId,
+    /// When set, the host locked the room to this specific media file; when
+    /// null, each participant picks their own best copy of `edition_id`.
+    pub media_file_id: Option<MediaFileId>,
     pub state: WatchRoomState,
     pub position_ms: u64,
     pub sequence: u64,
@@ -3586,13 +3589,20 @@ impl HistoryRow {
 
 #[async_graphql::ComplexObject]
 impl WatchRoom {
-    /// The work behind this room's media file. Null when it no longer
-    /// exists or the viewer can't access it.
+    /// The work behind this room's edition. Null when it no longer exists or
+    /// the viewer can't access it.
     async fn work(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<Option<Work>> {
         let storage = complex_storage(ctx)?;
         let user = crate::access::request_user(ctx)?;
+        let Some(edition) = storage
+            .get_edition(self.edition_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+        else {
+            return Ok(None);
+        };
         let Some(work) = storage
-            .work_for_media_file(self.media_file_id)
+            .get_work(edition.work_id)
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))?
         else {
@@ -3601,6 +3611,30 @@ impl WatchRoom {
         crate::access::visible_work(storage.as_ref(), user, work)
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))
+    }
+
+    /// The edition this room is bound to. Null when the underlying work is
+    /// missing or inaccessible to the viewer.
+    async fn edition(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<Edition>> {
+        let storage = complex_storage(ctx)?;
+        let user = crate::access::request_user(ctx)?;
+        let Some(edition) = storage
+            .get_edition(self.edition_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+        else {
+            return Ok(None);
+        };
+        if !crate::access::user_can_access_work(storage.as_ref(), user, edition.work_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+        {
+            return Ok(None);
+        }
+        Ok(Some(edition))
     }
 
     /// Who's in the room, host first and then in the order they joined. Only a

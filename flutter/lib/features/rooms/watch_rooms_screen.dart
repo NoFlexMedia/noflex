@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:ferry/ferry.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
@@ -18,9 +19,12 @@ import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/control_watch_room.req.gql.dart';
 import '../../graphql/queries/__generated__/join_watch_room.req.gql.dart';
 import '../../graphql/queries/__generated__/leave_watch_room.req.gql.dart';
+import '../../graphql/queries/__generated__/media_files.req.gql.dart';
+import '../../graphql/queries/__generated__/set_watch_room_media_file.req.gql.dart';
 import '../../graphql/queries/__generated__/watch_rooms.data.gql.dart';
 import '../../graphql/queries/__generated__/watch_rooms.req.gql.dart';
 import '../../graphql/queries/__generated__/watch_rooms.var.gql.dart';
+import '../../graphql/queries/fragments/__generated__/media_file_full.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/watch_room_fields.data.gql.dart';
 import '../../graphql/query.dart';
 import '../../layout/window.dart';
@@ -73,7 +77,11 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
   );
   late final Timer _poll;
   late final void Function() _stopFollowing;
+  late final void Function() _stopFiles;
   var _ticks = 0;
+  String? _loadedEdition;
+  final _editionFiles = signal<List<GMediaFileFull>>(const []);
+  final _changingFile = signal(false);
 
   /// Everyone waiting goes in when the host starts. Only a room seen waiting:
   /// someone opening a room that's already playing, or back after closing the
@@ -115,6 +123,79 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
       if (_isVisible()) _rooms.refetch();
     });
     _stopFollowing = effect(_followHost);
+    _stopFiles = effect(() {
+      final editionId = _focused.value?.editionId;
+      if (editionId == _loadedEdition) return;
+      _loadedEdition = editionId;
+      untracked(() {
+        _editionFiles.value = const [];
+        if (editionId != null) unawaited(_loadFiles(editionId));
+      });
+    });
+  }
+
+  Future<void> _loadFiles(String editionId) async {
+    try {
+      final data = await _graphql.run(
+        GMediaFilesReq(
+          (b) => b
+            ..fetchPolicy = FetchPolicy.NetworkOnly
+            ..vars.edition = editionId,
+        ),
+      );
+      if (!mounted || _loadedEdition != editionId) return;
+      _editionFiles.value = data.mediaFiles.toList();
+    } on Exception {
+      if (mounted && _loadedEdition == editionId) {
+        _editionFiles.value = const [];
+      }
+    }
+  }
+
+  Future<void> _pickFile(
+    GWatchRoomFields room,
+    List<GMediaFileFull> files,
+  ) async {
+    final chosen = await pickOption<String>(
+      title: 'Playback version',
+      selected: room.mediaFileId ?? '',
+      options: [
+        const NfOption(
+          '',
+          'Automatic per device',
+          detail: 'Each person gets their best copy',
+          leading: Icon(PhosphorIconsRegular.magicWand, size: 18),
+        ),
+        for (final file in files)
+          NfOption(
+            file.id,
+            versionFromFile(file).label ?? p.basename(file.path),
+            detail: p.basename(file.path),
+            leading: const Icon(PhosphorIconsRegular.filmStrip, size: 18),
+          ),
+      ],
+    );
+    if (chosen == null || !mounted) return;
+    final next = chosen.isEmpty ? null : chosen;
+    if (next == room.mediaFileId) return;
+    _changingFile.value = true;
+    try {
+      final res = await _toasts.attempt(
+        () => _graphql.run(
+          GSetWatchRoomMediaFileReq(
+            (b) => b.vars
+              ..room = room.id
+              ..media = next,
+          ),
+        ),
+        success: next != null
+            ? 'Room locked to selected file'
+            : 'Room set to best copy per device',
+      );
+      if (res != null && mounted) _rooms.refetch();
+    } finally {
+      if (mounted) _changingFile.value = false;
+    }
   }
 
   void _followHost() {
@@ -145,6 +226,7 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
   void dispose() {
     _poll.cancel();
     _stopFollowing();
+    _stopFiles();
     _rooms.dispose();
     _invite.dispose();
     super.dispose();
@@ -157,6 +239,7 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
     final work = room.work;
     await getIt<PlaybackService>().playRoom(
       room: RoomRef(id: room.id, isHost: _isHost(room)),
+      editionId: room.editionId,
       mediaFileId: room.mediaFileId,
       positionMs: room.positionMs,
       work: work == null ? null : WorkSummary.fromCard(work),
@@ -370,6 +453,11 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
                                 viewerId:
                                     getIt<SessionService>().viewer.value?.id,
                                 opening: _opening.value == focused.id,
+                                changingFile: _changingFile.value,
+                                files: _editionFiles.value,
+                                onPickFile: () => unawaited(
+                                  _pickFile(focused, _editionFiles.value),
+                                ),
                                 onStart: () => unawaited(_open(focused)),
                                 onCopy: () => unawaited(_copyInvite(focused)),
                                 onClose: () => unawaited(
@@ -460,6 +548,9 @@ class _Lobby extends StatelessWidget {
     required this.isHost,
     required this.viewerId,
     required this.opening,
+    required this.changingFile,
+    required this.files,
+    required this.onPickFile,
     required this.onStart,
     required this.onCopy,
     required this.onClose,
@@ -469,6 +560,9 @@ class _Lobby extends StatelessWidget {
   final bool isHost;
   final String? viewerId;
   final bool opening;
+  final bool changingFile;
+  final List<GMediaFileFull> files;
+  final VoidCallback onPickFile;
   final VoidCallback onStart;
   final VoidCallback onCopy;
   final VoidCallback onClose;
@@ -480,7 +574,10 @@ class _Lobby extends StatelessWidget {
         room: room,
         isHost: isHost,
         opening: opening,
+        changingFile: changingFile,
+        files: files,
         wide: constraints.maxWidth >= 860,
+        onPickFile: onPickFile,
         onStart: onStart,
         onClose: onClose,
       );
@@ -516,7 +613,10 @@ class _Stage extends StatelessWidget {
     required this.room,
     required this.isHost,
     required this.opening,
+    required this.changingFile,
+    required this.files,
     required this.wide,
+    required this.onPickFile,
     required this.onStart,
     required this.onClose,
   });
@@ -524,7 +624,10 @@ class _Stage extends StatelessWidget {
   final GWatchRoomFields room;
   final bool isHost;
   final bool opening;
+  final bool changingFile;
+  final List<GMediaFileFull> files;
   final bool wide;
+  final VoidCallback onPickFile;
   final VoidCallback onStart;
   final VoidCallback onClose;
 
@@ -535,6 +638,15 @@ class _Stage extends StatelessWidget {
     final (dot, stateLabel) = _stateOf(room);
     final waiting = room.state == GWatchRoomState.WAITING;
     final host = _hostName(room);
+    final editionName = room.edition?.name;
+    final lockedFile = room.mediaFileId == null
+        ? null
+        : files.where((f) => f.id == room.mediaFileId).firstOrNull;
+    final fileSummary = lockedFile != null
+        ? (versionFromFile(lockedFile).label ?? p.basename(lockedFile.path))
+        : (room.mediaFileId != null
+              ? 'Locked version'
+              : 'Automatic per device');
     return NfPanel(
       padding: EdgeInsets.zero,
       child: Column(
@@ -569,6 +681,8 @@ class _Stage extends StatelessWidget {
                         style: NfType.eyebrow,
                       ),
                     ),
+                    if (editionName != null)
+                      NfChip(editionName, look: NfChipLook.outline),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -585,6 +699,45 @@ class _Stage extends StatelessWidget {
                       : '$stateLabel at ${timecode(room.positionMs)}',
                   style: NfType.bodyMuted,
                 ),
+                if (isHost &&
+                    (files.length > 1 || room.mediaFileId != null)) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      NfChip(
+                        room.mediaFileId != null
+                            ? 'File locked: $fileSummary'
+                            : 'Version: $fileSummary',
+                        tone: room.mediaFileId != null
+                            ? ChipTone.progress
+                            : ChipTone.neutral,
+                        look: NfChipLook.outline,
+                      ),
+                      NfButton(
+                        label: 'Playback version',
+                        style: NfButtonStyle.ghost,
+                        size: NfButtonSize.small,
+                        icon: const Icon(
+                          PhosphorIconsRegular.slidersHorizontal,
+                        ),
+                        busy: changingFile,
+                        onPressed: changingFile || files.isEmpty
+                            ? null
+                            : onPickFile,
+                      ),
+                    ],
+                  ),
+                ] else if (room.mediaFileId != null) ...[
+                  const SizedBox(height: 10),
+                  NfChip(
+                    'Host locked file: $fileSummary',
+                    tone: ChipTone.progress,
+                    look: NfChipLook.outline,
+                  ),
+                ],
                 const SizedBox(height: 14),
                 Wrap(
                   spacing: 10,

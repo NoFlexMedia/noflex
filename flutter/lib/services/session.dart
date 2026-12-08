@@ -46,6 +46,7 @@ import 'nav_service.dart';
 import 'provider_credits.dart';
 import 'tokens.dart';
 import 'watch_state.dart';
+import 'watch_sync.dart';
 
 enum AppPhase {
   boot,
@@ -283,6 +284,9 @@ class SessionService {
         phase.value = AppPhase.app;
       });
       unawaited(registerThisDevice());
+      if (getIt.isRegistered<WatchSyncService>()) {
+        unawaited(getIt<WatchSyncService>().sync());
+      }
       unawaited(
         getIt<LocalRoute>().offer(
           data.serverInfo.id,
@@ -729,6 +733,9 @@ class SessionService {
   }
 
   void _signedOut(String message, {AppPhase to = AppPhase.auth}) {
+    if (getIt.isRegistered<WatchSyncService>()) {
+      getIt<WatchSyncService>().cancel();
+    }
     _dropClientState();
     batch(() {
       viewer.value = null;

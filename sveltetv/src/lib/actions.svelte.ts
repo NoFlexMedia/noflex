@@ -12,6 +12,7 @@ import { thisDeviceId } from "$lib/session.svelte.js";
 import type { Edition, MediaFile, SmartMarkState, UserData, Work } from "$lib/types.js";
 import { attempt, toast } from "$lib/ui.svelte.js";
 import { setUserData } from "$lib/watch.svelte.js";
+import { scheduleSyncWatchState } from "$lib/sync.svelte.js";
 
 // ---- playing ----------------------------------------------------------------
 
@@ -78,6 +79,7 @@ export const markWatched = (target: Work, played: boolean) => attempt(async () =
   const data = played ? (await request(MARK_PLAYED, { id: target.id })).markPlayed : (await request(MARK_UNPLAYED, { id: target.id })).markUnplayed;
   setUserData(target.id, data);
   if (target.kind === "SERIES" || target.kind === "SEASON" || target.kind === "EPISODE") episodeMarks += 1;
+  scheduleSyncWatchState();
 });
 
 export const setFavorite = (work: Work, favorite: boolean) => attempt(async () => {

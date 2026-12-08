@@ -982,19 +982,28 @@ class PlaybackService {
     }
   }
 
-  /// Play a recording-sized stream of one room's file; guests follow the host.
+  /// Play a recording-sized stream of one room's edition (or locked file); guests follow the host.
   Future<void> playRoom({
     required RoomRef room,
-    required String mediaFileId,
+    required String editionId,
+    String? mediaFileId,
     required int positionMs,
     WorkSummary? work,
   }) async {
     if (work != null) {
       await playWork(
         work,
+        editionId: editionId,
         mediaFileId: mediaFileId,
         positionMs: positionMs,
         room: room,
+      );
+      return;
+    }
+    if (mediaFileId == null) {
+      _toasts.show(
+        'Nothing playable found for this room.',
+        kind: ToastKind.error,
       );
       return;
     }

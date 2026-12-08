@@ -16,6 +16,7 @@
 pub mod artwork_candidates;
 pub mod attributions;
 pub mod channel_logos;
+pub mod cli;
 pub mod config;
 pub mod database_encryption;
 pub mod database_key;

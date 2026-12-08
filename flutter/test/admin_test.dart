@@ -513,6 +513,25 @@ void main() {
         pluginHealth(circuitOpen: false, taskFailing: false, restarts: 0).label,
         'Healthy',
       );
+      expect(
+        pluginHealth(
+          circuitOpen: false,
+          taskFailing: false,
+          restarts: 0,
+          enabled: false,
+        ).label,
+        'Disabled',
+      );
+      expect(
+        pluginHealth(
+          circuitOpen: false,
+          taskFailing: false,
+          restarts: 0,
+          enabled: false,
+          disabledByConfig: true,
+        ).label,
+        'Disabled in config',
+      );
     });
   });
 }

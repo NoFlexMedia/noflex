@@ -16,6 +16,7 @@ import '../../graphql/queries/__generated__/create_user.req.gql.dart';
 import '../../graphql/queries/__generated__/delete_user.req.gql.dart';
 import '../../graphql/queries/__generated__/parental_tags.data.gql.dart';
 import '../../graphql/queries/__generated__/parental_tags.req.gql.dart';
+import '../../graphql/queries/__generated__/reset_user_password.req.gql.dart';
 import '../../graphql/queries/__generated__/revoke_session.req.gql.dart';
 import '../../graphql/queries/__generated__/revoke_user_sessions.req.gql.dart';
 import '../../graphql/queries/__generated__/set_user_restrictions.req.gql.dart';
@@ -173,6 +174,11 @@ class UsersSection extends StatelessWidget {
           'Devices…',
           leading: Icon(PhosphorIconsRegular.devices, size: 18),
         ),
+        const NfOption(
+          'password',
+          'Reset password…',
+          leading: Icon(PhosphorIconsRegular.key, size: 18),
+        ),
         if (signedIn)
           const NfOption(
             'signout',
@@ -204,6 +210,11 @@ class UsersSection extends StatelessWidget {
         await getIt<NavService>().openSheet<void>(
           (context) => _DevicesSheet(user: user),
         );
+      case 'password':
+        final reset = await getIt<NavService>().openSheet<bool>(
+          (context) => _ResetPasswordSheet(user: user),
+        );
+        if (reset == true) controller.admin.refetch();
       case 'signout':
         await _revokeAll(user.id, user.name);
       case 'delete':
@@ -873,6 +884,84 @@ class _NewUserSheetState extends State<_NewUserSheet> {
             onChanged: (value) => _role.value = value,
           ),
         ),
+      ],
+    ),
+  );
+}
+
+class _ResetPasswordSheet extends StatefulWidget {
+  const _ResetPasswordSheet({required this.user});
+  final _User user;
+
+  @override
+  State<_ResetPasswordSheet> createState() => _ResetPasswordSheetState();
+}
+
+class _ResetPasswordSheetState extends State<_ResetPasswordSheet> {
+  final _password = TextEditingController();
+  final _saving = signal(false);
+  final _ready = signal(false);
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
+  }
+
+  void _check() => _ready.value = _password.text.length >= 8;
+
+  Future<void> _reset() async {
+    if (_password.text.length < 8) return;
+    _saving.value = true;
+    final done = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GResetUserPasswordReq(
+          (b) => b.vars
+            ..id = widget.user.id
+            ..password = _password.text,
+        ),
+      ),
+      success: 'Password reset for ${widget.user.name}',
+    );
+    if (!mounted) return;
+    _saving.value = false;
+    if (done != null) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) => AdminSheet(
+    title: 'Reset password for ${widget.user.name}',
+    description: 'Sets a new password and signs them out of every session.',
+    footer: [
+      NfButton(
+        label: 'Cancel',
+        style: NfButtonStyle.ghost,
+        onPressed: () => Navigator.of(context).pop(false),
+      ),
+      SignalBuilder(
+        builder: (context) => NfButton(
+          label: 'Reset password',
+          style: NfButtonStyle.primary,
+          busy: _saving.value,
+          onPressed: _ready.value ? () => unawaited(_reset()) : null,
+        ),
+      ),
+    ],
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        NfField(
+          controller: _password,
+          label: 'New password',
+          obscure: true,
+          autocorrect: false,
+          autofocus: true,
+          onChanged: (_) => _check(),
+          onSubmitted: (_) {
+            if (_ready.peek()) unawaited(_reset());
+          },
+        ),
+        const FieldNote('At least 8 characters.'),
       ],
     ),
   );

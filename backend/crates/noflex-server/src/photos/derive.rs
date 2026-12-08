@@ -377,6 +377,7 @@ pub struct Deriver {
     pictures: Pictures,
     pressure: PressureHandle,
     task: BackgroundTaskHandle,
+    events: Option<Arc<noflex_graphql::PhotoEventsBus>>,
     busy: tokio::sync::watch::Sender<bool>,
 }
 
@@ -387,6 +388,7 @@ impl Deriver {
             ingest,
             pressure: PressureHandle::unmonitored(),
             task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::PhotoPictures),
+            events: None,
             busy: tokio::sync::watch::Sender::new(false),
         }
     }
@@ -399,6 +401,11 @@ impl Deriver {
 
     pub fn with_task(mut self, task: BackgroundTaskHandle) -> Self {
         self.task = task;
+        self
+    }
+
+    pub fn with_events(mut self, events: Arc<noflex_graphql::PhotoEventsBus>) -> Self {
+        self.events = Some(events);
         self
     }
 
@@ -510,7 +517,17 @@ impl Deriver {
             .record_photo_derivation(asset.work_id, sealed, &outcome)
             .await
         {
-            Ok(()) => true,
+            Ok(()) => {
+                if let Some(events) = &self.events {
+                    events.emit_library(noflex_graphql::PhotoLibraryUpdate {
+                        library_id: asset.library_id,
+                        kind: noflex_graphql::PhotoLibraryUpdateKind::AssetDerived,
+                        work_id: asset.work_id,
+                        month: Some(asset.taken_month.clone()),
+                    });
+                }
+                true
+            }
             // Moved into or out of the Locked Folder meanwhile, or taken into
             // another asset: what was made is under a key or a work that's
             // gone, and is made again if it's still wanted. Every path it was

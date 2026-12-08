@@ -6,7 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gql_exec/gql_exec.dart';
 import 'package:noflex/di.dart';
 import 'package:noflex/features/rooms/watch_rooms_screen.dart';
+import 'package:noflex/graphql/queries/__generated__/media_files.data.gql.dart';
+import 'package:noflex/graphql/queries/__generated__/media_files.req.gql.dart';
 import 'package:noflex/graphql/queries/fragments/__generated__/user_fields.data.gql.dart';
+import 'package:noflex/models/work.dart';
 import 'package:noflex/services/graphql.dart';
 import 'package:noflex/services/session.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -16,6 +19,18 @@ class _Graphql extends Fake implements GraphqlService {
 
   @override
   final Client client;
+
+  @override
+  Future<TData> run<TData, TVars>(
+    OperationRequest<TData, TVars> request, {
+    ServerRef? server,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    if (request is GMediaFilesReq) {
+      return GMediaFilesData((b) => b..mediaFiles.clear()) as TData;
+    }
+    throw UnimplementedError('Unexpected request $request');
+  }
 }
 
 class _Session extends Fake implements SessionService {
@@ -43,12 +58,14 @@ void main() {
                   '__typename': 'WatchRoom',
                   'id': id,
                   'hostUserId': 'host',
+                  'editionId': 'ed',
                   'mediaFileId': 'file',
                   'state': 'PAUSED',
                   'positionMs': 0,
                   'sequence': 0,
                   'createdAt': '2026-01-01T00:00:00Z',
                   'updatedAt': '2026-01-01T00:00:00Z',
+                  'edition': null,
                   'work': null,
                   'members': [],
                 },

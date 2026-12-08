@@ -121,6 +121,7 @@ struct Candidate {
 pub async fn sync_once(registry: &PluginRegistry, bus: &LifecycleBus, search_path: &SearchPath) {
     let _loading = registry.load_lock().await;
     let mut candidates = HashMap::<PluginId, Candidate>::new();
+    let mut on_disk = HashSet::new();
     let mut failed_paths = HashSet::new();
 
     for path in search_path.discover_wasm_files() {
@@ -132,23 +133,39 @@ pub async fn sync_once(registry: &PluginRegistry, bus: &LifecycleBus, search_pat
                 Ok((manifest, crate::plugin::binary_sha256(&bytes)))
             });
         match parsed {
-            Ok((manifest, _)) if registry.is_disabled(&manifest.plugin_id) => {
-                tracing::debug!(
-                    target: "noflex_plugin::lifecycle",
-                    plugin = %manifest.plugin_id,
-                    path = %path.display(),
-                    "plugin disabled in config; not loading"
-                );
-            }
             Ok((manifest, sha256)) => {
-                candidates.insert(
-                    PluginId(manifest.plugin_id.clone()),
-                    Candidate {
-                        path,
-                        manifest,
-                        sha256,
-                    },
+                let id = PluginId(manifest.plugin_id.clone());
+                on_disk.insert(id.clone());
+                registry.record_discovered(
+                    id.clone(),
+                    path.clone(),
+                    manifest.clone(),
+                    sha256.clone(),
+                    None,
                 );
+                if registry.is_disabled(&manifest.plugin_id) {
+                    if registry.unload(&id) {
+                        bus.emit(PluginLifecycleEvent::Unloaded {
+                            plugin_id: id,
+                            reason: UnloadReason::AdminRequested,
+                        });
+                    }
+                    tracing::debug!(
+                        target: "noflex_plugin::lifecycle",
+                        plugin = %manifest.plugin_id,
+                        path = %path.display(),
+                        "plugin disabled; not loading"
+                    );
+                } else {
+                    candidates.insert(
+                        id,
+                        Candidate {
+                            path,
+                            manifest,
+                            sha256,
+                        },
+                    );
+                }
             }
             Err(error) => {
                 failed_paths.insert(path.clone());
@@ -160,7 +177,6 @@ pub async fn sync_once(registry: &PluginRegistry, bus: &LifecycleBus, search_pat
         }
     }
 
-    let on_disk: HashSet<PluginId> = candidates.keys().cloned().collect();
     for (id, candidate) in candidates {
         let config_toml = match registry.config_for(&candidate.manifest).await {
             Ok(config) => config,
@@ -196,6 +212,8 @@ pub async fn sync_once(registry: &PluginRegistry, bus: &LifecycleBus, search_pat
             }),
         }
     }
+
+    registry.retain_discovered(&on_disk, &failed_paths);
 
     for info in registry.snapshot() {
         let id = PluginId(info.id);

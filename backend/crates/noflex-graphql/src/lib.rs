@@ -106,7 +106,11 @@ pub use erasure::Erasure;
 pub use external_auth::{ExternalAuthChallenge, ExternalAuthError, ExternalAuthService};
 pub use live_tv::{LiveTvService, LiveTvServiceError};
 pub use local_urls::{LocalUrlSettings, local_url_error};
-pub use photos::{edits::PhotoEditWake, encryption::PhotoConversionWake};
+pub use photos::{
+    edits::PhotoEditWake,
+    encryption::PhotoConversionWake,
+    events::{PhotoEventsBus, PhotoLibraryConversion, PhotoLibraryUpdate, PhotoLibraryUpdateKind},
+};
 pub use playback_session::{
     ActiveStream, ActiveStreamRecord, PhotoPlaybackStart, PhotoViewer, PlaybackError,
     PlaybackProgress, PlaybackRouteKind, PlaybackSession, PlaybackSessionService, PlaybackStart,
@@ -345,7 +349,7 @@ impl CoreQuery {
         })
     }
 
-    /// List all plugins currently loaded by the WASM plugin runtime.
+    /// List all plugins known to the WASM plugin runtime (active and disabled).
     /// Returns an empty list if no PluginRegistry has been wired into the
     /// schema context (e.g. a build without the plugin runtime enabled).
     async fn plugins(
@@ -356,7 +360,7 @@ impl CoreQuery {
         let Ok(registry) = ctx.data::<Arc<PluginRegistry>>() else {
             return Ok(Vec::new());
         };
-        Ok(registry.snapshot())
+        Ok(registry.all_plugins())
     }
 
     async fn libraries(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<Library>> {
@@ -1061,6 +1065,9 @@ pub struct SchemaContext {
     /// Wakes the server's Photos converter when a library's encryption
     /// changes. Absent → it finds out on its next round.
     pub photo_conversion_wake: Option<PhotoConversionWake>,
+    /// Process-wide bus pushing settled Photos thumbnails, edits, imports, and
+    /// encryption conversion updates. Defaults to a fresh bus when absent.
+    pub photo_events: Option<Arc<PhotoEventsBus>>,
     /// Which of Photos' models the server has. Absent → none.
     pub photo_analysis: Option<Arc<dyn PhotoAnalysisModels>>,
     /// Where external services reach the server. Absent → webhook URLs are
@@ -1090,7 +1097,8 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
         .data(ctx.cast_sdk.unwrap_or_default())
         .data(Arc::new(noflex_auth::LoginThrottle::default()))
         .data(Arc::new(live::LiveFeeds::default()))
-        .data(Arc::new(photos::AlbumBus::default()));
+        .data(Arc::new(photos::AlbumBus::default()))
+        .data(ctx.photo_events.unwrap_or_default());
     if let Some(identity) = ctx.server_identity {
         builder = builder.data(identity);
     }
@@ -2111,6 +2119,41 @@ impl Subscription {
         >,
     > {
         photos::album_activity_stream(ctx, id, first)
+    }
+
+    /// Background Photos asset updates visible to the caller: thumbnail/preview
+    /// derivations and settled still-image edits.
+    async fn photo_library_events(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<
+        std::pin::Pin<Box<dyn futures::Stream<Item = PhotoLibraryUpdate> + Send + 'static>>,
+    > {
+        photos::events::library_stream(ctx)
+    }
+
+    /// The caller's Photos imports now, and again whenever an import makes
+    /// progress, finishes, or is cancelled.
+    async fn photo_imports(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<
+        std::pin::Pin<
+            Box<dyn futures::Stream<Item = Vec<noflex_storage::PhotoImport>> + Send + 'static>,
+        >,
+    > {
+        photos::events::imports_stream(ctx)
+    }
+
+    /// The caller's Photos library encryption mode and conversion progress now,
+    /// and again whenever conversion advances or finishes.
+    async fn photo_conversion(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<
+        std::pin::Pin<Box<dyn futures::Stream<Item = PhotoLibraryConversion> + Send + 'static>>,
+    > {
+        photos::events::conversion_stream(ctx).await
     }
 
     /// Live host/process samples for admin gauges: the latest sample

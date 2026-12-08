@@ -22,8 +22,9 @@
   import SlidersHorizontal from "phosphor-svelte/lib/SlidersHorizontal";
   import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { PhotoAssetDetailStore, SetPhotoFidelityStore } from "$houdini";
+  import { PhotoAssetDetailStore, PhotoLibraryEventsStore, SetPhotoFidelityStore } from "$houdini";
   import { request } from "$lib/graphql.js";
+  import { followSubscription } from "$lib/live.js";
   import { bytes } from "$lib/format.js";
   import { app } from "$lib/session.svelte.js";
   import { Thread } from "$lib/photos/social.svelte.js";
@@ -221,27 +222,35 @@
   /** Save one of its files, after asking what to leave out of it. */
   const save = (url, name) => attempt(() => downloadFile(url, name, { others: detail?.ownerId !== app.viewer?.id }));
 
-  // An edit's picture is made just after it's saved; ask again until it is.
-  let following = 0;
-  function follow(current, tries = 0) {
-    clearTimeout(following);
-    if (tries > 30) return;
-    following = setTimeout(() => {
-      request(new PhotoAssetDetailStore(), { id: current }, { policy: "NetworkOnly" })
-        .then((data) => {
-          if (id !== current || !data.photoAsset) return;
-          detail = data.photoAsset;
-          if (data.photoAsset.edit?.state === "PENDING") follow(current, tries + 1);
-          else onedited(data.photoAsset);
-        })
-        .catch(() => follow(current, tries + 1));
-    }, 900);
+  // Wait for background still-image edit rendering over the live subscription,
+  // falling back to polling only while the WebSocket is unavailable.
+  let pendingEditWorkId = $derived(detail?.edit?.state === "PENDING" ? id : null);
+  function refreshPendingEdit(current) {
+    request(new PhotoAssetDetailStore(), { id: current }, { policy: "NetworkOnly" })
+      .then((data) => {
+        if (id !== current || !data.photoAsset) return;
+        detail = data.photoAsset;
+        if (data.photoAsset.edit?.state !== "PENDING") onedited(data.photoAsset);
+      })
+      .catch(() => {});
   }
-  $effect(() => () => clearTimeout(following));
+  $effect(() => {
+    const current = pendingEditWorkId;
+    if (!current) return;
+    const events = new PhotoLibraryEventsStore();
+    return followSubscription(
+      events,
+      (data) => {
+        const ev = data?.photoLibraryEvents;
+        if (ev?.workId === current && ev.kind === "EDIT_SETTLED") refreshPendingEdit(current);
+      },
+      () => refreshPendingEdit(current),
+      900,
+    );
+  });
   function edited(next) {
     detail = { ...detail, ...next };
     onedited(next);
-    if (next.edit?.state === "PENDING") follow(next.workId);
   }
 
   // Why the storage saver kept a photo's original instead of a copy.

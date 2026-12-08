@@ -41,6 +41,7 @@ class RemotePhoto extends PhotoItem {
     this.isAnimated = false,
     this.isPanorama = false,
     this.edited = false,
+    this.editPending = false,
   });
 
   factory RemotePhoto.fromTile(GPhotoTile tile) => RemotePhoto(
@@ -63,6 +64,7 @@ class RemotePhoto extends PhotoItem {
     isAnimated: tile.isAnimated,
     isPanorama: tile.isPanorama,
     edited: tile.edit != null,
+    editPending: tile.edit?.state.name == 'PENDING',
   );
 
   final String workId;
@@ -101,6 +103,9 @@ class RemotePhoto extends PhotoItem {
 
   /// Whether it shows an edit rather than its original.
   final bool edited;
+
+  /// Whether an edit render is currently pending.
+  final bool editPending;
 
   @override
   String get key => 'r:$workId';

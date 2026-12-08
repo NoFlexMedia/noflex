@@ -17,6 +17,8 @@ import '../../graphql/queries/__generated__/admin_plugin_events_added.req.gql.da
 import '../../graphql/queries/fragments/__generated__/plugin_event_fields.data.gql.dart';
 import '../../graphql/queries/__generated__/clear_plugin_override.req.gql.dart';
 import '../../graphql/queries/__generated__/enqueue_plugin_task.req.gql.dart';
+import '../../graphql/queries/__generated__/reload_plugin.req.gql.dart';
+import '../../graphql/queries/__generated__/set_plugin_enabled.req.gql.dart';
 import '../../graphql/queries/__generated__/set_plugin_override.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/provider_attribution_fields.data.gql.dart';
 import '../../graphql/query.dart';
@@ -81,7 +83,18 @@ String hookLabel(GHookKind hook) => switch (hook) {
   required bool circuitOpen,
   required bool taskFailing,
   required int restarts,
+  bool enabled = true,
+  bool disabledByConfig = false,
 }) {
+  if (!enabled) {
+    return (
+      tone: ChipTone.neutral,
+      label: disabledByConfig ? 'Disabled in config' : 'Disabled',
+      detail: disabledByConfig
+          ? 'Turned off in server configuration.'
+          : 'Disabled by an administrator — enable to run hooks and tasks.',
+    );
+  }
   if (circuitOpen) {
     return (
       tone: ChipTone.danger,
@@ -123,6 +136,7 @@ class _PluginsSectionState extends State<PluginsSection> {
   final _kind = signal(GWorkKindFilter.MOVIE);
   final _priority = TextEditingController(text: '100');
   final _saving = signal(false);
+  final _busyPlugin = signal<String?>(null);
   Timer? _delayedRefetch;
 
   @override
@@ -254,6 +268,51 @@ class _PluginsSectionState extends State<PluginsSection> {
     ),
   );
 
+  Future<void> _toggleEnabled(_Plugin plugin, bool enabled) async {
+    if (!enabled) {
+      final confirmed = await confirmAction(
+        title: 'Disable ${plugin.displayName}?',
+        message: 'Its hooks and background tasks stop immediately and stay off across server restarts.',
+        confirmLabel: 'Disable plugin',
+        danger: true,
+      );
+      if (!confirmed || !mounted) return;
+    }
+    _busyPlugin.value = plugin.id;
+    try {
+      final done = await getIt<ToastService>().attempt(
+        () => getIt<GraphqlService>().run(
+          GSetPluginEnabledReq(
+            (b) => b.vars
+              ..pluginId = plugin.id
+              ..enabled = enabled,
+          ),
+        ),
+        success: enabled
+            ? '${plugin.displayName} enabled'
+            : '${plugin.displayName} disabled',
+      );
+      if (done != null && mounted) widget.controller.admin.refetch();
+    } finally {
+      if (mounted) _busyPlugin.value = null;
+    }
+  }
+
+  Future<void> _reloadPlugin(_Plugin plugin) async {
+    _busyPlugin.value = plugin.id;
+    try {
+      final done = await getIt<ToastService>().attempt(
+        () => getIt<GraphqlService>().run(
+          GReloadPluginReq((b) => b.vars.pluginId = plugin.id),
+        ),
+        success: '${plugin.displayName} reloaded',
+      );
+      if (done != null && mounted) widget.controller.admin.refetch();
+    } finally {
+      if (mounted) _busyPlugin.value = null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) => SignalBuilder(
     builder: (context) {
@@ -278,6 +337,8 @@ class _PluginsSectionState extends State<PluginsSection> {
         for (final plugin in plugins) plugin.id: plugin.displayName,
       };
       final health = controller.live.status.value?.plugins;
+      final offCount = plugins.where((p) => !p.enabled).length;
+      final busyId = _busyPlugin.value;
       return AdminStack(
         children: [
           if (plugins.isEmpty)
@@ -298,9 +359,11 @@ class _PluginsSectionState extends State<PluginsSection> {
                     '${health.loaded - health.circuitOpen} healthy',
                     tone: ChipTone.success,
                   ),
+                  if (offCount > 0)
+                    NfChip('$offCount off', tone: ChipTone.neutral),
                   if (health.circuitOpen > 0)
                     NfChip(
-                      '${health.circuitOpen} disabled',
+                      '${health.circuitOpen} circuit open',
                       tone: ChipTone.danger,
                     ),
                   NfChip(
@@ -327,13 +390,22 @@ class _PluginsSectionState extends State<PluginsSection> {
                 for (final plugin in plugins)
                   _PluginCard(
                     plugin: plugin,
+                    busy: busyId == plugin.id,
                     onRun: _runTask,
-                    onSettings: plugin.settings.isEmpty
+                    onToggleEnabled: plugin.disabledByConfig
+                        ? null
+                        : (enabled) =>
+                              unawaited(_toggleEnabled(plugin, enabled)),
+                    onReload: plugin.enabled
+                        ? () => unawaited(_reloadPlugin(plugin))
+                        : null,
+                    onSettings: !plugin.enabled || plugin.settings.isEmpty
                         ? null
                         : () => unawaited(
                             openPluginSettings(widget.controller, plugin),
                           ),
-                    onConnections: plugin.connectionSchema == null
+                    onConnections:
+                        !plugin.enabled || plugin.connectionSchema == null
                         ? null
                         : () => unawaited(
                             openPluginConnections(widget.controller, plugin.id),
@@ -591,20 +663,26 @@ class _EventRow extends StatelessWidget {
 class _PluginCard extends StatelessWidget {
   const _PluginCard({
     required this.plugin,
+    required this.busy,
     required this.onRun,
+    required this.onToggleEnabled,
+    required this.onReload,
     this.onAccess,
     this.onSettings,
     this.onConnections,
     this.credit,
   });
   final _Plugin plugin;
+  final bool busy;
   final GProviderAttributionFields? credit;
   final Future<void> Function(_Plugin, String) onRun;
+  final void Function(bool enabled)? onToggleEnabled;
+  final VoidCallback? onReload;
 
-  /// Null when the plugin has no settings.
+  /// Null when the plugin has no settings or is disabled.
   final VoidCallback? onSettings;
 
-  /// Null when the plugin takes no connections.
+  /// Null when the plugin takes no connections or is disabled.
   final VoidCallback? onConnections;
 
   /// Null when the plugin offers nothing to grant.
@@ -616,6 +694,8 @@ class _PluginCard extends StatelessWidget {
       circuitOpen: plugin.circuitOpen,
       taskFailing: plugin.tasks.any((task) => task.consecutiveFailures > 0),
       restarts: plugin.instanceRestarts,
+      enabled: plugin.enabled,
+      disabledByConfig: plugin.disabledByConfig,
     );
     final credit = this.credit;
     final homepage = plugin.homepage;
@@ -637,7 +717,11 @@ class _PluginCard extends StatelessWidget {
               vital.detail,
               style: nfText(
                 13,
-                color: plugin.circuitOpen ? NfColors.danger : NfColors.warning,
+                color: !plugin.enabled
+                    ? NfColors.text2
+                    : plugin.circuitOpen
+                    ? NfColors.danger
+                    : NfColors.warning,
               ),
             ),
           Wrap(
@@ -702,11 +786,39 @@ class _PluginCard extends StatelessWidget {
                 ],
               ),
           ],
-          if (onConnections != null || onSettings != null || onAccess != null)
+          if (onReload != null ||
+              onToggleEnabled != null ||
+              onConnections != null ||
+              onSettings != null ||
+              onAccess != null)
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
+                if (onReload != null)
+                  NfButton(
+                    label: plugin.circuitOpen ? 'Reload & reset' : 'Reload',
+                    style: plugin.circuitOpen
+                        ? NfButtonStyle.primary
+                        : NfButtonStyle.ghost,
+                    size: NfButtonSize.small,
+                    icon: const Icon(PhosphorIconsRegular.arrowsClockwise),
+                    busy: busy,
+                    onPressed: busy ? null : onReload,
+                  ),
+                if (onToggleEnabled != null)
+                  NfButton(
+                    label: plugin.enabled ? 'Disable' : 'Enable',
+                    style: plugin.enabled
+                        ? NfButtonStyle.ghost
+                        : NfButtonStyle.primary,
+                    size: NfButtonSize.small,
+                    icon: const Icon(PhosphorIconsRegular.power),
+                    busy: !plugin.enabled && busy,
+                    onPressed: busy
+                        ? null
+                        : () => onToggleEnabled!(!plugin.enabled),
+                  ),
                 if (onConnections != null)
                   NfButton(
                     label: '${plugin.connectionSchema!.label}s',
@@ -768,7 +880,7 @@ class _PluginCard extends StatelessWidget {
                     style: NfButtonStyle.ghost,
                     size: NfButtonSize.small,
                     icon: const Icon(PhosphorIconsFill.play),
-                    onPressed: plugin.circuitOpen
+                    onPressed: !plugin.enabled || plugin.circuitOpen
                         ? null
                         : () => unawaited(onRun(plugin, task.name)),
                   ),

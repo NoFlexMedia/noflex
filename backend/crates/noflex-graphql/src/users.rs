@@ -521,4 +521,53 @@ impl UsersMutation {
         }
         Ok(true)
     }
+
+    /// Reset any user's password as an administrator, revoking all of their
+    /// existing sessions so signed-in devices must authenticate again. If
+    /// targeting the caller's own account, the caller's current session stays
+    /// active. Admin only.
+    #[graphql(complexity = "crate::CREDENTIAL_COMPLEXITY")]
+    async fn reset_user_password(
+        &self,
+        ctx: &Context<'_>,
+        id: UserId,
+        new_password: String,
+    ) -> async_graphql::Result<bool> {
+        let admin = crate::access::require_admin(ctx)?;
+        let storage = storage(ctx)?;
+        if new_password.is_empty() {
+            return Err(async_graphql::Error::new("new password is required"));
+        }
+        if new_password.len() > noflex_auth::MAX_PASSWORD_BYTES {
+            return Err(async_graphql::Error::new("password is too long"));
+        }
+        let mut user = storage
+            .get_user(id)
+            .await
+            .map_err(gql_err)?
+            .ok_or_else(|| async_graphql::Error::new("user not found"))?;
+        user.password_hash = noflex_auth::hash_password(&new_password)
+            .await
+            .map_err(|_| async_graphql::Error::new("password processing failed"))?;
+        storage.upsert_user(&user).await.map_err(gql_err)?;
+        let caller_sid = ctx
+            .data_opt::<noflex_auth::Principal>()
+            .and_then(|p| p.session_id);
+        let sessions = storage
+            .list_sessions_for_user(user.id)
+            .await
+            .map_err(gql_err)?;
+        for session in sessions {
+            if Some(session.id) == caller_sid {
+                continue;
+            }
+            storage.revoke_session(session.id).await.map_err(gql_err)?;
+        }
+        tracing::info!(
+            user = %user.id,
+            admin = %admin.user_id,
+            "user password reset by admin"
+        );
+        Ok(true)
+    }
 }

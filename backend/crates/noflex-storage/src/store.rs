@@ -1468,6 +1468,16 @@ pub trait Storage:
         position_ms: Option<u64>,
         updated_at: OffsetDateTime,
     ) -> StorageResult<Option<WatchRoom>>;
+    /// Lock (`Some(media_file_id)`) or unlock (`None`) a live watch room to a
+    /// specific file of its edition. Host only; returns `None` when not host or
+    /// already ended.
+    async fn set_watch_room_media_file(
+        &self,
+        room: WatchRoomId,
+        host: UserId,
+        media_file_id: Option<MediaFileId>,
+        updated_at: OffsetDateTime,
+    ) -> StorageResult<Option<WatchRoom>>;
 
     async fn list_all_sessions(&self) -> StorageResult<Vec<Session>>;
     async fn count_user_sessions(&self, user: UserId) -> StorageResult<u32>;
@@ -1780,6 +1790,9 @@ pub trait Storage:
     /// despite their terms, by dir; empty until one does.
     async fn enabled_models(&self) -> StorageResult<Vec<String>>;
     async fn set_enabled_models(&self, models: Vec<String>) -> StorageResult<()>;
+    /// Plugin IDs an administrator disabled at runtime; empty until one does.
+    async fn disabled_plugins(&self) -> StorageResult<Vec<String>>;
+    async fn set_disabled_plugins(&self, plugins: Vec<String>) -> StorageResult<()>;
     /// What Photos libraries may make their video copies with; every
     /// encoding at balanced effort until an administrator says otherwise.
     async fn photo_video_policy(&self) -> StorageResult<crate::PhotoVideoPolicy>;

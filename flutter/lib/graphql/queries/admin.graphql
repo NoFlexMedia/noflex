@@ -26,6 +26,8 @@ query Admin {
     reclaims
     memoryBytes
     memoryLimitBytes
+    enabled
+    disabledByConfig
     circuitOpen
     settings { ...PluginSettingFields }
     connectionSchema { label description max fields { ...PluginSettingFields } }

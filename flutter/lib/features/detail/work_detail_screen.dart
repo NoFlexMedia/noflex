@@ -1946,8 +1946,8 @@ class _MoreMenu extends SignalWidget {
           case collection:
             await addToCollection(work);
           case room:
-            final version = controller.version.value;
-            if (version != null) await createWatchRoom(version.id);
+            final edition = controller.edition.value;
+            if (edition != null) await createWatchRoom(edition.id);
           case exportMp4:
             await makeCopy(GExportFormat.MP4);
           case exportMkv:

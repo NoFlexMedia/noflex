@@ -123,6 +123,34 @@ pub(crate) async fn set_enabled_models(conn: &Connection, models: &[String]) -> 
     Ok(())
 }
 
+pub(crate) async fn disabled_plugins(conn: &Connection) -> StorageResult<Vec<String>> {
+    let mut rows = conn
+        .query("SELECT disabled_plugins FROM server_settings", ())
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(Vec::new());
+    };
+    Ok(col_text_opt(&row.get_value(0).map_err(map_turso)?)?
+        .map(|plugins| parse_json(&plugins))
+        .transpose()?
+        .unwrap_or_default())
+}
+
+pub(crate) async fn set_disabled_plugins(
+    conn: &Connection,
+    plugins: &[String],
+) -> StorageResult<()> {
+    conn.execute(
+        "INSERT INTO server_settings (id, disabled_plugins) VALUES (1, ?1) \
+         ON CONFLICT(id) DO UPDATE SET disabled_plugins = excluded.disabled_plugins",
+        vec![Value::Text(to_json(&plugins)?)],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
 pub(crate) async fn photo_video_policy(conn: &Connection) -> StorageResult<PhotoVideoPolicy> {
     let mut rows = conn
         .query(

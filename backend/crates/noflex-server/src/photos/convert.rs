@@ -73,6 +73,7 @@ pub struct Converter {
     wake: PhotoConversionWake,
     pressure: PressureHandle,
     task: BackgroundTaskHandle,
+    events: Option<Arc<noflex_graphql::PhotoEventsBus>>,
 }
 
 /// How a run went.
@@ -94,6 +95,7 @@ impl Converter {
             wake,
             pressure: PressureHandle::unmonitored(),
             task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::PhotoEncryption),
+            events: None,
         }
     }
 
@@ -105,6 +107,11 @@ impl Converter {
 
     pub fn with_task(mut self, task: BackgroundTaskHandle) -> Self {
         self.task = task;
+        self
+    }
+
+    pub fn with_events(mut self, events: Arc<noflex_graphql::PhotoEventsBus>) -> Self {
+        self.events = Some(events);
         self
     }
 
@@ -210,7 +217,12 @@ impl Converter {
                         run.finished(done.is_ok());
                     }
                     match done {
-                        Ok(()) => converted.assets += 1,
+                        Ok(()) => {
+                            converted.assets += 1;
+                            if let Some(events) = &self.events {
+                                events.emit_conversion_changed(library);
+                            }
+                        }
                         Err(error) => {
                             if error.raced() && pass < PASSES {
                                 tracing::debug!(work = %asset.work_id, %error, "photos: a photo changed while converting");
@@ -248,6 +260,9 @@ impl Converter {
             .photo_libraries_to_convert()
             .await?
             .contains(&library);
+        if let Some(events) = &self.events {
+            events.emit_conversion_changed(library);
+        }
         Ok(())
     }
 

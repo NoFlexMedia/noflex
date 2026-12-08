@@ -57,8 +57,12 @@ query WatchRoom($id: ID!) @cache(policy: NetworkOnly) {
   watchRoom(id: $id) { ...WatchRoomFields }
 }
 
-mutation CreateWatchRoom($media: ID!) {
-  createWatchRoom(mediaFileId: $media) { ...WatchRoomFields ...WatchRooms_upsert }
+mutation CreateWatchRoom($edition: ID!, $media: ID) {
+  createWatchRoom(editionId: $edition, mediaFileId: $media) { ...WatchRoomFields ...WatchRooms_upsert }
+}
+
+mutation SetWatchRoomMediaFile($room: ID!, $media: ID) {
+  setWatchRoomMediaFile(roomId: $room, mediaFileId: $media) { ...WatchRoomFields }
 }
 
 mutation JoinWatchRoom($id: ID!) {

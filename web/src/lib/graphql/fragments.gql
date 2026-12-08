@@ -138,7 +138,9 @@ fragment UserFields on User {
 fragment WatchRoomFields on WatchRoom {
   id
   hostUserId
+  editionId
   mediaFileId
+  edition { id name }
   state
   positionMs
   sequence

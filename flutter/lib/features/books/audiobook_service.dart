@@ -28,6 +28,7 @@ import '../../services/session.dart';
 import '../../services/tokens.dart';
 import '../../services/toast_service.dart';
 import '../../services/watch_state.dart';
+import '../../services/watch_sync.dart';
 import '../downloads/downloads_service.dart';
 import '../home/home_service.dart';
 import 'audiobook_engine.dart';
@@ -826,6 +827,10 @@ class AudiobookService {
         ),
         server: work.server,
       );
+      if (state == GPlaybackState.STOPPED &&
+          getIt.isRegistered<WatchSyncService>()) {
+        getIt<WatchSyncService>().scheduleSync();
+      }
     } on ServerUnreachable {
       if (tokens.profile != profile) return;
       getIt<DownloadsService>().queueProgress(

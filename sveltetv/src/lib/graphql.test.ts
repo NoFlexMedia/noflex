@@ -57,6 +57,7 @@ describe("documents", () => {
       ReportingAllowed: CachePolicy.NetworkOnly,
       OpenProblemReport: CachePolicy.NetworkOnly,
       ListeningPlace: CachePolicy.NetworkOnly,
+      WatchSyncItems: CachePolicy.NetworkOnly,
       Home: CachePolicy.CacheAndNetwork,
       CategoryShelves: CachePolicy.CacheAndNetwork,
       CategoryWorks: CachePolicy.CacheAndNetwork,

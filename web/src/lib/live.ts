@@ -81,6 +81,63 @@ export function onLiveState(listener: (connected: boolean) => void): () => void 
 /** Called when the socket is still refused after a token refresh. */
 export function onLiveRefused(handler: () => void): void { refusedHandler = handler; }
 
+export function isLiveConnected(): boolean {
+  return connected;
+}
+
+/**
+ * Subscribe to a GraphQL subscription while falling back to interval polling
+ * (`fallBack` every `pollMs`) only when the WebSocket is disconnected or the
+ * subscription refuses. Re-runs `fallBack` after a reconnect to catch up.
+ */
+export function followSubscription<T>(
+  store: {
+    subscribe: (run: (r: { data: T | null; errors?: unknown[] | null }) => void) => () => void;
+    listen: () => unknown;
+    unlisten: () => unknown;
+  },
+  onData: (data: T) => void,
+  fallBack: () => void,
+  pollMs: number,
+  graceMs = 3000,
+): () => void {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  let refused = false;
+  const stopPolling = () => {
+    clearInterval(timer);
+    timer = undefined;
+  };
+  const startPolling = () => {
+    if (timer !== undefined) return;
+    timer = setInterval(fallBack, pollMs);
+    fallBack();
+  };
+  const off = store.subscribe((result) => {
+    if (result.errors?.length) {
+      refused = true;
+      startPolling();
+      return;
+    }
+    if (result.data) onData(result.data);
+  });
+  void store.listen();
+  const offState = onLiveState((up) => {
+    clearTimeout(grace);
+    if (up && !refused) stopPolling();
+    else if (!up) grace = setTimeout(startPolling, graceMs);
+  });
+  const offReconnect = onReconnect(() => fallBack());
+  return () => {
+    clearTimeout(grace);
+    stopPolling();
+    offState();
+    offReconnect();
+    off();
+    void store.unlisten();
+  };
+}
+
 /**
  * Run `listener` after every reconnect: events that fired while the socket
  * was down are lost, so subscribers refetch what they mirror. Returns the

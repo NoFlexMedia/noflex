@@ -79,6 +79,9 @@ import TagWorksArtifact, { type TagWorks } from '$houdini/artifacts/TagWorks';
 import ListeningPlaceArtifact, { type ListeningPlace } from '$houdini/artifacts/ListeningPlace';
 import EditionChaptersArtifact, { type EditionChapters } from '$houdini/artifacts/EditionChapters';
 import LibraryPersonArtifact, { type LibraryPerson } from '$houdini/artifacts/LibraryPerson';
+import WatchSyncItemsArtifact, { type WatchSyncItems } from '$houdini/artifacts/WatchSyncItems';
+import SyncWatchStateArtifact, { type SyncWatchState } from '$houdini/artifacts/SyncWatchState';
+import LinkedServerSyncedArtifact, { type LinkedServerSynced } from '$houdini/artifacts/LinkedServerSynced';
 
 export const SERVER_INFO = document<ServerInfo>(ServerInfoArtifact);
 export const LIBRARIES = document<Libraries>(LibrariesArtifact);
@@ -158,3 +161,6 @@ export const TAG_WORKS = document<TagWorks>(TagWorksArtifact);
 export const LISTENING_PLACE = document<ListeningPlace>(ListeningPlaceArtifact);
 export const EDITION_CHAPTERS = document<EditionChapters>(EditionChaptersArtifact);
 export const LIBRARY_PERSON = document<LibraryPerson>(LibraryPersonArtifact);
+export const WATCH_SYNC_ITEMS = document<WatchSyncItems>(WatchSyncItemsArtifact);
+export const SYNC_WATCH_STATE = document<SyncWatchState>(SyncWatchStateArtifact);
+export const LINKED_SERVER_SYNCED = document<LinkedServerSynced>(LinkedServerSyncedArtifact);

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use async_graphql::{Context, Enum, Object, SimpleObject};
-use noflex_core::{MediaFileId, WatchRoomId};
+use noflex_core::{EditionId, MediaFileId, WatchRoomId};
 use noflex_storage::{
     Storage,
     domain::{WatchRoom, WatchRoomMember, WatchRoomState},
@@ -38,6 +38,7 @@ pub enum WatchRoomAction {
     Pause,
     Seek,
     Stop,
+    SetMediaFile,
 }
 #[derive(Clone, SimpleObject)]
 pub struct WatchRoomEvent {
@@ -95,21 +96,32 @@ impl WatchMutation {
     async fn create_watch_room(
         &self,
         ctx: &Context<'_>,
-        media_file_id: MediaFileId,
+        edition_id: EditionId,
+        media_file_id: Option<MediaFileId>,
     ) -> async_graphql::Result<WatchRoom> {
         let p = access::request_user(ctx)?;
         let s = ctx
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
-        let media = media_file_id;
-        if !access::can_media(s, p, media).await? {
-            return Err(async_graphql::Error::new("media file not found"));
+        if !access::can_edition(s, p, edition_id).await? {
+            return Err(async_graphql::Error::new("edition not found"));
+        }
+        if let Some(media) = media_file_id {
+            let file = s
+                .media_file_by_id(media)
+                .await
+                .map_err(gql_err)?
+                .filter(|f| f.edition_id == edition_id);
+            if file.is_none() || !access::can_media(s, p, media).await? {
+                return Err(async_graphql::Error::new("media file not found"));
+            }
         }
         let now = OffsetDateTime::now_utc();
         let room = WatchRoom {
             id: WatchRoomId::new(),
             host_user_id: p.user_id,
-            media_file_id: media,
+            edition_id,
+            media_file_id,
             state: WatchRoomState::Waiting,
             position_ms: 0,
             sequence: 0,
@@ -117,6 +129,33 @@ impl WatchMutation {
             updated_at: now,
         };
         s.create_watch_room(&room).await.map_err(gql_err)?;
+        Ok(room)
+    }
+
+    /// Lock a room to a specific file of its edition (`mediaFileId` set) or
+    /// unlock it (`mediaFileId` null) so each participant picks their own best
+    /// copy of the edition. Host only.
+    async fn set_watch_room_media_file(
+        &self,
+        ctx: &Context<'_>,
+        room_id: WatchRoomId,
+        media_file_id: Option<MediaFileId>,
+    ) -> async_graphql::Result<WatchRoom> {
+        let p = access::request_user(ctx)?;
+        let s = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        if let Some(media) = media_file_id
+            && !access::can_media(s, p, media).await?
+        {
+            return Err(async_graphql::Error::new("media file not found"));
+        }
+        let room = s
+            .set_watch_room_media_file(room_id, p.user_id, media_file_id, OffsetDateTime::now_utc())
+            .await
+            .map_err(gql_err)?
+            .ok_or_else(|| async_graphql::Error::new("watch room not found"))?;
+        emit(ctx, room.clone(), WatchRoomAction::SetMediaFile)?;
         Ok(room)
     }
     async fn join_watch_room(
@@ -172,7 +211,7 @@ impl WatchMutation {
         let state = match action {
             WatchRoomAction::Play => Some(WatchRoomState::Playing),
             WatchRoomAction::Pause => Some(WatchRoomState::Paused),
-            WatchRoomAction::Seek => None,
+            WatchRoomAction::Seek | WatchRoomAction::SetMediaFile => None,
             WatchRoomAction::Stop => Some(WatchRoomState::Ended),
         };
         let room = s

@@ -31,7 +31,7 @@ Grouped as Google Photos groups them, with the web's names (`photos_places.dart`
 - **Every month's count comes first** (`photoTimeline`), so the list is its full height at once; a month's photos (`photoMonth`) are read when one of its stand-in rows is built, which the list's cache extent puts a screen and a half ahead.
 - **The timeline is one `SliverVariedExtentList` of fixed-height rows** (`timeline_layout.dart`): a month's heading, its justified rows (`justify.dart`, a port of `web/src/lib/photos/layout.ts`), or rows standing in at its estimated height. Every extent is known up front, so the scrubber jumps anywhere at once.
 - As months above the screen settle from estimated to real heights, `PhotoTimeline` moves the scroll by the difference, so the month at the top of the screen holds still.
-- Pictures are made just after a photo lands and nothing announces them, so a month with photos lacking thumbnails reads itself again a few times (`_followPending`), as the web does.
+- `photoLibraryEvents` announces finished thumbnails/previews (`ASSET_DERIVED`) and settled edits (`EDIT_SETTLED`) over the live WebSocket; `ScopedTimeline` reloads the affected loaded month on push and falls back to `_followPending` polling only while the WebSocket is down.
 - ThumbHashes decode in Dart (`thumbhash.dart`, a port of the web's) into a cached `ThumbHashImage` per hash.
 - `/photos/assets/...` URLs come signed in `thumbUrl`, `previewUrl` and `originalUrl`. Load them through `photoImage`, which keeps the token out of the disk cache's key and the owner's version `v` in it, so a picture made again is fetched again. All of a photo's URLs share one `v`, which is how `previewCacheKey` finds a preview's key from its thumbnail's.
 - **On a phone, device photos the library lacks are merged into their months** with a "not backed up" badge (`mergeTimeline`); one the library has by `deviceAssetId` shows once, as the library's.
@@ -52,7 +52,7 @@ Grouped as Google Photos groups them, with the web's names (`photos_places.dart`
 - Pushed full-window. Swipe between photos, pinch or double-tap to zoom (paging stops while zoomed), drag down to close; arrows and keys step on desktop.
 - **It follows a live list** (`openPhotoViewer(items, item, actions:)`): a photo that leaves the view (archived, trashed, locked away) gives way to the next, and the viewer closes when none are left. Its actions come from the view's `ScopeController`, the first few in the bar and the rest behind More.
 - **Videos play in the app's player through a session** (`PlaybackService.playPhoto`, `startPhotoPlayback` with the device's capabilities): the original directly where libmpv decodes it, which is nearly always, else transcoded live; no progress is kept. A trimmed video plays its trimmed cut through `playFile`. Their frame shows `posterUrl`; a video's `previewUrl` is its file, not a picture.
-- **Details come from `photoDetails`** (`photo_details.dart`), one signal per photo, shared by the viewer, its info, the editor and the album's likes. A mutation's answer updates it (`update`, `put`) rather than each part reading again; an edit is followed (`follow`) until its picture is made, and the view under the viewer then settles the new tile.
+- **Details come from `photoDetails`** (`photo_details.dart`), one signal per photo, shared by the viewer, its info, the editor and the album's likes. A mutation's answer updates it (`update`, `put`) rather than each part reading again; a pending edit listens to `photoLibraryEvents` (`EDIT_SETTLED`, with 900ms polling only while the WebSocket is down) until its picture is made, and the view under the viewer then settles the new tile.
 - **What a capture shows is `CaptureState`**: the clip plays while held (once) or toggled on (looping), a burst's or Top Shot's frame stands in for the cover, and picking one stops the clip. Clips (`ClipView`) have a muted player of their own, never the app's, drawn on black of the clip's shape: media_kit's Linux texture carries no alpha worth trusting.
 - Animations play from their originals: GIF and WebP as images, AVIF through `ClipView`, since Flutter decodes no AVIF. Top Shot frames in AVIF are left out of the strip for the same reason.
 - Panoramas open as a sphere (`PanoramaView`, `shaders/panorama.frag`), from the edit or an original Flutter decodes, else the preview, at most 4096 px a side on a phone and 8192 elsewhere. While it shows, drags and arrow keys look about rather than page.
@@ -111,7 +111,7 @@ Album, person and place cards follow `WorkCard` (`photo_cards.dart`): the pictur
 
 ## Takeout
 
-`takeout.dart` is the web's `TakeoutImport`: name the archives to `beginTakeoutImport`, then `PUT` each to its URL, carrying on from `HEAD`'s `Upload-Offset` after a drop. The sender lives on `PhotosService`, so closing the sheet doesn't stop it; imports are polled while one is under way.
+`takeout.dart` is the web's `TakeoutImport`: name the archives to `beginTakeoutImport`, then `PUT` each to its URL, carrying on from `HEAD`'s `Upload-Offset` after a drop. The sender lives on `PhotosService`, so closing the sheet doesn't stop it; live import progress arrives over `photoImports` with polling only as a WebSocket-down fallback.
 
 ## Uploads
 

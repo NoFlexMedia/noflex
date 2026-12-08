@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation SetPluginEnabled($pluginId: String!, $enabled: Boolean!) {
+  setPluginEnabled(pluginId: $pluginId, enabled: $enabled) {
+    id
+    enabled
+    disabledByConfig
+    circuitOpen
+  }
+}

@@ -1990,6 +1990,17 @@ impl Storage for TursoStore {
             updated_at
         ))
     }
+    async fn set_watch_room_media_file(
+        &self,
+        room: WatchRoomId,
+        host: UserId,
+        media_file_id: Option<MediaFileId>,
+        updated_at: OffsetDateTime,
+    ) -> StorageResult<Option<WatchRoom>> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::watch_rooms::set_media_file(conn, room, host, media_file_id, updated_at)
+        })
+    }
 
     async fn list_all_sessions(&self) -> StorageResult<Vec<Session>> {
         let (_schema, conn) = self.reader().await?;
@@ -2512,6 +2523,15 @@ impl Storage for TursoStore {
     async fn set_enabled_models(&self, models: Vec<String>) -> StorageResult<()> {
         transact!(self, Lane::Concurrent, |conn| {
             repo::server_settings::set_enabled_models(conn, &models)
+        })
+    }
+    async fn disabled_plugins(&self) -> StorageResult<Vec<String>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::server_settings::disabled_plugins(&conn).await
+    }
+    async fn set_disabled_plugins(&self, plugins: Vec<String>) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::server_settings::set_disabled_plugins(conn, &plugins)
         })
     }
     async fn photo_video_policy(&self) -> StorageResult<noflex_storage::PhotoVideoPolicy> {

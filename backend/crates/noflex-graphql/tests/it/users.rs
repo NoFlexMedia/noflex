@@ -785,3 +785,61 @@ async fn the_last_administrator_takes_the_server_only_when_asked() {
         .await;
     assert_eq!(code(&resp).as_deref(), Some("SERVER_RESETTING"));
 }
+
+#[tokio::test]
+async fn admin_can_reset_user_password_and_revokes_sessions() {
+    let (schema, jwt, store) = authed_schema().await;
+    let admin = setup_admin(&schema, &jwt).await;
+
+    let create = run_as(
+        &schema,
+        admin,
+        r#"mutation { createUser(username: "alice", password: "old-password", role: USER) { id } }"#,
+    )
+    .await;
+    assert!(create.errors.is_empty(), "{:?}", create.errors);
+    let alice_id = create.data.into_json().unwrap()["createUser"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (alice_token, _) = login(&schema, "alice", "old-password").await;
+    let alice = principal_from_token(&jwt, &alice_token);
+    assert!(
+        !store
+            .list_sessions_for_user(alice.user_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Non-admin cannot reset another user's password.
+    let denied_q = format!(
+        r#"mutation {{ resetUserPassword(id: "{alice_id}", newPassword: "new-password-123") }}"#
+    );
+    let denied = run_as(&schema, alice, &denied_q).await;
+    assert_eq!(denied.errors[0].message, "administrator required");
+
+    // Admin resets Alice's password; old sessions are revoked.
+    let reset = run_as(&schema, admin, &denied_q).await;
+    assert!(reset.errors.is_empty(), "{:?}", reset.errors);
+    assert_eq!(
+        reset.data.into_json().unwrap()["resetUserPassword"],
+        serde_json::json!(true)
+    );
+    assert!(
+        store
+            .list_sessions_for_user(alice.user_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Old password fails, new password succeeds.
+    let bad = schema
+        .execute(r#"mutation { login(username: "alice", password: "old-password") { token } }"#)
+        .await;
+    assert!(!bad.errors.is_empty());
+    let (new_token, _) = login(&schema, "alice", "new-password-123").await;
+    assert!(!new_token.is_empty());
+}

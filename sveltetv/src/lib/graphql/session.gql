@@ -46,6 +46,14 @@ query Bootstrap @cache(policy: NetworkOnly) {
     backend
     isConfigured
   }
+  linkedServers {
+    id
+    origin
+    name
+    apiKey
+    syncEnabled
+    syncedUntil
+  }
 }
 
 query Libraries @cache(policy: NetworkOnly) {
@@ -139,6 +147,30 @@ mutation RegisterDevice($id: ID!, $name: String!, $client: String, $capabilities
     client: $client
     capabilities: $capabilities
   ) {
+    id
+  }
+}
+
+query WatchSyncItems($since: DateTime!) @cache(policy: NetworkOnly) {
+  watchSyncItems(since: $since) {
+    externalIds {
+      namespace
+      value
+    }
+    season
+    episode
+    played
+    positionMs
+    lastPlayed
+  }
+}
+
+mutation SyncWatchState($items: [WatchSyncItemInput!]!) {
+  syncWatchState(items: $items)
+}
+
+mutation LinkedServerSynced($id: ID!, $until: DateTime!) {
+  updateLinkedServer(id: $id, syncedUntil: $until) {
     id
   }
 }

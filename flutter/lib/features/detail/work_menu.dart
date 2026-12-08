@@ -245,7 +245,7 @@ Future<void> openWorkMenu(WorkSummary work) async {
       await addToCollection(work);
     case _Act.room:
       final best = await _best(work);
-      if (best != null) await createWatchRoom(best.version.id);
+      if (best != null) await createWatchRoom(best.editionId);
     case _Act.smart:
       await _smartTranscoding(work);
     case _Act.open:

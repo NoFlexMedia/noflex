@@ -5,7 +5,7 @@ version.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Built-in auth provider: Argon2id password hashing, Jellyfin-SHA1 fallback, JWT, and the axum middleware that injects a Principal"
+description = "Built-in auth provider: Argon2id password hashing, JWT, and the axum middleware that injects a Principal"
 
 [dependencies]
 noflex-core = { workspace = true }
@@ -18,7 +18,6 @@ hex = { workspace = true }
 jsonwebtoken = { workspace = true }
 rand = "0.10"
 serde = { workspace = true }
-sha1 = { workspace = true }
 sha2 = { workspace = true }
 subtle = "2.6"
 thiserror = { workspace = true }

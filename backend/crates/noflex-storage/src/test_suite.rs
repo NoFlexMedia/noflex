@@ -126,6 +126,7 @@ where
     local_urls_round_trip(store).await;
     background_priority_round_trip(store).await;
     enabled_models_round_trip(store).await;
+    disabled_plugins_round_trip(store).await;
     invites_can_only_be_spent_while_valid(store).await;
     linked_servers_belong_to_their_user(store).await;
     applied_watch_state_keeps_its_original_time(store).await;
@@ -4642,6 +4643,21 @@ async fn enabled_models_round_trip<S: Storage + ?Sized>(store: &S) {
         .await
         .expect("enable");
     assert_eq!(store.enabled_models().await.expect("enabled"), models);
+}
+
+async fn disabled_plugins_round_trip<S: Storage + ?Sized>(store: &S) {
+    assert!(store.disabled_plugins().await.expect("default").is_empty());
+    let plugins = vec!["tmdb".to_string(), "opensubtitles".to_string()];
+    store
+        .set_disabled_plugins(plugins.clone())
+        .await
+        .expect("disable");
+    assert_eq!(store.disabled_plugins().await.expect("disabled"), plugins);
+    store
+        .set_disabled_plugins(Vec::new())
+        .await
+        .expect("re-enable");
+    assert!(store.disabled_plugins().await.expect("cleared").is_empty());
 }
 
 async fn local_urls_round_trip<S: Storage + ?Sized>(store: &S) {
@@ -12526,7 +12542,8 @@ async fn watch_room_lifecycle<S: Storage + ?Sized>(store: &S) {
     let room = WatchRoom {
         id: WatchRoomId::new(),
         host_user_id: host.id,
-        media_file_id: media.id,
+        edition_id: media.edition_id,
+        media_file_id: Some(media.id),
         state: WatchRoomState::Waiting,
         position_ms: 0,
         sequence: 0,
@@ -12577,6 +12594,27 @@ async fn watch_room_lifecycle<S: Storage + ?Sized>(store: &S) {
         .expect("room");
     assert_eq!(controlled.sequence, 1);
     assert_eq!(controlled.position_ms, 10);
+    let unlocked = store
+        .set_watch_room_media_file(room.id, host.id, None, OffsetDateTime::now_utc())
+        .await
+        .expect("unlock media file")
+        .expect("room");
+    assert_eq!(unlocked.media_file_id, None);
+    assert_eq!(unlocked.sequence, 2);
+    let relocked = store
+        .set_watch_room_media_file(room.id, host.id, Some(media.id), OffsetDateTime::now_utc())
+        .await
+        .expect("relock media file")
+        .expect("room");
+    assert_eq!(relocked.media_file_id, Some(media.id));
+    assert_eq!(relocked.sequence, 3);
+    assert!(
+        store
+            .set_watch_room_media_file(room.id, guest.id, None, OffsetDateTime::now_utc())
+            .await
+            .expect("guest set_media_file")
+            .is_none()
+    );
     let ended_snapshot = store
         .leave_watch_room(room.id, host.id)
         .await
@@ -13106,7 +13144,8 @@ async fn lookup_and_cleanup_operations<S: Storage + ?Sized>(store: &S) {
     let room = WatchRoom {
         id: WatchRoomId::new(),
         host_user_id: host.id,
-        media_file_id: media.id,
+        edition_id: media.edition_id,
+        media_file_id: Some(media.id),
         state: WatchRoomState::Waiting,
         position_ms: 0,
         sequence: 0,

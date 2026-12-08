@@ -87,9 +87,12 @@ mod plugin_routes;
 mod service;
 
 fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("reset-password") {
+        return noflex_server::cli::reset_password(&args[1..]);
+    }
     #[cfg(windows)]
     {
-        let args: Vec<String> = std::env::args().skip(1).collect();
         if !args.is_empty() {
             return service::command(&args);
         }
@@ -312,6 +315,10 @@ async fn run(
     );
     let background_tasks =
         Arc::new(noflex_plugin_host::BackgroundTasks::default().with_events(event_bus.clone()));
+    let admin_disabled_plugins = storage.disabled_plugins().await.unwrap_or_else(|error| {
+        tracing::warn!(%error, "reading disabled plugins failed");
+        Vec::new()
+    });
     let plugin_registry = Arc::new(
         PluginRegistry::new_with_config(engine.clone(), plugin_engine_cfg.clone())
             .map_err(|e| anyhow::anyhow!("init plugin registry: {e}"))?
@@ -333,6 +340,7 @@ async fn run(
             )
             .context("configure durable plugin events")?
             .with_event_bus(event_bus.clone())
+            .with_lifecycle_bus(lifecycle_bus.clone())
             // `[plugin.overrides.<id>] disabled = true` keeps a plugin from loading.
             .with_disabled(
                 cfg.plugin
@@ -341,6 +349,7 @@ async fn run(
                     .filter(|(_, o)| o.disabled)
                     .map(|(id, _)| id.clone()),
             )
+            .with_admin_disabled(admin_disabled_plugins)
             // What admin-set settings layer over in each plugin's config.
             .with_plugin_config(cfg.plugin.per_plugin_config.clone()),
     );
@@ -789,6 +798,7 @@ async fn run(
     let smart_transcode_wake = Arc::new(tokio::sync::Notify::new());
     let (photo_edit_wake, photo_edits_woken) = noflex_graphql::PhotoEditWake::channel();
     let photo_conversion_wake = noflex_graphql::PhotoConversionWake::default();
+    let photo_events = Arc::new(noflex_graphql::PhotoEventsBus::default());
     let erasure = Arc::new(Erasure::default());
     let _purge_worker = Arc::new(noflex_server::erasure::PurgeWorker {
         storage: storage.clone(),
@@ -801,7 +811,8 @@ async fn run(
         jwt.clone(),
         photo_ingest.clone(),
         task(noflex_plugin_host::BackgroundTaskKind::PhotoImports),
-    );
+    )
+    .with_events(photo_events.clone());
     photo_vault.spawn(pressure.clone());
     let photo_people = Arc::new(noflex_server::photos::People::new(
         storage.clone(),
@@ -881,6 +892,7 @@ async fn run(
         erasure: Some(erasure.clone()),
         photo_edit_wake: Some(photo_edit_wake),
         photo_conversion_wake: Some(photo_conversion_wake.clone()),
+        photo_events: Some(photo_events.clone()),
         database_encryption: Some(database_encryption),
         storage_locations: Some(Arc::new(ServerStorageLocations::new(
             cfg.clone(),
@@ -930,7 +942,8 @@ async fn run(
     let photo_deriver = Arc::new(
         noflex_server::photos::Deriver::new(photo_ingest.clone(), ffmpeg_path.clone())
             .with_pressure(pressure.clone())
-            .with_task(task(noflex_plugin_host::BackgroundTaskKind::PhotoPictures)),
+            .with_task(task(noflex_plugin_host::BackgroundTaskKind::PhotoPictures))
+            .with_events(photo_events.clone()),
     );
     Arc::new(
         noflex_server::photos::Optimizer::new(photo_ingest.clone())
@@ -944,6 +957,7 @@ async fn run(
     noflex_server::photos::EditRenderer::new(photo_ingest.clone(), photo_edits_woken)
         .with_pressure(pressure.clone())
         .with_task(task(noflex_plugin_host::BackgroundTaskKind::PhotoEdits))
+        .with_events(photo_events.clone())
         .spawn();
     photo_analysis.clone().spawn();
     Arc::new(
@@ -951,7 +965,8 @@ async fn run(
             .with_pressure(pressure.clone())
             .with_task(task(
                 noflex_plugin_host::BackgroundTaskKind::PhotoEncryption,
-            )),
+            ))
+            .with_events(photo_events),
     )
     .spawn();
     noflex_server::photos::spawn_upload_sweeper(

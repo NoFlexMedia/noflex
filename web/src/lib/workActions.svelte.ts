@@ -131,8 +131,8 @@ export async function exportEdition(editionId: string, format: "MP4" | "MKV"): P
   if (result) toast("Making an offline copy — follow it under Account → Offline copies.", "success", { label: "View", run: () => goto("/account?tab=downloads") });
 }
 
-export async function startWatchRoom(mediaFileId: string): Promise<void> {
-  const result = await attempt(() => request(new CreateWatchRoomStore(), { media: mediaFileId }));
+export async function startWatchRoom(editionId: string, mediaFileId: string | null = null): Promise<void> {
+  const result = await attempt(() => request(new CreateWatchRoomStore(), { edition: editionId, media: mediaFileId }));
   if (result) goto(`/watch-rooms?room=${result.createWatchRoom.id}`);
 }
 

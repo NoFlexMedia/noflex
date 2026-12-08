@@ -9,12 +9,13 @@
   import LockSimple from "phosphor-svelte/lib/LockSimple";
   import ShareNetwork from "phosphor-svelte/lib/ShareNetwork";
   import ShieldCheck from "phosphor-svelte/lib/ShieldCheck";
-  import { graphql, PhotoAnalysisStore, PhotoConversionStore, PhotoLockedFolderStore, PhotoSharingStore } from "$houdini";
+  import { graphql, PhotoAnalysisStore, PhotoConversionLiveStore, PhotoConversionStore, PhotoLockedFolderStore, PhotoSharingStore } from "$houdini";
   import { bytes } from "$lib/format.js";
   import { failure, fetchQuery, request } from "$lib/graphql.js";
+  import { followSubscription } from "$lib/live.js";
   import { remember, remembered } from "$lib/photos/privacy.svelte.js";
   import { app } from "$lib/session.svelte.js";
-  import { attempt, poll } from "$lib/ui.svelte.js";
+  import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import DownloadStep from "$components/photos/DownloadStep.svelte";
   import EncryptionChoice from "$components/photos/EncryptionChoice.svelte";
@@ -78,13 +79,24 @@
   });
   $effect(() => {
     if (!conversion) return;
-    return poll(async () => {
-      const result = await request(new PhotoConversionStore(), {}).catch(() => null);
-      const now = result?.photoLibrary;
-      if (!now) return;
-      conversion = now.conversion;
-      encryptedNow = now.encrypted;
-    }, 2000);
+    const live = new PhotoConversionLiveStore();
+    return followSubscription(
+      live,
+      (data) => {
+        const next = data?.photoConversion;
+        if (!next) return;
+        conversion = next.conversion;
+        encryptedNow = next.encrypted;
+      },
+      async () => {
+        const result = await request(new PhotoConversionStore(), {}).catch(() => null);
+        const now = result?.photoLibrary;
+        if (!now) return;
+        conversion = now.conversion;
+        encryptedNow = now.encrypted;
+      },
+      2000,
+    );
   });
 
   const FIDELITY = [

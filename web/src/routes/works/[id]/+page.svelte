@@ -426,7 +426,7 @@
               <div class="nf-menu-sep"></div>
             {/if}
             {#if !isContainer}
-              <MenuItem icon={Broadcast} disabled={!mediaId} onSelect={() => startWatchRoom(mediaId)}>Start a watch room</MenuItem>
+              <MenuItem icon={Broadcast} disabled={!editionId} onSelect={() => startWatchRoom(editionId)}>Start a watch room</MenuItem>
               {#if downloadsAllowed}
                 <MenuItem icon={DownloadSimple} disabled={!editionId} onSelect={() => exportEdition(editionId, "MP4")}>Make an offline copy (MP4)</MenuItem>
                 <MenuItem icon={DownloadSimple} disabled={!editionId} onSelect={() => exportEdition(editionId, "MKV")}>Make an offline copy (MKV)</MenuItem>

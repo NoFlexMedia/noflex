@@ -460,7 +460,6 @@ impl AuthMutation {
             return Err(async_graphql::Error::new(INVALID_CREDENTIALS));
         }
         attempt.succeeded();
-        noflex_auth::upgrade_legacy_hash(storage.as_ref(), &user, &password).await;
 
         let (token, refresh_token) = mint_session(ctx, &user, client, device).await?;
         Ok(LoginResult {

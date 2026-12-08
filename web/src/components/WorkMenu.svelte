@@ -160,8 +160,8 @@
   }
   async function watchRoom() {
     const target = work;
-    const playable = await attempt(() => resolvePlayable(target));
-    if (playable) startWatchRoom(playable.mediaFileId);
+    const edition = await attempt(() => firstEdition(target));
+    if (edition) startWatchRoom(edition.id);
   }
   async function offlineCopy(format) {
     const target = work;

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation ReloadPlugin($pluginId: String!) {
+  reloadPlugin(pluginId: $pluginId) {
+    id
+    enabled
+    disabledByConfig
+    circuitOpen
+    instanceRestarts
+    reclaims
+  }
+}

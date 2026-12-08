@@ -12,6 +12,7 @@
   import { offerAt, skipAction, type Segment as SharedSegment } from "$segments";
   import { audioChoices, isImageSubtitle, subtitleChoices } from "$tracks";
   import { MARK_PLAYED, REPORT_PROGRESS, STOP_PLAYBACK } from "$lib/graphql/documents.js";
+  import { scheduleSyncWatchState } from "$lib/sync.svelte.js";
   import { request } from "$lib/graphql.svelte.js";
   import { host } from "$lib/host.js";
   import { pickImage, sized } from "$lib/images.js";
@@ -230,6 +231,7 @@
       }
       const session = active.source.sessionId ?? active.source.jobId;
       if (session) active.finished = active.reports(() => request(STOP_PLAYBACK, { session }, { isCurrent: isViewer }));
+      if (!active.live) active.finished = active.finished.then(() => scheduleSyncWatchState(), () => {});
     }
     return active.finished;
   }

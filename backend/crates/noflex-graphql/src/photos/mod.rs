@@ -46,6 +46,7 @@ pub(crate) use social::activity_stream as album_activity_stream;
 pub use social::{AlbumBus, PhotoSocialMutation, PhotoSocialQuery, SharedComment};
 pub(crate) mod edits;
 pub(crate) mod encryption;
+pub mod events;
 pub(crate) mod memories;
 
 /// The longest name a Photos library can have, in characters.

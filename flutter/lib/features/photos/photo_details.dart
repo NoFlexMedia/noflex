@@ -13,6 +13,8 @@ import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/photo_asset_detail.data.gql.dart';
 import '../../graphql/queries/__generated__/photo_asset_detail.req.gql.dart';
+import '../../graphql/queries/__generated__/photo_library_events.req.gql.dart';
+import '../../graphql/query.dart';
 import '../../services/graphql.dart';
 
 typedef PhotoDetail = GPhotoAssetDetailData_photoAsset;
@@ -21,7 +23,7 @@ class PhotoDetails {
   final _shown = <String, Signal<PhotoDetail?>>{};
   final _failed = <String, Signal<bool>>{};
   final _reading = <String, Future<PhotoDetail?>>{};
-  final _following = <String, Timer>{};
+  final _following = <String, void Function()>{};
 
   /// [workId]'s details, null until they're read.
   ReadonlySignal<PhotoDetail?> of(String workId) {
@@ -79,31 +81,52 @@ class PhotoDetails {
     shown.value = current.rebuild(change);
   }
 
-  /// An edit's picture is made just after it's saved: read [workId] again
+  /// An edit's picture is made just after it's saved: listen to
+  /// `photoLibraryEvents` (falling back to polling while the socket is down)
   /// until it's made, then [done].
   void follow(String workId, {void Function(PhotoDetail detail)? done}) {
-    _following[workId]?.cancel();
-    var tries = 0;
-    void next() {
-      _following[workId] = Timer(const Duration(milliseconds: 900), () async {
-        tries++;
-        final detail = await read(workId);
-        if (detail?.edit?.state == GPhotoEditState.PENDING && tries < 30) {
-          next();
-        } else {
-          _following.remove(workId);
-          if (detail != null) done?.call(detail);
-        }
-      });
+    _following.remove(workId)?.call();
+    final initial = _shown[workId]?.peek();
+    if (initial != null && initial.edit?.state != GPhotoEditState.PENDING) {
+      return;
+    }
+    if (!getIt.isRegistered<GraphqlService>()) return;
+
+    Future<void> check() async {
+      final detail = await read(workId);
+      if (detail?.edit?.state != GPhotoEditState.PENDING) {
+        _following.remove(workId)?.call();
+        if (detail != null) done?.call(detail);
+      }
     }
 
-    next();
+    var tries = 0;
+    _following[workId] = followSubscription(
+      getIt<GraphqlService>(),
+      GPhotoLibraryEventsReq(),
+      onData: (data) {
+        final ev = data.photoLibraryEvents;
+        if (ev.workId == workId &&
+            ev.kind == GPhotoLibraryUpdateKind.EDIT_SETTLED) {
+          unawaited(check());
+        }
+      },
+      fallBack: () {
+        tries++;
+        if (tries >= 30) {
+          _following.remove(workId)?.call();
+          return;
+        }
+        unawaited(check());
+      },
+      every: const Duration(milliseconds: 900),
+    );
   }
 
   /// Signed URLs last a while; details from an earlier visit may not.
   void clear() {
-    for (final timer in _following.values) {
-      timer.cancel();
+    for (final stop in _following.values) {
+      stop();
     }
     _following.clear();
     _shown.clear();

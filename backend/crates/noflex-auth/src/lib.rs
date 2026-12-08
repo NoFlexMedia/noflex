@@ -21,7 +21,7 @@ use noflex_core::{
     providers::{AuthCredentials, AuthProvider, AuthVerdict},
 };
 use noflex_storage::Storage;
-use sha1::{Digest, Sha1};
+use sha2::Digest;
 use thiserror::Error;
 use time::OffsetDateTime;
 
@@ -130,42 +130,13 @@ impl<S: Storage + Send + Sync + ?Sized> AuthProvider for LocalAuthProvider<S> {
             return Ok(AuthVerdict::NotMine);
         };
         match verify_password(&creds.password, &user.password_hash).await {
-            Ok(()) => {
-                upgrade_legacy_hash(self.storage.as_ref(), &user, &creds.password).await;
-                Ok(AuthVerdict::Authenticated {
-                    user_id: user.id,
-                    display_name: user.shown_name().to_string(),
-                    is_admin: user.is_admin,
-                })
-            }
+            Ok(()) => Ok(AuthVerdict::Authenticated {
+                user_id: user.id,
+                display_name: user.shown_name().to_string(),
+                is_admin: user.is_admin,
+            }),
             Err(_) => Ok(AuthVerdict::Rejected),
         }
-    }
-}
-
-/// Replace a legacy password hash on `user` with Argon2id once
-/// `plaintext` has been verified against it. No-op for current hashes.
-/// Best-effort: a failed rehash is logged and the login still succeeds,
-/// since the legacy hash stays valid.
-pub async fn upgrade_legacy_hash<S: Storage + ?Sized>(
-    storage: &S,
-    user: &noflex_storage::User,
-    plaintext: &str,
-) {
-    if !password_needs_rehash(&user.password_hash) {
-        return;
-    }
-    let hash = match hash_password(plaintext).await {
-        Ok(hash) => hash,
-        Err(error) => {
-            tracing::warn!(user = %user.id, %error, "legacy password rehash failed");
-            return;
-        }
-    };
-    let mut upgraded = user.clone();
-    upgraded.password_hash = hash;
-    if let Err(error) = storage.upsert_user(&upgraded).await {
-        tracing::warn!(user = %user.id, %error, "persisting rehashed password failed");
     }
 }
 
@@ -236,40 +207,12 @@ pub async fn verify_password(plaintext: &str, stored_hash: &str) -> Result<(), A
     let plaintext = plaintext.as_bytes().to_vec();
     let stored_hash = stored_hash.to_owned();
     run_password_job(PASSWORD_SEMAPHORE.clone(), move || {
-        if let Some(rest) = stored_hash.strip_prefix(JELLYFIN_SHA1_PREFIX) {
-            return verify_jellyfinsha1(&plaintext, rest);
-        }
         let parsed = PasswordHash::new(&stored_hash).map_err(|_| AuthError::InvalidHash)?;
         Argon2::default()
             .verify_password(&plaintext, &parsed)
             .map_err(|_| AuthError::InvalidHash)
     })
     .await
-}
-
-/// Prefix of a legacy Jellyfin SHA-1 hash imported from a Jellyfin
-/// database.
-const JELLYFIN_SHA1_PREFIX: &str = "JELLYFIN_SHA1:";
-
-/// Whether `stored_hash` uses a legacy scheme that should be replaced
-/// by a fresh [`hash_password`] result after the next successful
-/// [`verify_password`].
-pub fn password_needs_rehash(stored_hash: &str) -> bool {
-    stored_hash.starts_with(JELLYFIN_SHA1_PREFIX)
-}
-
-fn verify_jellyfinsha1(plaintext: &[u8], hex_digest: &str) -> Result<(), AuthError> {
-    use subtle::ConstantTimeEq as _;
-
-    let expected = hex::decode(hex_digest).map_err(|_| AuthError::InvalidHash)?;
-    let mut hasher = Sha1::new();
-    hasher.update(plaintext);
-    let actual = hasher.finalize();
-    if expected.len() == actual.len() && bool::from(actual.as_slice().ct_eq(&expected)) {
-        Ok(())
-    } else {
-        Err(AuthError::InvalidHash)
-    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -922,59 +865,6 @@ mod tests {
         let hash = hash_password("hunter2").await.expect("hash");
         verify_password("hunter2", &hash).await.expect("verify");
         assert!(verify_password("wrong", &hash).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn jellyfinsha1_legacy() {
-        let hash = format!("JELLYFIN_SHA1:{}", {
-            let mut h = Sha1::new();
-            h.update(b"jellyfin");
-            hex::encode(h.finalize())
-        });
-        verify_password("jellyfin", &hash)
-            .await
-            .expect("legacy verify");
-        verify_password("jellyfin", &hash.to_uppercase())
-            .await
-            .expect("uppercase legacy verify");
-        assert!(verify_password("wrong", &hash).await.is_err());
-        assert!(
-            verify_password("jellyfin", "JELLYFIN_SHA1:abc")
-                .await
-                .is_err()
-        );
-        assert!(password_needs_rehash(&hash));
-        assert!(!password_needs_rehash(
-            &hash_password("x").await.expect("hash")
-        ));
-    }
-
-    #[tokio::test]
-    async fn legacy_hash_is_upgraded_on_successful_auth() {
-        let store = Arc::new(temp_storage().await);
-        let mut user = test_user("legacy", false);
-        user.password_hash = format!("JELLYFIN_SHA1:{}", {
-            let mut h = Sha1::new();
-            h.update(b"pw");
-            hex::encode(h.finalize())
-        });
-        store.upsert_user(&user).await.expect("upsert");
-        let provider = LocalAuthProvider::new(store.clone());
-        let verdict = provider
-            .authenticate(&AuthCredentials {
-                username: "legacy".into(),
-                password: "pw".into(),
-                device: None,
-                client: None,
-            })
-            .await
-            .expect("authenticate");
-        assert!(matches!(verdict, AuthVerdict::Authenticated { .. }));
-        let stored = store.get_user(user.id).await.expect("get").expect("user");
-        assert!(stored.password_hash.starts_with("$argon2id$"));
-        verify_password("pw", &stored.password_hash)
-            .await
-            .expect("verify upgraded hash");
     }
 
     #[tokio::test]

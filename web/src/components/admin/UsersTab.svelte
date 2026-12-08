@@ -3,6 +3,7 @@
   import Books from "phosphor-svelte/lib/Books";
   import Devices from "phosphor-svelte/lib/Devices";
   import DotsThree from "phosphor-svelte/lib/DotsThree";
+  import Key from "phosphor-svelte/lib/Key";
   import Plus from "phosphor-svelte/lib/Plus";
   import ShieldCheck from "phosphor-svelte/lib/ShieldCheck";
   import SignOut from "phosphor-svelte/lib/SignOut";
@@ -69,6 +70,9 @@
   const revokeSessionMutation = graphql(`
     mutation RevokeUserSession($id: ID!) { revokeSession(id: $id) { id @Session_delete } }
   `);
+  const resetPasswordMutation = graphql(`
+    mutation ResetUserPassword($id: ID!, $newPassword: String!) { resetUserPassword(id: $id, newPassword: $newPassword) }
+  `);
 
   const ROLES = [
     { value: "USER", label: "User", hint: "Watches granted libraries" },
@@ -113,6 +117,20 @@
   }
 
   let devicesFor = $state({ open: false, user: null });
+
+  // ---- Password reset ----
+  let resetting = $state({ open: false, user: null, password: "" });
+  function openReset(user) { resetting = { open: true, user, password: "" }; }
+  async function submitReset(event) {
+    event.preventDefault();
+    saving = true;
+    const target = resetting.user;
+    const result = await attempt(() => resetPasswordMutation.mutate({ id: target.id, newPassword: resetting.password }), `Password updated for ${target.name}`);
+    saving = false;
+    if (!result) return;
+    resetting = { open: false, user: null, password: "" };
+    refetch(admin);
+  }
 
   // ---- Restrictions ----
   let restricting = $state({ open: false, user: null });
@@ -168,6 +186,7 @@
               <MenuItem icon={ShieldCheck} onSelect={() => (restricting = { open: true, user })}>Restrictions…</MenuItem>
               <MenuItem icon={Tray} onSelect={() => (requesting = { open: true, user })}>Discover and requests…</MenuItem>
               <MenuItem icon={Devices} onSelect={() => (devicesFor = { open: true, user })}>Devices…</MenuItem>
+              <MenuItem icon={Key} onSelect={() => openReset(user)}>Reset password…</MenuItem>
               <MenuItem icon={SignOut} disabled={!sessionCount.get(user.id)} onSelect={() => revokeAll(user)}>Sign out everywhere</MenuItem>
               <div class="nf-menu-sep"></div>
               <MenuItem icon={Trash} danger disabled={user.id === app.viewer.id} onSelect={() => remove(user)}>Delete user</MenuItem>
@@ -251,6 +270,16 @@
 <RestrictionsSheet bind:open={restricting.open} user={restricting.user} />
 <UserDevicesSheet bind:open={devicesFor.open} user={devicesFor.user} />
 <UserPolicySheet bind:open={requesting.open} user={requesting.user} />
+
+<Dialog bind:open={resetting.open} title="Reset password for {resetting.user?.name ?? ''}" description="Sets a new password and signs all of their existing sessions out." width={440}>
+  <form id="reset-password-form" class="stack" onsubmit={submitReset}>
+    <label class="field">New password<input type="password" bind:value={resetting.password} required minlength="8" autocomplete="new-password" /><small>At least 8 characters.</small></label>
+  </form>
+  {#snippet footer()}
+    <button class="btn ghost" onclick={() => (resetting.open = false)}>Cancel</button>
+    <button class="btn primary" form="reset-password-form" disabled={saving || resetting.password.length < 8}>{#if saving}<span class="spinner sm"></span>{/if}Update password</button>
+  {/snippet}
+</Dialog>
 
 <style>
   .layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; align-items: start; }

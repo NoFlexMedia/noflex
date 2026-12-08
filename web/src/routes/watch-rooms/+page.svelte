@@ -10,27 +10,52 @@
   import X from "phosphor-svelte/lib/X";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { graphql, JoinWatchRoomStore, ControlWatchRoomStore } from "$houdini";
+  import { graphql, JoinWatchRoomStore, ControlWatchRoomStore, MediaFilesStore, SetWatchRoomMediaFileStore } from "$houdini";
   import { timecode, titleCase } from "$format";
   import { date } from "$lib/format.js";
-  import { failure, refetch } from "$lib/graphql.js";
+  import { failure, refetch, request } from "$lib/graphql.js";
   import { player, playRoom } from "$lib/playback.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { attempt, confirmAction, poll, toast } from "$lib/ui.svelte.js";
+  import { fileLabel } from "$lib/workActions.svelte.js";
   import { ago } from "$components/account/relative.js";
   import Artwork from "$components/Artwork.svelte";
   import State from "$components/State.svelte";
   import Badge from "$components/ui/Badge.svelte";
   import Chip from "$components/ui/Chip.svelte";
+  import Select from "$components/ui/Select.svelte";
 
   let { data: route } = $props();
   let rooms = $derived(route.rooms);
 
   const joinRoom = new JoinWatchRoomStore();
   const controlRoom = new ControlWatchRoomStore();
+  const setRoomMediaFile = new SetWatchRoomMediaFileStore();
   const leaveRoom = graphql(`
     mutation LeaveWatchRoom($id: ID!) { leaveWatchRoom(roomId: $id) }
   `);
+  let editionFiles = $state([]);
+  $effect(() => {
+    const edition = focused?.editionId;
+    if (!edition) { editionFiles = []; return; }
+    let live = true;
+    request(new MediaFilesStore(), { edition, bestFor: null })
+      .then((data) => { if (live) editionFiles = data.mediaFiles ?? []; })
+      .catch(() => { if (live) editionFiles = []; });
+    return () => { live = false; };
+  });
+  let fileItems = $derived([
+    { value: "", label: "Automatic per device", hint: "Each person gets their best copy" },
+    ...editionFiles.map((file) => ({ value: file.id, label: fileLabel(file, editionFiles) })),
+  ]);
+  async function changeFile(next) {
+    if (!focused || !isHost(focused)) return;
+    await attempt(
+      () => setRoomMediaFile.mutate({ room: focused.id, media: next || null }),
+      next ? "Room locked to selected file" : "Room set to best copy per device",
+    );
+    refetch(rooms);
+  }
 
   let focusId = $derived(page.url.searchParams.get("room"));
   let list = $derived(($rooms.data?.watchRooms ?? []).filter((room) => room.state !== "ENDED"));
@@ -130,9 +155,14 @@
       <div class="stage">
         <div class="art">{#if focused.work}<Artwork work={focused.work} kind="backdrop" width={900} eager rounded={false} />{:else}<div class="blank"><Broadcast size={36} /></div>{/if}</div>
         <div class="stage-body">
-          <p class="eyebrow"><span class="dot {focused.state === 'PLAYING' ? 'live' : 'on'}"></span>{isHost(focused) ? "You’re hosting" : `Hosted by ${hostName(focused)}`} · {titleCase(focused.state)}</p>
+          <p class="eyebrow"><span class="dot {focused.state === 'PLAYING' ? 'live' : 'on'}"></span>{isHost(focused) ? "You’re hosting" : `Hosted by ${hostName(focused)}`} · {titleCase(focused.state)}{#if focused.edition?.name} · {focused.edition.name}{/if}</p>
           <h2>{focused.work?.title ?? "Watch room"}</h2>
           <p class="muted" aria-live="polite">{status(focused)}</p>
+          {#if isHost(focused) && (editionFiles.length > 1 || focused.mediaFileId)}
+            <label class="field">Playback file<Select value={focused.mediaFileId ?? ""} items={fileItems} label="Playback file" onchange={changeFile} /></label>
+          {:else if focused.mediaFileId}
+            <p class="muted">Host locked the room to a specific file.</p>
+          {/if}
           <div class="row">
             {#if isHost(focused) || focused.state !== "WAITING"}
               <button class="btn primary lg" onclick={() => join(focused)} disabled={player.preparing === focused.id}>{#if player.preparing === focused.id}<span class="spinner sm"></span>{:else}<Play size={18} weight="fill" />{/if}{isHost(focused) ? "Start watching" : "Join stream"}</button>

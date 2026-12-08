@@ -231,6 +231,112 @@ Stream<List<T>> batches<T, TData, TVars>(
   return data == null ? const [] : [entries(data)];
 });
 
+/// Follows a GraphQL subscription while running [fallBack] every [every]
+/// only when the home server's WebSocket is disconnected or the subscription
+/// fails. Returns a stop callback that cancels both the subscription and timer.
+void Function() followSubscription<TData, TVars>(
+  GraphqlService graphql,
+  OperationRequest<TData, TVars> request, {
+  required void Function(TData data) onData,
+  required void Function() fallBack,
+  required Duration every,
+}) {
+  var closed = false;
+  var failed = false;
+  StreamSubscription<OperationResponse<TData, TVars>>? subscription;
+  Timer? timer;
+
+  String? originOf() {
+    try {
+      return graphql.tokens.origin.peek();
+    } on Object {
+      return null;
+    }
+  }
+
+  late void Function() subscribe;
+
+  void schedule() {
+    if (closed) return;
+    if (originOf() == null) {
+      timer?.cancel();
+      timer = null;
+      return;
+    }
+    final polling = !graphql.socketOpen.peek() || failed;
+    if (!polling) {
+      timer?.cancel();
+      timer = null;
+      return;
+    }
+    timer ??= Timer.periodic(every, (_) {
+      fallBack();
+      if (failed && graphql.socketOpen.peek()) {
+        subscribe();
+        schedule();
+      }
+    });
+  }
+
+  subscribe = () {
+    unawaited(subscription?.cancel());
+    subscription = null;
+    if (originOf() == null) return;
+    failed = false;
+    subscription = graphql.client
+        .request(request)
+        .listen(
+          (response) {
+            if (closed) return;
+            if (failureOf(response) != null) {
+              failed = true;
+              schedule();
+              return;
+            }
+            final data = response.data;
+            if (data != null) {
+              failed = false;
+              schedule();
+              onData(data);
+            }
+          },
+          onError: (Object _) {
+            if (closed) return;
+            failed = true;
+            schedule();
+          },
+          onDone: () {
+            if (closed) return;
+            failed = true;
+            schedule();
+          },
+        );
+  };
+
+  subscribe();
+  var wasOpen = graphql.socketOpen.peek();
+  final stopSocket = effect(() {
+    final open = graphql.socketOpen.value;
+    untracked(() {
+      if (open && !wasOpen) {
+        if (subscription == null || failed) subscribe();
+        fallBack();
+      }
+      wasOpen = open;
+      schedule();
+    });
+  });
+
+  return () {
+    closed = true;
+    stopSocket();
+    timer?.cancel();
+    timer = null;
+    unawaited(subscription?.cancel());
+    subscription = null;
+  };
+}
+
 /// The newest end of a server ring (logs, plugin events) as it grows. A list's
 /// own query reads a page; [subscribe] asks for what arrives after the newest
 /// entry the view has, newest first, so following costs nothing while the ring

@@ -5,7 +5,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -48,6 +48,7 @@ pub struct PhotoVault {
     pub(super) imports_task: BackgroundTaskHandle,
     /// Takeout archives a `PUT` is writing now.
     pub(super) receiving: Mutex<HashSet<(PhotoImportId, u32)>>,
+    pub(super) events: OnceLock<Arc<noflex_graphql::PhotoEventsBus>>,
 }
 
 impl std::fmt::Debug for PhotoVault {
@@ -72,7 +73,19 @@ impl PhotoVault {
             imports_queued: tokio::sync::Notify::new(),
             imports_task,
             receiving: Mutex::default(),
+            events: OnceLock::new(),
         })
+    }
+
+    pub fn with_events(self: &Arc<Self>, events: Arc<noflex_graphql::PhotoEventsBus>) -> Arc<Self> {
+        let _ = self.events.set(events);
+        Arc::clone(self)
+    }
+
+    pub(super) fn emit_import(&self, library_id: LibraryId) {
+        if let Some(events) = self.events.get() {
+            events.emit_import_changed(library_id);
+        }
     }
 
     /// `/photos/downloads/{ticket}` and `/photos/imports/{id}/archives/{n}`.
@@ -342,6 +355,7 @@ impl PhotoVaultService for PhotoVault {
             .create_photo_import(&import, &[], None)
             .await
             .map_err(storage_error)?;
+        self.emit_import(folder.library_id);
         self.imports_queued.notify_one();
         Ok(import)
     }

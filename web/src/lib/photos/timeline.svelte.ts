@@ -4,8 +4,9 @@
 // photos read when it nears the screen. The viewer's own by default, or any
 // scope `photoTimeline` takes (a view of their library, an album, a partner).
 
-import { PhotoMonthStore, PhotoTimelineStore } from "$houdini";
+import { PhotoLibraryEventsStore, PhotoMonthStore, PhotoTimelineStore } from "$houdini";
 import { request } from "$lib/graphql.js";
+import { followSubscription, isLiveConnected } from "$lib/live.js";
 
 export interface PhotoTile {
   workId: string;
@@ -94,8 +95,35 @@ export class Timeline {
   }
 
   /**
-   * Pictures are made just after an upload lands, and nothing announces
-   * them yet, so a month showing photos without them asks again shortly.
+   * Follow pushed background derivations and edit renders for loaded months;
+   * polling in `#followPending` only runs while the WebSocket is disconnected.
+   */
+  followLive(): () => void {
+    const events = new PhotoLibraryEventsStore();
+    return followSubscription(
+      events,
+      (data) => {
+        const update = data?.photoLibraryEvents;
+        if (!update) return;
+        const loadedMonth = update.month
+          ? this.#find(update.month)
+          : this.months.find((m) => m.assets?.some((a) => a.workId === update.workId));
+        if (loadedMonth?.assets) this.reload(loadedMonth.month);
+      },
+      () => {
+        for (const month of this.months) {
+          if (month.assets?.some((asset) => asset.media === "STILL" && (!asset.thumbUrl || asset.edit?.state === "PENDING"))) {
+            void this.load(month.month, true);
+          }
+        }
+      },
+      PENDING_RETRY_MS,
+    );
+  }
+
+  /**
+   * Pictures are made just after an upload lands; when the live socket is down,
+   * ask again shortly for months with pending tiles.
    */
   #followPending(key: string, assets: readonly PhotoTile[]): void {
     const pending = assets.some((asset) => asset.media === "STILL" && (!asset.thumbUrl || asset.edit?.state === "PENDING"));
@@ -103,6 +131,7 @@ export class Timeline {
       this.#retries.delete(key);
       return;
     }
+    if (isLiveConnected()) return;
     const tries = this.#retries.get(key) ?? 0;
     if (tries >= PENDING_RETRIES) return;
     this.#retries.set(key, tries + 1);

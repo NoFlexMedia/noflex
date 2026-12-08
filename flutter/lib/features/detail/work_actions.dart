@@ -28,6 +28,7 @@ import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../services/watch_state.dart';
+import '../../services/watch_sync.dart';
 import '../../widgets/nf_overlays.dart';
 import '../books/books.dart';
 import '../downloads/downloads_service.dart';
@@ -184,6 +185,9 @@ Future<bool> setPlayed(
   if (ok == null) {
     before.forEach(watch.set);
     return false;
+  }
+  if (getIt.isRegistered<WatchSyncService>()) {
+    getIt<WatchSyncService>().scheduleSync();
   }
   return true;
 }
@@ -420,10 +424,14 @@ Future<void> downloadVersion(
   if (confirmed) await downloads.createExport(editionId, server: work.server);
 }
 
-Future<void> createWatchRoom(String mediaFileId) async {
+Future<void> createWatchRoom(String editionId, {String? mediaFileId}) async {
   final data = await getIt<ToastService>().attempt(
     () => getIt<GraphqlService>().run(
-      GCreateWatchRoomReq((b) => b.vars.media = mediaFileId),
+      GCreateWatchRoomReq(
+        (b) => b.vars
+          ..edition = editionId
+          ..media = mediaFileId,
+      ),
     ),
   );
   if (data == null) return;

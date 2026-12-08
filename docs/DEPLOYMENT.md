@@ -258,6 +258,18 @@ Anyone can delete their own account, from Account in the web client or You in th
 - **The last administrator deleting their account erases the server.** The apps and the web client warn twice first. Everyone is signed out, and the server restarts to empty its database, the transcode, image and embedding caches, `downloads/` and `recordings/` in `data_dir`, and the optimized versions it made, then waits at first-run setup. Media files, the config file and backups stay. An erasure interrupted by a stop finishes at the next start, before anything else runs.
 - Point each cache setting only at a folder that holds nothing else: erasure empties it whole.
 
+## Account recovery
+
+An administrator can reset any user's password from **Administration → Users** (`resetUserPassword`), which replaces the password and signs every device on that account out.
+
+If no administrator can sign in, stop the server so the database is closed, then run the offline recovery command with the same config / `NOFLEX_DATA_DIR` and `database.key`:
+
+```text
+noflex-server reset-password <username> [--password-stdin]
+```
+
+Existing sessions on that account are revoked at once.
+
 ## Hardware transcoding
 
 `transcoder.hwaccel` takes `none`, `auto` (the default), `vaapi`, `qsv`, `nvenc`, `amf`, `videotoolbox` or `mf` ([keys](CONFIGURATION.md#transcoding); `hwaccel` on NixOS).

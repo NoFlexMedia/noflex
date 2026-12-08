@@ -31,6 +31,7 @@ import 'services/toast_service.dart';
 import 'services/local_route.dart';
 import 'services/tokens.dart';
 import 'services/watch_state.dart';
+import 'services/watch_sync.dart';
 
 final getIt = GetIt.instance;
 
@@ -61,6 +62,13 @@ void configureDependencies() {
         decoders: getIt<DecoderProbeService>(),
         watchState: getIt<WatchStateService>(),
       ),
+    )
+    ..registerSingleton(
+      WatchSyncService(
+        graphql: getIt<GraphqlService>(),
+        linkedServers: getIt<SessionService>().linkedServers,
+      ),
+      dispose: (service) => service.dispose(),
     )
     ..registerSingleton(DownloadsService())
     ..registerLazySingleton(

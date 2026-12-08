@@ -58,6 +58,10 @@ query PhotoImports @cache(policy: NetworkOnly) {
   photoImports { ...PhotoImportFields }
 }
 
+subscription PhotoImportsLive {
+  photoImports { ...PhotoImportFields }
+}
+
 mutation BeginTakeoutImport($archives: [TakeoutArchiveInput!]!) {
   beginTakeoutImport(archives: $archives) {
     import { ...PhotoImportFields }

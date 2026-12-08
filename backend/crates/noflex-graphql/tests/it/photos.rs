@@ -723,3 +723,139 @@ async fn an_owner_chooses_encryption_unless_an_administrator_requires_it() {
     .expect("create");
     assert_eq!(created["createPhotoLibrary"]["encrypted"], true);
 }
+
+#[tokio::test]
+async fn photo_subscriptions_push_only_to_permitted_users() {
+    use futures::StreamExt as _;
+    use noflex_core::LibraryId;
+    use noflex_graphql::{PhotoEventsBus, PhotoLibraryUpdate, PhotoLibraryUpdateKind};
+
+    let store = Arc::new(TursoStore::open_temp().await.expect("temp store"));
+    store.migrate().await.expect("migrate");
+    let events = Arc::new(PhotoEventsBus::default());
+    let alice = user("alice", false);
+    let bob = user("bob", false);
+    for u in [&alice, &bob] {
+        store.upsert_user(u).await.expect("upsert user");
+    }
+    let schema = build_schema(SchemaContext {
+        storage: Some(store.clone()),
+        photo_events: Some(events.clone()),
+        ..Default::default()
+    });
+    for u in [&alice, &bob] {
+        store
+            .set_photo_policy(&noflex_storage::PhotoPolicy {
+                user_id: u.id,
+                can_create_library: true,
+                quota_bytes: None,
+                allow_original: true,
+                allow_pregenerated_previews: true,
+                require_encryption: false,
+            })
+            .await
+            .expect("policy");
+    }
+    let alice_lib = run(
+        &schema,
+        &alice,
+        r#"mutation { createPhotoLibrary(name: "Alice", encrypted: false) { libraryId } }"#,
+    )
+    .await
+    .expect("alice library");
+    let alice_lib = LibraryId::from_uuid(
+        uuid::Uuid::parse_str(
+            alice_lib["createPhotoLibrary"]["libraryId"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap(),
+    );
+    let _bob_lib = run(
+        &schema,
+        &bob,
+        r#"mutation { createPhotoLibrary(name: "Bob", encrypted: false) { libraryId } }"#,
+    )
+    .await
+    .expect("bob library");
+    let alice_work = land(store.as_ref(), alice_lib, 1, OffsetDateTime::now_utc()).await;
+
+    let mut alice_events = schema.execute_stream(
+        Request::new("subscription { photoLibraryEvents { kind workId month } }").data(
+            RequestUser {
+                user_id: alice.id,
+                is_admin: false,
+            },
+        ),
+    );
+    let mut bob_events = schema.execute_stream(
+        Request::new("subscription { photoLibraryEvents { kind workId month } }").data(
+            RequestUser {
+                user_id: bob.id,
+                is_admin: false,
+            },
+        ),
+    );
+    let mut alice_conv = schema.execute_stream(
+        Request::new(
+            "subscription { photoConversion { encrypted conversion { total remaining } } }",
+        )
+        .data(RequestUser {
+            user_id: alice.id,
+            is_admin: false,
+        }),
+    );
+
+    // Initial snapshot arrives on photoConversion immediately.
+    let initial = tokio::time::timeout(std::time::Duration::from_secs(1), alice_conv.next())
+        .await
+        .expect("initial conversion timed out")
+        .expect("stream item");
+    assert_eq!(
+        initial.data.into_json().unwrap()["photoConversion"]["encrypted"],
+        false
+    );
+
+    // Poll library-event streams once so async-graphql runs the subscription
+    // setup and attaches their broadcast receivers before we emit.
+    assert!(futures::poll!(alice_events.next()).is_pending());
+    assert!(futures::poll!(bob_events.next()).is_pending());
+
+    // Emitting for Alice's photo delivers to Alice and never to Bob.
+    events.emit_library(PhotoLibraryUpdate {
+        library_id: alice_lib,
+        kind: PhotoLibraryUpdateKind::AssetDerived,
+        work_id: alice_work,
+        month: Some("2026-06".to_string()),
+    });
+    let got = tokio::time::timeout(std::time::Duration::from_secs(1), alice_events.next())
+        .await
+        .expect("alice event timed out")
+        .expect("stream item");
+    let json = got.data.into_json().unwrap();
+    assert_eq!(json["photoLibraryEvents"]["kind"], "ASSET_DERIVED");
+    assert_eq!(json["photoLibraryEvents"]["workId"], alice_work.to_string());
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(80), bob_events.next())
+            .await
+            .is_err(),
+        "bob should not receive alice's private photo event"
+    );
+
+    // Turning encryption on pushes updated conversion state on photoConversion.
+    run(
+        &schema,
+        &alice,
+        r#"mutation { updatePhotoLibrary(input: { defaultFidelity: OPTIMIZED, pregeneratePreviews: true, encrypted: true }) { encrypted } }"#,
+    )
+    .await
+    .expect("enable encryption");
+    let updated = tokio::time::timeout(std::time::Duration::from_secs(1), alice_conv.next())
+        .await
+        .expect("conversion update timed out")
+        .expect("stream item");
+    assert_eq!(
+        updated.data.into_json().unwrap()["photoConversion"]["encrypted"],
+        true
+    );
+}

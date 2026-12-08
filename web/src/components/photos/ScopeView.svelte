@@ -236,6 +236,7 @@
       event.preventDefault();
     }
   }
+  $effect(() => timeline.followLive());
   onDestroy(() => timeline.dispose());
 </script>
 

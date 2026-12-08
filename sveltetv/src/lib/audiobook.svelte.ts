@@ -21,6 +21,7 @@ import { mediaUrl, playbackUrl } from "$lib/tokens.js";
 import type { Edition, Work } from "$lib/types.js";
 import { toast } from "$lib/ui.svelte.js";
 import { setUserData } from "$lib/watch.svelte.js";
+import { scheduleSyncWatchState } from "$lib/sync.svelte.js";
 import { CachePolicy } from "houdini/runtime";
 
 export interface Listening {
@@ -351,5 +352,8 @@ function report(state: "PLAYING" | "PAUSED" | "STOPPED"): void {
   lastReport = Date.now();
   const id = book.work.id;
   request(REPORT_PROGRESS, { id, position: Math.round(audiobook.positionMs), state }, { isCurrent: isViewer })
-    .then((data) => setUserData(id, data.reportProgress), () => {});
+    .then((data) => {
+      setUserData(id, data.reportProgress);
+      if (state === "STOPPED") scheduleSyncWatchState();
+    }, () => {});
 }

@@ -105,6 +105,7 @@ pub struct EditRenderer {
     wake: UnboundedReceiver<WorkId>,
     pressure: PressureHandle,
     task: BackgroundTaskHandle,
+    events: Option<Arc<noflex_graphql::PhotoEventsBus>>,
 }
 
 impl EditRenderer {
@@ -115,6 +116,7 @@ impl EditRenderer {
             wake,
             pressure: PressureHandle::unmonitored(),
             task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::PhotoEdits),
+            events: None,
         }
     }
 
@@ -126,6 +128,11 @@ impl EditRenderer {
 
     pub fn with_task(mut self, task: BackgroundTaskHandle) -> Self {
         self.task = task;
+        self
+    }
+
+    pub fn with_events(mut self, events: Arc<noflex_graphql::PhotoEventsBus>) -> Self {
+        self.events = Some(events);
         self
     }
 
@@ -221,7 +228,19 @@ impl EditRenderer {
             .record_photo_edit_render(edit.work_id, edit.revision, key.sealed_under(), &render)
             .await
         {
-            Ok(true) => true,
+            Ok(true) => {
+                if let Some(events) = &self.events
+                    && let Ok(Some(asset)) = storage.get_photo_asset(edit.work_id).await
+                {
+                    events.emit_library(noflex_graphql::PhotoLibraryUpdate {
+                        library_id: asset.library_id,
+                        kind: noflex_graphql::PhotoLibraryUpdateKind::EditSettled,
+                        work_id: asset.work_id,
+                        month: Some(asset.taken_month),
+                    });
+                }
+                true
+            }
             Ok(false) => {
                 // Saved again, reverted or moved meanwhile: nothing refers to
                 // what was made.

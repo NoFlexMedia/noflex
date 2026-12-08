@@ -213,4 +213,50 @@ impl PluginSettingsMutation {
         );
         Ok(removal)
     }
+
+    /// Enable or disable a plugin at runtime and persist the choice. When
+    /// disabled, the plugin is unloaded immediately and stays off across
+    /// server restarts. Plugins disabled in server config cannot be enabled
+    /// here. Admin only.
+    async fn set_plugin_enabled(
+        &self,
+        ctx: &Context<'_>,
+        plugin_id: String,
+        enabled: bool,
+    ) -> async_graphql::Result<Plugin> {
+        let admin = access::require_admin(ctx)?;
+        let registry = registry(ctx)?;
+        let plugin = registry
+            .set_enabled(&PluginId(plugin_id.clone()), enabled)
+            .await
+            .map_err(gql_err)?;
+        tracing::info!(
+            plugin = %plugin_id,
+            admin = %admin.user_id,
+            enabled,
+            "plugin runtime state changed"
+        );
+        Ok(plugin)
+    }
+
+    /// Re-instantiate an enabled plugin from disk, resetting its circuit
+    /// breaker and instance restart counter. Admin only.
+    async fn reload_plugin(
+        &self,
+        ctx: &Context<'_>,
+        plugin_id: String,
+    ) -> async_graphql::Result<Plugin> {
+        let admin = access::require_admin(ctx)?;
+        let registry = registry(ctx)?;
+        let plugin = registry
+            .reload(&PluginId(plugin_id.clone()))
+            .await
+            .map_err(gql_err)?;
+        tracing::info!(
+            plugin = %plugin_id,
+            admin = %admin.user_id,
+            "plugin reloaded"
+        );
+        Ok(plugin)
+    }
 }

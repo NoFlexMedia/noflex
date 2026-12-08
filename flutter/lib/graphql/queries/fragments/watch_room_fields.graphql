@@ -4,12 +4,14 @@
 fragment WatchRoomFields on WatchRoom {
   id
   hostUserId
+  editionId
   mediaFileId
   state
   positionMs
   sequence
   createdAt
   updatedAt
+  edition { id name }
   work { ...WorkCard }
   members { userId name avatarUrl joinedAt }
 }

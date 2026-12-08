@@ -72,6 +72,11 @@ pub struct Plugin {
     pub memory_bytes: u64,
     /// The cap the instance's memory can't grow past.
     pub memory_limit_bytes: u64,
+    /// Whether the plugin is currently active (`true`) or disabled (`false`).
+    pub enabled: bool,
+    /// True when `[plugin.overrides.<id>] disabled = true` in server config
+    /// keeps the plugin off; administrators cannot override it from the UI.
+    pub disabled_by_config: bool,
 }
 
 #[ComplexObject]
@@ -164,6 +169,47 @@ impl From<&LoadedPlugin> for Plugin {
             reclaims,
             memory_bytes: p.memory.allocated() as u64,
             memory_limit_bytes: p.memory_limit_bytes as u64,
+            enabled: true,
+            disabled_by_config: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct DiscoveredPlugin {
+    path: PathBuf,
+    manifest: PluginManifest,
+    binary_sha256: String,
+    hooks: Vec<HookKind>,
+}
+
+impl Plugin {
+    fn from_disabled(
+        id: &PluginId,
+        discovered: &DiscoveredPlugin,
+        disabled_by_config: bool,
+    ) -> Self {
+        Plugin {
+            id: id.0.clone(),
+            display_name: discovered.manifest.display_name.clone(),
+            version: discovered.manifest.version.clone(),
+            api_version: discovered.manifest.noflex_api_version.clone(),
+            path: discovered.path.display().to_string(),
+            binary_sha256: discovered.binary_sha256.clone(),
+            hooks: discovered.hooks.clone(),
+            capabilities: discovered.manifest.capabilities.clone(),
+            license: discovered.manifest.license.clone(),
+            author: discovered.manifest.author.clone(),
+            homepage: discovered.manifest.homepage.clone(),
+            manifest: discovered.manifest.clone(),
+            tasks: Vec::new(),
+            instance_restarts: 0,
+            circuit_open: false,
+            reclaims: 0,
+            memory_bytes: 0,
+            memory_limit_bytes: 0,
+            enabled: false,
+            disabled_by_config,
         }
     }
 }
@@ -221,8 +267,15 @@ pub struct PluginRegistry {
     /// Domain-event dispatcher loop, if [`Self::with_event_bus`] was used.
     dispatcher_handle: Option<JoinHandle<()>>,
     durable_dispatcher: Option<JoinHandle<()>>,
-    /// Plugin ids an operator disabled, which never load.
-    disabled: HashSet<String>,
+    /// Plugin ids an operator disabled in server config, which never load.
+    config_disabled: HashSet<String>,
+    /// Plugin ids an administrator disabled at runtime (persisted in storage).
+    admin_disabled: RwLock<HashSet<String>>,
+    /// Every valid plugin seen on disk or loaded, keyed by ID so disabled
+    /// plugins stay visible and re-enableable without re-scanning first.
+    discovered: RwLock<HashMap<PluginId, DiscoveredPlugin>>,
+    /// Optional lifecycle bus for admin-triggered load/unload notifications.
+    lifecycle: Option<crate::LifecycleBus>,
     /// The server's config.toml stanzas, which admin-set settings layer
     /// over (see [`Self::config_for`]).
     config: ConfigStanzas,
@@ -284,7 +337,10 @@ impl PluginRegistry {
             task_handles: Mutex::new(HashMap::new()),
             dispatcher_handle: None,
             durable_dispatcher: None,
-            disabled: HashSet::new(),
+            config_disabled: HashSet::new(),
+            admin_disabled: RwLock::new(HashSet::new()),
+            discovered: RwLock::new(HashMap::new()),
+            lifecycle: None,
             config: ConfigStanzas::new(),
             load_lock: tokio::sync::Mutex::new(()),
         })
@@ -293,13 +349,38 @@ impl PluginRegistry {
     /// Never load the plugins with these ids: they get no instance, so no
     /// hook, task or event reaches them. Applies to loads after the call.
     pub fn with_disabled(mut self, ids: impl IntoIterator<Item = String>) -> Self {
-        self.disabled = ids.into_iter().collect();
+        self.config_disabled = ids.into_iter().collect();
         self
     }
 
-    /// Whether an operator disabled `id`.
+    /// Seed the runtime-disabled set (loaded from storage at startup).
+    pub fn with_admin_disabled(self, ids: impl IntoIterator<Item = String>) -> Self {
+        *self
+            .admin_disabled
+            .write()
+            .expect("registry mutex poisoned") = ids.into_iter().collect();
+        self
+    }
+
+    /// Attach a lifecycle bus so admin enable/disable/reload emit events.
+    pub fn with_lifecycle_bus(mut self, bus: crate::LifecycleBus) -> Self {
+        self.lifecycle = Some(bus);
+        self
+    }
+
+    /// Whether an operator or administrator disabled `id`.
     pub fn is_disabled(&self, id: &str) -> bool {
-        self.disabled.contains(id)
+        self.config_disabled.contains(id)
+            || self
+                .admin_disabled
+                .read()
+                .expect("registry mutex poisoned")
+                .contains(id)
+    }
+
+    /// Whether server configuration disabled `id` (`[plugin.overrides.<id>] disabled = true`).
+    pub fn is_disabled_by_config(&self, id: &str) -> bool {
+        self.config_disabled.contains(id)
     }
 
     /// Give the registry the server's `[plugin.per_plugin_config.<id>]`
@@ -506,6 +587,13 @@ impl PluginRegistry {
         )?;
         let info = Plugin::from(&plugin);
         let id = plugin.id.clone();
+        self.record_discovered(
+            id.clone(),
+            plugin.path.clone(),
+            plugin.manifest.clone(),
+            plugin.binary_sha256.clone(),
+            Some(plugin.exported_hooks.clone()),
+        );
         let plugin = {
             let mut guard = self.plugins.write().expect("registry mutex poisoned");
             self.route_budgets.attach(&id, &mut plugin.http_routes);
@@ -1019,6 +1107,168 @@ impl PluginRegistry {
         let mut v: Vec<Plugin> = guard.values().map(|p| Plugin::from(p.as_ref())).collect();
         v.sort_by(|a, b| a.id.cmp(&b.id));
         v
+    }
+
+    /// Snapshot of all known plugins — both loaded and disabled — sorted by ID.
+    pub fn all_plugins(&self) -> Vec<Plugin> {
+        let guard = self.plugins.read().expect("registry mutex poisoned");
+        let discovered = self.discovered.read().expect("registry mutex poisoned");
+        let mut by_id: HashMap<String, Plugin> = guard
+            .iter()
+            .map(|(id, p)| (id.0.clone(), Plugin::from(p.as_ref())))
+            .collect();
+        for (id, entry) in discovered.iter() {
+            if !by_id.contains_key(&id.0) && self.is_disabled(&id.0) {
+                by_id.insert(
+                    id.0.clone(),
+                    Plugin::from_disabled(id, entry, self.is_disabled_by_config(&id.0)),
+                );
+            }
+        }
+        let mut v: Vec<Plugin> = by_id.into_values().collect();
+        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v
+    }
+
+    pub(crate) fn record_discovered(
+        &self,
+        id: PluginId,
+        path: PathBuf,
+        manifest: PluginManifest,
+        binary_sha256: String,
+        hooks: Option<Vec<HookKind>>,
+    ) {
+        let mut guard = self.discovered.write().expect("registry mutex poisoned");
+        let preserved_hooks = match hooks {
+            Some(hooks) => hooks,
+            None => guard
+                .get(&id)
+                .map(|existing| existing.hooks.clone())
+                .unwrap_or_default(),
+        };
+        guard.insert(
+            id,
+            DiscoveredPlugin {
+                path,
+                manifest,
+                binary_sha256,
+                hooks: preserved_hooks,
+            },
+        );
+    }
+
+    pub(crate) fn retain_discovered(
+        &self,
+        on_disk: &HashSet<PluginId>,
+        failed_paths: &HashSet<PathBuf>,
+    ) {
+        let mut guard = self.discovered.write().expect("registry mutex poisoned");
+        guard.retain(|id, entry| on_disk.contains(id) || failed_paths.contains(&entry.path));
+    }
+
+    /// Enable or disable a known plugin at runtime and persist the choice in
+    /// storage. Refuses plugins disabled via server configuration.
+    pub async fn set_enabled(&self, id: &PluginId, enabled: bool) -> Result<Plugin, HostError> {
+        if self.is_disabled_by_config(&id.0) {
+            return Err(HostError::Disabled { id: id.0.clone() });
+        }
+        let _loading = self.load_lock().await;
+        let known = {
+            let loaded = self.plugins.read().expect("registry mutex poisoned");
+            if let Some(p) = loaded.get(id) {
+                Some(DiscoveredPlugin {
+                    path: p.path.clone(),
+                    manifest: p.manifest.clone(),
+                    binary_sha256: p.binary_sha256.clone(),
+                    hooks: p.exported_hooks.clone(),
+                })
+            } else {
+                self.discovered
+                    .read()
+                    .expect("registry mutex poisoned")
+                    .get(id)
+                    .cloned()
+            }
+        };
+        let entry = known.ok_or_else(|| HostError::Unknown { id: id.0.clone() })?;
+
+        let mut next_disabled = self
+            .admin_disabled
+            .read()
+            .expect("registry mutex poisoned")
+            .clone();
+        if enabled {
+            next_disabled.remove(&id.0);
+        } else {
+            next_disabled.insert(id.0.clone());
+        }
+        if let Some(storage) = &self.storage {
+            let mut list: Vec<String> = next_disabled.iter().cloned().collect();
+            list.sort();
+            storage.set_disabled_plugins(list).await?;
+        }
+        *self
+            .admin_disabled
+            .write()
+            .expect("registry mutex poisoned") = next_disabled;
+
+        if enabled {
+            if let Some(loaded) = self.get_plugin(id) {
+                return Ok(Plugin::from(loaded.as_ref()));
+            }
+            let binary = PluginBinary::read(&entry.path, None)?;
+            let config = self.config_for(binary.manifest()).await?;
+            let info = self.load_binary(binary, config)?;
+            if let Some(bus) = &self.lifecycle {
+                bus.emit(crate::PluginLifecycleEvent::Loaded {
+                    plugin_id: id.clone(),
+                    binary_sha256: info.binary_sha256.clone(),
+                    hooks: info.hooks.clone(),
+                });
+            }
+            Ok(info)
+        } else {
+            if self.unload(id)
+                && let Some(bus) = &self.lifecycle
+            {
+                bus.emit(crate::PluginLifecycleEvent::Unloaded {
+                    plugin_id: id.clone(),
+                    reason: crate::UnloadReason::AdminRequested,
+                });
+            }
+            Ok(Plugin::from_disabled(id, &entry, false))
+        }
+    }
+
+    /// Re-instantiate an enabled plugin from disk, resetting its circuit
+    /// breaker and instance restart counter.
+    pub async fn reload(&self, id: &PluginId) -> Result<Plugin, HostError> {
+        let _loading = self.load_lock().await;
+        if self.is_disabled(&id.0) {
+            return Err(HostError::Disabled { id: id.0.clone() });
+        }
+        let path = {
+            let loaded = self.plugins.read().expect("registry mutex poisoned");
+            loaded.get(id).map(|p| p.path.clone()).or_else(|| {
+                self.discovered
+                    .read()
+                    .expect("registry mutex poisoned")
+                    .get(id)
+                    .map(|e| e.path.clone())
+            })
+        }
+        .ok_or_else(|| HostError::Unknown { id: id.0.clone() })?;
+        let binary = PluginBinary::read(&path, None)?;
+        let config = self.config_for(binary.manifest()).await?;
+        let info = self.load_binary(binary, config)?;
+        if let Some(bus) = &self.lifecycle {
+            bus.emit(crate::PluginLifecycleEvent::Loaded {
+                plugin_id: id.clone(),
+                binary_sha256: info.binary_sha256.clone(),
+                hooks: info.hooks.clone(),
+            });
+        }
+        Ok(info)
     }
 
     /// Resolve requirements against current routes, generations and health.

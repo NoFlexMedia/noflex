@@ -14,8 +14,11 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/enums.dart';
+import '../../graphql/queries/__generated__/photo_conversion_live.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/photo_library_fields.data.gql.dart';
+import '../../graphql/query.dart';
 import '../../layout/window.dart';
+import '../../services/graphql.dart';
 import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../services/toast_service.dart';
@@ -159,7 +162,7 @@ class _LibraryPanelState extends State<_LibraryPanel> {
   // While the library's files convert, how far they've got: (done, total).
   final _converting = signal<(int, int)?>(null);
   final _encryptedNow = signal(true);
-  Timer? _poll;
+  void Function()? _stopFollow;
 
   @override
   void initState() {
@@ -190,28 +193,56 @@ class _LibraryPanelState extends State<_LibraryPanel> {
     }
   }
 
-  /// Ask after the conversion every couple of seconds until it's done.
+  /// Follow conversion progress over `photoConversion`, polling only when the
+  /// WebSocket cannot deliver updates.
   void _follow() {
-    _poll ??= Timer.periodic(const Duration(seconds: 2), (_) async {
-      final now = await getIt<PhotosService>().conversion().catchError(
-        (_) => null,
-      );
-      if (!mounted || now == null) return;
-      _encryptedNow.value = now.encrypted;
-      final conversion = now.conversion;
-      _converting.value = conversion == null
+    if (_stopFollow != null || !getIt.isRegistered<GraphqlService>()) return;
+
+    void apply(bool encrypted, int? total, int? remaining) {
+      if (!mounted) return;
+      _encryptedNow.value = encrypted;
+      _converting.value = total == null || remaining == null
           ? null
-          : (conversion.total - conversion.remaining, conversion.total);
-      if (conversion == null) {
-        _poll?.cancel();
-        _poll = null;
+          : (total - remaining, total);
+      if (total == null || remaining == null) {
+        _stopFollow?.call();
+        _stopFollow = null;
       }
-    });
+    }
+
+    _stopFollow = followSubscription(
+      getIt<GraphqlService>(),
+      GPhotoConversionLiveReq(),
+      onData: (data) {
+        final next = data.photoConversion;
+        apply(
+          next.encrypted,
+          next.conversion?.total,
+          next.conversion?.remaining,
+        );
+      },
+      fallBack: () => unawaited(
+        getIt<PhotosService>()
+            .conversion()
+            .then((now) {
+              if (now != null) {
+                apply(
+                  now.encrypted,
+                  now.conversion?.total,
+                  now.conversion?.remaining,
+                );
+              }
+            })
+            .catchError((Object _) {}),
+      ),
+      every: const Duration(seconds: 2),
+    );
   }
 
   @override
   void dispose() {
-    _poll?.cancel();
+    _stopFollow?.call();
+    _stopFollow = null;
     _name.dispose();
     _grace.dispose();
     super.dispose();

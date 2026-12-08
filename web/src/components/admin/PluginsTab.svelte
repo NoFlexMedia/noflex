@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwise";
   import ArrowSquareOut from "phosphor-svelte/lib/ArrowSquareOut";
   import ArrowsDownUp from "phosphor-svelte/lib/ArrowsDownUp";
   import Broom from "phosphor-svelte/lib/Broom";
@@ -9,6 +10,7 @@
   import Play from "phosphor-svelte/lib/Play";
   import Plug from "phosphor-svelte/lib/Plug";
   import PlugsConnected from "phosphor-svelte/lib/PlugsConnected";
+  import Power from "phosphor-svelte/lib/Power";
   import ShieldCheck from "phosphor-svelte/lib/ShieldCheck";
   import { untrack } from "svelte";
   import { AdminPluginEventsAddedStore, AdminPluginEventsStore, ClearPluginOverrideStore, graphql } from "$houdini";
@@ -49,6 +51,32 @@
       removePluginData(pluginId: $plugin) { tagAssignments collections }
     }
   `);
+  const setPluginEnabled = graphql(`
+    mutation SetPluginEnabled($plugin: String!, $enabled: Boolean!) {
+      setPluginEnabled(pluginId: $plugin, enabled: $enabled) { id enabled disabledByConfig circuitOpen }
+    }
+  `);
+  const reloadPluginMutation = graphql(`
+    mutation ReloadPlugin($plugin: String!) {
+      reloadPlugin(pluginId: $plugin) { id enabled disabledByConfig circuitOpen instanceRestarts }
+    }
+  `);
+  let busyPlugin = $state(null);
+
+  async function toggleEnabled(plugin, enabled) {
+    if (!enabled && !(await confirmAction({ title: `Disable ${plugin.displayName}?`, message: "Its hooks and background tasks stop immediately and stay off across server restarts.", confirmLabel: "Disable plugin", danger: true }))) return;
+    busyPlugin = plugin.id;
+    const ok = await attempt(() => setPluginEnabled.mutate({ plugin: plugin.id, enabled }), enabled ? `${plugin.displayName} enabled` : `${plugin.displayName} disabled`);
+    busyPlugin = null;
+    if (ok) refetch(admin);
+  }
+
+  async function reloadPlugin(plugin) {
+    busyPlugin = plugin.id;
+    const ok = await attempt(() => reloadPluginMutation.mutate({ plugin: plugin.id }), `${plugin.displayName} reloaded`);
+    busyPlugin = null;
+    if (ok) refetch(admin);
+  }
   const WRITES = ["library.tags.write", "library.collections.write"];
   const writesLibrary = (plugin) => plugin.capabilities.some((capability) => WRITES.includes(capability));
   const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -76,12 +104,21 @@
   };
   const hookLabel = (hook) => HOOK_LABEL[hook] ?? titleCase(hook);
 
-  let plugins = $derived([...($admin.data?.plugins ?? [])].sort((a, b) => Number(b.circuitOpen) - Number(a.circuitOpen) || a.displayName.localeCompare(b.displayName)));
+  let plugins = $derived([...($admin.data?.plugins ?? [])].sort((a, b) => Number(b.circuitOpen) - Number(a.circuitOpen) || Number(b.enabled) - Number(a.enabled) || a.displayName.localeCompare(b.displayName)));
   let overrides = $derived([...($admin.data?.pluginOverrides ?? [])].sort((a, b) => a.hook.localeCompare(b.hook) || a.workKind.localeCompare(b.workKind) || b.priority - a.priority));
   let pluginName = $derived(new Map(plugins.map((plugin) => [plugin.id, plugin.displayName])));
   let credits = $derived(new Map(($admin.data?.providerAttributions ?? []).map((credit) => [credit.provider, credit])));
 
   function health(plugin) {
+    if (!plugin.enabled) {
+      return {
+        dot: "",
+        label: "Disabled",
+        detail: plugin.disabledByConfig
+          ? "Disabled in server config — remove the override and restart to enable."
+          : "Disabled by an administrator — no hooks or background tasks are running.",
+      };
+    }
     if (plugin.circuitOpen) return { dot: "bad", label: "Circuit open", detail: "Disabled after repeated crashes — reload the plugin to recover." };
     if (plugin.tasks.some((task) => task.consecutiveFailures > 0)) return { dot: "warn", label: "Task failing", detail: "A background task failed on its last run." };
     if (plugin.instanceRestarts > 0) return { dot: "warn", label: "Recovered", detail: `Restarted ${plugin.instanceRestarts} ${plugin.instanceRestarts === 1 ? "time" : "times"} after a crash.` };
@@ -193,7 +230,7 @@
     {#each plugins as plugin, index (plugin.id)}
       {@const vital = health(plugin)}
       {@const credit = credits.get(plugin.id)}
-      <article class="panel plugin" class:broken={plugin.circuitOpen} style:--i={index}>
+      <article class="panel plugin" class:broken={plugin.circuitOpen} class:off={!plugin.enabled} style:--i={index}>
         <header class="panel-head">
           <span class="panel-icon" class:mark={credit?.logoUrl}>{#if credit?.logoUrl}<ProviderLogo {credit} height={22} />{:else}<Plug size={19} />{/if}</span>
           <div class="title">
@@ -226,7 +263,7 @@
                     <strong>{task.name}</strong>
                     <small>{interval(task.intervalMs)} · last run {ago(task.lastRunAt)} · {task.totalRuns} {task.totalRuns === 1 ? "run" : "runs"}{#if task.consecutiveFailures}<span class="fail"> · {task.consecutiveFailures} failing</span>{/if}</small>
                   </span>
-                  <button class="btn ghost sm" onclick={() => (run = { open: true, plugin, task, payload: "" })} disabled={plugin.circuitOpen}><Play size={12} weight="fill" />Run now</button>
+                  <button class="btn ghost sm" onclick={() => (run = { open: true, plugin, task, payload: "" })} disabled={plugin.circuitOpen || !plugin.enabled}><Play size={12} weight="fill" />Run now</button>
                 </li>
               {/each}
             </ul>
@@ -244,15 +281,19 @@
           </div>
         {/if}
 
-        {#if plugin.settings.length || plugin.connectionSchema || offersAccess(plugin.access) || webUrl(plugin.homepage) || writesLibrary(plugin)}
           <div class="foot">
-            {#if plugin.connectionSchema}<button class="btn sm" onclick={() => { connectionsId = plugin.id; connectionsOpen = true; }}><PlugsConnected size={15} />{plugin.connectionSchema.label}s</button>{/if}
-            {#if plugin.settings.length}<button class="btn sm" onclick={() => { settingsId = plugin.id; settingsOpen = true; }}><GearSix size={15} />Settings</button>{/if}
+            {#if plugin.enabled}
+              <button class="btn sm" class:primary={plugin.circuitOpen} disabled={busyPlugin === plugin.id} onclick={() => reloadPlugin(plugin)}><ArrowsClockwise size={15} />{plugin.circuitOpen ? "Reload & reset" : "Reload"}</button>
+              <button class="btn ghost sm" disabled={busyPlugin === plugin.id} onclick={() => toggleEnabled(plugin, false)}><Power size={15} />Disable</button>
+            {:else if !plugin.disabledByConfig}
+              <button class="btn primary sm" disabled={busyPlugin === plugin.id} onclick={() => toggleEnabled(plugin, true)}><Power size={15} />Enable</button>
+            {/if}
+            {#if plugin.connectionSchema}<button class="btn sm" disabled={!plugin.enabled} onclick={() => { connectionsId = plugin.id; connectionsOpen = true; }}><PlugsConnected size={15} />{plugin.connectionSchema.label}s</button>{/if}
+            {#if plugin.settings.length}<button class="btn sm" disabled={!plugin.enabled} onclick={() => { settingsId = plugin.id; settingsOpen = true; }}><GearSix size={15} />Settings</button>{/if}
             {#if offersAccess(plugin.access)}<button class="btn sm" onclick={() => { accessId = plugin.id; accessOpen = true; }}><ShieldCheck size={15} />Access</button>{/if}
             {#if writesLibrary(plugin)}<button class="btn danger sm" onclick={() => removePluginData(plugin)}><Broom size={15} />Remove its data</button>{/if}
             {#if webUrl(plugin.homepage)}<a class="home" href={webUrl(plugin.homepage)} target="_blank" rel="noopener noreferrer"><ArrowSquareOut size={14} />Homepage</a>{/if}
           </div>
-        {/if}
       </article>
     {/each}
   </div>
@@ -355,6 +396,7 @@
   .skeleton.line { height: 16px; margin-top: 14px; border-radius: 6px; }
   .skeleton.short { width: 60%; }
   .plugin { display: flex; flex-direction: column; gap: 14px; }
+  .plugin.off { opacity: 0.8; }
   .plugin.broken { border-color: rgb(255 107 107 / 0.3); background: linear-gradient(180deg, rgb(255 107 107 / 0.05), transparent 140px), var(--surface); }
   .plugin .panel-head { margin-bottom: 0; align-items: center; }
   .panel-icon.mark { width: auto; padding-inline: 9px; }

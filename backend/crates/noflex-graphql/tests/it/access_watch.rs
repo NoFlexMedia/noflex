@@ -1067,8 +1067,8 @@ async fn e6_filtered_works_cursor_pages_each_allowed_record_once() {
 
 async fn create_room(fixture: &fixture::Watch, principal: Principal) -> String {
     let mutation = format!(
-        r#"mutation {{ createWatchRoom(mediaFileId: "{}") {{ id hostUserId mediaFileId state sequence }} }}"#,
-        fixture.media.id
+        r#"mutation {{ createWatchRoom(editionId: "{}") {{ id hostUserId editionId mediaFileId state sequence }} }}"#,
+        fixture.media.edition_id
     );
     let data = json(
         fixture
@@ -1088,8 +1088,8 @@ async fn e7_watch_room_access_control_sequence_and_terminal_lifecycle() {
     let fixture = fixture::watch().await;
 
     let create = format!(
-        r#"mutation {{ createWatchRoom(mediaFileId: "{}") {{ id }} }}"#,
-        fixture.media.id
+        r#"mutation {{ createWatchRoom(editionId: "{}") {{ id }} }}"#,
+        fixture.media.edition_id
     );
     let response = fixture
         .schema
@@ -1098,7 +1098,7 @@ async fn e7_watch_room_access_control_sequence_and_terminal_lifecycle() {
     assert_error(
         &response,
         "create without target access",
-        "media file not found",
+        "edition not found",
     );
 
     fixture
@@ -1413,4 +1413,93 @@ async fn e7_watch_subscription_filters_other_rooms_and_reports_actions() {
         .expect("room A");
     assert_eq!(persisted.state, WatchRoomState::Paused);
     assert_eq!(persisted.sequence, 1);
+}
+
+#[tokio::test]
+async fn e7b_watch_room_edition_default_and_media_file_lock() {
+    let fixture = fixture::watch().await;
+    fixture
+        .store
+        .grant_library_access(fixture.host.user_id, fixture.library.id)
+        .await
+        .expect("host library grant");
+    fixture
+        .store
+        .grant_library_access(fixture.member.user_id, fixture.library.id)
+        .await
+        .expect("member library grant");
+
+    // Unlocked room by default: bound to editionId with null mediaFileId.
+    let create = format!(
+        r#"mutation {{ createWatchRoom(editionId: "{}") {{ id editionId mediaFileId edition {{ id name }} work {{ id }} }} }}"#,
+        fixture.media.edition_id
+    );
+    let created = json(
+        fixture
+            .schema
+            .execute(fixture::request(create, fixture.host))
+            .await,
+        "create edition room",
+    );
+    let room_id = created["createWatchRoom"]["id"]
+        .as_str()
+        .expect("room id")
+        .to_string();
+    assert_eq!(
+        created["createWatchRoom"]["editionId"],
+        fixture.media.edition_id.to_string()
+    );
+    assert!(created["createWatchRoom"]["mediaFileId"].is_null());
+    assert_eq!(
+        created["createWatchRoom"]["edition"]["id"],
+        fixture.media.edition_id.to_string()
+    );
+    assert!(created["createWatchRoom"]["work"]["id"].is_string());
+
+    let join = format!(r#"mutation {{ joinWatchRoom(roomId: "{room_id}") {{ id }} }}"#);
+    let _ = json(
+        fixture
+            .schema
+            .execute(fixture::request(join, fixture.member))
+            .await,
+        "member joins",
+    );
+
+    // Only the host can toggle the locked media file.
+    let guest_lock = format!(
+        r#"mutation {{ setWatchRoomMediaFile(roomId: "{room_id}", mediaFileId: "{}") {{ id mediaFileId sequence }} }}"#,
+        fixture.media.id
+    );
+    let denied = fixture
+        .schema
+        .execute(fixture::request(guest_lock.clone(), fixture.member))
+        .await;
+    assert_error(&denied, "guest lock denied", "watch room not found");
+
+    // Host locks room to a specific file, then unlocks back to edition-only.
+    let locked = json(
+        fixture
+            .schema
+            .execute(fixture::request(guest_lock, fixture.host))
+            .await,
+        "host locks media file",
+    );
+    assert_eq!(
+        locked["setWatchRoomMediaFile"]["mediaFileId"],
+        fixture.media.id.to_string()
+    );
+    assert_eq!(locked["setWatchRoomMediaFile"]["sequence"], 1);
+
+    let unlock = format!(
+        r#"mutation {{ setWatchRoomMediaFile(roomId: "{room_id}", mediaFileId: null) {{ id mediaFileId sequence }} }}"#
+    );
+    let unlocked = json(
+        fixture
+            .schema
+            .execute(fixture::request(unlock, fixture.host))
+            .await,
+        "host unlocks media file",
+    );
+    assert!(unlocked["setWatchRoomMediaFile"]["mediaFileId"].is_null());
+    assert_eq!(unlocked["setWatchRoomMediaFile"]["sequence"], 2);
 }

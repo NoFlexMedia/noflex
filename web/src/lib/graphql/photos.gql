@@ -146,6 +146,14 @@ query PhotoConversion @cache(policy: NetworkOnly) {
   photoLibrary { libraryId encrypted conversion { total remaining } }
 }
 
+subscription PhotoLibraryEvents {
+  photoLibraryEvents { libraryId kind workId month }
+}
+
+subscription PhotoConversionLive {
+  photoConversion { libraryId encrypted conversion { total remaining } }
+}
+
 mutation UpdatePhotoLibrary($input: PhotoLibrarySettingsInput!) {
   updatePhotoLibrary(input: $input) { ...PhotoLibraryFields }
 }

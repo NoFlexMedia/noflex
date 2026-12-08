@@ -21,6 +21,8 @@ query Admin {
     memoryBytes
     memoryLimitBytes
     circuitOpen
+    enabled
+    disabledByConfig
     settings { ...PluginSettingFields }
     connectionSchema { label description max fields { ...PluginSettingFields } }
     connections { id name values { ...PluginSettingFields } }

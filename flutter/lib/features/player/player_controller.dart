@@ -33,6 +33,7 @@ import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
 import '../../services/watch_state.dart';
+import '../../services/watch_sync.dart';
 import '../downloads/downloads_service.dart';
 import 'decoder_probe.dart';
 import 'decoders.dart';
@@ -757,6 +758,10 @@ class PlayerController {
           favorite: answer.favorite,
         ),
       );
+      if (state == GPlaybackState.STOPPED &&
+          getIt.isRegistered<WatchSyncService>()) {
+        getIt<WatchSyncService>().scheduleSync();
+      }
     } on Exception {
       // Carried to the server once it's back; see DownloadsService.
       if (!_ownsProgress(opened)) return;

@@ -157,3 +157,108 @@ async fn administrators_set_settings_and_never_read_a_secret_back() {
         Some(async_graphql::Value::from("INVALID_PLUGIN_SETTING"))
     );
 }
+
+#[tokio::test]
+async fn administrators_can_disable_enable_and_reload_plugins() {
+    let Some(wasm) = fixture() else {
+        eprintln!("skipping: build the plugin host's fixtures first");
+        return;
+    };
+    let store = Arc::new(TursoStore::open_temp().await.expect("temp store"));
+    store.migrate().await.expect("migrate");
+    let storage: Arc<dyn Storage> = store.clone();
+    let engine = build_engine(&EngineConfig::default()).expect("engine");
+    let registry = Arc::new(
+        PluginRegistry::new(engine)
+            .expect("registry")
+            .with_storage(storage),
+    );
+    registry.load_from(&wasm).expect("load fixture");
+    let schema = build_schema(SchemaContext {
+        storage: Some(store.clone()),
+        plugins: Some(registry.clone()),
+        ..Default::default()
+    });
+
+    // Non-admins are rejected.
+    let denied = schema
+        .execute(
+            Request::new(
+                r#"mutation { setPluginEnabled(pluginId: "concurrency-fixture", enabled: false) { id } }"#,
+            )
+            .data(as_user(false)),
+        )
+        .await;
+    assert_eq!(denied.errors[0].message, "administrator required");
+
+    // Disable at runtime: unloaded from live snapshot, still listed in plugins,
+    // and persisted to storage.
+    let disable = schema
+        .execute(
+            Request::new(
+                r#"mutation { setPluginEnabled(pluginId: "concurrency-fixture", enabled: false) { id enabled disabledByConfig } }"#,
+            )
+            .data(as_user(true)),
+        )
+        .await;
+    assert!(disable.errors.is_empty(), "{:?}", disable.errors);
+    assert_eq!(
+        disable.data.into_json().unwrap()["setPluginEnabled"],
+        json!({ "id": "concurrency-fixture", "enabled": false, "disabledByConfig": false })
+    );
+    assert!(registry.snapshot().is_empty());
+    assert_eq!(
+        store.disabled_plugins().await.unwrap(),
+        vec!["concurrency-fixture".to_string()]
+    );
+
+    let list = schema
+        .execute(Request::new(r#"{ plugins { id enabled disabledByConfig } }"#).data(as_user(true)))
+        .await;
+    assert!(list.errors.is_empty(), "{:?}", list.errors);
+    assert_eq!(
+        list.data.into_json().unwrap()["plugins"],
+        json!([{ "id": "concurrency-fixture", "enabled": false, "disabledByConfig": false }])
+    );
+
+    // Reloading a disabled plugin fails until re-enabled.
+    let reload_disabled = schema
+        .execute(
+            Request::new(r#"mutation { reloadPlugin(pluginId: "concurrency-fixture") { id } }"#)
+                .data(as_user(true)),
+        )
+        .await;
+    assert!(!reload_disabled.errors.is_empty());
+
+    // Re-enable loads it back and clears the DB list.
+    let enable = schema
+        .execute(
+            Request::new(
+                r#"mutation { setPluginEnabled(pluginId: "concurrency-fixture", enabled: true) { id enabled disabledByConfig } }"#,
+            )
+            .data(as_user(true)),
+        )
+        .await;
+    assert!(enable.errors.is_empty(), "{:?}", enable.errors);
+    assert_eq!(
+        enable.data.into_json().unwrap()["setPluginEnabled"],
+        json!({ "id": "concurrency-fixture", "enabled": true, "disabledByConfig": false })
+    );
+    assert_eq!(registry.snapshot().len(), 1);
+    assert!(store.disabled_plugins().await.unwrap().is_empty());
+
+    // Reloading succeeds while enabled.
+    let reload = schema
+        .execute(
+            Request::new(
+                r#"mutation { reloadPlugin(pluginId: "concurrency-fixture") { id enabled circuitOpen instanceRestarts } }"#,
+            )
+            .data(as_user(true)),
+        )
+        .await;
+    assert!(reload.errors.is_empty(), "{:?}", reload.errors);
+    assert_eq!(
+        reload.data.into_json().unwrap()["reloadPlugin"],
+        json!({ "id": "concurrency-fixture", "enabled": true, "circuitOpen": false, "instanceRestarts": 0 })
+    );
+}

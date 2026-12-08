@@ -14,7 +14,7 @@ noflex-plugin-sdk = { path = "../../crates/noflex-plugin-sdk" }
 
 # See noflex-metadata-tmdb for why this must stay a single direct
 # wit-bindgen dep with exactly these features.
-wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }
 
 # serde_json also backs the host-runnable unit tests in `api.rs`; it is
 # pure Rust and compiles clean for wasm32-wasip3.

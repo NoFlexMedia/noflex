@@ -7155,26 +7155,28 @@ enum PhotoVideoEffort {
 
 """
 How the storage saver makes a video's copy: in which codec, and on the
-server's graphics hardware or its processor. In the order a library that
-hasn't chosen is offered them ([`PhotoVideoEncoders::recommended`]).
+server's processor or its graphics hardware. In the order a library that
+hasn't chosen is offered them ([`PhotoVideoEncoders::recommended`]): the
+processor first, whose copies are about two thirds the size of the
+hardware's at the same quality (`docs/IMAGE_ENCODING.md#hardware`).
 """
 enum PhotoVideoEncoding {
-	"""
-	AV1 on the graphics hardware: small copies, made quickly.
-	"""
-	AV1_HARDWARE
 	"""
 	AV1 on the processor (SVT-AV1): the smallest copies, and the slowest.
 	"""
 	AV1_SOFTWARE
 	"""
-	H.264 on the graphics hardware: copies anything plays.
+	AV1 on the graphics hardware: small copies, made quickly.
 	"""
-	H264_HARDWARE
+	AV1_HARDWARE
 	"""
-	H.264 on the processor (x264).
+	H.264 on the processor (x264): copies anything plays.
 	"""
 	H264_SOFTWARE
+	"""
+	H.264 on the graphics hardware.
+	"""
+	H264_HARDWARE
 	"""
 	No copy: every video keeps its original.
 	"""

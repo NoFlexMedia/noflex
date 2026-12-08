@@ -228,33 +228,35 @@ pub struct PhotoHeldOriginal {
 }
 
 /// How the storage saver makes a video's copy: in which codec, and on the
-/// server's graphics hardware or its processor. In the order a library that
-/// hasn't chosen is offered them ([`PhotoVideoEncoders::recommended`]).
+/// server's processor or its graphics hardware. In the order a library that
+/// hasn't chosen is offered them ([`PhotoVideoEncoders::recommended`]): the
+/// processor first, whose copies are about two thirds the size of the
+/// hardware's at the same quality (`docs/IMAGE_ENCODING.md#hardware`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum PhotoVideoEncoding {
-    /// AV1 on the graphics hardware: small copies, made quickly.
-    #[graphql(name = "AV1_HARDWARE")]
-    Av1Hardware,
     /// AV1 on the processor (SVT-AV1): the smallest copies, and the slowest.
     #[graphql(name = "AV1_SOFTWARE")]
     Av1Software,
-    /// H.264 on the graphics hardware: copies anything plays.
-    #[graphql(name = "H264_HARDWARE")]
-    H264Hardware,
-    /// H.264 on the processor (x264).
+    /// AV1 on the graphics hardware: small copies, made quickly.
+    #[graphql(name = "AV1_HARDWARE")]
+    Av1Hardware,
+    /// H.264 on the processor (x264): copies anything plays.
     #[graphql(name = "H264_SOFTWARE")]
     H264Software,
+    /// H.264 on the graphics hardware.
+    #[graphql(name = "H264_HARDWARE")]
+    H264Hardware,
     /// No copy: every video keeps its original.
     Original,
 }
 
 impl PhotoVideoEncoding {
     pub const ALL: [Self; 5] = [
-        Self::Av1Hardware,
         Self::Av1Software,
-        Self::H264Hardware,
+        Self::Av1Hardware,
         Self::H264Software,
+        Self::H264Hardware,
         Self::Original,
     ];
 
@@ -380,9 +382,9 @@ impl PhotoVideoEncoders {
             .collect()
     }
 
-    /// What a library that hasn't chosen gets: the first offered, so
-    /// hardware AV1 wherever it's allowed and runs. With nothing offered,
-    /// videos keep their originals.
+    /// What a library that hasn't chosen gets: the first offered, so SVT-AV1
+    /// wherever it's allowed, and hardware AV1 where only that is. With
+    /// nothing offered, videos keep their originals.
     pub fn recommended(&self, policy: &PhotoVideoPolicy) -> PhotoVideoEncoding {
         self.offered(policy)
             .first()
@@ -498,15 +500,26 @@ mod tests {
     }
 
     #[test]
-    fn hardware_av1_is_recommended_where_it_runs_and_svt_av1_where_it_doesn_t() {
+    fn svt_av1_is_recommended_and_hardware_av1_only_when_it_alone_is_allowed() {
         let policy = PhotoVideoPolicy::default();
         assert_eq!(
             encoders(true).recommended(&policy),
+            PhotoVideoEncoding::Av1Software
+        );
+        let hardware_first = PhotoVideoPolicy {
+            allowed: vec![
+                PhotoVideoEncoding::Av1Hardware,
+                PhotoVideoEncoding::H264Software,
+            ],
+            ..PhotoVideoPolicy::default()
+        };
+        assert_eq!(
+            encoders(true).recommended(&hardware_first),
             PhotoVideoEncoding::Av1Hardware
         );
         assert_eq!(
-            encoders(false).recommended(&policy),
-            PhotoVideoEncoding::Av1Software
+            encoders(false).recommended(&hardware_first),
+            PhotoVideoEncoding::H264Software
         );
     }
 

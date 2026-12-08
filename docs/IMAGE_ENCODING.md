@@ -282,7 +282,7 @@ So:
 
 ### Encoders and effort
 
-Each library chooses how its copies are made, among what the administrator allows server-wide (Administration → Photos → Videos) and what the server runs (`video::VideoEncoders`): AV1 or H.264, on the graphics hardware the transcoder resolved or on the processor, or no copies at all. One that hasn't chosen gets the first offered of hardware AV1, SVT-AV1, hardware H.264, x264 and originals.
+Each library chooses how its copies are made, among what the administrator allows server-wide (Administration → Photos → Videos) and what the server runs (`video::VideoEncoders`): AV1 or H.264, on the graphics hardware the transcoder resolved or on the processor, or no copies at all. One that hasn't chosen gets the first offered of SVT-AV1, hardware AV1, x264, hardware H.264 and originals: the processor first, as its copies are about two thirds the size of the hardware's at the same quality and a background copy has time to spare.
 
 #### Effort
 

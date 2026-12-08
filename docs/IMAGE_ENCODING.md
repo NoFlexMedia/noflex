@@ -298,7 +298,26 @@ Preset 10 was 3.3 s at +15%, and SVT-AV1 warns that presets past 9 are for tooli
 
 #### Hardware
 
-Hardware runs at its best preset with no effort to choose, 10-bit only for HDR (an 8-bit frame is what each encoder proved at startup), on NVENC, Quick Sync, VAAPI or AMF; VideoToolbox and Media Foundation aren't used. Its quality (`video::hardware_quality`) is on each encoder's own scale: NVENC's `-cq` and AMF's QVBR level near SVT-AV1's CRF for AV1, and a constant quantizer on Quick Sync and VAAPI (AV1's index 80, SVT-AV1's CRF 20 base, and QP 21 for H.264), since Intel's ICQ scale differs by driver for AV1. These are set from the encoders' documented ranges and haven't been measured against SVT-AV1's copies yet; hardware copies come out larger at the same quality, which the size rules above absorb.
+Hardware runs at its best preset with no effort to choose, 10-bit only for HDR (an 8-bit frame is what each encoder proved at startup), on NVENC, Quick Sync, VAAPI or AMF; VideoToolbox and Media Foundation aren't used. Its quality (`video::hardware_quality`) is set to land where SVT-AV1's CRF 20 and x264's CRF 18 do.
+
+Measured 2026-12-07 on an Arc A380 (BeastieServerV2, iHD, the pinned ffmpeg) with two 8 s 1080p clips, a grainy film and a clean digital series tone-mapped to SDR, from near-lossless x264. SSIMULACRA2 is the mean of four frames against the source, film then series:
+
+| Encoder                  | Setting           | Film | Series | Size against the processor's |
+| ------------------------ | ----------------- | ---- | ------ | ---------------------------- |
+| SVT-AV1 preset 6         | CRF 20            | 84.6 | 81.2   | —                            |
+| VAAPI AV1                | CQP 40            | 84.5 | 80.9   | +61%, +45%                   |
+| Quick Sync AV1           | `-q:v` 16         | 84.6 | 81.8   | +67%, +82%                   |
+| Quick Sync AV1           | `-q:v` 22         | 83.7 | 80.5   | +42%, +42%                   |
+| x264 `medium`            | CRF 18            | 83.1 | 83.5   | —                            |
+| VAAPI H.264              | CQP 18            | 84.2 | 82.3   | −1%, +7%                     |
+| Quick Sync H.264         | `-q:v` 18         | 84.2 | 82.6   | −16%, −15%                   |
+
+- **A constant quantizer needs about half the AV1 index SVT-AV1's CRF maps to**: CQP 80, the CRF's own base, scored 77.0 and 71.3. It has no adaptive quantization. Quick Sync's `-q:v` raises B-frames' quantizer too, so its 80 scored 68.9 and 63.5.
+- **ICQ costs about the same per byte** as a constant quantizer (VAAPI ICQ 20: 85.0 and 83.6 at +53% and +57%), and the iHD driver's AV1 takes CQP, CBR, VBR and ICQ but not QVBR. A constant quantizer is used, as it means the same on every driver.
+- Each copy took 0.7–0.9 s for 8 s of 1080p on the Arc beside the server's own load, against 7.1 s on four cores for SVT-AV1.
+- An HDR10 clip's copy through `format=p010,hwupload` keeps 10 bits, PQ and BT.2020.
+- **Quick Sync needs `ONEVPL_SEARCH_PATH`** pointing at the oneVPL runtime (`/run/opengl-driver/lib` on NixOS), or it can't open a session (MFX error −9); VAAPI needs nothing.
+- NVENC's and AMF's settings are from their documented ranges, unmeasured: NVENC couldn't open on the machine at hand.
 
 Rerun this before changing `VIDEO_CRF` or its neighbours, and when SVT-AV1 moves a minor version: make the originals from Xiph's sequences with x265 and x264 at phones' bit rates, encode each with the server's own arguments (`video::copy_args`), take every 10th frame of both as PNG through `scale=flags=accurate_rnd+full_chroma_int,format=rgb24`, and score them with `ssimulacra2`.
 

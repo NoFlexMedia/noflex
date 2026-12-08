@@ -608,20 +608,23 @@ impl CopyEncoder {
     }
 }
 
-/// A hardware encoder's quality, on its own scale, near SVT-AV1's
-/// [`VIDEO_CRF`] for AV1 and x264's [`H264_CRF`] for H.264
+/// A hardware encoder's quality, on its own scale, at SVT-AV1's
+/// [`VIDEO_CRF`] for AV1 and x264's [`H264_CRF`] for H.264 by SSIMULACRA2
 /// (`docs/IMAGE_ENCODING.md#hardware`).
 fn hardware_quality(encoder: Encoder) -> u8 {
     match encoder {
-        // NVENC's `-cq`, 0-63 for AV1 as SVT-AV1's CRF is.
+        // Measured on an Arc A380. A constant quantizer has no adaptive
+        // quantization, so matching SVT-AV1's CRF 20 takes AV1's index 40,
+        // not the 80 its CRF maps to, and Quick Sync's `-q:v` (raised on
+        // B-frames) 20.
+        Encoder::VaapiAv1 => 40,
+        Encoder::QsvAv1 => 20,
+        Encoder::Qsv264 | Encoder::Vaapi264 => 18,
+        // Unmeasured: NVENC's `-cq` (0-63 for AV1) and AMF's QVBR level
+        // (1-51), which adapt their quantizers, from their documented
+        // ranges.
         Encoder::NvencAv1 => 24,
         Encoder::Nvenc264 => 21,
-        // A constant quantizer: AV1's 0-255 index at SVT-AV1's CRF 20 base,
-        // and H.264's QP. Without adaptive quantization it spends more bits
-        // than they do for the same picture.
-        Encoder::QsvAv1 | Encoder::VaapiAv1 => 80,
-        Encoder::Qsv264 | Encoder::Vaapi264 => 21,
-        // QVBR's 1-51.
         Encoder::AmfAv1 => 24,
         _ => 21,
     }

@@ -107,17 +107,30 @@ impl Encoder {
         }
     }
 
-    /// Extra args the encoder needs that aren't in
-    /// `-c:v <video_flag>`. VAAPI needs
-    /// `-vaapi_device`; VideoToolbox + QSV don't. The detected
-    /// render node wins, falling back to the canonical default.
+    /// Options before the first input opening the device the encoder
+    /// works on. VAAPI encodes on `vaapi_device`, the detected render node
+    /// or the canonical default. Quick Sync opens a session of its own, on
+    /// that node under Linux and on Direct3D 11 under Windows, and makes it
+    /// the filters' device: `hwupload` needs one to make its frames, or the
+    /// encode fails before its first frame. The rest need nothing.
     pub fn extra_args(self, vaapi_device: Option<&Path>) -> Vec<String> {
-        match self {
-            Encoder::Vaapi264 | Encoder::Vaapi265 | Encoder::VaapiAv1 => {
-                vec![
-                    "-vaapi_device".to_string(),
-                    crate::hwdecode::vaapi_device(vaapi_device),
-                ]
+        match self.backend() {
+            HwBackend::Vaapi => vec![
+                "-vaapi_device".to_string(),
+                crate::hwdecode::vaapi_device(vaapi_device),
+            ],
+            HwBackend::Qsv => {
+                let device = if cfg!(windows) {
+                    "qsv=qs:hw_any".to_string()
+                } else {
+                    format!(
+                        "qsv=qs:hw_any,child_device={}",
+                        crate::hwdecode::vaapi_device(vaapi_device)
+                    )
+                };
+                ["-init_hw_device", &device, "-filter_hw_device", "qs"]
+                    .map(String::from)
+                    .to_vec()
             }
             _ => Vec::new(),
         }
@@ -159,11 +172,23 @@ mod tests {
     }
 
     #[test]
-    fn non_vaapi_encoders_have_no_extra_args() {
+    fn quick_sync_opens_its_own_device_for_the_filters() {
+        let node = std::path::Path::new("/dev/dri/renderD129");
+        let args = Encoder::QsvAv1.extra_args(Some(node));
+        let device = if cfg!(windows) {
+            "qsv=qs:hw_any"
+        } else {
+            "qsv=qs:hw_any,child_device=/dev/dri/renderD129"
+        };
+        assert_eq!(args, ["-init_hw_device", device, "-filter_hw_device", "qs"]);
+    }
+
+    #[test]
+    fn other_encoders_have_no_extra_args() {
         assert!(Encoder::Software264.extra_args(None).is_empty());
         assert!(Encoder::VideoToolbox264.extra_args(None).is_empty());
         assert!(Encoder::Nvenc264.extra_args(None).is_empty());
-        assert!(Encoder::Qsv264.extra_args(None).is_empty());
+        assert!(Encoder::Amf264.extra_args(None).is_empty());
     }
 
     #[test]

@@ -494,7 +494,8 @@ impl CopyEncoder {
         }
     }
 
-    /// What goes before the input: the device a VAAPI encoder opens.
+    /// What goes before the input: the device a VAAPI or Quick Sync encoder
+    /// opens.
     pub fn global_args(&self) -> Vec<String> {
         self.encoder.extra_args(self.vaapi_device.as_deref())
     }

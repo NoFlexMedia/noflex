@@ -812,8 +812,9 @@ fn video_filter(req: &TranscodeRequest, width: u32, height: u32, tonemap: bool) 
             chain.push(cpu_tonemap_filter(width, height, req.tonemap.curve));
         }
         if backend == HwBackend::Qsv && !tonemap && !burns {
+            // scale_qsv takes no `-2`: the width is spelled out.
             chain.push(format!(
-                "format=nv12,hwupload=extra_hw_frames=64,scale_qsv=-2:{height}"
+                "format=nv12,hwupload=extra_hw_frames=64,scale_qsv=w={width}:h={height}"
             ));
             return VideoFilter::Chain(chain.join(","));
         }
@@ -1083,9 +1084,14 @@ mod tests {
         );
         let argv = build_ffmpeg_argv(&req(Encoder::Qsv264));
         assert!(!argv.contains(&"-vaapi_device".to_string()));
+        assert_eq!(after(&argv, "-filter_hw_device"), "qs");
+        assert!(
+            after(&argv, "-init_hw_device").starts_with("qsv=qs:hw_any"),
+            "{argv:?}"
+        );
         assert_eq!(
             vf(&argv),
-            "format=nv12,hwupload=extra_hw_frames=64,scale_qsv=-2:1080"
+            "format=nv12,hwupload=extra_hw_frames=64,scale_qsv=w=1920:h=1080"
         );
     }
 
@@ -1255,7 +1261,7 @@ mod tests {
             r.tonemap.gpu = true;
             let argv = build_ffmpeg_argv(&r);
             assert!(vf(&argv).starts_with("zscale=w=1920:h=1080:"));
-            assert!(!argv.contains(&"-init_hw_device".to_string()));
+            assert!(!argv.contains(&"vulkan=vk".to_string()));
         }
     }
 

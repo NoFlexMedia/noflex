@@ -92,14 +92,18 @@ pub fn configured_backend(cfg: HwAccel) -> Option<HwBackend> {
     }
 }
 
-/// Preference order when more than one backend works: the vendor APIs
-/// (NVENC, QSV, AMF) first, then VAAPI, then the platform APIs.
+/// Preference order when more than one backend works: NVENC and AMF, then
+/// VAAPI, then Quick Sync, then the platform APIs. An Intel GPU on Linux
+/// works through both VAAPI and Quick Sync, and VAAPI keeps the picture on
+/// the GPU from decode to encode, tone-mapping included, where Quick Sync
+/// tone-maps on the CPU: on an Arc A380, VAAPI ran 3x faster for SDR and 6x
+/// for HDR10. Windows has no VAAPI, so Quick Sync drives Intel there.
 fn best_available(det: &HwDetect) -> Option<HwBackend> {
     [
         HwBackend::Nvenc,
-        HwBackend::Qsv,
         HwBackend::Amf,
         HwBackend::Vaapi,
+        HwBackend::Qsv,
         HwBackend::VideoToolbox,
         HwBackend::Mf,
     ]
@@ -231,10 +235,10 @@ mod tests {
     #[test]
     fn auto_picks_best_available() {
         let det = det_with(&[HwBackend::Vaapi, HwBackend::Qsv]);
-        // QSV is preferred over VAAPI.
+        // An Intel GPU on Linux: VAAPI keeps frames on the GPU.
         assert_eq!(
             resolve_backend(HwAccel::Auto, TranscodeFallback::Auto, &det),
-            HwBackend::Qsv
+            HwBackend::Vaapi
         );
     }
 
@@ -276,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn best_available_prefers_vendor_apis_then_vaapi() {
+    fn best_available_prefers_nvenc_and_amf_then_vaapi_then_qsv() {
         let det = det_with(&[
             HwBackend::Vaapi,
             HwBackend::Amf,
@@ -287,15 +291,23 @@ mod tests {
         ]);
         assert_eq!(best_available(&det), Some(HwBackend::Nvenc));
 
-        // Drop NVENC: QSV wins.
+        // Drop NVENC: AMF wins.
         let det = det_with(&[HwBackend::Vaapi, HwBackend::Amf, HwBackend::Qsv]);
+        assert_eq!(best_available(&det), Some(HwBackend::Amf));
+
+        // Intel on Linux: VAAPI over Quick Sync.
+        let det = det_with(&[HwBackend::Vaapi, HwBackend::Qsv]);
+        assert_eq!(best_available(&det), Some(HwBackend::Vaapi));
+
+        // Intel on Windows: Quick Sync over Media Foundation.
+        let det = det_with(&[HwBackend::Mf, HwBackend::Qsv]);
         assert_eq!(best_available(&det), Some(HwBackend::Qsv));
 
         // An AMD card on Windows: AMF over Media Foundation.
         let det = det_with(&[HwBackend::Mf, HwBackend::Amf]);
         assert_eq!(best_available(&det), Some(HwBackend::Amf));
 
-        // Drop QSV: VAAPI wins.
+        // VAAPI alone.
         let det = det_with(&[HwBackend::Vaapi]);
         assert_eq!(best_available(&det), Some(HwBackend::Vaapi));
     }

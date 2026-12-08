@@ -13,17 +13,17 @@
   import Icon from "./Icon.svelte";
   import ScriptText from "./ScriptText.svelte";
   import { CATALOG_SCENE } from "./catalogScene.js";
-  import { color, gradient, motion, POSTER, radius, richMotion, SQUARE, toward, type, weight, WIDE } from "$theme";
+  import { color, COMPACT_POSTER, gradient, motion, POSTER, radius, richMotion, SQUARE, toward, type, weight, WIDE } from "$theme";
 
   /** @typedef {import('$lib/types.js').Work} Work */
-  /** @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, id?: string, autofocus?: boolean}} */
-  let { work, onOpen, onMenu, wide = false, square = false, id, autofocus = false } = $props();
+  /** @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, compact?: boolean, id?: string, autofocus?: boolean}} */
+  let { work, onOpen, onMenu, wide = false, square = false, compact = false, id, autofocus = false } = $props();
   let focused = $state(false);
   let pressed = $state(false);
   let node = $state.raw(/** @type {import('svelte-tv-native').ElementNode | undefined} */ (undefined));
   const flight = /** @type {import('$lib/posterFlight.svelte.js').PosterFlight | undefined} */ (getContext(POSTER_FLIGHT));
   const card = $derived(id ?? `work:${work.id}`);
-  const size = $derived(wide ? WIDE : square ? SQUARE : POSTER);
+  const size = $derived(wide ? WIDE : square ? SQUARE : compact ? COMPACT_POSTER : POSTER);
   const data = $derived(userDataOf(work));
   const progress = $derived(!data?.played && data?.positionMs && work.runtimeMs ? Math.max(0, Math.min(1, data.positionMs / work.runtimeMs)) : 0);
   const shown = $derived(latest(work));

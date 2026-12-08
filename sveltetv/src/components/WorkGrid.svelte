@@ -7,15 +7,14 @@
   import { createRollout } from "$lib/rollout.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
   import type { Work } from "$lib/types.js";
-  import { POSTER, SQUARE } from "$theme";
+  import { COMPACT_POSTER, POSTER, SQUARE } from "$theme";
 
-  let { items, columns = 6, rows = 2, id = "works-grid", square = false, onEndReached }: {
-    items: Work[]; columns?: number; rows?: number; id?: string; square?: boolean; onEndReached?: () => void;
+  let { items, columns = 6, rows = 2, id = "works-grid", square = false, compact = false, gap = 36, onEndReached }: {
+    items: Work[]; columns?: number; rows?: number; id?: string; square?: boolean; compact?: boolean; gap?: number; onEndReached?: () => void;
   } = $props();
-  const size = $derived(square ? SQUARE : POSTER);
+  const size = $derived(square ? SQUARE : compact ? COMPACT_POSTER : POSTER);
   const navigate = useNavigate();
   const location = useLocation();
-  const GAP = 36;
   // Search mounts a fresh grid for new input; only that batch's visible rows roll in.
   const roll = untrack(() => createRollout(location().key, `grid:${id}`, "",
     items.slice(0, columns * rows).map((work) => work.id)));
@@ -34,7 +33,7 @@
   }
 </script>
 
-<VirtualGrid {id} width={columns * (size.width + GAP)} {columns} {rows} buffer={2} gap={GAP}
+<VirtualGrid {id} width={columns * (size.width + gap)} {columns} {rows} buffer={2} {gap}
   scroll="always" each={items} getKey={(work) => work.id} {onEndReached} onEndReachedThreshold={columns * 2}
   onLeft={edge("onLeft", (index) => index % columns === 0)}
   onRight={edge("onRight", (index) => index % columns === columns - 1 || index === items.length - 1)}
@@ -45,7 +44,7 @@
     <view width={size.width} height={size.total} forwardFocus={0}>
       <view width={size.width} height={size.total} forwardFocus={0}
         in:roll|global={work.id}>
-        <WorkCard id={`work-${work.id}`} {work} {square} onOpen={() => navigate(`/works/${work.id}`)} onMenu={() => openWorkMenu(work)} />
+        <WorkCard id={`work-${work.id}`} {work} {square} {compact} onOpen={() => navigate(`/works/${work.id}`)} onMenu={() => openWorkMenu(work)} />
       </view>
     </view>
   {/snippet}

@@ -99,6 +99,8 @@ export const PAGE_X = NAV_WIDTH + NAV_FADE + 28;
 export const PAGE_WIDTH = SCREEN.width - PAGE_X;
 
 export const POSTER = { width: 240, height: 360, total: 460 } as const;
+/** Search's posters: smaller, so a screen of results holds more of them. */
+export const COMPACT_POSTER = { width: 200, height: 300, total: 384 } as const;
 export const WIDE = { width: 448, height: 252, total: 252 } as const;
 /** An audiobook's cover is square. */
 export const SQUARE = { width: 300, height: 300, total: 400 } as const;

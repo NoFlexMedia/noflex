@@ -3,8 +3,9 @@
 // Design tokens, ported from web/src/app.css. NoFlex is dark only, as on the
 // web, so these are plain constants rather than a ThemeExtension.
 
-import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoPageTransitionsBuilder;
+import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 abstract final class NfColors {

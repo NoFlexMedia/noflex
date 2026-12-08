@@ -3,7 +3,7 @@
 // Which seasons of a series to ask for, and whether seasons still to come
 // join them: the request sheet's, and an administrator's when changing one.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/fragments/__generated__/discover_season_fields.data.gql.dart';

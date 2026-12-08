@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import 'package:ferry_exec/ferry_exec.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/di.dart';
 import 'package:noflex/features/photos/photo_actions.dart';

@@ -496,7 +496,7 @@
             android_sdk.accept_license = true;
           };
         };
-        flutter = pkgsFlutter.flutter347;
+        flutter = pkgsFlutter.flutter350;
         jdk = pkgsFlutter.jdk17;
 
         # Keep in step with flutter/android: AGP can't install anything into the

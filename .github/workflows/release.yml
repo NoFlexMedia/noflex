@@ -26,7 +26,7 @@ permissions:
 env:
   # The Nix shell can't build what runs outside Nix, so most targets install
   # Flutter directly. `check` fails if this drifts from the flake's.
-  FLUTTER_VERSION: 3.47.4
+  FLUTTER_VERSION: 3.50.1
 
 jobs:
   check:

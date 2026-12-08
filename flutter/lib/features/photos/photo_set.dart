@@ -7,7 +7,7 @@
 import 'dart:async';
 
 import 'package:ferry/ferry.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../di.dart';
 import '../../graphql/queries/__generated__/photo_assets_by_id.req.gql.dart';

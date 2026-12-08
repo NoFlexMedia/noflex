@@ -7,11 +7,13 @@ version: 0.0.1+1
 
 environment:
   sdk: ^3.13.0
-  flutter: ^3.47.0
+  flutter: ^3.50.1
 
 dependencies:
   flutter:
     sdk: flutter
+  cupertino_ui: ^1.1.6
+  material_ui: ^1.13.0
 
   # Reactivity. The whole app's state model; see AGENTS.md "Reactivity".
   # Pinned together: mismatched versions throw at runtime.

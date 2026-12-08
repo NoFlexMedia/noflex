@@ -3,7 +3,7 @@
 // The step before a save or a download: what it leaves out by default,
 // what each device remembers, and how the choice reaches the server.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/features/photos/download_privacy.dart';
 import 'package:noflex/features/photos/photo_saving.dart';

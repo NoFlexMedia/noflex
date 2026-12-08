@@ -5,7 +5,7 @@
 // has the long press, and a right click opens the same menu), the lift under
 // a pointer, and a grid of them arriving.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 

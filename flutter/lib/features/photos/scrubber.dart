@@ -3,7 +3,7 @@
 // The timeline's whole length as a strip: years marked where they start, and
 // a press or drag jumps there, naming the month under the finger.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 

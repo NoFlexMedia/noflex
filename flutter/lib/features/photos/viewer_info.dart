@@ -4,7 +4,7 @@
 // and where it was taken, with what, what kind of capture it is, and how
 // it's kept, which its owner can change for it alone.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 

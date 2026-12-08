@@ -7,7 +7,7 @@
 // been read, so an empty page means there's nothing to find.
 
 import 'package:ferry/ferry.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 

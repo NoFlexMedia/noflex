@@ -7,7 +7,7 @@ import 'dart:ui';
 
 import 'package:archive/archive.dart';
 import 'package:ferry/ferry.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/di.dart';
 import 'package:noflex/features/books/reader/reader_screen.dart';

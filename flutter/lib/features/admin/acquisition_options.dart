@@ -9,7 +9,7 @@ import 'dart:async';
 
 import 'package:built_collection/built_collection.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/fragments/__generated__/acquisition_connection_fields.data.gql.dart';

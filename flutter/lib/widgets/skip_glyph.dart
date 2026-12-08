@@ -3,7 +3,7 @@
 // A skip button's arrow with the seconds it moves inside its circle, so the
 // button says how far it goes.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../theme.dart';

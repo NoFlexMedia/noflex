@@ -4,7 +4,7 @@
 // choices show for a route or request, how a dependent option follows the one
 // it depends on, and what a change clears.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/features/admin/acquisition_options.dart';
 import 'package:noflex/graphql/__generated__/schema.schema.gql.dart';

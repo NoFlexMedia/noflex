@@ -5,7 +5,7 @@
 // (`navigation.dart` keeps it on the server a moment later). In Account →
 // Sidebar, and from the sidebar's own menu.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';

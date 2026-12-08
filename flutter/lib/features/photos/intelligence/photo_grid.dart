@@ -4,7 +4,7 @@
 // the web's `AssetGrid.svelte`, ranked or grouped rather than dated; and a
 // person's or pet's face cut from their cover, as its `FaceCover.svelte`.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 

@@ -11,7 +11,7 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';

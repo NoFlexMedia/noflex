@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import houdini from "houdini/vite";
@@ -39,6 +39,15 @@ function packagedFontAtlases() {
   }]));
 }
 
+// A packaged TV draws at 1080p, so the sheets for larger panels would only weigh down the script.
+function packagedSprites() {
+  const largest = { icons: 88, brand: 176 } as Record<string, number>;
+  return Object.fromEntries(readdirSync(here("public/sprites")).flatMap((name) => {
+    const [, kind = "", tier = ""] = /^(icons|brand)-(\d+)\.png$/.exec(name) ?? [];
+    return Number(tier) <= (largest[kind] ?? 0) ? [[name, publicDataUrl(`sprites/${name}`, "image/png")]] : [];
+  }));
+}
+
 function frameworkNotices(packaged: boolean): Plugin {
   return {
     name: "noflex-tv-notices",
@@ -67,10 +76,7 @@ export default defineConfig(async ({ mode }) => {
       __DEV__: mode === "development",
       __TARGET__: JSON.stringify(target),
       __PACKAGED_FONT_ATLASES__: packaged ? JSON.stringify(packagedFontAtlases()) : "undefined",
-      __PACKAGED_IMAGES__: packaged ? JSON.stringify({
-        "brand.png": publicDataUrl("brand.png", "image/png"),
-        "icons.png": publicDataUrl("icons.png", "image/png"),
-      }) : "undefined",
+      __PACKAGED_IMAGES__: packaged ? JSON.stringify(packagedSprites()) : "undefined",
       __enableCompressedTextures__: false,
       SVELTETV_DOM_RENDERING: false,
       SVELTETV_DISABLE_SHADERS: false,

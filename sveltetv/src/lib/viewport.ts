@@ -9,7 +9,9 @@ export function sceneSize(width: number, height: number, density: number) {
   const appHeight = height / scale;
   return {
     scale, appWidth, appHeight,
-    physicalRatio: scale >= 1 ? 1 : density,
+    // The canvas matches the panel's own pixels: a window larger than the design on a
+    // scaled desktop (4K at 150%) would otherwise draw at 2560 and be stretched to 3840.
+    physicalRatio: density || 1,
     originX: (appWidth - SCREEN.width) / 2,
     originY: (appHeight - SCREEN.height) / 2,
   };

@@ -4,7 +4,9 @@ import { Config, createRenderer, loadFonts, useFocusManager } from "svelte-tv-na
 import { PackagedWebPlatform } from "svelte-tv-native/packaged";
 import { player } from "$lib/playback.svelte.js";
 import { start } from "$lib/session.svelte.js";
+import { registerShaders } from "$lib/shaders.js";
 import { registerTizenKeys } from "$lib/tizen.js";
+import { setDevicePixels } from "$lib/sprites.js";
 import { sceneSize } from "$lib/viewport.js";
 import { color, ease, type } from "./theme.js";
 import { fonts } from "./fonts.js";
@@ -34,6 +36,7 @@ async function mount() {
   } while (document.hidden || !target.clientWidth || !target.clientHeight);
   const { appWidth, appHeight, physicalRatio, scale, originX, originY } =
     sceneSize(target.clientWidth, target.clientHeight, devicePixelRatio);
+  setDevicePixels(scale * physicalRatio);
 
   Config.animationsEnabled = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   Config.animationSettings = { duration: 240, easing: ease.out };
@@ -55,7 +58,9 @@ async function mount() {
     numImageWorkers: !packaged && typeof createImageBitmap === "function" ? 1 : 0,
     imageDecodeConcurrency: typeof createImageBitmap === "function" ? 4 : 2,
     boundsMargin: 400,
+    defaultShaders: false,
   }, target);
+  registerShaders(scene.renderer as Parameters<typeof registerShaders>[0]);
   const stopKeys = useFocusManager(keys);
   if (tizen) registerTizenKeys();
   try {

@@ -29,7 +29,7 @@ export function pickImage(images: Image[] | null | undefined, kind: ArtKind): st
 
 /**
  * Sizes are the box's, in the design space, and asked for in the device pixels it
- * covers: more would only cost texture memory. `anchor: "top"` keeps a crop's top
+ * covers: more would only cost texture memory, and less draws soft and blocky. `anchor: "top"` keeps a crop's top
  * edge, where a portrait's face is.
  */
 export function sized(url: string, width: number, height?: number, anchor?: "top"): string {
@@ -37,7 +37,8 @@ export function sized(url: string, width: number, height?: number, anchor?: "top
     (window.innerWidth || SCREEN.width) / SCREEN.width,
     (window.innerHeight || SCREEN.height) / SCREEN.height,
   );
-  const ratio = Math.min(1, scale * (globalThis.devicePixelRatio || 1));
+  // Up to a 4K panel's 1.8: stretched past its pixels, a backdrop's compression blocks show.
+  const ratio = Math.min(2, scale * (globalThis.devicePixelRatio || 1));
   const px = (value: number) => Math.max(1, Math.round(value * ratio));
   const size = `w=${px(width)}${height ? `&h=${px(height)}&fill=true${anchor ? `&anchor=${anchor}` : ""}` : ""}`;
   return `${url}${url.indexOf("?") >= 0 ? "&" : "?"}${size}`;

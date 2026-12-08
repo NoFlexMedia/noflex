@@ -2,23 +2,29 @@
 <script module>
   import { getRenderer } from "svelte-tv-native";
   import { createSpriteMap } from "svelte-tv-native/primitives";
-  import { bundledImage } from "$lib/bundledImage.js";
-  import { ICON_CELL, ICON_CELLS } from "$lib/icons.generated.js";
+  import { bundledImage, bundledTiers } from "$lib/bundledImage.js";
+  import { ICON_CELLS, ICON_GUTTER, ICON_TIERS } from "$lib/icons.generated.js";
+  import { iconTier } from "$lib/sprites.js";
 
+  const tiers = bundledTiers("icons", ICON_TIERS);
   /** @type {ReturnType<typeof getRenderer> | undefined} */
   let owner;
-  /** @type {ReturnType<typeof createSpriteMap> | undefined} */
-  let sprites;
+  /** @type {Map<number, ReturnType<typeof createSpriteMap>>} */
+  const sheets = new Map();
 
-  /** @param {string} name */
-  function textureFor(name) {
+  /** @param {string} name @param {number} size */
+  function textureFor(name, size) {
     const renderer = getRenderer();
     if (!renderer) return undefined;
-    if (renderer !== owner || !sprites) {
-      owner = renderer;
-      sprites = createSpriteMap(bundledImage("icons.png"), Object.entries(ICON_CELLS).map(([name, [x, y]]) => ({
-        name, x, y, width: ICON_CELL, height: ICON_CELL,
+    if (renderer !== owner) { owner = renderer; sheets.clear(); }
+    const tier = iconTier(size, tiers);
+    let sprites = sheets.get(tier);
+    if (!sprites) {
+      const stride = tier + ICON_GUTTER;
+      sprites = createSpriteMap(bundledImage(`icons-${tier}.png`), Object.entries(ICON_CELLS).map(([name, [column, row]]) => ({
+        name, x: column * stride, y: row * stride, width: tier, height: tier,
       })));
+      sheets.set(tier, sprites);
     }
     return sprites[name];
   }
@@ -30,7 +36,7 @@
 
   /** @type {{name: string, size?: number, color?: number, x?: number, y?: number}} */
   let { name, size = 36, color = palette.text, x = 0, y = 0 } = $props();
-  const texture = $derived(textureFor(name));
+  const texture = $derived(textureFor(name, size));
 </script>
 
 {#if texture}

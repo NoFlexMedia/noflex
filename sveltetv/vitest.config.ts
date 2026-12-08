@@ -2,7 +2,7 @@
 
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vitest/config";
-import { scenePreprocess } from "svelte-tv-native/vite";
+import { scenePreprocess, vectorAssets } from "svelte-tv-native/vite";
 import appConfig from "./vite.config.js";
 
 export default defineConfig(async (env) => {
@@ -13,11 +13,14 @@ export default defineConfig(async (env) => {
     define: { ...app.define, SVELTETV_DOM_RENDERING: true },
     // The tests run in Node, but service lifetimes use Svelte's client effects;
     // components compile for the scene renderer, as svelteTV() has them.
-    plugins: [svelte({
-      preprocess: [scenePreprocess()],
-      compilerOptions: { experimental: { customRenderer: "svelte-tv-native/renderer" } },
-      dynamicCompileOptions: () => ({ generate: "client" }),
-    })],
+    plugins: [
+      vectorAssets(),
+      svelte({
+        preprocess: [scenePreprocess()],
+        compilerOptions: { experimental: { customRenderer: "svelte-tv-native/renderer" } },
+        dynamicCompileOptions: () => ({ generate: "client" }),
+      }),
+    ],
     resolve: { ...app.resolve, conditions: ["svelte-custom-renderer", "browser", "svelte", "development"] },
     ssr: {
       noExternal: ["svelte", "esm-env"],

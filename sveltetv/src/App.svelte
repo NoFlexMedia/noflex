@@ -47,8 +47,8 @@
   import { startSetUpReceiver } from "$lib/setUp.svelte.js";
   import { color, radius, SCREEN, theater } from "./theme.js";
 
-  /** @type {{originX: number, originY: number}} */
-  let { originX, originY } = $props();
+  /** @type {{originX: number, originY: number, afterSceneDraw: (show: () => void) => void | (() => void)}} */
+  let { originX, originY, afterSceneDraw } = $props();
   /** @type {string | null | undefined} */
   let backdrop = $state();
   let backdropDim = $state(false);
@@ -167,7 +167,7 @@
       <Connect />
     {/if}
   </View>
-  <Opening />
+  <Opening {afterSceneDraw} />
   {#if player.current}
     <Player />
   {:else if audiobook.current}

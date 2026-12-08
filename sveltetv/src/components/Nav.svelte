@@ -7,7 +7,7 @@
   import Icon from "./Icon.svelte";
   import ServerStatus from "./ServerStatus.svelte";
   import { CATEGORIES } from "$lib/categories.js";
-  import type { IconName } from "$lib/icons.generated.js";
+  import type { IconName } from "$lib/icons.js";
   import { showActions } from "$lib/actionSheet.svelte.js";
   import { destinations } from "$lib/navigation.svelte.js";
   import { openNotifications } from "$lib/notifications.svelte.js";

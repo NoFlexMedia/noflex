@@ -7,14 +7,14 @@
 - **Chips and counts are only `Chip`, `StatusChip` and `Badge`** in `src/components/` ([DESIGN.md](../DESIGN.md#chips-and-badges)). A chip is a flex row padded alike on both sides, so its width is its label as the renderer measures it: never size one from the label's length, and never build a capsule with a label of your own. `src/components/Chip.test.ts` mounts them under jsdom and holds both insets equal; `src/components/chips.test.ts` fails on a capsule with a label anywhere else.
 - **Titles and names go through `ScriptText`**, never a bare `text`. The Inter atlases hold only Latin, Greek and Cyrillic (`src/lib/atlasRanges.ts`, which `scripts/build-fonts.mjs` renders), and the renderer has no font fallback: `ScriptText` draws any other script with the platform's fonts on a canvas (`src/lib/scripts.ts`, `src/lib/canvasText.ts`), and falls back to an `alternatives` name the atlas can draw where it can't.
 - Read and send provider ids only through `src/lib/externalIds.ts`. They're opaque `{namespace, value}` pairs: send every one a title has, and never branch on a namespace.
-- **The renderer has no mipmaps**, so a texture drawn at a third of its size aliases. Icons and the mark come from `public/sprites/` in sizes about 1.4× apart (`scripts/build-icons.mjs`, `npm run assets:icons`); `Icon` and `BrandMark` pick one with `src/lib/sprites.ts`. Draw them only through those components.
+- **Draw scene icons and the mark as vectors** so the renderer rasterizes them at device size. Add icons as `?vector` imports in `src/lib/icons.ts` and draw them through `Icon`; only launcher and pre-canvas splash artwork needs `npm run assets:icons`.
 - **Gradients are dithered** (`src/lib/shaders.ts`, registered in `main.ts` with `defaultShaders: false`): an 8-bit framebuffer bands a dark gradient, and crossing scrims band into blocks.
 - A view's `color` tints its `src` texture. Put artwork in a view of its own over a coloured placeholder.
 - A `Sheet` whose list arrives after it opens passes `page`, so the list rebuilds and its `autofocus` row takes focus with the column's selection.
 - Audiobooks play in `AudiobookPlayer` through `src/lib/audiobook.svelte.ts`, which stitches a recording's parts into one book; `playWork` hands an `AUDIO_BOOK` to it.
 - The TV has no ebook reader. Ebooks stay out of its navigation, Home, search and grids, and an ebook's page says to read it on another device.
 - Keep the canvas transparent over native playback on Android. Read [`hosts/android/AGENTS.md`](hosts/android/AGENTS.md) before changing its WebView or Media3 integration.
-- The webOS and Tizen packages run from `file://`: keep the code in one classic ES5 script and embed fonts and local sprites so they need no local-file fetch. Test sign-in and playback against the server from the app's actual origin.
+- The webOS and Tizen packages run from `file://`: keep the code in one classic ES5 script and embed fonts and `?vector` data so the renderer needs no local-file fetch for them. Test sign-in and playback against the server from the app's actual origin.
 
 ## Signing in
 

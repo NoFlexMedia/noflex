@@ -6,7 +6,6 @@ import { player } from "$lib/playback.svelte.js";
 import { start } from "$lib/session.svelte.js";
 import { registerShaders } from "$lib/shaders.js";
 import { registerTizenKeys } from "$lib/tizen.js";
-import { setDevicePixels } from "$lib/sprites.js";
 import { sceneSize } from "$lib/viewport.js";
 import { color, ease, type } from "./theme.js";
 import { fonts } from "./fonts.js";
@@ -36,7 +35,6 @@ async function mount() {
   } while (document.hidden || !target.clientWidth || !target.clientHeight);
   const { appWidth, appHeight, physicalRatio, scale, originX, originY } =
     sceneSize(target.clientWidth, target.clientHeight, devicePixelRatio);
-  setDevicePixels(scale * physicalRatio);
 
   Config.animationsEnabled = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   Config.animationSettings = { duration: 240, easing: ease.out };
@@ -65,7 +63,23 @@ async function mount() {
   if (tizen) registerTizenKeys();
   try {
     await loadFonts(fonts);
-    scene.render(App, { originX, originY });
+    const afterSceneDraw = (show: () => void) => {
+      const { renderer } = scene;
+      if ("requestRender" in renderer && "on" in renderer && "off" in renderer) {
+        const stop = () => renderer.off("frameTick", onTick);
+        const onTick = () => {
+          stop();
+          // The tick precedes the draw; the microtask runs after it, before paint.
+          void Promise.resolve().then(show);
+        };
+        renderer.on("frameTick", onTick);
+        renderer.requestRender();
+        return stop;
+      }
+      const frame = requestAnimationFrame(show);
+      return () => cancelAnimationFrame(frame);
+    };
+    scene.render(App, { originX, originY, afterSceneDraw });
     void start();
   } catch (error) {
     stopKeys();

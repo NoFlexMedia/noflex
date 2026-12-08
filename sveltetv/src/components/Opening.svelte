@@ -2,13 +2,11 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { Text, View } from "svelte-tv-native";
-  import { bundledImage, bundledTiers } from "$lib/bundledImage.js";
-  import { BRAND_TIERS } from "$lib/icons.generated.js";
   import { endPageSplash, opening, type MarkSpot } from "$lib/opening.svelte.js";
   import { app } from "$lib/session.svelte.js";
-  import { brandTier } from "$lib/sprites.js";
   import { serverOrigin } from "$lib/tokens.js";
   import { AMBIENT, color, duration, ease, gradient, richMotion, SCREEN, STAGE, toward, type, weight } from "$theme";
+  import brand from "../../../web/static/favicon.svg?vector";
 
   // The size and centre styles.css and the Android host draw the mark at, so the
   // scene takes it over without a jump.
@@ -23,32 +21,51 @@
   };
   const rich = richMotion();
   const FLIGHT = rich ? 760 : 0;
-  const src = bundledImage(`brand-${brandTier(MARK, bundledTiers("brand", BRAND_TIERS))}.png`);
   const ambient = gradient([((AMBIENT & 0xffffff00) | 0x33) >>> 0, (AMBIENT & 0xffffff00) >>> 0], toward.down);
 
+  let { afterSceneDraw }: { afterSceneDraw: (show: () => void) => void | (() => void) } = $props();
   let stage = $state<"centre" | "lockup" | "leaving">("centre");
   let spot = $state<MarkSpot>();
   /** The server a slow start is waiting on, once start() has chosen it. */
   let slow = $state("");
   let done = $state(false);
+  let markReady = $state(false);
+  let handoffQueued = false;
+  let destroyed = false;
+  let cancelHandoff: void | (() => void);
   const timers: ReturnType<typeof setTimeout>[] = [];
   const later = (ms: number, run: () => void) => { timers.push(setTimeout(run, ms)); };
 
-  // A quick start flies straight from the centre; one still starting after a beat names
-  // itself, and then says what it's waiting on.
+  function handoff() {
+    if (handoffQueued || destroyed) return;
+    handoffQueued = true;
+    cancelHandoff = afterSceneDraw(() => {
+      if (destroyed) return;
+      endPageSplash();
+      markReady = true;
+      // A quick start flies straight from the centre; a slower one names itself.
+      later(rich ? 200 : 0, () => { if (stage === "centre") stage = "lockup"; });
+    });
+  }
+
   onMount(() => {
-    later(rich ? 200 : 0, () => { if (stage === "centre") stage = "lockup"; });
     later(1600, () => { if (stage !== "leaving") slow = (serverOrigin() ?? "").replace(/^\w+:\/\//, "").replace(/\/.*$/, ""); });
   });
-  onDestroy(() => { timers.forEach(clearTimeout); opening.landing = undefined; endPageSplash(); });
+  onDestroy(() => {
+    destroyed = true;
+    cancelHandoff?.();
+    timers.forEach(clearTimeout);
+    opening.landing = undefined;
+    endPageSplash();
+  });
 
   $effect(() => {
-    if (app.phase === "boot" || stage === "leaving") return;
+    if (!markReady || app.phase === "boot" || stage === "leaving") return;
     spot = app.phase === "app" ? "nav" : app.phase === "profiles" ? "profiles" : undefined;
     opening.landing = spot;
     stage = "leaving";
     // The page's own mark shows the moment this one reaches it.
-    later(FLIGHT, () => { opening.landing = undefined; done = true; endPageSplash(); });
+    later(FLIGHT, () => { opening.landing = undefined; done = true; });
   });
 
   const landing = $derived(spot ? SPOTS[spot] : undefined);
@@ -71,7 +88,8 @@
         fontSize={type.caption} fontWeight={weight.semibold} color={color.text3}
         alpha={slow && stage !== "leaving" ? 1 : 0} transition={rich ? { alpha: fade } : undefined}>{slow ? `Reaching ${slow}…` : ""}</Text>
     </View>
-    <View x={mark.x} y={mark.y} width={MARK} height={MARK} scale={mark.scale} {src}
+    <View x={mark.x} y={mark.y} width={MARK} height={MARK} scale={mark.scale} vector={brand}
+      onEvent={{ loaded: handoff, failed: handoff }}
       alpha={stage === "leaving" && !landing ? 0 : 1}
       transition={rich ? stage === "leaving" ? { x: fly, y: fly, scale: fly, alpha: fade } : { x: settle } : undefined} />
     <Text x={mark.x + WORD_X + (stage === "lockup" ? 0 : -28)} y={centre.y} height={MARK} lineHeight={MARK}

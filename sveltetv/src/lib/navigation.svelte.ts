@@ -7,7 +7,7 @@
 import { CATEGORIES } from "$lib/categories.js";
 import { SET_NAVIGATION_PREFERENCES } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.svelte.js";
-import type { IconName } from "$lib/icons.generated.js";
+import type { IconName } from "$lib/icons.js";
 import { arrange, HOME, moved } from "$lib/navigationOrder.js";
 import { discovery } from "$lib/requests.svelte.js";
 import { app } from "$lib/session.svelte.js";

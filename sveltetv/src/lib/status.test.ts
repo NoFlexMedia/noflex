@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { reportChip, requestChip, REQUEST_STATUSES } from "$status";
-import { ICON_CELLS } from "$lib/icons.generated.js";
+import { ICON_VECTORS } from "$lib/icons.js";
 
 interface Case { kind: "request" | "report"; status: string; progress: number | null; short: string; label: string; tone: string; icon: string; meter: number | null }
 const { cases } = JSON.parse(readFileSync(new URL("../../../lib/status-cases.json", import.meta.url), "utf8")) as { cases: Case[] };
@@ -22,7 +22,7 @@ describe("status chips", () => {
     expect(new Set(cases.filter((item) => item.kind === "request").map((item) => item.status))).toEqual(new Set(REQUEST_STATUSES));
   });
 
-  it("names only icons the TV's sheet draws", () => {
-    for (const item of cases) expect(ICON_CELLS).toHaveProperty([item.icon]);
+  it("names only icons the TV draws", () => {
+    for (const item of cases) expect(ICON_VECTORS).toHaveProperty([item.icon]);
   });
 });

@@ -2,7 +2,7 @@
 //
 // The server's `ContentCategory` values, as the app names and draws them.
 
-import type { IconName } from "$lib/icons.generated.js";
+import type { IconName } from "$lib/icons.js";
 import type { ContentCategory } from "$lib/types.js";
 
 // `shelves`: opens on recommendations and new arrivals, with the full grid a step away.

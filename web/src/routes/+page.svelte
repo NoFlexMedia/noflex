@@ -175,7 +175,9 @@
 <style>
   .away { margin: 0; color: var(--text-3); font-size: 0.86rem; }
   .scanning { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-  .hero-skeleton { height: clamp(440px, 74vh, 760px); margin: calc(var(--topbar-h) * -1 - 20px) calc(var(--gutter) * -1) 0; border-radius: 0; }
+  /* Fades into the page as Hero's shade does, so the rails tucked under its foot meet
+     no hard edge between their heading and their cards. */
+  .hero-skeleton { height: clamp(440px, 74vh, 760px); margin: calc(var(--topbar-h) * -1 - 20px) calc(var(--gutter) * -1) 0; border-radius: 0; mask-image: linear-gradient(0deg, transparent, rgb(0 0 0 / 0.4) 22%, #000 55%); }
   .rail-gap { margin-top: 38px; }
   .rails { position: relative; margin-top: -40px; }
   .rails.flush { margin-top: 0; }

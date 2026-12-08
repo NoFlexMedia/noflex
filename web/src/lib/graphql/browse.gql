@@ -67,9 +67,10 @@ query ChildPage($library: ID!, $parent: ID!, $after: String) {
 }
 
 # A newer keystroke supersedes the search in flight.
-query Search($text: String!, $mode: SearchMode!, $kinds: [WorkKind!]) @dedupe(cancelFirst: true, match: Operation) {
-  search(text: $text, mode: $mode, kinds: $kinds, first: 48) @paginate {
+query Search($text: String!, $mode: SearchMode!, $kinds: [WorkKind!], $filters: SearchFilterInput, $after: String) @dedupe(cancelFirst: true, match: Operation) @cache(policy: NoCache) {
+  search(text: $text, mode: $mode, kinds: $kinds, filters: $filters, first: 48, after: $after) {
     edges { node { id score similarity matchedFields work { ...WorkCard overview seriesTitle seriesExternalIds { namespace value } } } }
+    pageInfo { hasNextPage endCursor }
   }
 }
 

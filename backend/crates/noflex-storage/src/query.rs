@@ -348,6 +348,17 @@ pub enum SearchMode {
     Hybrid,
 }
 
+/// Optional constraints on matching works, applied together before ranking limits.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SearchFilters {
+    /// Empty allows every kind in the search's usual scope.
+    pub kinds: Vec<WorkKind>,
+    /// Only works in this library, subject to the caller's access.
+    pub library_id: Option<LibraryId>,
+    /// Exact release or publication year; works without a year do not match.
+    pub year: Option<i32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HybridQuery {
     /// Apply library grants and parental restrictions for this user.
@@ -360,7 +371,8 @@ pub struct HybridQuery {
     pub query_vector: Option<Vec<f32>>,
     /// The embedding namespace these vectors live in (e.g. "work_text").
     pub vector_namespace: String,
-    pub kinds: Vec<WorkKind>,
+    /// Constraints shared by the lexical and vector searches.
+    pub filters: SearchFilters,
     pub limit: u32,
     pub mode: SearchMode,
 }

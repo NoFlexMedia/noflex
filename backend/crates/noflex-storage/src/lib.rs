@@ -79,8 +79,8 @@ pub use photos::{
 pub use plugin_grants::{EventAudience, PluginGrant};
 pub use query::{
     BookGrouping, BookGroupsQuery, HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, MatchMode,
-    Page, PageCursor, SearchMode, SortOrder, TagQuery, WatchedFilter, WorkFacet, WorkFacetValue,
-    WorkFacetValues, WorkFacetsQuery, WorkRule, WorkRules,
+    Page, PageCursor, SearchFilters, SearchMode, SortOrder, TagQuery, WatchedFilter, WorkFacet,
+    WorkFacetValue, WorkFacetValues, WorkFacetsQuery, WorkRule, WorkRules,
 };
 pub use search::{HealthReport, SearchHit, VectorHit};
 pub use store::{Storage, Transaction};

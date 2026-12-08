@@ -9,12 +9,23 @@
 
 use std::sync::Arc;
 
-use async_graphql::{Context, Object, connection::Connection};
-use noflex_core::WorkKind;
+use async_graphql::{Context, InputObject, Object, connection::Connection};
+use noflex_core::{LibraryId, WorkKind};
 use noflex_plugin_host::{EmbedInput, PluginRegistry, embed_inputs};
-use noflex_storage::{HybridQuery, SearchHit, SearchMode, Storage, search::MATCHED_MEANING};
+use noflex_storage::{
+    HybridQuery, SearchFilters, SearchHit, SearchMode, Storage, search::MATCHED_MEANING,
+};
 
 use crate::error::gql_err;
+
+/// Restrict media search results in addition to `kinds`.
+#[derive(InputObject, Default)]
+pub struct SearchFilterInput {
+    /// Only works in this library that the caller can access.
+    pub library_id: Option<LibraryId>,
+    /// Exact release or publication year. Works with no year do not match.
+    pub year: Option<i32>,
+}
 
 #[derive(Default)]
 pub struct SearchQuery;
@@ -26,7 +37,9 @@ impl SearchQuery {
     /// score-ranked, best first; cursors are rank positions, so paging
     /// re-runs the search and reaches at most the top 100 hits. `first`
     /// defaults to 20, max 100. `kinds` omitted or empty searches all
-    /// work kinds.
+    /// work kinds. All supplied filters must match.
+    // Moving existing arguments into the input would break callers.
+    #[allow(clippy::too_many_arguments)]
     #[graphql(complexity = "crate::paging::cost(first, 20, 100, child_complexity)")]
     async fn search(
         &self,
@@ -34,6 +47,7 @@ impl SearchQuery {
         text: String,
         #[graphql(default)] mode: SearchMode,
         kinds: Option<Vec<WorkKind>>,
+        filters: Option<SearchFilterInput>,
         first: Option<i32>,
         after: Option<String>,
     ) -> async_graphql::Result<Connection<String, SearchHit>> {
@@ -46,11 +60,16 @@ impl SearchQuery {
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
         let request_user = crate::access::request_user(ctx)?;
         let access_user_id = request_user.access_user_id();
-        let kinds = kinds.unwrap_or_default();
+        let SearchFilterInput { library_id, year } = filters.unwrap_or_default();
+        let filters = SearchFilters {
+            kinds: kinds.unwrap_or_default(),
+            library_id,
+            year,
+        };
         let limit = window.fetch().min(MAX_SEARCH_DEPTH) as u32;
         let hits = match mode {
             SearchMode::Lexical => storage
-                .search_lexical(&text, &kinds, access_user_id, limit)
+                .search_lexical(&text, &filters, access_user_id, limit)
                 .await
                 .map_err(gql_err),
             SearchMode::Vector => {
@@ -61,7 +80,7 @@ impl SearchQuery {
                     .search_vector(
                         &embedded.namespace,
                         &embedded.vector,
-                        &kinds,
+                        &filters,
                         access_user_id,
                         limit,
                     )
@@ -72,6 +91,7 @@ impl SearchQuery {
                     .map(|hit| SearchHit {
                         work: hit.work,
                         access_checked: true,
+                        exact_title: None,
                         score: hit.similarity,
                         similarity: Some(hit.similarity),
                         matched_fields: vec![MATCHED_MEANING.to_string()],
@@ -100,7 +120,7 @@ impl SearchQuery {
                         text,
                         query_vector,
                         vector_namespace,
-                        kinds,
+                        filters,
                         limit,
                         mode: SearchMode::Hybrid,
                     })

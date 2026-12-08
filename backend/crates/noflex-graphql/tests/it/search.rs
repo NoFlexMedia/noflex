@@ -228,20 +228,24 @@ async fn forbidden_search_hydration_stays_hidden() {
         .grant_library_access(user.id, allowed.id)
         .await
         .expect("grant");
-    let visible = seed_work(allowed.id, WorkKind::Movie, "Shared title");
-    let hidden = seed_work(forbidden.id, WorkKind::Movie, "Shared title");
+    let mut visible = seed_work(allowed.id, WorkKind::Movie, "Shared title");
+    visible.year = Some(2024);
+    let mut hidden = seed_work(forbidden.id, WorkKind::Movie, "Shared title");
+    hidden.year = visible.year;
     store.upsert_work(&visible).await.expect("visible work");
     store.upsert_work(&hidden).await.expect("hidden work");
 
-    let response = build_schema(SchemaContext::new(store))
+    let schema = build_schema(SchemaContext::new(store.clone()));
+    let request_user = RequestUser {
+        user_id: user.id,
+        is_admin: false,
+    };
+    let response = schema
         .execute(
             async_graphql::Request::new(
                 r#"{ search(text: "shared", mode: LEXICAL) { nodes { id work { id title } } } }"#,
             )
-            .data(RequestUser {
-                user_id: user.id,
-                is_admin: false,
-            }),
+            .data(request_user),
         )
         .await;
     assert!(response.errors.is_empty(), "search: {:?}", response.errors);
@@ -250,6 +254,34 @@ async fn forbidden_search_hydration_stays_hidden() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0]["id"], visible.id.to_string());
     assert_eq!(hits[0]["work"]["id"], visible.id.to_string());
+
+    let mut other_kind = seed_work(allowed.id, WorkKind::Series, "Shared");
+    other_kind.year = visible.year;
+    let mut other_year = seed_work(allowed.id, WorkKind::Movie, "Shared");
+    other_year.year = Some(2023);
+    store.upsert_work(&other_kind).await.expect("other kind");
+    store.upsert_work(&other_year).await.expect("other year");
+
+    for mode in ["LEXICAL", "HYBRID"] {
+        for (library, expected) in [(allowed.id, Some(visible.id)), (forbidden.id, None)] {
+            let response = schema
+                .execute(
+                    async_graphql::Request::new(format!(
+                        r#"{{ search(text: "shared", mode: {mode}, kinds: [MOVIE], first: 1,
+                        filters: {{libraryId: "{library}", year: 2024}}) {{ nodes {{ id }} }} }}"#,
+                    ))
+                    .data(request_user),
+                )
+                .await;
+            assert!(response.errors.is_empty(), "{mode}: {:?}", response.errors);
+            let data = response.data.into_json().expect("json");
+            let expected = expected.map(|id| id.to_string());
+            assert_eq!(
+                hit_ids(&data),
+                expected.as_deref().into_iter().collect::<Vec<_>>()
+            );
+        }
+    }
 }
 
 #[tokio::test]

@@ -46,7 +46,7 @@ class GraphqlService {
   final TokenStore tokens;
   final http.Client _httpClient;
   _Transport? _home;
-  final _linked = <String, _Transport>{};
+  final _linked = <(String, String, String), _Transport>{};
 
   /// Whether the home server's subscription socket is up. Nothing is pushed
   /// while it isn't, so whatever follows a subscription polls meanwhile.
@@ -70,10 +70,9 @@ class GraphqlService {
 
   Client clientFor(ServerRef? server) {
     if (server == null) return client;
-    return (_linked[server.id] ??= _Transport.linked(
-      server,
-      _httpClient,
-    )).client;
+    return (_linked[(server.id, server.origin, server.apiKey)] ??=
+            _Transport.linked(server, _httpClient))
+        .client;
   }
 
   /// One operation to its final answer. Throws [ApiError], [ServerUnreachable]

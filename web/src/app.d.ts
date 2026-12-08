@@ -18,6 +18,8 @@ declare global {
       player?: number;
       /** The photo open in the Photos viewer, by work id. */
       photo?: string;
+      /** Restores an explicitly opened outside-library search from memory. */
+      outsideSearch?: string;
     }
   }
   interface Window {

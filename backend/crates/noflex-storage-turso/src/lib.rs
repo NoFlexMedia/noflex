@@ -47,8 +47,8 @@ use noflex_storage::{
         PhotoLibrary, PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
     },
     query::{
-        HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor, SearchMode,
-        TagQuery,
+        HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor, SearchFilters,
+        SearchMode, TagQuery,
     },
     reports::{FiledReport, ProblemCategory, ProblemReport, ReportEntry, ReportFilter},
     requests::{
@@ -3272,12 +3272,12 @@ impl Storage for TursoStore {
     async fn search_lexical(
         &self,
         query: &str,
-        kinds: &[WorkKind],
+        filters: &SearchFilters,
         access_user_id: Option<UserId>,
         limit: u32,
     ) -> StorageResult<Vec<SearchHit>> {
         let (_schema, conn) = self.reader().await?;
-        repo::search::search_lexical(&conn, query, kinds, access_user_id, limit).await
+        repo::search::search_lexical(&conn, query, filters, access_user_id, limit).await
     }
 
     async fn upsert_embedding(
@@ -3296,13 +3296,20 @@ impl Storage for TursoStore {
         &self,
         namespace: &str,
         query_vector: &[f32],
-        kinds: &[WorkKind],
+        filters: &SearchFilters,
         access_user_id: Option<UserId>,
         limit: u32,
     ) -> StorageResult<Vec<VectorHit>> {
         let (_schema, conn) = self.reader().await?;
-        repo::search::search_vector(&conn, namespace, query_vector, kinds, access_user_id, limit)
-            .await
+        repo::search::search_vector(
+            &conn,
+            namespace,
+            query_vector,
+            filters,
+            access_user_id,
+            limit,
+        )
+        .await
     }
 
     async fn works_missing_embedding(
@@ -3321,7 +3328,7 @@ impl Storage for TursoStore {
             repo::search::search_lexical(
                 &conn,
                 &query.text,
-                &query.kinds,
+                &query.filters,
                 query.access_user_id,
                 query.limit * 2,
             )
@@ -3335,7 +3342,7 @@ impl Storage for TursoStore {
                     &conn,
                     &query.vector_namespace,
                     vector,
-                    &query.kinds,
+                    &query.filters,
                     query.access_user_id,
                     query.limit * 2,
                 )

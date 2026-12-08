@@ -22,7 +22,7 @@ use noflex_plugin_host::{
     embeddings::EmbeddingWorkerConfig, spawn_embedding_worker,
 };
 use noflex_storage::{
-    PageCursor, Storage,
+    PageCursor, SearchFilters, Storage,
     domain::{Library, LibraryKind, Work},
 };
 use noflex_storage_turso::TursoStore;
@@ -185,7 +185,7 @@ async fn startup_sweep_backfills_existing_works() {
         .expect("one vector");
     let hits = h
         .storage
-        .search_vector(NAMESPACE, &query, &[], None, 10)
+        .search_vector(NAMESPACE, &query, &SearchFilters::default(), None, 10)
         .await
         .expect("vector search");
     assert!(
@@ -354,7 +354,13 @@ async fn changing_the_model_reindexes_everything_and_prunes_the_old_vectors() {
         let storage = h.storage.clone();
         async move {
             storage
-                .search_vector(&namespace, &[1.0, 0.0, 0.0], &[], None, 10)
+                .search_vector(
+                    &namespace,
+                    &[1.0, 0.0, 0.0],
+                    &SearchFilters::default(),
+                    None,
+                    10,
+                )
                 .await
                 .expect("search")
                 .len()

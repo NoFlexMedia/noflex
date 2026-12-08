@@ -80,6 +80,17 @@ impl Loader<WorkLoadKey> for WorkLoader {
     }
 }
 
+/// Exact title matches, ordered by how directly they identify the work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ExactTitleMatch {
+    /// The title key and year match after interpreting a trailing year.
+    YearQualified { top_level: bool },
+    /// The title key matches the whole query, including any trailing number.
+    Normalized { top_level: bool },
+    /// The title or sort title matches without title-key normalization.
+    Literal { top_level: bool },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, SimpleObject)]
 #[graphql(complex)]
 pub struct SearchHit {
@@ -94,6 +105,10 @@ pub struct SearchHit {
     #[graphql(skip)]
     #[serde(skip)]
     pub access_checked: bool,
+    /// Set by lexical search only when the query matches the whole title.
+    #[graphql(skip)]
+    #[serde(skip)]
+    pub exact_title: Option<ExactTitleMatch>,
     pub score: f32,
     /// How close the work is to the query by meaning, from 0 to 1; null when it
     /// wasn't compared. Unlike `score`, this means the same thing on any server
@@ -162,27 +177,27 @@ pub const MATCHED_CREDITS: &str = "credits";
 /// [`SearchHit::matched_fields`] entry for a match on embedding similarity.
 pub const MATCHED_MEANING: &str = "meaning";
 
-/// Order for fused hits: anything matching by name first, so someone typing a
-/// title or a person gets it, where fused scores alone would put an unrelated
-/// nearest neighbour above the fifth film of an actor's filmography.
+/// Whole titles answer a lookup even without an embedding. Other name matches
+/// stay above descriptions, where fusion can reward agreement between channels.
 pub fn hybrid_order(a: &SearchHit, b: &SearchHit) -> std::cmp::Ordering {
-    let by_name = |hit: &SearchHit| {
-        hit.matched_fields
-            .iter()
-            .any(|field| field == MATCHED_TITLE || field == MATCHED_CREDITS)
+    let name_tier = |hit: &SearchHit| match hit.matched_fields.first().map(String::as_str) {
+        Some(MATCHED_TITLE) => 2,
+        Some(MATCHED_CREDITS) => 1,
+        _ => 0,
     };
-    by_name(b).cmp(&by_name(a)).then_with(|| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    })
+    b.exact_title
+        .cmp(&a.exact_title)
+        .then_with(|| name_tier(b).cmp(&name_tier(a)))
+        .then_with(|| b.score.total_cmp(&a.score))
+        .then_with(|| a.work.as_bytes().cmp(b.work.as_bytes()))
 }
 
 /// Fuses lexical and vector results with reciprocal rank fusion (RRF).
 ///
 /// The constant `k = 60` is the standard from the original RRF paper
 /// (Cormack et al. 2009). It smooths the contribution of lower-ranked
-/// hits without parameter tuning per-corpus.
+/// hits without parameter tuning per-corpus. Exact titles keep their lexical
+/// order even when a different number of vector candidates is fetched.
 pub fn fuse_hybrid(
     lexical: Vec<SearchHit>,
     vector: Vec<VectorHit>,
@@ -206,11 +221,14 @@ pub fn fuse_hybrid(
         let entry = fused.entry(hit.work).or_insert_with(|| SearchHit {
             work: hit.work,
             access_checked,
+            exact_title: None,
             score: 0.0,
             similarity: None,
             matched_fields: Vec::new(),
         });
-        entry.score += rrf(rank);
+        if entry.exact_title.is_none() {
+            entry.score += rrf(rank);
+        }
         entry.similarity = Some(hit.similarity);
         entry.matched_fields.push(MATCHED_MEANING.to_string());
     }
@@ -262,7 +280,7 @@ where
         store
             .search_lexical(
                 &query.text,
-                &query.kinds,
+                &query.filters,
                 query.access_user_id,
                 query.limit * 2,
             )
@@ -277,7 +295,7 @@ where
             .search_vector(
                 &query.vector_namespace,
                 v,
-                &query.kinds,
+                &query.filters,
                 query.access_user_id,
                 query.limit * 2,
             )

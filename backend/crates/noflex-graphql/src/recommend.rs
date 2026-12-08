@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use noflex_core::{TagId, WorkId, WorkKind};
 use noflex_storage::{
-    RequestUser, Storage,
+    RequestUser, SearchFilters, Storage,
     domain::{ContentCategory, WatchedWork, Work, WorkFeatures},
     error::StorageResult,
     search::RRF_K,
@@ -155,7 +155,10 @@ pub(crate) async fn more_like_this(
             .search_vector(
                 namespace,
                 &vector,
-                &RECOMMENDED_KINDS,
+                &SearchFilters {
+                    kinds: RECOMMENDED_KINDS.to_vec(),
+                    ..Default::default()
+                },
                 user.access_user_id(),
                 limit.saturating_add(1),
             )
@@ -431,7 +434,10 @@ async fn by_taste_vector(
         .search_vector(
             namespace,
             &taste,
-            &RECOMMENDED_KINDS,
+            &SearchFilters {
+                kinds: RECOMMENDED_KINDS.to_vec(),
+                ..Default::default()
+            },
             user.access_user_id(),
             fetch,
         )

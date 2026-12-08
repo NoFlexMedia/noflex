@@ -35,6 +35,21 @@ All builds use Houdini-generated operations and the same
 GraphQL schema as the web app. The TV uses the Houdini runtime directly so each
 viewer gets a separate cache without requiring SvelteKit.
 
+### Search smoke check
+
+With Discover enabled, type a query, or speak it on an Android host that supports
+voice search. The TV should ask only the library until you press **Search outside
+your library**. Press Down from that action to browse the Discover rail. Repeat
+from a query with no library hits, and change the query while Discover is still
+loading: the old rail must not appear.
+
+From the keyboard, move Up to **Filters** (through the microphone if present).
+Choose a media type, visible library and exact year, then press Back to apply.
+Focus returns to Filters even if nothing matches. Moving into the grid should
+hide the keyboard and widen the grid; Left from its first column restores typing.
+Check that only meaning-only hits have the **Meaning match** caption, a credit's
+Search link still searches literally, and audiobooks are included but ebooks are not.
+
 ## Android TV preview
 
 In the default Nix shell (`nix develop`), connect a TV that shows up in

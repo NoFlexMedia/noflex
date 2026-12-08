@@ -62,7 +62,7 @@ describe("documents", () => {
       CategoryWorks: CachePolicy.CacheAndNetwork,
       LibraryWorks: CachePolicy.CacheAndNetwork,
       Collections: CachePolicy.CacheAndNetwork,
-      Search: CachePolicy.CacheAndNetwork,
+      Search: CachePolicy.NoCache,
       WorkDetail: CachePolicy.CacheAndNetwork,
       MediaFiles: CachePolicy.CacheAndNetwork,
       ChildPage: CachePolicy.CacheAndNetwork,

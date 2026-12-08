@@ -164,11 +164,12 @@ query ChildPage($library: ID!, $parent: ID!, $after: String) @cache(policy: Cach
   }
 }
 
-query Search($text: String!, $mode: SearchMode!) @cache(policy: CacheAndNetwork) {
-  search(text: $text, mode: $mode, first: 48) {
+query Search($text: String!, $mode: SearchMode!, $kinds: [WorkKind!]!, $filters: SearchFilterInput) @cache(policy: NoCache) {
+  search(text: $text, mode: $mode, kinds: $kinds, filters: $filters, first: 48) {
     edges {
       node {
         id
+        matchedFields
         work {
           ...WorkCard
           seriesTitle

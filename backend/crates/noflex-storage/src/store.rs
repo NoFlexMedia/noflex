@@ -52,7 +52,7 @@ use crate::{
     },
     query::{
         BookGroupsQuery, HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor,
-        PlaySessionQuery, TagQuery, WorkFacetValues, WorkFacetsQuery,
+        PlaySessionQuery, SearchFilters, TagQuery, WorkFacetValues, WorkFacetsQuery,
     },
     reports::{FiledReport, ProblemCategory, ProblemReport, ReportEntry, ReportFilter},
     requests::{
@@ -2401,7 +2401,7 @@ pub trait Storage:
     async fn search_lexical(
         &self,
         query: &str,
-        kinds: &[WorkKind],
+        filters: &SearchFilters,
         access_user_id: Option<UserId>,
         limit: u32,
     ) -> StorageResult<Vec<SearchHit>>;
@@ -2418,7 +2418,7 @@ pub trait Storage:
         &self,
         namespace: &str,
         query_vector: &[f32],
-        kinds: &[WorkKind],
+        filters: &SearchFilters,
         access_user_id: Option<UserId>,
         limit: u32,
     ) -> StorageResult<Vec<VectorHit>>;

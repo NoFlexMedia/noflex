@@ -15,7 +15,7 @@
   import Artwork from "$components/Artwork.svelte";
 
   /** `key` must be unique on the page; it scopes the poster morph. */
-  let { work, key = work.id, wide = false, width = wide ? 340 : 190, meta = null, eager = false } = $props();
+  let { work, key = work.id, wide = false, width = wide ? 340 : 190, meta = null, eager = false, match = null } = $props();
 
   let card = $state();
   let link = $state();
@@ -96,7 +96,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="card" class:wide bind:this={card} data-morph={key} data-work={work.id} oncontextmenu={contextMenu} onpointerdown={pressDown} onpointermove={pressMove} onpointerup={pressEnd} onpointercancel={pressEnd} ontouchend={touchEnd}>
   <!-- Preloading a linked server's title would switch servers for a page we may not open. -->
-  <a class="hit" {href} bind:this={link} data-sveltekit-preload-data={work.server ? "off" : undefined} onclick={open} aria-label={label}>
+  <a class="hit" {href} bind:this={link} data-sveltekit-preload-data={work.server ? "off" : undefined} onclick={open} aria-label={match ? `${label}, ${match}` : label}>
     <div class="frame" use:tilt>
       <Artwork {work} kind={wide ? "thumb" : "poster"} {width} {eager} contain={!wide && work.kind === "AUDIO_BOOK"} />
       <span class="glare" aria-hidden="true"></span>
@@ -105,7 +105,7 @@
       {#if progress != null}<span class="progress" aria-label="{Math.round(progress * 100)}% {work.kind === "BOOK" ? "read" : work.kind === "AUDIO_BOOK" ? "listened" : "watched"}"><span style:width="{progress * 100}%"></span></span>{/if}
     </div>
     {#if !wide}
-      <span class="caption"><strong>{heading}</strong>{#if line}<small>{line}</small>{/if}</span>
+      <span class="caption"><strong>{heading}</strong>{#if line}<small>{line}</small>{/if}{#if match}<small class="match">{match}</small>{/if}</span>
     {/if}
   </a>
   <!-- Over the artwork, whichever shape it is, and beside the link rather than in it. -->
@@ -142,6 +142,7 @@
   .caption { display: grid; gap: 2px; padding: 0 2px; min-width: 0; }
   .caption strong, .wide-title strong { font-weight: 600; font-size: 0.92rem; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color var(--t); }
   .caption small, .wide-title small { color: var(--text-3); font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .caption .match { color: var(--text-2); }
   .hit:hover .caption strong { color: #fff; }
   .wide-title { position: absolute; inset: auto 0 0 0; display: grid; gap: 1px; padding: 40px 14px 14px; border-radius: 0 0 var(--r) var(--r); background: linear-gradient(to top, rgb(0 0 0 / 0.85), transparent); pointer-events: none; }
   .watched { position: absolute; top: 8px; left: 8px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow-1); }

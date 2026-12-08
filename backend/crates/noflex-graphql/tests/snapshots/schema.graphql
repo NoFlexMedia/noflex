@@ -8909,9 +8909,9 @@ type Query {
 	score-ranked, best first; cursors are rank positions, so paging
 	re-runs the search and reaches at most the top 100 hits. `first`
 	defaults to 20, max 100. `kinds` omitted or empty searches all
-	work kinds.
+	work kinds. All supplied filters must match.
 	"""
-	search(text: String!, mode: SearchMode! = HYBRID, kinds: [WorkKind!], first: Int, after: String): SearchHitConnection!
+	search(text: String!, mode: SearchMode! = HYBRID, kinds: [WorkKind!], filters: SearchFilterInput, first: Int, after: String): SearchHitConnection!
 	"""
 	The embeddings API in use, or null when embedding happens on this server.
 	Administrator only.
@@ -10004,6 +10004,20 @@ type ScanSummary {
 	updated: Int!
 	removed: Int!
 	errored: Int!
+}
+
+"""
+Restrict media search results in addition to `kinds`.
+"""
+input SearchFilterInput {
+	"""
+	Only works in this library that the caller can access.
+	"""
+	libraryId: ID
+	"""
+	Exact release or publication year. Works with no year do not match.
+	"""
+	year: Int
 }
 
 type SearchHit {

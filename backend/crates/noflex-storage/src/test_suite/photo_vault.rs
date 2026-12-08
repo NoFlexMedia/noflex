@@ -24,7 +24,7 @@ use crate::{
     photos::{
         Derivation, NewPhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLocation, UploadStart,
     },
-    query::ListWorksQuery,
+    query::{ListWorksQuery, SearchFilters},
     store::Storage,
 };
 
@@ -443,7 +443,12 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
         }
         assert!(
             store
-                .search_lexical(&hidden.work.title, &[], Some(user), 20)
+                .search_lexical(
+                    &hidden.work.title,
+                    &SearchFilters::default(),
+                    Some(user),
+                    20
+                )
                 .await
                 .expect("search")
                 .iter()

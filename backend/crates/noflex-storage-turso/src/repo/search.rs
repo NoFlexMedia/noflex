@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use noflex_core::{EmbeddingTarget, WorkId, WorkKind};
+use noflex_core::{EmbeddingTarget, WorkId, text::title_sort_key};
 use noflex_storage::{
     domain::{EmbeddingEndpoint, EmbeddingModel, InferenceDevice, LocalEmbeddingModel, Work},
     error::{StorageError, StorageResult},
-    query::{Page, PageCursor},
-    search::{MATCHED_CREDITS, MATCHED_TITLE, SearchHit, VectorHit},
+    query::{Page, PageCursor, SearchFilters},
+    search::{ExactTitleMatch, MATCHED_CREDITS, MATCHED_TITLE, SearchHit, VectorHit},
 };
 use turso::{Connection, Value};
 use uuid::Uuid;
@@ -36,17 +36,14 @@ const CREDITED: &str = "(SELECT ta.target_id FROM tag_assignments ta \
     WHERE ta.target_kind = 'work' AND ta.tag_id IN \
         (SELECT t.id FROM tags t WHERE fts_match(t.display, ?1) AND t.namespace = 'person'))";
 
-/// Titles, then credits, then synopses. Within each, whole titles and series
-/// come before single episodes; then a title that is the query, starts with it,
-/// or has a word that does, as n-gram scores can't tell where in a name a
-/// match falls; then BM25. ?2 is the query as typed, ?3 its start, ?4 the
-/// start of a word. No LIMIT: with one, the engine may cut the index's matches
-/// short before sorting them this way.
+/// N-gram scores can't tell where in a name a match falls. ?2 is the query as
+/// typed, ?3 its start, ?4 the start of a word. No LIMIT: with one, the engine
+/// may cut the index's matches short before sorting them this way.
 const TITLE_TIER: &str = "SELECT w.id, fts_score(w.title, w.sort_title, ?1) AS score, \
     CASE WHEN w.title LIKE ?2 ESCAPE '\\' OR w.sort_title LIKE ?2 ESCAPE '\\' THEN 0 \
         WHEN w.title LIKE ?3 ESCAPE '\\' OR w.sort_title LIKE ?3 ESCAPE '\\' THEN 1 \
         WHEN w.title LIKE ?4 ESCAPE '\\' THEN 2 \
-        ELSE 3 END AS placement \
+        ELSE 3 END AS placement, w.parent_id IS NOT NULL AS child \
     FROM works w WHERE fts_match(w.title, w.sort_title, ?1)";
 const CREDITS_TIER: &str = "SELECT w.id, 0.0 AS score, 0 AS placement FROM works w WHERE w.id IN ";
 const SYNOPSIS_TIER: &str = "SELECT w.id, fts_score(w.overview, ?2) AS score, 0 AS placement \
@@ -63,8 +60,6 @@ struct LexicalQuery {
     /// The same over a synopsis's whole words; `None` when no word has a
     /// letter or digit to look for.
     synopsis: Option<String>,
-    /// The words as typed, one space apart, for LIKE patterns.
-    phrase: String,
 }
 
 impl LexicalQuery {
@@ -92,7 +87,6 @@ impl LexicalQuery {
         Some(Self {
             names: Self::all_of(&words),
             synopsis: (!worded.is_empty()).then(|| Self::all_of(&worded)),
-            phrase: words.join(" "),
         })
     }
 
@@ -107,6 +101,23 @@ impl LexicalQuery {
         }
         query
     }
+}
+
+/// A year-like number can itself be a title, so only consider it after a title.
+fn split_title_year(text: &str) -> Option<(&str, i64)> {
+    let (title, year) = text.trim_end().rsplit_once(char::is_whitespace)?;
+    let year = year
+        .strip_prefix('(')
+        .and_then(|year| year.strip_suffix(')'))
+        .unwrap_or(year);
+    if year.len() != 4
+        || !year.bytes().all(|byte| byte.is_ascii_digit())
+        || !title.chars().any(char::is_alphanumeric)
+    {
+        return None;
+    }
+    let year = year.parse().ok()?;
+    (1900..=2099).contains(&year).then_some((title, year))
 }
 
 /// A show matching the query already answers it, and its episodes' synopses tend
@@ -159,15 +170,16 @@ const MISSING_EMBEDDING: &str = "SELECT w.id, w.kind, w.parent_id, w.library_id,
 pub(crate) async fn search_lexical(
     conn: &Connection,
     query: &str,
-    kinds: &[WorkKind],
+    filters: &SearchFilters,
     access_user_id: Option<noflex_core::UserId>,
     limit: u32,
 ) -> StorageResult<Vec<SearchHit>> {
-    let Some(query) = LexicalQuery::parse(query) else {
+    let text = query.trim();
+    let Some(query) = LexicalQuery::parse(text) else {
         return Ok(Vec::new());
     };
     let names = Value::Text(query.names);
-    let phrase = escape_like(&query.phrase);
+    let phrase = escape_like(text);
     let mut tiers = vec![
         (
             TITLE_TIER.to_string(),
@@ -201,16 +213,21 @@ pub(crate) async fn search_lexical(
             break;
         }
         // Asking for episodes by kind means wanting them, however they matched.
-        if index > 0 && kinds.is_empty() {
+        if index > 0 && filters.kinds.is_empty() {
             sql.push_str(&not_just_echoing_its_series_sql());
         }
-        push_kind_filter(&mut sql, &mut params, kinds, "w.kind");
+        push_search_filters(&mut sql, &mut params, filters);
         if let Some(user) = access_user_id {
             push_access_filter(&mut sql, &mut params, user, "w");
         }
-        sql.push_str(&format!(
-            " ORDER BY {EPISODIC}, placement, score DESC, w.added_at DESC"
-        ));
+        if matched == MATCHED_TITLE {
+            sql.push_str(&format!(
+                " ORDER BY placement <> 0, CASE WHEN placement = 0 THEN child ELSE {EPISODIC} END"
+            ));
+        } else {
+            sql.push_str(&format!(" ORDER BY {EPISODIC}"));
+        }
+        sql.push_str(", placement, score DESC, w.added_at DESC, w.id");
         let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
         while out.len() < limit {
             let Some(row) = rows.next().await.map_err(map_turso)? else {
@@ -220,17 +237,104 @@ pub(crate) async fn search_lexical(
                 &row.get_value(0).map_err(map_turso)?,
             )?)?);
             if seen.insert(work) {
+                let exact_title = if matched == MATCHED_TITLE
+                    && col_int(&row.get_value(2).map_err(map_turso)?)? == 0
+                {
+                    Some(ExactTitleMatch::Literal {
+                        top_level: col_int(&row.get_value(3).map_err(map_turso)?)? == 0,
+                    })
+                } else {
+                    None
+                };
                 out.push(SearchHit {
                     work,
                     access_checked: access_user_id.is_some(),
+                    exact_title,
                     score: 0.0,
                     similarity: None,
                     matched_fields: vec![matched.to_string()],
                 });
             }
         }
+        drop(rows);
+        if matched == MATCHED_TITLE {
+            let literal_end = out.partition_point(|hit| hit.exact_title.is_some());
+            if literal_end < limit {
+                let mut indexed =
+                    indexed_title_hits(conn, text, None, filters, access_user_id, limit).await?;
+                // Turso doesn't seek an IN list on an explicitly named index.
+                if indexed.len() < limit
+                    && let Some((title, year)) = split_title_year(text)
+                {
+                    indexed.extend(
+                        indexed_title_hits(conn, title, Some(year), filters, access_user_id, limit)
+                            .await?,
+                    );
+                }
+                if !indexed.is_empty() {
+                    out.splice(literal_end..literal_end, indexed);
+                    seen.clear();
+                    out.retain(|hit| seen.insert(hit.work));
+                    out.truncate(limit);
+                }
+            }
+        }
     }
     Ok(out)
+}
+
+/// Keep title-key lookups separate so the FTS tier still uses its index.
+async fn indexed_title_hits(
+    conn: &Connection,
+    phrase: &str,
+    year: Option<i64>,
+    filters: &SearchFilters,
+    access_user_id: Option<noflex_core::UserId>,
+    limit: usize,
+) -> StorageResult<Vec<SearchHit>> {
+    let mut sql = String::from(
+        "SELECT w.id, w.parent_id IS NULL AS top_level \
+         FROM works w INDEXED BY works_title WHERE w.title_key = ?1",
+    );
+    let mut params = vec![Value::Text(title_sort_key(phrase))];
+    if let Some(year) = year {
+        sql.push_str(" AND w.year = ?2");
+        params.push(Value::Integer(year));
+    }
+    push_search_filters(&mut sql, &mut params, filters);
+    if let Some(user) = access_user_id {
+        push_access_filter(&mut sql, &mut params, user, "w");
+    } else {
+        sql.push_str(" AND ");
+        sql.push_str(&crate::repo::restrictions::outside_photo_libraries("w"));
+    }
+    sql.push_str(&format!(
+        " ORDER BY top_level DESC, w.added_at DESC, w.id LIMIT ?{}",
+        params.len() + 1
+    ));
+    params.push(Value::Integer(limit as i64));
+    let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+    let mut hits = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let work = WorkId::from_uuid(blob_to_uuid(col_blob(
+            &row.get_value(0).map_err(map_turso)?,
+        )?)?);
+        let top_level = col_int(&row.get_value(1).map_err(map_turso)?)? != 0;
+        let exact_title = if year.is_some() {
+            ExactTitleMatch::YearQualified { top_level }
+        } else {
+            ExactTitleMatch::Normalized { top_level }
+        };
+        hits.push(SearchHit {
+            work,
+            access_checked: access_user_id.is_some(),
+            exact_title: Some(exact_title),
+            score: 0.0,
+            similarity: None,
+            matched_fields: vec![MATCHED_TITLE.to_string()],
+        });
+    }
+    Ok(hits)
 }
 
 pub(crate) async fn active_embedding_model(
@@ -498,7 +602,7 @@ pub(crate) async fn search_vector(
     conn: &Connection,
     namespace: &str,
     query_vector: &[f32],
-    kinds: &[WorkKind],
+    filters: &SearchFilters,
     access_user_id: Option<noflex_core::UserId>,
     limit: u32,
 ) -> StorageResult<Vec<VectorHit>> {
@@ -510,11 +614,14 @@ pub(crate) async fn search_vector(
         Value::Integer(dimensions * std::mem::size_of::<f32>() as i64),
     ];
     let mut sql = String::from(EMB_NEAREST);
-    push_kind_filter(&mut sql, &mut params, kinds, "w.kind");
+    push_search_filters(&mut sql, &mut params, filters);
     if let Some(user) = access_user_id {
         push_access_filter(&mut sql, &mut params, user, "w");
     }
-    sql.push_str(&format!(" ORDER BY distance LIMIT ?{}", params.len() + 1));
+    sql.push_str(&format!(
+        " ORDER BY distance, e.target_id, e.model_id LIMIT ?{}",
+        params.len() + 1
+    ));
     params.push(Value::Integer(i64::from(limit)));
     let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
     let mut out = Vec::new();
@@ -647,24 +754,29 @@ fn emb_target_parts(target: &EmbeddingTarget) -> (&'static str, Uuid) {
     }
 }
 
-/// Append `AND <column> IN (?,…)` for a non-empty kinds filter, using
-/// the same placeholder convention as `list_works`. Empty kinds means
-/// "all kinds", so nothing is appended.
-fn push_kind_filter(sql: &mut String, params: &mut Vec<Value>, kinds: &[WorkKind], column: &str) {
-    if kinds.is_empty() {
-        return;
+fn push_search_filters(sql: &mut String, params: &mut Vec<Value>, filters: &SearchFilters) {
+    if !filters.kinds.is_empty() {
+        let placeholders = (0..filters.kinds.len())
+            .map(|i| format!("?{}", params.len() + 1 + i))
+            .collect::<Vec<_>>()
+            .join(",");
+        sql.push_str(&format!(" AND w.kind IN ({placeholders})"));
+        params.extend(
+            filters
+                .kinds
+                .iter()
+                .map(|kind| Value::Text(crate::convert::work_kind_to_text(*kind).to_string())),
+        );
     }
-    let placeholders: Vec<String> = kinds
-        .iter()
-        .enumerate()
-        .map(|(i, _)| format!("?{}", params.len() + 1 + i))
-        .collect();
-    for k in kinds {
-        params.push(Value::Text(
-            crate::convert::work_kind_to_text(*k).to_string(),
-        ));
+    // A library or year index can displace FTS or the credits tier's work-id seeks.
+    if let Some(library) = filters.library_id {
+        sql.push_str(&format!(" AND +w.library_id = ?{}", params.len() + 1));
+        params.push(Value::Blob(uuid_to_blob(library.into_uuid())));
     }
-    sql.push_str(&format!(" AND {column} IN ({})", placeholders.join(",")));
+    if let Some(year) = filters.year {
+        sql.push_str(&format!(" AND +w.year = ?{}", params.len() + 1));
+        params.push(Value::Integer(i64::from(year)));
+    }
 }
 
 fn push_access_filter(

@@ -30,7 +30,7 @@ use crate::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
         PhotoLibrary, PhotoLocation, PhotoMedia, PhotoMonth, PhotoPolicy, PhotoUpload, UploadStart,
     },
-    query::PageCursor,
+    query::{PageCursor, SearchFilters},
     store::{Storage, atomic},
 };
 
@@ -162,6 +162,11 @@ where
     search_hybrid_fuses(store).await;
     search_ranks_titles_over_mentions(store).await;
     search_hybrid_keeps_title_hits_first(store).await;
+    search_hybrid_keeps_exact_titles_first(store).await;
+    search_title_year_distinguishes_remakes(store).await;
+    search_normalized_title_respects_scope(store).await;
+    search_filters_apply_before_limits(store).await;
+    search_quotes_are_literal_for_exact_titles(store).await;
     works_missing_embedding_backfill(store).await;
     backup_round_trip(store).await;
     live_tv_dvr_lifecycle(store).await;
@@ -6919,7 +6924,7 @@ async fn search_lexical_match<S: Storage + ?Sized>(store: &S) {
     store.upsert_work(&blade).await.expect("b");
 
     let hits = store
-        .search_lexical("matrix", &[], None, 10)
+        .search_lexical("matrix", &SearchFilters::default(), None, 10)
         .await
         .expect("search");
     assert_eq!(hits.len(), 1);
@@ -6927,7 +6932,7 @@ async fn search_lexical_match<S: Storage + ?Sized>(store: &S) {
 
     // Case-insensitive: "MATRIX" finds the same row.
     let hits_upper = store
-        .search_lexical("MATRIX", &[], None, 10)
+        .search_lexical("MATRIX", &SearchFilters::default(), None, 10)
         .await
         .expect("search");
     assert_eq!(hits_upper.len(), 1);
@@ -6935,7 +6940,7 @@ async fn search_lexical_match<S: Storage + ?Sized>(store: &S) {
 
     // Substring: "unner" matches "Blade Runner".
     let hits_sub = store
-        .search_lexical("unner", &[], None, 10)
+        .search_lexical("unner", &SearchFilters::default(), None, 10)
         .await
         .expect("search");
     assert_eq!(hits_sub.len(), 1);
@@ -6944,7 +6949,7 @@ async fn search_lexical_match<S: Storage + ?Sized>(store: &S) {
     // Every word counts, in any order, the last one as far as it's typed.
     for query in ["runner blade", "blade run"] {
         let hits = store
-            .search_lexical(query, &[], None, 10)
+            .search_lexical(query, &SearchFilters::default(), None, 10)
             .await
             .expect("search");
         let found = hits.iter().map(|hit| hit.work).collect::<Vec<_>>();
@@ -6967,7 +6972,7 @@ async fn search_lexical_miss<S: Storage + ?Sized>(store: &S) {
     store.upsert_work(&work).await.expect("w");
 
     let hits = store
-        .search_lexical("nonexistent-query-zzz", &[], None, 10)
+        .search_lexical("nonexistent-query-zzz", &SearchFilters::default(), None, 10)
         .await
         .expect("search");
     assert!(hits.is_empty());
@@ -6983,7 +6988,7 @@ async fn search_lexical_miss<S: Storage + ?Sized>(store: &S) {
         "   ",
     ] {
         let hits = store
-            .search_lexical(query, &[], None, 10)
+            .search_lexical(query, &SearchFilters::default(), None, 10)
             .await
             .unwrap_or_else(|error| panic!("{query:?}: {error}"));
         assert!(hits.is_empty(), "{query:?}: {hits:?}");
@@ -7041,7 +7046,7 @@ async fn search_lexical_finds_credited_people<S: Storage + ?Sized>(store: &S) {
     }
 
     let hits = store
-        .search_lexical("wren okafor", &[], None, 10)
+        .search_lexical("wren okafor", &SearchFilters::default(), None, 10)
         .await
         .expect("search");
     let found = hits.iter().map(|hit| hit.work).collect::<Vec<_>>();
@@ -7061,7 +7066,15 @@ async fn search_lexical_finds_credited_people<S: Storage + ?Sized>(store: &S) {
 
     // Asking for episodes means wanting them, regular or guest.
     let episodes = store
-        .search_lexical("wren okafor", &[WorkKind::Episode], None, 10)
+        .search_lexical(
+            "wren okafor",
+            &SearchFilters {
+                kinds: vec![WorkKind::Episode],
+                ..Default::default()
+            },
+            None,
+            10,
+        )
         .await
         .expect("episodes");
     assert_eq!(episodes.len(), 2);
@@ -7095,7 +7108,7 @@ async fn embedding_model_changes_keep_vectors_until_pruned<S: Storage + ?Sized>(
     };
     let vectors = |namespace: &'static str| async move {
         store
-            .search_vector(namespace, &[1.0, 0.0], &[], None, 10)
+            .search_vector(namespace, &[1.0, 0.0], &SearchFilters::default(), None, 10)
             .await
             .expect("search")
             .len()
@@ -7306,7 +7319,13 @@ async fn search_vector_similarity<S: Storage + ?Sized>(store: &S) {
         .expect("embed edition");
 
     let hits = store
-        .search_vector("work_text", &[1.0, 0.0, 0.0], &[], None, 10)
+        .search_vector(
+            "work_text",
+            &[1.0, 0.0, 0.0],
+            &SearchFilters::default(),
+            None,
+            10,
+        )
         .await
         .expect("search");
     assert_eq!(hits.len(), 3);
@@ -7352,7 +7371,7 @@ async fn search_hybrid_fuses<S: Storage + ?Sized>(store: &S) {
         text: "alpha".to_string(),
         query_vector: Some(vec![1.0, 0.0]),
         vector_namespace: "ns".to_string(),
-        kinds: vec![],
+        filters: SearchFilters::default(),
         limit: 10,
         mode: crate::query::SearchMode::Hybrid,
     };
@@ -7412,7 +7431,7 @@ async fn search_vector_skips_seasons_and_episodes_without_a_synopsis<S: Storage 
     }
 
     let found = store
-        .search_vector("bare", &[1.0, 0.0], &[], None, 10)
+        .search_vector("bare", &[1.0, 0.0], &SearchFilters::default(), None, 10)
         .await
         .expect("search")
         .into_iter()
@@ -7427,7 +7446,16 @@ async fn search_vector_skips_seasons_and_episodes_without_a_synopsis<S: Storage 
 
     // Asking for episodes by kind doesn't change what can be compared.
     let episodes = store
-        .search_vector("bare", &[1.0, 0.0], &[WorkKind::Episode], None, 10)
+        .search_vector(
+            "bare",
+            &[1.0, 0.0],
+            &SearchFilters {
+                kinds: vec![WorkKind::Episode],
+                ..Default::default()
+            },
+            None,
+            10,
+        )
         .await
         .expect("episodes");
     assert_eq!(episodes.len(), 1);
@@ -7435,7 +7463,7 @@ async fn search_vector_skips_seasons_and_episodes_without_a_synopsis<S: Storage 
 
     // Their names still find them.
     let by_name = store
-        .search_lexical("episode 3", &[], None, 10)
+        .search_lexical("episode 3", &SearchFilters::default(), None, 10)
         .await
         .expect("lexical");
     assert_eq!(by_name[0].work, bare_episode.id);
@@ -7515,7 +7543,7 @@ async fn search_ranks_titles_over_mentions<S: Storage + ?Sized>(store: &S) {
     }
 
     let hits = store
-        .search_lexical("harbor", &[], None, 10)
+        .search_lexical("harbor", &SearchFilters::default(), None, 10)
         .await
         .expect("search");
     let found = hits.iter().map(|hit| hit.work).collect::<Vec<_>>();
@@ -7533,7 +7561,15 @@ async fn search_ranks_titles_over_mentions<S: Storage + ?Sized>(store: &S) {
     assert_eq!(hits[3].matched_fields, ["overview"]);
 
     let episodes = store
-        .search_lexical("harbor", &[WorkKind::Episode], None, 10)
+        .search_lexical(
+            "harbor",
+            &SearchFilters {
+                kinds: vec![WorkKind::Episode],
+                ..Default::default()
+            },
+            None,
+            10,
+        )
         .await
         .expect("search");
     assert!(
@@ -7552,7 +7588,7 @@ async fn search_hybrid_keeps_title_hits_first<S: Storage + ?Sized>(store: &S) {
     let lib = test_library("Hybrid Title Lib");
     store.upsert_library(&lib).await.expect("library");
     let now = OffsetDateTime::now_utc();
-    let titled = make_work_of_kind(library_id(&lib), WorkKind::Movie, "Harbor", now);
+    let titled = make_work_of_kind(library_id(&lib), WorkKind::Movie, "Harbor Lights", now);
     let mut mentioning = make_work_of_kind(library_id(&lib), WorkKind::Movie, "Iron Tide", now);
     mentioning.overview = Some("A race to the harbor.".to_string());
     store.upsert_work(&titled).await.expect("titled");
@@ -7573,7 +7609,7 @@ async fn search_hybrid_keeps_title_hits_first<S: Storage + ?Sized>(store: &S) {
             text: "harbor".to_string(),
             query_vector: Some(vec![1.0, 0.0]),
             vector_namespace: "title-first".to_string(),
-            kinds: vec![],
+            filters: SearchFilters::default(),
             limit: 10,
             mode: crate::query::SearchMode::Hybrid,
         })
@@ -7584,6 +7620,459 @@ async fn search_hybrid_keeps_title_hits_first<S: Storage + ?Sized>(store: &S) {
 
     store.delete_work(titled.id).await.ok();
     store.delete_work(mentioning.id).await.ok();
+    store.delete_library(lib.id).await.ok();
+}
+
+/// A title lookup still works when related titles and credits match both channels.
+async fn search_hybrid_keeps_exact_titles_first<S: Storage + ?Sized>(store: &S) {
+    use crate::{
+        query::{HybridQuery, SearchMode},
+        search::{MATCHED_CREDITS, MATCHED_MEANING, MATCHED_TITLE},
+    };
+
+    let lib = test_library("Exact Title Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let now = OffsetDateTime::now_utc();
+    let work = |kind, title| make_work_of_kind(lib.id, kind, title, now);
+    let show = work(WorkKind::Series, "Luna Vale");
+    let mut season = work(WorkKind::Season, "Season 1");
+    season.parent_id = Some(show.id);
+    let mut pilot = work(WorkKind::Episode, "Luna Vale");
+    pilot.parent_id = Some(season.id);
+    pilot.overview = Some("An aspiring singer gets her first big break.".to_string());
+    let mut finale = work(WorkKind::Episode, "Luna Vale Returns");
+    finale.parent_id = Some(season.id);
+    finale.overview = Some("The singer comes home for one last concert.".to_string());
+    let concert = work(WorkKind::Movie, "Luna Vale Live");
+    let credited = work(WorkKind::Movie, "Midnight Radio");
+    let works = [&show, &season, &pilot, &finale, &concert, &credited];
+    for work in works {
+        store.upsert_work(work).await.expect("work");
+    }
+    let person = make_tag("person", "luna-vale-exact", "Luna Vale");
+    let person_id = store.upsert_tag(&person).await.expect("person");
+    store
+        .assign_tag(person_id, TagTarget::Work(credited.id), 1.0, "test")
+        .await
+        .expect("assign person");
+
+    let namespace = "exact-title-first";
+    for (work, vector) in [(&credited, [1.0, 0.0]), (&finale, [0.9, 0.1])] {
+        store
+            .upsert_embedding(
+                noflex_core::EmbeddingTarget::Work(work.id),
+                namespace,
+                "model",
+                &vector,
+            )
+            .await
+            .expect("embedding");
+    }
+
+    let lexical = store
+        .search_lexical("luna vale", &SearchFilters::default(), None, 2)
+        .await
+        .expect("lexical");
+    assert_eq!(
+        lexical.iter().map(|hit| hit.work).collect::<Vec<_>>(),
+        [show.id, pilot.id],
+        "exact titles survive the lexical limit"
+    );
+
+    let mut query = HybridQuery {
+        access_user_id: None,
+        text: "luna vale".to_string(),
+        query_vector: Some(vec![1.0, 0.0]),
+        vector_namespace: namespace.to_string(),
+        filters: SearchFilters {
+            kinds: vec![WorkKind::Episode],
+            ..Default::default()
+        },
+        limit: 10,
+        mode: SearchMode::Hybrid,
+    };
+    let episodes = store.search_hybrid(&query).await.expect("episode search");
+    assert_eq!(episodes.len(), 2);
+    assert_eq!(episodes[0].work, pilot.id, "exact episode in episode scope");
+    assert_eq!(episodes[1].work, finale.id);
+    assert!(episodes[1].score > episodes[0].score, "{episodes:?}");
+
+    store
+        .upsert_embedding(
+            noflex_core::EmbeddingTarget::Work(pilot.id),
+            namespace,
+            "model",
+            &[0.8, 0.6],
+        )
+        .await
+        .expect("pilot embedding");
+    query.filters.kinds.clear();
+    let hits = store.search_hybrid(&query).await.expect("library search");
+    assert_eq!(
+        hits.iter().map(|hit| hit.work).collect::<Vec<_>>(),
+        [show.id, pilot.id, finale.id, concert.id, credited.id],
+        "whole titles first, then other title matches, then credits: {hits:?}"
+    );
+    assert_eq!(hits[1].matched_fields, [MATCHED_TITLE, MATCHED_MEANING]);
+    assert_eq!(hits[2].matched_fields, [MATCHED_TITLE, MATCHED_MEANING]);
+    assert_eq!(hits[4].matched_fields, [MATCHED_CREDITS, MATCHED_MEANING]);
+    for hit in [&hits[2], &hits[4]] {
+        assert!(hit.score > hits[0].score, "{hits:?}");
+    }
+    assert!(hits[4].score > hits[3].score, "{hits:?}");
+
+    for work in works.into_iter().rev() {
+        store.delete_work(work.id).await.ok();
+    }
+    store.delete_library(lib.id).await.ok();
+}
+
+/// Release years distinguish identical titles without taking over literal titles.
+async fn search_title_year_distinguishes_remakes<S: Storage + ?Sized>(store: &S) {
+    use crate::query::{HybridQuery, SearchMode};
+
+    let lib = test_library("Release Year Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let now = OffsetDateTime::now_utc();
+    let movie = |title, year, added| {
+        let mut work = make_work_of_kind(lib.id, WorkKind::Movie, title, added);
+        work.year = Some(year);
+        work
+    };
+    let original = movie("The Game", 1997, now - time::Duration::days(1));
+    let remake = movie("The Game", 2024, now);
+    let numbered = movie("Wonder Woman 1984", 2020, now);
+    let same_year = movie("Wonder Woman", 1984, now);
+    let works = [&original, &remake, &numbered, &same_year];
+    for work in works {
+        store.upsert_work(work).await.expect("work");
+    }
+    for (query, expected) in [
+        ("The Game (1997)", original.id),
+        ("The Game 2024", remake.id),
+        ("Wonder Woman 1984", numbered.id),
+    ] {
+        let hits = store
+            .search_lexical(query, &SearchFilters::default(), None, 1)
+            .await
+            .expect("lexical");
+        assert_eq!(hits.first().map(|hit| hit.work), Some(expected), "{query}");
+    }
+    let hits = store
+        .search_lexical("1984", &SearchFilters::default(), None, 10)
+        .await
+        .expect("standalone number");
+    assert!(hits.iter().any(|hit| hit.work == numbered.id));
+    assert!(hits.iter().all(|hit| hit.work != same_year.id));
+
+    let namespace = "year-qualifier";
+    store
+        .upsert_embedding(
+            noflex_core::EmbeddingTarget::Work(same_year.id),
+            namespace,
+            "model",
+            &[1.0, 0.0],
+        )
+        .await
+        .expect("embedding");
+    let mut query = HybridQuery {
+        access_user_id: None,
+        text: "Wonder Woman 1984".to_string(),
+        query_vector: Some(vec![1.0, 0.0]),
+        vector_namespace: namespace.to_string(),
+        filters: SearchFilters::default(),
+        limit: 2,
+        mode: SearchMode::Hybrid,
+    };
+    let hits = store.search_hybrid(&query).await.expect("hybrid");
+    assert_eq!(
+        hits.iter().map(|hit| hit.work).collect::<Vec<_>>(),
+        [numbered.id, same_year.id],
+        "the literal title wins even when the year-qualified hit matches by meaning: {hits:?}"
+    );
+    assert!(hits[1].similarity.is_some(), "{hits:?}");
+
+    for (work, vector) in [(&numbered, [0.9, 0.1]), (&original, [0.8, 0.6])] {
+        store
+            .upsert_embedding(
+                noflex_core::EmbeddingTarget::Work(work.id),
+                namespace,
+                "model",
+                &vector,
+            )
+            .await
+            .expect("embedding");
+    }
+    query.text = "The Game".to_string();
+    query.limit = 1;
+    let first_page = store.search_hybrid(&query).await.expect("first page");
+    query.limit = 2;
+    let wider_page = store.search_hybrid(&query).await.expect("wider page");
+    assert_eq!(first_page[0].work, remake.id);
+    assert_eq!(
+        wider_page.iter().map(|hit| hit.work).collect::<Vec<_>>(),
+        [remake.id, original.id],
+        "more vector candidates must not reorder equal exact titles: {wider_page:?}"
+    );
+    assert!(wider_page[1].similarity.is_some(), "{wider_page:?}");
+
+    for work in works {
+        store.delete_work(work.id).await.ok();
+    }
+    store.delete_library(lib.id).await.ok();
+}
+
+/// Indexed title lookups filter before the result limit, just like FTS.
+async fn search_normalized_title_respects_scope<S: Storage + ?Sized>(store: &S) {
+    let lib = test_library("Accent Search Lib");
+    let restricted = test_library("Other Accent Search Lib");
+    for library in [&lib, &restricted] {
+        store.upsert_library(library).await.expect("library");
+    }
+    let user = make_user("accent-search", false);
+    store.upsert_user(&user).await.expect("user");
+    store
+        .grant_library_access(user.id, lib.id)
+        .await
+        .expect("grant");
+    let (photos_lib, photos) = make_photo_library(user.id, "Search Owner's Photos");
+    store
+        .create_photo_library(&photos_lib, &photos)
+        .await
+        .expect("photo library");
+
+    let now = OffsetDateTime::now_utc();
+    let mut visible = make_work_of_kind(
+        lib.id,
+        WorkKind::Movie,
+        "Amélie",
+        now - time::Duration::days(1),
+    );
+    visible.year = Some(2001);
+    let mut other_kind = make_work_of_kind(lib.id, WorkKind::Series, "Amélie", now);
+    other_kind.year = visible.year;
+    let mut hidden = make_work_of_kind(restricted.id, WorkKind::Movie, "Amélie", now);
+    hidden.year = visible.year;
+    let photo = make_work_of_kind(photos_lib.id, WorkKind::Photo, "Amélie", now);
+    let works = [&visible, &other_kind, &hidden, &photo];
+    for work in works {
+        store.upsert_work(work).await.expect("work");
+    }
+
+    for query in ["  AMELIE  ", "Amelie (2001)"] {
+        let hits = store
+            .search_lexical(
+                query,
+                &SearchFilters {
+                    kinds: vec![WorkKind::Movie],
+                    ..Default::default()
+                },
+                Some(user.id),
+                1,
+            )
+            .await
+            .expect("scoped lexical");
+        assert_eq!(
+            hits.first().map(|hit| hit.work),
+            Some(visible.id),
+            "{query}"
+        );
+        assert_eq!(hits[0].matched_fields, [crate::search::MATCHED_TITLE]);
+    }
+    let hits = store
+        .search_lexical(
+            "Amelie",
+            &SearchFilters {
+                kinds: vec![WorkKind::Photo],
+                ..Default::default()
+            },
+            Some(user.id),
+            1,
+        )
+        .await
+        .expect("photo scope");
+    assert!(hits.is_empty(), "Photos stay out of media search: {hits:?}");
+
+    for work in works {
+        store.delete_work(work.id).await.ok();
+    }
+    for library in [&lib, &restricted, &photos_lib] {
+        store.delete_library(library.id).await.ok();
+    }
+    store.delete_user(user.id).await.ok();
+}
+
+async fn search_filters_apply_before_limits<S: Storage + ?Sized>(store: &S) {
+    use crate::{
+        query::{HybridQuery, SearchMode},
+        search::{MATCHED_CREDITS, MATCHED_MEANING, MATCHED_TITLE},
+    };
+
+    let library = test_library("Search Filter Lib");
+    let other = test_library("Other Search Filter Lib");
+    let denied = test_library("Denied Search Filter Lib");
+    for lib in [&library, &other, &denied] {
+        store.upsert_library(lib).await.expect("library");
+    }
+    let user = make_user("search-filters", false);
+    store.upsert_user(&user).await.expect("user");
+    for lib in [&library, &other] {
+        store
+            .grant_library_access(user.id, lib.id)
+            .await
+            .expect("grant");
+    }
+
+    let now = OffsetDateTime::now_utc();
+    let work = |lib, kind, year, added| {
+        let mut work = make_work_of_kind(lib, kind, "Équinox", added);
+        work.year = year;
+        work.overview = Some("A story of bioluminescence.".to_string());
+        work
+    };
+    let matching_work = work(
+        library.id,
+        WorkKind::Movie,
+        Some(2024),
+        now - time::Duration::days(1),
+    );
+    let target = matching_work.id;
+    let works = [
+        work(library.id, WorkKind::Series, Some(2024), now),
+        work(other.id, WorkKind::Movie, Some(2024), now),
+        work(library.id, WorkKind::Movie, Some(2023), now),
+        work(library.id, WorkKind::Movie, None, now),
+        work(denied.id, WorkKind::Movie, Some(2024), now),
+        matching_work,
+    ];
+    let person = make_tag("person", "rowan-leung-search-filter", "Rowan Leung");
+    let person_id = store.upsert_tag(&person).await.expect("person");
+    let namespace = "search-filters";
+    let vector = [1.0, 0.0];
+    for work in &works {
+        store.upsert_work(work).await.expect("work");
+        store
+            .assign_tag(person_id, TagTarget::Work(work.id), 1.0, "test")
+            .await
+            .expect("credit");
+        let embedding = if work.id == target {
+            [0.8, 0.6]
+        } else {
+            vector
+        };
+        store
+            .upsert_embedding(
+                EmbeddingTarget::Work(work.id),
+                namespace,
+                "model",
+                &embedding,
+            )
+            .await
+            .expect("embedding");
+    }
+
+    let mut query = HybridQuery {
+        access_user_id: Some(user.id),
+        text: "quinox".to_string(),
+        query_vector: Some(vector.to_vec()),
+        vector_namespace: namespace.to_string(),
+        filters: SearchFilters {
+            kinds: vec![WorkKind::Movie],
+            library_id: Some(library.id),
+            year: Some(2024),
+        },
+        limit: 1,
+        mode: SearchMode::Hybrid,
+    };
+    for (text, field) in [
+        ("quinox", MATCHED_TITLE),
+        ("Equinox", MATCHED_TITLE),
+        ("Equinox (2024)", MATCHED_TITLE),
+        ("Rowan Leung", MATCHED_CREDITS),
+        ("bioluminescence", "overview"),
+    ] {
+        let hits = store
+            .search_lexical(text, &query.filters, query.access_user_id, 1)
+            .await
+            .expect("lexical");
+        assert_eq!(hits.len(), 1, "{text}: {hits:?}");
+        assert_eq!(hits[0].work, target, "{text}");
+        assert_eq!(hits[0].matched_fields, [field], "{text}");
+    }
+    let hits = store
+        .search_lexical("Equinox (2023)", &query.filters, query.access_user_id, 1)
+        .await
+        .expect("conflicting years");
+    assert!(
+        hits.is_empty(),
+        "a year qualifier must not override the filter"
+    );
+
+    let hits = store
+        .search_vector(namespace, &vector, &query.filters, query.access_user_id, 1)
+        .await
+        .expect("vector");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].work, target);
+    let hits = store.search_hybrid(&query).await.expect("hybrid");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].work, target);
+    assert_eq!(hits[0].matched_fields, [MATCHED_TITLE, MATCHED_MEANING]);
+
+    query.filters.library_id = Some(denied.id);
+    let hits = store
+        .search_lexical(&query.text, &query.filters, query.access_user_id, 1)
+        .await
+        .expect("denied lexical");
+    assert!(hits.is_empty());
+    let hits = store
+        .search_vector(namespace, &vector, &query.filters, query.access_user_id, 1)
+        .await
+        .expect("denied vector");
+    assert!(hits.is_empty());
+    let hits = store.search_hybrid(&query).await.expect("denied hybrid");
+    assert!(hits.is_empty());
+
+    for work in works {
+        store.delete_work(work.id).await.ok();
+    }
+    for lib in [&library, &other, &denied] {
+        store.delete_library(lib.id).await.ok();
+    }
+    store.delete_user(user.id).await.ok();
+}
+
+/// FTS ignores quotes as syntax, but a title with those literal quotes leads.
+async fn search_quotes_are_literal_for_exact_titles<S: Storage + ?Sized>(store: &S) {
+    let lib = test_library("Quoted Title Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let now = OffsetDateTime::now_utc();
+    let quoted = make_work_of_kind(lib.id, WorkKind::Movie, r#""Hello" Said the Signal"#, now);
+    let plain = make_work_of_kind(lib.id, WorkKind::Movie, "Hello Said the Signal", now);
+    for work in [&quoted, &plain] {
+        store.upsert_work(work).await.expect("work");
+    }
+
+    let hits = store
+        .search_lexical(
+            r#" "Hello" Said the Signal "#,
+            &SearchFilters::default(),
+            None,
+            10,
+        )
+        .await
+        .expect("lexical");
+    assert_eq!(
+        hits.iter().map(|hit| hit.work).collect::<Vec<_>>(),
+        [quoted.id, plain.id],
+        "stripping quotes is only for FTS: {hits:?}"
+    );
+    assert!(hits[0].exact_title.is_some());
+    assert!(hits[1].exact_title.is_none());
+
+    for work in [&quoted, &plain] {
+        store.delete_work(work.id).await.ok();
+    }
     store.delete_library(lib.id).await.ok();
 }
 
@@ -11738,7 +12227,7 @@ async fn user_restrictions_and_access<S: Storage + ?Sized>(store: &S) {
     );
     assert!(
         store
-            .search_lexical("Rated", &[], Some(user.id), 10)
+            .search_lexical("Rated", &SearchFilters::default(), Some(user.id), 10)
             .await
             .expect("filtered search")
             .is_empty()
@@ -11774,7 +12263,7 @@ async fn user_restrictions_and_access<S: Storage + ?Sized>(store: &S) {
     );
     assert_eq!(
         store
-            .search_lexical("Rated", &[], Some(user.id), 10)
+            .search_lexical("Rated", &SearchFilters::default(), Some(user.id), 10)
             .await
             .expect("granted search")
             .len(),
@@ -11954,7 +12443,15 @@ async fn episodes_are_rated_as_their_series<S: Storage + ?Sized>(store: &S) {
             ("Grimshade Special", vec![mature_special.id]),
         ] {
             let hits = store
-                .search_lexical(query, &[WorkKind::Episode], Some(user.id), 10)
+                .search_lexical(
+                    query,
+                    &SearchFilters {
+                        kinds: vec![WorkKind::Episode],
+                        ..Default::default()
+                    },
+                    Some(user.id),
+                    10,
+                )
                 .await
                 .expect("search")
                 .into_iter()
@@ -13698,7 +14195,7 @@ async fn photo_libraries_are_private_to_their_owner<S: Storage + ?Sized>(store: 
         // The media server's own views leave Photos to Photos, even for
         // its owner.
         let found = store
-            .search_lexical("Private Beach", &[], Some(user), 10)
+            .search_lexical("Private Beach", &SearchFilters::default(), Some(user), 10)
             .await
             .expect("search");
         assert!(found.iter().all(|hit| hit.work != photo.id));

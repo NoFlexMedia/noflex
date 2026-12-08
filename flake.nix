@@ -103,23 +103,30 @@
                 runHook postInstall
               '';
               # ffmpeg dlopens what drives the GPU, from libavutil and the rest,
-              # so every library gets these: libva, Vulkan and oneVPL from
-              # nixpkgs, and the driver's own (libcuda, Mesa's, the oneVPL runtime)
-              # from /run/opengl-driver.
+              # so every library gets these: libva, libdrm, Vulkan and oneVPL
+              # from nixpkgs, and the driver's own (libcuda, Mesa's, the oneVPL
+              # runtime) from /run/opengl-driver. libdrm is loaded by name
+              # whenever FFmpeg opens a DRM or QSV device before libva has
+              # pulled it in, and its stub aborts the process if it isn't found.
               postFixup = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
                 autoPatchelf -- $out
                 for elf in $out/bin/* $out/lib/*.so*; do
                   [ -L "$elf" ] && continue
-                  patchelf --add-rpath ${pkgs.lib.makeLibraryPath ([pkgs.libva pkgs.vulkan-loader]
+                  patchelf --add-rpath ${pkgs.lib.makeLibraryPath ([pkgs.libva pkgs.libdrm pkgs.vulkan-loader]
                     ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isx86_64 pkgs.libvpl)} "$elf"
                   addDriverRunpath "$elf"
                 done
                 # Its OpenCL loader is built in and reads /etc/OpenCL/vendors,
                 # where NixOS has none: the drivers (Intel's compute runtime) are
-                # beside the rest of the GPU's, in /run/opengl-driver.
+                # beside the rest of the GPU's, in /run/opengl-driver. So is
+                # Intel's oneVPL runtime (libmfx-gen), which oneVPL's dispatcher
+                # doesn't look for there: without its search path Quick Sync
+                # can't open a session.
                 for program in ffmpeg ffprobe; do
                   wrapProgram $out/bin/$program \
-                    --set-default OCL_ICD_VENDORS ${pkgs.addDriverRunpath.driverLink}/etc/OpenCL/vendors
+                    --set-default OCL_ICD_VENDORS ${pkgs.addDriverRunpath.driverLink}/etc/OpenCL/vendors \
+                    ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isx86_64
+                    "--set-default ONEVPL_SEARCH_PATH ${pkgs.addDriverRunpath.driverLink}/lib"}
                 done
               '';
               meta = {

@@ -6906,7 +6906,7 @@ type PhotoLibraryUpdate {
 	libraryId: ID!
 	kind: PhotoLibraryUpdateKind!
 	workId: ID!
-	month: String
+	month: String!
 }
 
 """

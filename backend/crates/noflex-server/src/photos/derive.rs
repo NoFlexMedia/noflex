@@ -523,7 +523,7 @@ impl Deriver {
                         library_id: asset.library_id,
                         kind: noflex_graphql::PhotoLibraryUpdateKind::AssetDerived,
                         work_id: asset.work_id,
-                        month: Some(asset.taken_month.clone()),
+                        month: asset.taken_month.clone(),
                     });
                 }
                 true

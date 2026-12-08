@@ -236,7 +236,7 @@ impl EditRenderer {
                         library_id: asset.library_id,
                         kind: noflex_graphql::PhotoLibraryUpdateKind::EditSettled,
                         work_id: asset.work_id,
-                        month: Some(asset.taken_month),
+                        month: asset.taken_month,
                     });
                 }
                 true

@@ -498,19 +498,43 @@ void main() {
   group('pluginHealth', () {
     test('a crash outranks a failing task, which outranks a past restart', () {
       expect(
-        pluginHealth(circuitOpen: true, taskFailing: true, restarts: 3).tone,
+        pluginHealth(
+          circuitOpen: true,
+          taskFailing: true,
+          restarts: 3,
+          enabled: true,
+          disabledByConfig: false,
+        ).tone,
         ChipTone.danger,
       );
       expect(
-        pluginHealth(circuitOpen: false, taskFailing: true, restarts: 3).label,
+        pluginHealth(
+          circuitOpen: false,
+          taskFailing: true,
+          restarts: 3,
+          enabled: true,
+          disabledByConfig: false,
+        ).label,
         'Task failing',
       );
       expect(
-        pluginHealth(circuitOpen: false, taskFailing: false, restarts: 1).label,
+        pluginHealth(
+          circuitOpen: false,
+          taskFailing: false,
+          restarts: 1,
+          enabled: true,
+          disabledByConfig: false,
+        ).label,
         'Recovered',
       );
       expect(
-        pluginHealth(circuitOpen: false, taskFailing: false, restarts: 0).label,
+        pluginHealth(
+          circuitOpen: false,
+          taskFailing: false,
+          restarts: 0,
+          enabled: true,
+          disabledByConfig: false,
+        ).label,
         'Healthy',
       );
       expect(
@@ -519,6 +543,7 @@ void main() {
           taskFailing: false,
           restarts: 0,
           enabled: false,
+          disabledByConfig: false,
         ).label,
         'Disabled',
       );

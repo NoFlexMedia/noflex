@@ -81,10 +81,6 @@ export function onLiveState(listener: (connected: boolean) => void): () => void 
 /** Called when the socket is still refused after a token refresh. */
 export function onLiveRefused(handler: () => void): void { refusedHandler = handler; }
 
-export function isLiveConnected(): boolean {
-  return connected;
-}
-
 /**
  * Subscribe to a GraphQL subscription while falling back to interval polling
  * (`fallBack` every `pollMs`) only when the WebSocket is disconnected or the

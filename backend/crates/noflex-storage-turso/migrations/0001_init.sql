@@ -169,10 +169,9 @@ CREATE TABLE IF NOT EXISTS scan_events (
 
 CREATE INDEX IF NOT EXISTS scan_events_library_started ON scan_events(library_id, started_at);
 
--- `password_hash` is opaque text (Argon2id by default, legacy
--- Jellyfin-SHA1 at the auth-provider layer); OIDC/LDAP-only users
--- write the empty string. `role` is canonical; `is_admin` mirrors
--- `role = 'admin'` for the access queries that filter on it.
+-- `password_hash` is Argon2id text; OIDC/LDAP-only users write the empty
+-- string. `role` is canonical; `is_admin` mirrors `role = 'admin'` for the
+-- access queries that filter on it.
 -- `username` is what they sign in with, `display_name` what they're called.
 -- `pin_hash` is the Argon2id hash of the PIN that unlocks their sessions on a
 -- device they share; NULL without one. It never signs anyone in on its own.
@@ -1366,7 +1365,8 @@ CREATE TABLE IF NOT EXISTS video_scans (
 CREATE TABLE IF NOT EXISTS watch_rooms (
     id            BLOB PRIMARY KEY,
     host_user_id  BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    media_file_id BLOB NOT NULL REFERENCES media_files(id) ON DELETE CASCADE,
+    edition_id    BLOB NOT NULL REFERENCES editions(id) ON DELETE CASCADE,
+    media_file_id BLOB REFERENCES media_files(id) ON DELETE SET NULL,
     state         TEXT NOT NULL CHECK (state IN ('waiting', 'playing', 'paused', 'ended')),
     position_ms   INTEGER NOT NULL CHECK (position_ms >= 0),
     sequence      INTEGER NOT NULL CHECK (sequence >= 0),
@@ -1521,6 +1521,17 @@ CREATE TABLE IF NOT EXISTS devices (
 
 CREATE INDEX IF NOT EXISTS devices_user ON devices(user_id);
 
+CREATE TABLE IF NOT EXISTS device_series_subscriptions (
+    device_id     BLOB NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    series_id     BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    episode_count INTEGER NOT NULL CHECK (episode_count BETWEEN 1 AND 20),
+    paused        INTEGER NOT NULL CHECK (paused IN (0, 1)),
+    PRIMARY KEY (device_id, series_id)
+);
+
+CREATE INDEX IF NOT EXISTS device_series_subscriptions_series
+    ON device_series_subscriptions(series_id);
+
 CREATE TABLE IF NOT EXISTS optimized_versions (
     id            BLOB PRIMARY KEY,
     media_file_id BLOB NOT NULL REFERENCES media_files(id) ON DELETE CASCADE,
@@ -1653,7 +1664,9 @@ CREATE TABLE IF NOT EXISTS server_settings (
     photo_video_max_effort TEXT,
     -- How long background work waits for a busy host (`BackgroundPriority`);
     -- null leaves it to the configuration's `pressure.max_defer_secs`.
-    background_priority    TEXT
+    background_priority    TEXT,
+    -- JSON array of plugin IDs an administrator disabled at runtime; null means none.
+    disabled_plugins       TEXT
 );
 
 -- Transcoding choices an administrator made from the web UI. A null column falls

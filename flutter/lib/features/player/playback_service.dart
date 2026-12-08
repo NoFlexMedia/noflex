@@ -990,39 +990,20 @@ class PlaybackService {
     required int positionMs,
     WorkSummary? work,
   }) async {
-    if (work != null) {
-      await playWork(
-        work,
-        editionId: editionId,
-        mediaFileId: mediaFileId,
-        positionMs: positionMs,
-        room: room,
-      );
-      return;
-    }
-    if (mediaFileId == null) {
+    if (work == null) {
       _toasts.show(
-        'Nothing playable found for this room.',
+        'This watch room’s title is unavailable.',
         kind: ToastKind.error,
       );
       return;
     }
-    try {
-      final session = await startSession(mediaFileId, startMs: positionMs);
-      await _show(
-        ActivePlayback(
-          title: 'Watch room',
-          subtitle: '',
-          session: session,
-          resumeMs: positionMs,
-          room: room,
-          quality: quality.value,
-          qualities: session.qualities,
-        ),
-      );
-    } on Exception catch (error) {
-      _toasts.show(error.toString(), kind: ToastKind.error);
-    }
+    await playWork(
+      work,
+      editionId: editionId,
+      mediaFileId: mediaFileId,
+      positionMs: positionMs,
+      room: room,
+    );
   }
 
   Future<bool> _show(ActivePlayback next, {ActiveProfile? profile}) async {

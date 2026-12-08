@@ -83,8 +83,8 @@ String hookLabel(GHookKind hook) => switch (hook) {
   required bool circuitOpen,
   required bool taskFailing,
   required int restarts,
-  bool enabled = true,
-  bool disabledByConfig = false,
+  required bool enabled,
+  required bool disabledByConfig,
 }) {
   if (!enabled) {
     return (

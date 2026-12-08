@@ -6,7 +6,7 @@
 
 import { PhotoLibraryEventsStore, PhotoMonthStore, PhotoTimelineStore } from "$houdini";
 import { request } from "$lib/graphql.js";
-import { followSubscription, isLiveConnected } from "$lib/live.js";
+import { followSubscription } from "$lib/live.js";
 
 export interface PhotoTile {
   workId: string;
@@ -32,17 +32,14 @@ export type PhotoScope = { view: "TIMELINE" | "FAVORITES" | "ARCHIVE" | "TRASH" 
 
 export interface Month { month: string; count: number; assets: PhotoTile[] | null; loading: boolean; error: string }
 
-/** How long until pictures still being made are asked after again. */
+/** How long until pictures still being made are asked after while the socket is down. */
 const PENDING_RETRY_MS = 2500;
-const PENDING_RETRIES = 12;
 
 export class Timeline {
   readonly scope: PhotoScope;
   months = $state<Month[]>([]);
   loaded = $state(false);
   #byMonth = new Map<string, Month>();
-  #retries = new Map<string, number>();
-  #timers = new Set<ReturnType<typeof setTimeout>>();
 
   constructor(scope: PhotoScope = null) {
     this.scope = scope;
@@ -84,7 +81,6 @@ export class Timeline {
       if (!fresh) return;
       fresh.assets = data.photoMonth;
       fresh.error = "";
-      this.#followPending(key, data.photoMonth);
     } catch (cause) {
       const fresh = this.#find(key);
       if (fresh) fresh.error = cause instanceof Error ? cause.message : String(cause);
@@ -95,8 +91,8 @@ export class Timeline {
   }
 
   /**
-   * Follow pushed background derivations and edit renders for loaded months;
-   * polling in `#followPending` only runs while the WebSocket is disconnected.
+   * Follow pushed background derivations and edit renders for loaded months,
+   * falling back to polling only while the WebSocket is disconnected.
    */
   followLive(): () => void {
     const events = new PhotoLibraryEventsStore();
@@ -105,41 +101,18 @@ export class Timeline {
       (data) => {
         const update = data?.photoLibraryEvents;
         if (!update) return;
-        const loadedMonth = update.month
-          ? this.#find(update.month)
-          : this.months.find((m) => m.assets?.some((a) => a.workId === update.workId));
+        const loadedMonth = this.#find(update.month);
         if (loadedMonth?.assets) this.reload(loadedMonth.month);
       },
       () => {
         for (const month of this.months) {
           if (month.assets?.some((asset) => asset.media === "STILL" && (!asset.thumbUrl || asset.edit?.state === "PENDING"))) {
-            void this.load(month.month, true);
+            this.reload(month.month);
           }
         }
       },
       PENDING_RETRY_MS,
     );
-  }
-
-  /**
-   * Pictures are made just after an upload lands; when the live socket is down,
-   * ask again shortly for months with pending tiles.
-   */
-  #followPending(key: string, assets: readonly PhotoTile[]): void {
-    const pending = assets.some((asset) => asset.media === "STILL" && (!asset.thumbUrl || asset.edit?.state === "PENDING"));
-    if (!pending) {
-      this.#retries.delete(key);
-      return;
-    }
-    if (isLiveConnected()) return;
-    const tries = this.#retries.get(key) ?? 0;
-    if (tries >= PENDING_RETRIES) return;
-    this.#retries.set(key, tries + 1);
-    const timer = setTimeout(() => {
-      this.#timers.delete(timer);
-      void this.load(key, true);
-    }, PENDING_RETRY_MS);
-    this.#timers.add(timer);
   }
 
   /**
@@ -177,7 +150,6 @@ export class Timeline {
 
   /** Read a month's photos again, following any edit being made in it. */
   reload(key: string): void {
-    this.#retries.delete(key);
     void this.load(key, true);
   }
 
@@ -185,8 +157,5 @@ export class Timeline {
     return this.months.find((month) => month.month === key);
   }
 
-  dispose(): void {
-    for (const timer of this.#timers) clearTimeout(timer);
-    this.#timers.clear();
-  }
+  dispose(): void {}
 }

@@ -159,7 +159,6 @@ class ScopedTimeline {
   );
 
   final _retries = <String, int>{};
-  final _timers = <Timer>{};
   Future<void>? _refreshing;
   var _disposed = false;
 
@@ -231,7 +230,7 @@ class ScopedTimeline {
         (month) =>
             month.copyWith(assets: assets, loading: false, clearError: true),
       );
-      _followPending(key, assets);
+      if (!_hasPending(assets)) _retries.remove(key);
     } on Exception catch (cause) {
       if (_disposed) return;
       _put(
@@ -247,15 +246,7 @@ class ScopedTimeline {
 
   void _onLibraryEvent(GPhotoLibraryEventsData data) {
     if (_disposed) return;
-    final update = data.photoLibraryEvents;
-    final monthKey = update.month;
-    final target = monthKey != null
-        ? _find(monthKey)
-        : [
-            for (final month in months.peek())
-              if (month.assets?.any((a) => a.workId == update.workId) ?? false)
-                month,
-          ].firstOrNull;
+    final target = _find(data.photoLibraryEvents.month);
     if (target?.assets != null) {
       _retries.remove(target!.month);
       unawaited(loadMonth(target.month, again: true));
@@ -272,25 +263,6 @@ class ScopedTimeline {
       _retries[month.month] = tries + 1;
       unawaited(loadMonth(month.month, again: true));
     }
-  }
-
-  /// Pictures are made just after an upload or edit lands; ask again only when
-  /// the live subscription cannot deliver updates.
-  void _followPending(String key, List<RemotePhoto> assets) {
-    if (!_hasPending(assets)) {
-      _retries.remove(key);
-      return;
-    }
-    if (_stopLive != null) return;
-    final tries = _retries[key] ?? 0;
-    if (tries >= _pendingRetries) return;
-    _retries[key] = tries + 1;
-    late final Timer timer;
-    timer = Timer(_pendingRetry, () {
-      _timers.remove(timer);
-      unawaited(loadMonth(key, again: true));
-    });
-    _timers.add(timer);
   }
 
   /// Show what a change left of [changed]: each one [keep] says still
@@ -358,9 +330,5 @@ class ScopedTimeline {
     _disposed = true;
     _stopLive?.call();
     _stopLive = null;
-    for (final timer in _timers) {
-      timer.cancel();
-    }
-    _timers.clear();
   }
 }

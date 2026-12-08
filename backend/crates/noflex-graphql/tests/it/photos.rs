@@ -826,7 +826,7 @@ async fn photo_subscriptions_push_only_to_permitted_users() {
         library_id: alice_lib,
         kind: PhotoLibraryUpdateKind::AssetDerived,
         work_id: alice_work,
-        month: Some("2026-06".to_string()),
+        month: "2026-06".to_string(),
     });
     let got = tokio::time::timeout(std::time::Duration::from_secs(1), alice_events.next())
         .await

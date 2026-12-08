@@ -36,7 +36,7 @@ pub struct PhotoLibraryUpdate {
     pub library_id: LibraryId,
     pub kind: PhotoLibraryUpdateKind,
     pub work_id: WorkId,
-    pub month: Option<String>,
+    pub month: String,
 }
 
 /// Pushed by `Subscription.photoConversion` with the current encryption mode and

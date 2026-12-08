@@ -1,0 +1,26 @@
+{
+  "//": "SPDX-License-Identifier: AGPL-3.0-only. How each status reads as a chip: lib/ts/status.ts and flutter/lib/utils/status_chip.dart are both tested against these.",
+  "cases": [
+    { "kind":"request","status":"PENDING","progress":null,"short":"Pending","label":"Pending approval","tone":"warning","icon":"hourglass","meter":null},
+    { "kind":"request","status":"APPROVED","progress":null,"short":"Approved","label":"Approved","tone":"progress","icon":"check","meter":null},
+    { "kind":"request","status":"SUBMITTED","progress":null,"short":"Searching","label":"Searching","tone":"progress","icon":"magnifying-glass","meter":null},
+    { "kind":"request","status":"SEARCHING","progress":null,"short":"Searching","label":"Searching","tone":"progress","icon":"magnifying-glass","meter":null},
+    { "kind":"request","status":"AWAITING_RELEASE","progress":null,"short":"Unreleased","label":"Waiting for release","tone":"warning","icon":"calendar-blank","meter":null},
+    { "kind":"request","status":"QUEUED","progress":null,"short":"Queued","label":"Queued","tone":"progress","icon":"queue","meter":null},
+    { "kind":"request","status":"DOWNLOADING","progress":null,"short":"Downloading","label":"Downloading","tone":"progress","icon":"download-simple","meter":null},
+    { "kind":"request","status":"IMPORTING","progress":null,"short":"Importing","label":"Importing","tone":"progress","icon":"tray-arrow-down","meter":null},
+    { "kind":"request","status":"PARTIALLY_AVAILABLE","progress":null,"short":"Partly available","label":"Partly available","tone":"success","icon":"circle-half","meter":null},
+    { "kind":"request","status":"AVAILABLE","progress":null,"short":"Available","label":"Available","tone":"success","icon":"check-circle","meter":null},
+    { "kind":"request","status":"FAILED","progress":null,"short":"Failed","label":"Failed","tone":"danger","icon":"warning-circle","meter":null},
+    { "kind":"request","status":"REJECTED","progress":null,"short":"Rejected","label":"Rejected","tone":"danger","icon":"prohibit","meter":null},
+    { "kind":"request","status":"CANCELLED","progress":null,"short":"Cancelled","label":"Cancelled","tone":"neutral","icon":"x-circle","meter":null},
+    { "kind":"request","status":"DOWNLOADING","progress":0,"short":"0%","label":"Downloading 0%","tone":"progress","icon":"download-simple","meter":0},
+    { "kind":"request","status":"DOWNLOADING","progress":0.004,"short":"0%","label":"Downloading 0%","tone":"progress","icon":"download-simple","meter":0.004},
+    { "kind":"request","status":"DOWNLOADING","progress":0.4,"short":"40%","label":"Downloading 40%","tone":"progress","icon":"download-simple","meter":0.4},
+    { "kind":"request","status":"DOWNLOADING","progress":0.995,"short":"99%","label":"Downloading 99%","tone":"progress","icon":"download-simple","meter":0.995},
+    { "kind":"request","status":"DOWNLOADING","progress":1,"short":"100%","label":"Downloading 100%","tone":"progress","icon":"download-simple","meter":1},
+    { "kind":"request","status":"QUEUED","progress":0.5,"short":"Queued","label":"Queued","tone":"progress","icon":"queue","meter":null},
+    { "kind":"report","status":"OPEN","progress":null,"short":"Open","label":"Open","tone":"warning","icon":"flag","meter":null},
+    { "kind":"report","status":"RESOLVED","progress":null,"short":"Resolved","label":"Resolved","tone":"success","icon":"check-circle","meter":null}
+  ]
+}

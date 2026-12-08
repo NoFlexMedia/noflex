@@ -64,7 +64,62 @@ NoFlex must never look like a template or something generated. Avoid:
 
 - **Type is Inter**, scaled up for ten feet on the TV.
 - **Icons are Phosphor.** Simple Icons fills in brand marks Phosphor lacks, only to name a viewer's own devices and browsers. Brand marks are solid and single-colour: Phosphor's `fill` weight for its own logos beside them, an outline for anything generic. A wordmark (Samsung, LG) is unreadable at icon size, so show a plain icon and the name. Builds for Apple platforms draw no Apple mark, Safari's included, as App Review rejects them.
+- **Studio and network logos keep their own colours** on a tile that contrasts with them, picked by the tone the server measures from each image (`DiscoverImage.tone`): light marks on the dark surface, dark and colourful ones on `--logo-light`, mixed or unmeasured ones on `--logo-mid`. Every tile shares its size, padding and radius, and hover, press and focus work on each fill. Streaming services' app icons bring their own background, so they aren't measured.
 - **Motion tokens:** `--ease-out` for nearly everything, `--ease-spring` for moments of physical response, the `--t-*` durations, and the rollout's `--stagger-step` (28 ms), `--stagger-cap` (14) and `--rise`.
+
+## Chips and badges
+
+A chip is a short label in a capsule: where a request or report is, a fact about a title, a filter. A badge is a count. Every client draws both through one component, and nothing else draws them:
+
+| Client | Chip | Count badge | Status chip |
+| --- | --- | --- | --- |
+| Web | `components/ui/Chip.svelte` | `components/ui/Badge.svelte` | `components/ui/StatusChip.svelte` |
+| App | `NfChip` in `widgets/nf_chip.dart` | `NfBadge`, beside it | `NfStatusChip`, beside it |
+| TV | `components/Chip.svelte` | `components/Badge.svelte` | `components/StatusChip.svelte` |
+
+### Kinds
+
+- **Status chips** say where a request or a problem report is. The words, tone and icon come from one table, `lib/ts/status.ts`, which the app ports (`utils/status_chip.dart`), and `lib/status-cases.json` holds them both to it. A compact chip shows the short label ("Pending"), a regular one the full label ("Pending approval"); a download reads "Downloading 40%", or "40%" beside its icon where it's compact so a narrow card never cuts the number, and fills a thin meter along the chip's foot.
+- **Tag chips** state a fact: a genre or tag, "In library", "From your Watchlist", a capability. Filled, or outlined for a quieter fact beside a filled one.
+- **Filter chips** are controls. A selectable one is outlined at rest and takes the accent's soft fill while it applies; a removable one ends in an ✕ and removes itself when pressed, so its accessible name is "Remove …".
+- **Technical marks** (4K, HDR10, Dolby Atmos, a codec) are square-cornered (`--r-xs`) and outlined, the one chip that isn't a capsule: a row of them reads as specs, not buttons.
+- **Count badges** count what waits on the viewer, in the accent with accent ink: the bell's unread, open reports, filters in use. A total beside a label (a tab's libraries or channels) is **quiet**: `--surface-3` with `--text-2` ink. Both are tabular figures, at least as wide as they are tall, so one digit is a circle; 99 and up read "99+", and the host names what's counted for assistive tech ("3 unread"). A number that's a fact about a picture (a burst's frames) is a solid tag chip with its icon, not a badge.
+
+### Tones
+
+From the existing colour tokens; nothing else colours a chip.
+
+| Tone | Fill | Ink | For |
+| --- | --- | --- | --- |
+| neutral | `--surface-2` | `--text-2` | facts, cancelled |
+| progress | `--accent-soft` | `--accent` | under way: approved, searching, queued, downloading |
+| success | `--success-soft` | `--success` | available, resolved |
+| warning | `--warning-soft` | `--warning` | waiting on someone: pending, unreleased, an open report |
+| danger | `--danger-soft` | `--danger` | failed, rejected |
+
+Over artwork a chip is **solid**: the scrim (`--bg` at 78%, blurred where the client can) with `--text` ink, and only the icon keeps the tone. On the TV a chip inside a focused, white row turns **on light**: `--light-ink` at 10% with `--light-ink` ink.
+
+### Sizes
+
+Two sizes in every client. **Compact** is for cards, rows and lists; **regular** is for title pages, sheets and filter bars. Height is the line height plus the block inset on each side, never a fixed height or width. The inset runs from the chip's edge to its content with the border inside it, so an outlined chip is the size of a filled one.
+
+| Client | Size | Type | Line | Inset (block × inline) | Height | Icon | Gap |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Web | compact | 0.72rem / 600 | 16 | 4 × 9 | 24 | 12 | 5 |
+| Web | regular | 0.8rem / 600 | 18 | 6 × 11 | 30 | 14 | 6 |
+| App | compact | 11.5 / 600 | 16 | 4 × 9 | 24 | 12 | 5 |
+| App | regular | 13 / 600 | 18 | 7 × 11 | 32 | 14 | 6 |
+| TV | compact | 20 / 600 | 24 | 4 × 14 | 32 | 20 | 8 |
+| TV | regular | 24 / 600 | 28 | 5 × 16 | 38 | 24 | 10 |
+
+Count badges are 18 tall on the web and in the app (type 0.66rem/10.5, weight 750, line 14, inset 2 × 5) and 30 on the TV (20/700, line 24, inset 3 × 8). TV sizes are in its design space (`SCREEN` in `sveltetv/src/theme.ts`, fitted to the panel), where they sit beside `type.caption`.
+
+### Construction
+
+- **Padding is symmetric by construction**: one inline padding token on both sides, the width from the content. Nothing reserves room: an icon, a trailing ✕ and the gap before each are there only when they are, and the meter is drawn over the foot without taking space. No `width`, `min-width` or fixed slot on a chip (a badge's minimum is its height).
+- **One line, never wrapping.** A label too long for its row ends in an ellipsis; the full label stays the accessible name (and the web's tooltip), so nothing is lost to a screen reader.
+- **Icons** lead the label, at the size's icon size and gap, in the tone's ink (on a solid chip too).
+- **States.** Only filter chips (and a chip that is a link) respond. Hover strengthens the outline and the ink; a press sinks to `--press-small` on the spring; keyboard focus draws the `--focus` ring outside the chip, as an outline that takes no space. On the TV, focus fills the chip white with `--light-ink` ink, unscaled, so a row of chips never shifts.
 
 ## Moments
 

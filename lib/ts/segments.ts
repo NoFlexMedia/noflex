@@ -53,3 +53,28 @@ export function offerAt(segments: readonly Segment[] | null | undefined, atMs: n
 function runsToEnd(segment: Segment, durationMs: number): boolean {
   return durationMs > 0 && segment.endMs >= durationMs - TAIL_MS;
 }
+
+/** What a viewer has a player do as each kind of segment starts (`PlaybackPreferences.skip`). */
+export type SkipMode = "ASK" | "AUTO" | "NEVER";
+export type SegmentSkip = Record<"recap" | "intro" | "credits" | "preview", SkipMode>;
+
+/** What the server answers for a viewer who has set nothing. */
+export const DEFAULT_SKIP: SegmentSkip = { recap: "ASK", intro: "ASK", credits: "ASK", preview: "ASK" };
+
+const SKIP_KEY: Record<SegmentKind, keyof SegmentSkip> = { RECAP: "recap", INTRO: "intro", CREDITS: "credits", PREVIEW: "preview" };
+
+/**
+ * What to do with a skip offer under the viewer's modes: `"auto"` skips it
+ * now, `"ask"` shows its button, null shows nothing. AUTO skips a segment
+ * once per playthrough: a player remembers what it skipped (by its start)
+ * and asks again for one seeked back into, which `skipped` says. Up Next
+ * offers (credits running to the end) aren't skips, so they pass as `"ask"`.
+ */
+export function skipAction(offer: Offer | null, skip: SegmentSkip | null | undefined, skipped?: (segment: Segment) => boolean): "auto" | "ask" | null {
+  if (!offer) return null;
+  if (offer.kind === "next") return "ask";
+  const mode = (skip ?? DEFAULT_SKIP)[SKIP_KEY[offer.segment.kind]];
+  if (mode === "NEVER") return null;
+  if (mode === "AUTO" && !skipped?.(offer.segment)) return "auto";
+  return "ask";
+}

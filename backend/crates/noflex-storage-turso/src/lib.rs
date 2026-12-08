@@ -10,9 +10,10 @@ use async_trait::async_trait;
 use noflex_core::{
     AlbumCommentId, AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, EditionId,
     EmbeddingTarget, EpgProgramId, ExportJobId, ExternalId, ImageKind, LibraryId, LiveTvSourceId,
-    MediaFileId, MediaRequestId, NotificationId, PhotoClusterId, PhotoFolderId, PhotoImportId,
-    PlayTarget, PlaylistId, ProblemReportId, RecordingId, RecordingScheduleId, Segment,
-    SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
+    MediaFileId, MediaRequestId, NotificationId, PhotoClusterId, PhotoDetectionId, PhotoFolderId,
+    PhotoImportId, PlayTarget, PlaylistId, ProblemReportId, RecordingId, RecordingScheduleId,
+    Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId, WatchRoomId, WorkId,
+    WorkKind,
 };
 use noflex_storage::{
     domain::{
@@ -34,6 +35,12 @@ use noflex_storage::{
     photo_imports::{
         AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive,
         PhotoImportState,
+    },
+    photo_intelligence::{
+        AnalysisRecord, AnalysisSlot, ClusterCentroid, ClusterPlan, ClusteringState, DetectionKind,
+        DetectionPool, DetectionVector, DuplicatePair, PendingAnalysis, PhotoCluster,
+        PhotoDetection, PhotoMapPoint, PhotoPlace, PhotoSearchLists, PhotoSearchQuery,
+        SlotProgress,
     },
     photo_locked::{PhotoAssetFiles, ResealedFile, SealedUnder},
     photo_saver::{Optimization, PhotoCommit, PhotoFile, PhotoImageFormat},
@@ -120,9 +127,6 @@ macro_rules! transact {
     };
 }
 
-// After `transact!`, which they use.
-mod photo_intelligence;
-mod photo_privacy;
 #[cfg(test)]
 mod photo_scale_tests;
 mod photo_vectors;
@@ -1901,6 +1905,356 @@ impl Storage for TursoStore {
     async fn dismissed_photo_memories(&self, library: LibraryId) -> StorageResult<Vec<String>> {
         let (_schema, conn) = self.reader().await?;
         repo::photo_edits::dismissed_memories(&conn, library).await
+    }
+
+    async fn photo_album_shares_location(&self, album: AlbumId) -> StorageResult<bool> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_privacy::album_shares_location(&conn, album).await
+    }
+
+    async fn set_photo_album_shares_location(
+        &self,
+        album: AlbumId,
+        share: bool,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_privacy::set_album_location(conn, album, share)
+        })
+    }
+
+    async fn partner_share_shows_location(&self, owner: UserId) -> StorageResult<bool> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_privacy::partner_shares_location(&conn, owner).await
+    }
+
+    async fn set_partner_share_location(
+        &self,
+        owner: UserId,
+        partner: UserId,
+        share: bool,
+    ) -> StorageResult<Option<PartnerShare>> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_privacy::set_partner_location(conn, owner, partner, share)
+        })
+    }
+
+    async fn photo_location_shown(&self, viewer: UserId, work: WorkId) -> StorageResult<bool> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_privacy::location_shown(&conn, viewer, work).await
+    }
+
+    async fn photo_library_assets(&self, library: LibraryId) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_privacy::library_assets(&conn, library).await
+    }
+
+    async fn photo_own_album_items(
+        &self,
+        owner: UserId,
+    ) -> StorageResult<Vec<(AlbumId, Vec<WorkId>)>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_privacy::own_album_items(&conn, owner).await
+    }
+
+    async fn photo_analysis_pending(
+        &self,
+        slots: &[AnalysisSlot],
+        limit: u32,
+        after: Option<WorkId>,
+    ) -> StorageResult<Vec<PendingAnalysis>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::pending(&conn, slots, limit, after).await
+    }
+
+    async fn photo_analysis_progress(
+        &self,
+        library: LibraryId,
+        slots: &[AnalysisSlot],
+    ) -> StorageResult<Vec<SlotProgress>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::progress(&conn, library, slots).await
+    }
+
+    async fn record_photo_analysis(&self, record: &AnalysisRecord) -> StorageResult<()> {
+        // Serial: it replaces detections other writes may be pointing at.
+        let library = transact!(self, Lane::Serial, |conn| repo::photo_intelligence::record(
+            conn, record
+        ))?;
+        if let Some((slot, vector)) = &record.semantic {
+            self.photo_vectors
+                .recorded(library, &slot.model, record.work_id, vector)
+                .await;
+        }
+        Ok(())
+    }
+
+    async fn prune_photo_vectors(&self) -> StorageResult<u64> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_intelligence::prune_vectors(conn)
+        })
+    }
+
+    async fn photo_nearest(
+        &self,
+        library: LibraryId,
+        namespace: &str,
+        vector: &[f32],
+        limit: u32,
+    ) -> StorageResult<Vec<(WorkId, f32)>> {
+        let (_schema, conn) = self.reader().await?;
+        self.photo_vectors
+            .nearest(&conn, library, namespace, vector, limit)
+            .await
+    }
+
+    async fn photo_search_lists(
+        &self,
+        library: LibraryId,
+        query: &PhotoSearchQuery,
+    ) -> StorageResult<PhotoSearchLists> {
+        let (_schema, conn) = self.reader().await?;
+        let mut lists = repo::photo_intelligence::search_lists(&conn, library, query).await?;
+        if let Some((namespace, vector)) = &query.vector {
+            lists.semantic = self
+                .photo_vectors
+                .nearest(&conn, library, namespace, vector, query.limit)
+                .await?;
+        }
+        Ok(lists)
+    }
+
+    async fn photo_assets_in(
+        &self,
+        library: LibraryId,
+        ids: &[WorkId],
+    ) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::assets_in(&conn, library, ids).await
+    }
+
+    async fn photo_detection_vectors(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        namespace: &str,
+    ) -> StorageResult<Vec<DetectionVector>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::detection_vectors(&conn, library, kind, namespace).await
+    }
+
+    async fn photo_libraries_unclustered(
+        &self,
+        kind: DetectionKind,
+    ) -> StorageResult<Vec<LibraryId>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::libraries_unclustered(&conn, kind).await
+    }
+
+    async fn photo_detection_vector_page(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        namespace: &str,
+        pool: DetectionPool,
+        after: Option<PhotoDetectionId>,
+        limit: u32,
+    ) -> StorageResult<Vec<DetectionVector>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_clustering::page(&conn, library, kind, namespace, pool, after, limit).await
+    }
+
+    async fn refresh_photo_cluster_centroids(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        namespace: &str,
+    ) -> StorageResult<Vec<ClusterCentroid>> {
+        // Every change to a cluster's members writes its row, so one made
+        // while this reads them conflicts with its write and it runs again.
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_clustering::refresh_centroids(conn, library, kind, namespace)
+        })
+    }
+
+    async fn photo_clustering_states(
+        &self,
+        kind: DetectionKind,
+    ) -> StorageResult<Vec<ClusteringState>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_clustering::states(&conn, kind).await
+    }
+
+    async fn apply_photo_cluster_plan(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        plan: &ClusterPlan,
+    ) -> StorageResult<()> {
+        // Serial: a correction made meanwhile must not be overwritten by a
+        // plan read before it.
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_intelligence::apply_plan(conn, library, kind, plan)
+        })
+    }
+
+    async fn photo_clusters(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        include_hidden: bool,
+    ) -> StorageResult<Vec<PhotoCluster>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::clusters(&conn, library, Some(kind), None, include_hidden).await
+    }
+
+    async fn photo_cluster(
+        &self,
+        library: LibraryId,
+        cluster: PhotoClusterId,
+    ) -> StorageResult<Option<PhotoCluster>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::cluster(&conn, library, cluster).await
+    }
+
+    async fn photo_cluster_assets(
+        &self,
+        library: LibraryId,
+        cluster: PhotoClusterId,
+        limit: u32,
+        offset: u32,
+    ) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::cluster_assets(&conn, library, cluster, limit, offset).await
+    }
+
+    async fn photo_detections_of(
+        &self,
+        library: LibraryId,
+        work: WorkId,
+    ) -> StorageResult<Vec<PhotoDetection>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::detections_of(&conn, library, work).await
+    }
+
+    async fn rename_photo_cluster(
+        &self,
+        library: LibraryId,
+        cluster: PhotoClusterId,
+        name: Option<&str>,
+    ) -> StorageResult<PhotoCluster> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_intelligence::rename_cluster(conn, library, cluster, name)
+        })
+    }
+
+    async fn set_photo_cluster_hidden(
+        &self,
+        library: LibraryId,
+        cluster: PhotoClusterId,
+        hidden: bool,
+    ) -> StorageResult<PhotoCluster> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_intelligence::set_cluster_hidden(conn, library, cluster, hidden)
+        })
+    }
+
+    async fn merge_photo_clusters(
+        &self,
+        library: LibraryId,
+        target: PhotoClusterId,
+        sources: &[PhotoClusterId],
+    ) -> StorageResult<PhotoCluster> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_intelligence::merge_clusters(conn, library, target, sources)
+        })
+    }
+
+    async fn split_photo_cluster(
+        &self,
+        library: LibraryId,
+        detections: &[PhotoDetectionId],
+    ) -> StorageResult<PhotoCluster> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_intelligence::split_cluster(conn, library, detections)
+        })
+    }
+
+    async fn reject_photo_detection(
+        &self,
+        library: LibraryId,
+        detection: PhotoDetectionId,
+    ) -> StorageResult<PhotoDetection> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_intelligence::reject_detection(conn, library, detection)
+        })
+    }
+
+    async fn assign_photo_detection(
+        &self,
+        library: LibraryId,
+        detection: PhotoDetectionId,
+        cluster: PhotoClusterId,
+    ) -> StorageResult<PhotoDetection> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_intelligence::assign_detection(conn, library, detection, cluster)
+        })
+    }
+
+    async fn photo_places(&self, library: LibraryId) -> StorageResult<Vec<PhotoPlace>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::places(&conn, library).await
+    }
+
+    async fn photo_place_of(
+        &self,
+        library: LibraryId,
+        work: WorkId,
+    ) -> StorageResult<Vec<(u32, String)>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::place_of(&conn, library, work).await
+    }
+
+    async fn photo_place_assets(
+        &self,
+        library: LibraryId,
+        place: TagId,
+        limit: u32,
+        offset: u32,
+    ) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::place_assets(&conn, library, place, limit, offset).await
+    }
+
+    async fn photo_map_points(
+        &self,
+        library: LibraryId,
+        limit: u32,
+    ) -> StorageResult<Vec<PhotoMapPoint>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::map_points(&conn, library, limit).await
+    }
+
+    async fn photo_duplicate_pairs(&self, library: LibraryId) -> StorageResult<Vec<DuplicatePair>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_duplicates::pairs(&conn, library).await
+    }
+
+    async fn photo_duplicate_dismissals(
+        &self,
+        library: LibraryId,
+    ) -> StorageResult<Vec<(WorkId, WorkId)>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_intelligence::dismissals(&conn, library).await
+    }
+
+    async fn dismiss_photo_duplicates(
+        &self,
+        library: LibraryId,
+        works: &[WorkId],
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_intelligence::dismiss(conn, library, works)
+        })
     }
 
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>> {

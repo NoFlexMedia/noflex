@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use noflex_core::{LibraryId, PhotoClusterId, TagId, WorkId};
 use noflex_storage::{
-    PhotoIntelligenceStorage, Storage,
+    Storage,
     domain::{Library, LibraryKind, User},
     photo_intelligence::DetectionKind,
     photos::{PhotoFidelity, PhotoLibrary},

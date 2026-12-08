@@ -7,7 +7,7 @@ use std::sync::Arc;
 use noflex_core::{PhotoClusterId, PhotoDetectionId};
 use noflex_graphql::{SchemaContext, build_schema};
 use noflex_storage::{
-    PhotoIntelligenceStorage, PhotoLibrary, Storage,
+    PhotoLibrary, Storage,
     photo_intelligence::{
         AnalysisRecord, AnalysisSlot, ClusterPlan, DetectionKind, NewDetection, NormalizedBox,
         PlaceTag, SlotOutcome,

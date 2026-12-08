@@ -7,10 +7,10 @@ use noflex_core::{
     AlbumCommentId, AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId,
     DownloadedSubtitleId, EditionId, EmbeddingTarget, EpgProgramId, ExportJobId, ExternalId,
     ImageKind, InviteId, LibraryId, LinkedServerId, LiveTvSourceId, MediaFileId, MediaRequestId,
-    NotificationId, OptimizedVersionId, PhotoClusterId, PhotoFolderId, PhotoImportId,
-    PlaySessionId, PlayTarget, PlaylistId, ProblemReportId, RecordingId, RecordingScheduleId,
-    Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId, WatchRoomId, WorkId,
-    WorkKind,
+    NotificationId, OptimizedVersionId, PhotoClusterId, PhotoDetectionId, PhotoFolderId,
+    PhotoImportId, PlaySessionId, PlayTarget, PlaylistId, ProblemReportId, RecordingId,
+    RecordingScheduleId, Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId,
+    WatchRoomId, WorkId, WorkKind,
 };
 use time::OffsetDateTime;
 use tokio::io::AsyncWrite;
@@ -38,6 +38,12 @@ use crate::{
     photo_imports::{
         AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive,
         PhotoImportState,
+    },
+    photo_intelligence::{
+        AnalysisRecord, AnalysisSlot, ClusterCentroid, ClusterPlan, ClusteringState, DetectionKind,
+        DetectionPool, DetectionVector, DuplicatePair, PendingAnalysis, PhotoCluster,
+        PhotoDetection, PhotoMapPoint, PhotoPlace, PhotoSearchLists, PhotoSearchQuery,
+        SlotProgress,
     },
     photo_locked::{PhotoAssetFiles, ResealedFile, SealedUnder},
     photo_saver::{Optimization, PhotoCommit, PhotoFile, PhotoImageFormat},
@@ -80,9 +86,7 @@ pub struct ExportJobCancellation {
 ///
 /// `dyn Storage` is the canonical way the rest of the server consumes this.
 #[async_trait]
-pub trait Storage:
-    crate::PhotoIntelligenceStorage + crate::PhotoPrivacyStorage + Send + Sync + 'static
-{
+pub trait Storage: Send + Sync + 'static {
     // ---- Lifecycle ------------------------------------------------------
     async fn migrate(&self) -> StorageResult<()>;
     async fn health(&self) -> StorageResult<HealthReport>;
@@ -1415,6 +1419,287 @@ pub trait Storage:
     ) -> StorageResult<()>;
     /// The keys of the memories `library`'s owner has hidden.
     async fn dismissed_photo_memories(&self, library: LibraryId) -> StorageResult<Vec<String>>;
+
+    // ---- Photos: location sharing and export ----------------------------
+    // An album's members and a partner see where its owner's photos were
+    // taken only when the owner turned that on; the owner always does.
+    /// Whether `album`'s members see where its photos were taken; false for
+    /// an album that doesn't exist.
+    async fn photo_album_shares_location(&self, album: AlbumId) -> StorageResult<bool>;
+    /// Set whether `album`'s members see where its photos were taken. An
+    /// unknown album is [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn set_photo_album_shares_location(
+        &self,
+        album: AlbumId,
+        share: bool,
+    ) -> StorageResult<()>;
+    /// Whether `owner`'s partner sees where their photos were taken; false
+    /// when they share with no one.
+    async fn partner_share_shows_location(&self, owner: UserId) -> StorageResult<bool>;
+    /// Set whether `owner`'s partner sees where their photos were taken,
+    /// returning the share as it now stands; `None`, changing nothing, unless
+    /// `owner` shares with `partner`. Sharing with a new partner starts
+    /// without it.
+    async fn set_partner_share_location(
+        &self,
+        owner: UserId,
+        partner: UserId,
+        share: bool,
+    ) -> StorageResult<Option<PartnerShare>>;
+    /// Whether `viewer` may see where `work` was taken, in its details and in
+    /// its files' bytes: its owner always, anyone else only through an album
+    /// or a partner share that shows location and grants them the photo.
+    async fn photo_location_shown(&self, viewer: UserId, work: WorkId) -> StorageResult<bool>;
+    /// Every photo and video of `library` but trashed and locked ones, burst
+    /// frames and archived ones included, oldest first.
+    async fn photo_library_assets(&self, library: LibraryId) -> StorageResult<Vec<PhotoAsset>>;
+    /// The albums `owner` owns, oldest first, each with the photos of
+    /// `owner`'s own it holds, as they were added.
+    async fn photo_own_album_items(
+        &self,
+        owner: UserId,
+    ) -> StorageResult<Vec<(AlbumId, Vec<WorkId>)>>;
+
+    // ---- Photos: analysis ------------------------------------------------
+    // Everything here belongs to one library and is read through it.
+    /// Up to `limit` stills with a preview that `slots` haven't all analysed
+    /// with their current model, most recently uploaded first, from just
+    /// after `after` when it's given, so a pass can step past those it's
+    /// putting off. Trashed photos wait until they're restored.
+    async fn photo_analysis_pending(
+        &self,
+        slots: &[AnalysisSlot],
+        limit: u32,
+        after: Option<WorkId>,
+    ) -> StorageResult<Vec<PendingAnalysis>>;
+
+    /// How far each of `slots` has got through `library`'s stills, in the
+    /// order given, counting what [`photo_analysis_pending`] would pick up.
+    ///
+    /// [`photo_analysis_pending`]: Self::photo_analysis_pending
+    async fn photo_analysis_progress(
+        &self,
+        library: LibraryId,
+        slots: &[AnalysisSlot],
+    ) -> StorageResult<Vec<SlotProgress>>;
+
+    /// Write what a pass over `record.work_id` found, all at once. A photo
+    /// that's gone is [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn record_photo_analysis(&self, record: &AnalysisRecord) -> StorageResult<()>;
+
+    /// Drop vectors whose photo or detection is gone, returning how many.
+    async fn prune_photo_vectors(&self) -> StorageResult<u64>;
+
+    /// Photos in `library`, trashed ones aside, nearest `vector` under
+    /// `namespace` first, with their cosine similarity.
+    async fn photo_nearest(
+        &self,
+        library: LibraryId,
+        namespace: &str,
+        vector: &[f32],
+        limit: u32,
+    ) -> StorageResult<Vec<(WorkId, f32)>>;
+
+    /// The ranked lists `query` finds in `library`, for fusing.
+    async fn photo_search_lists(
+        &self,
+        library: LibraryId,
+        query: &PhotoSearchQuery,
+    ) -> StorageResult<PhotoSearchLists>;
+
+    /// `ids` that are photos in `library`, in the order given; the others,
+    /// and trashed and locked ones, are left out.
+    async fn photo_assets_in(
+        &self,
+        library: LibraryId,
+        ids: &[WorkId],
+    ) -> StorageResult<Vec<PhotoAsset>>;
+
+    /// Every detection of `kind` in `library` with its vector under
+    /// `namespace`, for clustering. Trashed photos' are left out.
+    async fn photo_detection_vectors(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        namespace: &str,
+    ) -> StorageResult<Vec<DetectionVector>>;
+
+    /// Libraries with detections of `kind` no clustering pass has
+    /// considered yet ([`DetectionPool::New`]).
+    async fn photo_libraries_unclustered(
+        &self,
+        kind: DetectionKind,
+    ) -> StorageResult<Vec<LibraryId>>;
+
+    /// Up to `limit` of `library`'s detections of `kind` in `pool`, with
+    /// their vectors under `namespace`, in id order after `after`. Trashed
+    /// and locked photos' are left out.
+    async fn photo_detection_vector_page(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        namespace: &str,
+        pool: DetectionPool,
+        after: Option<PhotoDetectionId>,
+        limit: u32,
+    ) -> StorageResult<Vec<DetectionVector>>;
+
+    /// Every cluster of `kind` in `library` with its centroid under
+    /// `namespace`, worked out again first for those whose members changed
+    /// by hand, or whose centroid was found by another model.
+    async fn refresh_photo_cluster_centroids(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        namespace: &str,
+    ) -> StorageResult<Vec<ClusterCentroid>>;
+
+    /// Every library with detections of `kind`, and how regrouping them
+    /// from scratch stands.
+    async fn photo_clustering_states(
+        &self,
+        kind: DetectionKind,
+    ) -> StorageResult<Vec<ClusteringState>>;
+
+    /// Carry out a clustering pass's plan. Detections placed by their owner,
+    /// and confirmed clusters, are left as they are whatever it says; an
+    /// unconfirmed cluster left with nothing in it goes. A full pass marks
+    /// every detection it read considered and records when it ran.
+    async fn apply_photo_cluster_plan(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        plan: &ClusterPlan,
+    ) -> StorageResult<()>;
+
+    /// `library`'s people or pets with a photo, most photographed first.
+    async fn photo_clusters(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        include_hidden: bool,
+    ) -> StorageResult<Vec<PhotoCluster>>;
+
+    async fn photo_cluster(
+        &self,
+        library: LibraryId,
+        cluster: PhotoClusterId,
+    ) -> StorageResult<Option<PhotoCluster>>;
+
+    /// The photos `cluster` is in, newest first, `offset` of them on.
+    async fn photo_cluster_assets(
+        &self,
+        library: LibraryId,
+        cluster: PhotoClusterId,
+        limit: u32,
+        offset: u32,
+    ) -> StorageResult<Vec<PhotoAsset>>;
+
+    /// The faces and pets found in one photo.
+    async fn photo_detections_of(
+        &self,
+        library: LibraryId,
+        work: WorkId,
+    ) -> StorageResult<Vec<PhotoDetection>>;
+
+    /// Name a cluster, or with `None` unname it; either confirms it.
+    async fn rename_photo_cluster(
+        &self,
+        library: LibraryId,
+        cluster: PhotoClusterId,
+        name: Option<&str>,
+    ) -> StorageResult<PhotoCluster>;
+
+    /// Hide or show a cluster; either confirms it.
+    async fn set_photo_cluster_hidden(
+        &self,
+        library: LibraryId,
+        cluster: PhotoClusterId,
+        hidden: bool,
+    ) -> StorageResult<PhotoCluster>;
+
+    /// Move every detection of `sources` into `target`, which is confirmed,
+    /// and delete them. Every cluster must be in `library` and of one kind.
+    async fn merge_photo_clusters(
+        &self,
+        library: LibraryId,
+        target: PhotoClusterId,
+        sources: &[PhotoClusterId],
+    ) -> StorageResult<PhotoCluster>;
+
+    /// Move `detections` into a new confirmed cluster, placed by their
+    /// owner. They must be in `library` and of one kind.
+    async fn split_photo_cluster(
+        &self,
+        library: LibraryId,
+        detections: &[PhotoDetectionId],
+    ) -> StorageResult<PhotoCluster>;
+
+    /// Take a detection out of its cluster for good: it's never put back
+    /// there, and its owner placed it, so only they move it again.
+    async fn reject_photo_detection(
+        &self,
+        library: LibraryId,
+        detection: PhotoDetectionId,
+    ) -> StorageResult<PhotoDetection>;
+
+    /// Put a detection in `cluster`, placed by its owner.
+    async fn assign_photo_detection(
+        &self,
+        library: LibraryId,
+        detection: PhotoDetectionId,
+        cluster: PhotoClusterId,
+    ) -> StorageResult<PhotoDetection>;
+
+    /// Every place `library`'s photos were taken, outermost first.
+    async fn photo_places(&self, library: LibraryId) -> StorageResult<Vec<PhotoPlace>>;
+
+    /// The place names `work` is tagged with, as (level, name): 0 a
+    /// country, 1 a region, 2 a city. Nothing for a locked photo.
+    async fn photo_place_of(
+        &self,
+        library: LibraryId,
+        work: WorkId,
+    ) -> StorageResult<Vec<(u32, String)>>;
+
+    /// Photos taken in `place` or anywhere within it, newest first,
+    /// `offset` of them on.
+    async fn photo_place_assets(
+        &self,
+        library: LibraryId,
+        place: TagId,
+        limit: u32,
+        offset: u32,
+    ) -> StorageResult<Vec<PhotoAsset>>;
+
+    /// Where `library`'s photos with a position were taken, newest first.
+    async fn photo_map_points(
+        &self,
+        library: LibraryId,
+        limit: u32,
+    ) -> StorageResult<Vec<PhotoMapPoint>>;
+
+    /// `library`'s look-alike pairs: perceptual hashes at most
+    /// [`DUPLICATE_HASH_BITS`](crate::photo_intelligence::DUPLICATE_HASH_BITS) apart, or semantic vectors at least
+    /// [`DUPLICATE_COSINE`](crate::photo_intelligence::DUPLICATE_COSINE) alike taken within [`DUPLICATE_MOMENT`](crate::photo_intelligence::DUPLICATE_MOMENT) of each
+    /// other. They're found as each photo's analysis is recorded, so this
+    /// reads no vectors. Pairs with a photo that isn't listed (trashed,
+    /// locked, or a burst's frame behind its cover) and pairs the owner
+    /// dismissed are left out.
+    async fn photo_duplicate_pairs(&self, library: LibraryId) -> StorageResult<Vec<DuplicatePair>>;
+
+    /// Pairs the owner said aren't duplicates.
+    async fn photo_duplicate_dismissals(
+        &self,
+        library: LibraryId,
+    ) -> StorageResult<Vec<(WorkId, WorkId)>>;
+
+    /// Record that none of `works` duplicate each other.
+    async fn dismiss_photo_duplicates(
+        &self,
+        library: LibraryId,
+        works: &[WorkId],
+    ) -> StorageResult<()>;
 
     // ---- Restrictions / target access ----------------------------------
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>>;

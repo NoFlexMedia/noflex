@@ -66,7 +66,7 @@
     { icon: Aperture, title: "Live and Motion Photos", text: "Apple's Live Photos, Google's and Samsung's Motion Photos play their clip, and Top Shot's other frames can stand in for the photo." },
     { icon: Stack, title: "Bursts and RAW+JPEG", text: "A burst is one photo with its frames behind it, and a RAW shot alongside a JPEG is kept with it as one." },
     { icon: Panorama, title: "360° panoramas", text: "Photo spheres open in a viewer you can look around in." },
-    { icon: Sun, title: "HEIC, HEVC and HDR", text: "Photos and videos come in as phones make them. Videos get an AV1 copy that browsers play, and an HDR photo's gain map is kept in its copy." },
+    { icon: Sun, title: "HEIC, HEVC and HDR", text: "Photos and videos come in as phones make them. HEVC videos become AV1 that browsers play, on the server's graphics card or processor as you choose, and an HDR photo's gain map is kept in its copy." },
   ];
 </script>
 

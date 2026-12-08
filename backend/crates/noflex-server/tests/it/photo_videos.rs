@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Phones' videos, end to end: what they're probed as, the frame standing
-//! for them, which get an AV1 copy, what the copy keeps, and that it's kept
-//! only to stand in for the original.
+//! for them, which get a copy, what the copy keeps, and that it's kept only
+//! to stand in for the original.
 //!
 //! The clips are made here with the ffmpeg on hand, as phones write them:
 //! an iPhone's portrait 10-bit HLG HEVC in QuickTime, stored landscape and
@@ -18,7 +18,7 @@ use axum::{
 };
 use noflex_core::WorkId;
 use noflex_server::photos::{Deriver, Ingest, Optimizer, PhotoKeys};
-use noflex_storage::{PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoMedia};
+use noflex_storage::{PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoMedia, PhotoVideoEncoding};
 use time::{Duration, OffsetDateTime};
 use tower::ServiceExt as _;
 
@@ -216,9 +216,9 @@ async fn stored_codecs(f: &Fixture, file: &PhotoFile) -> Option<String> {
 }
 
 /// An iPhone's HLG HEVC: its true size upright, a poster frame the right
-/// way up and tone-mapped, and codecs browsers are asked about. At a
-/// phone's bits a pixel it gets no copy, which couldn't stand in for it:
-/// a browser that can't play HEVC has it transcoded live.
+/// way up and tone-mapped, and codecs browsers are asked about. In a
+/// library that keeps videos' originals it gets no copy: a browser that
+/// can't play HEVC has it transcoded live.
 #[tokio::test]
 async fn an_iphone_hlg_clip_is_probed_pictured_and_kept() {
     let f = fixture().await;
@@ -274,6 +274,7 @@ async fn an_iphone_hlg_clip_is_probed_pictured_and_kept() {
         "probed as shown, which a transcode sizes it by"
     );
 
+    choose(&f, work, PhotoVideoEncoding::Original).await;
     let optimizer = Optimizer::new(ingest.clone());
     assert_eq!(optimizer.optimize_once().await, 1);
     let all = files(&f, work).await;
@@ -286,9 +287,9 @@ async fn an_iphone_hlg_clip_is_probed_pictured_and_kept() {
     assert!(primary(&files(&f, work).await, PhotoFileOrigin::Upload).is_some());
 }
 
-/// HEVC recorded generously gets a copy that keeps its HDR, its upright
-/// picture, frame rate, audio and Apple's keys, and that copy stands in
-/// for the original once the grace period is over.
+/// HEVC gets a copy that keeps its HDR, its upright picture, frame rate,
+/// audio and Apple's keys, and that copy stands in for the original once the
+/// grace period is over.
 #[tokio::test]
 async fn generous_hevc_is_copied_keeping_its_hdr() {
     let f = fixture().await;
@@ -306,7 +307,7 @@ async fn generous_hevc_is_copied_keeping_its_hdr() {
     let original = primary(&all, PhotoFileOrigin::Upload).expect("the original");
     let copy = primary(&all, PhotoFileOrigin::Optimized).expect("a copy");
     assert!(
-        copy.size_bytes * 3 <= original.size_bytes * 2,
+        copy.size_bytes < original.size_bytes,
         "kept only to stand in"
     );
     assert_eq!((copy.width, copy.height), (Some(180), Some(320)));
@@ -394,6 +395,53 @@ async fn video_browsers_play_is_copied_only_to_save_space() {
     let dense_files = files(&f, works[2]).await;
     assert!(primary(&dense_files, PhotoFileOrigin::Upload).is_none());
     assert!(primary(&files(&f, works[1]).await, PhotoFileOrigin::Upload).is_some());
+}
+
+/// A library that chose x264 copies generous H.264 as H.264.
+#[tokio::test]
+async fn a_library_choosing_x264_gets_h264_copies() {
+    let f = fixture().await;
+    let Some(dense) = plain_clip(f.dir.path(), &["-c:v", "libx264", "-crf", "0"], "dense.mp4")
+    else {
+        return;
+    };
+    let ingest = ingest(&f).await;
+    let (_, work) = upload(&f, "dense.mp4", &dense).await;
+    Deriver::new(ingest.clone(), "ffmpeg".into())
+        .run_once()
+        .await;
+    choose(&f, work, PhotoVideoEncoding::H264Software).await;
+    assert_eq!(Optimizer::new(ingest.clone()).optimize_once().await, 1);
+    let all = files(&f, work).await;
+    let copy = primary(&all, PhotoFileOrigin::Optimized).expect("a copy");
+    assert!(
+        stored_codecs(&f, copy)
+            .await
+            .is_some_and(|c| c.starts_with("avc1.64")),
+        "H.264 High: {:?}",
+        stored_codecs(&f, copy).await
+    );
+}
+
+/// Set how the library holding `work` makes its video copies.
+async fn choose(f: &Fixture, work: WorkId, encoding: PhotoVideoEncoding) {
+    let asset = f
+        .store
+        .get_photo_asset(work)
+        .await
+        .expect("asset")
+        .expect("there");
+    let mut library = f
+        .store
+        .get_photo_library(asset.library_id)
+        .await
+        .expect("library")
+        .expect("there");
+    library.video_encoding = Some(encoding);
+    f.store
+        .update_photo_library(&library)
+        .await
+        .expect("update");
 }
 
 /// Each frame's time in the video `bytes`, in seconds, in order.

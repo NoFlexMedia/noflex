@@ -62,7 +62,8 @@ pub use photo_locked::{PhotoAssetFiles, ResealedFile, SealedUnder};
 pub use photo_privacy::PhotoPrivacyStorage;
 pub use photo_saver::{
     Optimization, PhotoCommit, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoImageFormat,
-    PhotoKeptReason,
+    PhotoKeptReason, PhotoVideoChoices, PhotoVideoEffort, PhotoVideoEncoders, PhotoVideoEncoding,
+    PhotoVideoEncodingStatus, PhotoVideoOption, PhotoVideoPolicy, PhotoVideoSettings,
 };
 pub use photo_sharing::{
     AlbumAccess, AlbumActivity, AlbumActivityKind, AlbumMember, AlbumRole, LinkTokens,

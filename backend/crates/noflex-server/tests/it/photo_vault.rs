@@ -131,6 +131,8 @@ async fn fixture() -> Fixture {
                 saver_format: noflex_storage::PhotoImageFormat::Avif,
                 // A megapixel, so `big_jpeg` is copied however compact.
                 saver_max_megapixels: Some(1),
+                video_encoding: None,
+                video_effort: Default::default(),
             },
         )
         .await

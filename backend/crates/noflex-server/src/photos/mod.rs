@@ -43,7 +43,7 @@ mod trash;
 mod trim;
 mod unlocks;
 mod vault;
-mod video;
+pub mod video;
 mod zip;
 
 pub use analysis::{InferenceRunner, PhotoAnalysisWorker, face_model, pet_model, workloads};

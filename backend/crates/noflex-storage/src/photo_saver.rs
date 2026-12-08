@@ -226,3 +226,326 @@ pub struct PhotoHeldOriginal {
     /// When the original goes; null while it's kept for good.
     pub original_discard_at: Option<OffsetDateTime>,
 }
+
+/// How the storage saver makes a video's copy: in which codec, and on the
+/// server's graphics hardware or its processor. In the order a library that
+/// hasn't chosen is offered them ([`PhotoVideoEncoders::recommended`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum PhotoVideoEncoding {
+    /// AV1 on the graphics hardware: small copies, made quickly.
+    #[graphql(name = "AV1_HARDWARE")]
+    Av1Hardware,
+    /// AV1 on the processor (SVT-AV1): the smallest copies, and the slowest.
+    #[graphql(name = "AV1_SOFTWARE")]
+    Av1Software,
+    /// H.264 on the graphics hardware: copies anything plays.
+    #[graphql(name = "H264_HARDWARE")]
+    H264Hardware,
+    /// H.264 on the processor (x264).
+    #[graphql(name = "H264_SOFTWARE")]
+    H264Software,
+    /// No copy: every video keeps its original.
+    Original,
+}
+
+impl PhotoVideoEncoding {
+    pub const ALL: [Self; 5] = [
+        Self::Av1Hardware,
+        Self::Av1Software,
+        Self::H264Hardware,
+        Self::H264Software,
+        Self::Original,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Av1Hardware => "av1_hardware",
+            Self::Av1Software => "av1_software",
+            Self::H264Hardware => "h264_hardware",
+            Self::H264Software => "h264_software",
+            Self::Original => "original",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.as_str() == text)
+    }
+
+    /// Whether it runs on the processor, where [`PhotoVideoEffort`] applies.
+    pub fn is_software(self) -> bool {
+        matches!(self, Self::Av1Software | Self::H264Software)
+    }
+}
+
+/// How hard a processor encoder works on a video's copy: more effort makes
+/// a smaller copy and takes longer. Graphics hardware has none to choose.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize, Enum,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PhotoVideoEffort {
+    Quick,
+    #[default]
+    Balanced,
+    Thorough,
+}
+
+impl PhotoVideoEffort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Quick => "quick",
+            Self::Balanced => "balanced",
+            Self::Thorough => "thorough",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Quick, Self::Balanced, Self::Thorough]
+            .into_iter()
+            .find(|e| e.as_str() == text)
+    }
+}
+
+/// What an administrator lets every library make its video copies with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhotoVideoPolicy {
+    /// The encodings a library may choose, in [`PhotoVideoEncoding::ALL`]'s
+    /// order. Never empty.
+    pub allowed: Vec<PhotoVideoEncoding>,
+    /// The most effort a library may ask of a processor encoder.
+    pub max_effort: PhotoVideoEffort,
+}
+
+impl Default for PhotoVideoPolicy {
+    fn default() -> Self {
+        Self {
+            allowed: PhotoVideoEncoding::ALL.to_vec(),
+            max_effort: PhotoVideoEffort::Balanced,
+        }
+    }
+}
+
+/// Which of the video encodings this server can run, found when it starts:
+/// hardware only once it has encoded a frame.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PhotoVideoEncoders {
+    /// What encodes AV1 in hardware (`Intel Quick Sync`); `None` when
+    /// nothing here does.
+    pub av1_hardware: Option<String>,
+    /// What encodes H.264 in hardware.
+    pub h264_hardware: Option<String>,
+    /// Whether ffmpeg has SVT-AV1.
+    pub av1_software: bool,
+    /// Whether ffmpeg has x264.
+    pub h264_software: bool,
+}
+
+impl PhotoVideoEncoders {
+    /// SVT-AV1 and x264 alone, as a server without working hardware has.
+    pub fn software() -> Self {
+        Self {
+            av1_software: true,
+            h264_software: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether this server can make copies with `encoding`.
+    pub fn available(&self, encoding: PhotoVideoEncoding) -> bool {
+        match encoding {
+            PhotoVideoEncoding::Av1Hardware => self.av1_hardware.is_some(),
+            PhotoVideoEncoding::Av1Software => self.av1_software,
+            PhotoVideoEncoding::H264Hardware => self.h264_hardware.is_some(),
+            PhotoVideoEncoding::H264Software => self.h264_software,
+            PhotoVideoEncoding::Original => true,
+        }
+    }
+
+    /// The hardware `encoding` runs on; `None` for the processor's.
+    pub fn hardware(&self, encoding: PhotoVideoEncoding) -> Option<&str> {
+        match encoding {
+            PhotoVideoEncoding::Av1Hardware => self.av1_hardware.as_deref(),
+            PhotoVideoEncoding::H264Hardware => self.h264_hardware.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The encodings `policy` allows that run here, in
+    /// [`PhotoVideoEncoding::ALL`]'s order.
+    pub fn offered(&self, policy: &PhotoVideoPolicy) -> Vec<PhotoVideoEncoding> {
+        PhotoVideoEncoding::ALL
+            .into_iter()
+            .filter(|e| policy.allowed.contains(e) && self.available(*e))
+            .collect()
+    }
+
+    /// What a library that hasn't chosen gets: the first offered, so
+    /// hardware AV1 wherever it's allowed and runs. With nothing offered,
+    /// videos keep their originals.
+    pub fn recommended(&self, policy: &PhotoVideoPolicy) -> PhotoVideoEncoding {
+        self.offered(policy)
+            .first()
+            .copied()
+            .unwrap_or(PhotoVideoEncoding::Original)
+    }
+
+    /// What applies to a library that chose `chosen` at `effort`: its own
+    /// encoding while it's offered, else the recommended one, and its effort
+    /// no more than the policy's most.
+    pub fn resolve(
+        &self,
+        policy: &PhotoVideoPolicy,
+        chosen: Option<PhotoVideoEncoding>,
+        effort: PhotoVideoEffort,
+    ) -> (PhotoVideoEncoding, PhotoVideoEffort) {
+        let offered = self.offered(policy);
+        let encoding = chosen
+            .filter(|e| offered.contains(e))
+            .unwrap_or_else(|| self.recommended(policy));
+        (encoding, effort.min(policy.max_effort))
+    }
+}
+
+/// One way a library may make its video copies.
+#[derive(Debug, Clone, PartialEq, Eq, SimpleObject)]
+pub struct PhotoVideoOption {
+    pub encoding: PhotoVideoEncoding,
+    /// The hardware it runs on (`Intel Quick Sync`); null on the processor.
+    pub hardware: Option<String>,
+}
+
+/// What a library may choose for its video copies.
+#[derive(Debug, Clone, PartialEq, Eq, SimpleObject)]
+pub struct PhotoVideoChoices {
+    /// What it may choose from, best first; `ORIGINAL` among them only when
+    /// the administrator allows it.
+    pub offered: Vec<PhotoVideoOption>,
+    /// What applies while it hasn't chosen.
+    pub recommended: PhotoVideoEncoding,
+    /// The most effort it may ask of the processor's encoders.
+    pub max_effort: PhotoVideoEffort,
+}
+
+/// One encoding as an administrator sees it.
+#[derive(Debug, Clone, PartialEq, Eq, SimpleObject)]
+pub struct PhotoVideoEncodingStatus {
+    pub encoding: PhotoVideoEncoding,
+    /// Whether libraries may choose it.
+    pub allowed: bool,
+    /// Whether this server can run it: hardware once it has encoded a frame
+    /// at startup.
+    pub available: bool,
+    pub hardware: Option<String>,
+}
+
+/// The server-wide video policy, with what this server can run.
+#[derive(Debug, Clone, PartialEq, Eq, SimpleObject)]
+pub struct PhotoVideoSettings {
+    /// Every encoding, best first.
+    pub encodings: Vec<PhotoVideoEncodingStatus>,
+    pub max_effort: PhotoVideoEffort,
+    /// What a library that hasn't chosen gets.
+    pub recommended: PhotoVideoEncoding,
+}
+
+impl PhotoVideoEncoders {
+    /// What a library may choose under `policy`.
+    pub fn choices(&self, policy: &PhotoVideoPolicy) -> PhotoVideoChoices {
+        PhotoVideoChoices {
+            offered: self
+                .offered(policy)
+                .into_iter()
+                .map(|encoding| PhotoVideoOption {
+                    encoding,
+                    hardware: self.hardware(encoding).map(str::to_string),
+                })
+                .collect(),
+            recommended: self.recommended(policy),
+            max_effort: policy.max_effort,
+        }
+    }
+
+    /// `policy` as an administrator sees it here.
+    pub fn settings(&self, policy: &PhotoVideoPolicy) -> PhotoVideoSettings {
+        PhotoVideoSettings {
+            encodings: PhotoVideoEncoding::ALL
+                .into_iter()
+                .map(|encoding| PhotoVideoEncodingStatus {
+                    encoding,
+                    allowed: policy.allowed.contains(&encoding),
+                    available: self.available(encoding),
+                    hardware: self.hardware(encoding).map(str::to_string),
+                })
+                .collect(),
+            max_effort: policy.max_effort,
+            recommended: self.recommended(policy),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn encoders(av1_hardware: bool) -> PhotoVideoEncoders {
+        PhotoVideoEncoders {
+            av1_hardware: av1_hardware.then(|| "Intel Quick Sync".into()),
+            h264_hardware: Some("Intel Quick Sync".into()),
+            av1_software: true,
+            h264_software: true,
+        }
+    }
+
+    #[test]
+    fn hardware_av1_is_recommended_where_it_runs_and_svt_av1_where_it_doesn_t() {
+        let policy = PhotoVideoPolicy::default();
+        assert_eq!(
+            encoders(true).recommended(&policy),
+            PhotoVideoEncoding::Av1Hardware
+        );
+        assert_eq!(
+            encoders(false).recommended(&policy),
+            PhotoVideoEncoding::Av1Software
+        );
+    }
+
+    #[test]
+    fn a_choice_no_longer_offered_falls_back_and_effort_is_capped() {
+        let policy = PhotoVideoPolicy {
+            allowed: vec![
+                PhotoVideoEncoding::H264Software,
+                PhotoVideoEncoding::Original,
+            ],
+            max_effort: PhotoVideoEffort::Balanced,
+        };
+        assert_eq!(
+            encoders(true).resolve(
+                &policy,
+                Some(PhotoVideoEncoding::Av1Software),
+                PhotoVideoEffort::Thorough
+            ),
+            (PhotoVideoEncoding::H264Software, PhotoVideoEffort::Balanced)
+        );
+        assert_eq!(
+            encoders(true).resolve(
+                &policy,
+                Some(PhotoVideoEncoding::Original),
+                PhotoVideoEffort::Quick
+            ),
+            (PhotoVideoEncoding::Original, PhotoVideoEffort::Quick)
+        );
+    }
+
+    #[test]
+    fn hardware_allowed_but_absent_leaves_originals() {
+        let policy = PhotoVideoPolicy {
+            allowed: vec![PhotoVideoEncoding::Av1Hardware],
+            max_effort: PhotoVideoEffort::Balanced,
+        };
+        assert_eq!(
+            encoders(false).recommended(&policy),
+            PhotoVideoEncoding::Original
+        );
+    }
+}

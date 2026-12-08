@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use noflex_storage::error::StorageResult;
+use noflex_storage::{
+    PhotoVideoEffort, PhotoVideoEncoding, PhotoVideoPolicy,
+    error::{StorageError, StorageResult},
+};
 use turso::{Connection, Value};
 
 use crate::{
@@ -80,6 +83,61 @@ pub(crate) async fn set_enabled_models(conn: &Connection, models: &[String]) -> 
         "INSERT INTO server_settings (id, enabled_models) VALUES (1, ?1) \
          ON CONFLICT(id) DO UPDATE SET enabled_models = excluded.enabled_models",
         vec![Value::Text(to_json(&models)?)],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
+pub(crate) async fn photo_video_policy(conn: &Connection) -> StorageResult<PhotoVideoPolicy> {
+    let mut rows = conn
+        .query(
+            "SELECT photo_video_allowed, photo_video_max_effort FROM server_settings",
+            (),
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut policy = PhotoVideoPolicy::default();
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(policy);
+    };
+    if let Some(allowed) = col_text_opt(&row.get_value(0).map_err(map_turso)?)? {
+        let names: Vec<String> = parse_json(&allowed)?;
+        let allowed: Vec<_> = PhotoVideoEncoding::ALL
+            .into_iter()
+            .filter(|e| names.iter().any(|n| n == e.as_str()))
+            .collect();
+        if !allowed.is_empty() {
+            policy.allowed = allowed;
+        }
+    }
+    if let Some(effort) = col_text_opt(&row.get_value(1).map_err(map_turso)?)? {
+        policy.max_effort = PhotoVideoEffort::parse(&effort).ok_or_else(|| {
+            StorageError::Backend(format!("unknown video effort: {effort}").into())
+        })?;
+    }
+    Ok(policy)
+}
+
+pub(crate) async fn set_photo_video_policy(
+    conn: &Connection,
+    policy: &PhotoVideoPolicy,
+) -> StorageResult<()> {
+    if policy.allowed.is_empty() {
+        return Err(StorageError::InvalidInput(
+            "allow at least one way to keep videos".into(),
+        ));
+    }
+    let names: Vec<&str> = policy.allowed.iter().map(|e| e.as_str()).collect();
+    conn.execute(
+        "INSERT INTO server_settings (id, photo_video_allowed, photo_video_max_effort) \
+         VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET \
+             photo_video_allowed = excluded.photo_video_allowed, \
+             photo_video_max_effort = excluded.photo_video_max_effort",
+        vec![
+            Value::Text(to_json(&names)?),
+            Value::Text(policy.max_effort.as_str().into()),
+        ],
     )
     .await
     .map_err(map_turso)?;

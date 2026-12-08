@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What each user's Photos library takes up, for administrators: bytes
-//! and the policy behind them, never what's in it.
+//! and the policy behind them, never what's in it. And what every library
+//! may make its video copies with.
 
 use std::sync::Arc;
 
 use async_graphql::{Context, Object, SimpleObject};
-use noflex_storage::{Storage, User, photos::PhotoUsage};
+use noflex_storage::{
+    PhotoVideoEffort, PhotoVideoEncoding, PhotoVideoPolicy, PhotoVideoSettings, Storage, User,
+    photos::{PhotoUsage, video_encoders},
+};
 
 use crate::access;
 
@@ -30,11 +34,31 @@ pub struct UserPhotoUsage {
     pub require_encryption: bool,
 }
 
+fn storage<'a>(ctx: &'a Context<'_>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
+    ctx.data::<Arc<dyn Storage>>()
+        .map_err(|_| async_graphql::Error::new("storage not configured"))
+}
+
+fn gql_err(e: noflex_storage::StorageError) -> async_graphql::Error {
+    async_graphql::Error::new(e.to_string())
+}
+
 #[derive(Default)]
 pub struct PhotoAdminQuery;
 
 #[Object]
 impl PhotoAdminQuery {
+    /// What Photos libraries may make their video copies with, and what
+    /// this server can run. Administrator only.
+    async fn photo_video_settings(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<PhotoVideoSettings> {
+        access::require_admin(ctx)?;
+        let policy = storage(ctx)?.photo_video_policy().await.map_err(gql_err)?;
+        Ok(video_encoders(ctx).settings(&policy))
+    }
+
     /// Every user's Photos usage and policy, largest first. Administrator
     /// only.
     async fn photo_usage_by_user(
@@ -76,5 +100,41 @@ impl PhotoAdminQuery {
                 .then_with(|| a.user.username.cmp(&b.user.username))
         });
         Ok(rows)
+    }
+}
+
+#[derive(Default)]
+pub struct PhotoAdminMutation;
+
+#[Object]
+impl PhotoAdminMutation {
+    /// Set what every Photos library may make its video copies with, and the
+    /// most effort it may ask of the processor's encoders. A library whose
+    /// choice is no longer allowed takes the recommended one; copies already
+    /// made stay. At least one encoding must be allowed. Administrator only.
+    async fn set_photo_video_policy(
+        &self,
+        ctx: &Context<'_>,
+        allowed: Vec<PhotoVideoEncoding>,
+        max_effort: PhotoVideoEffort,
+    ) -> async_graphql::Result<PhotoVideoSettings> {
+        access::require_admin(ctx)?;
+        let policy = PhotoVideoPolicy {
+            allowed: PhotoVideoEncoding::ALL
+                .into_iter()
+                .filter(|e| allowed.contains(e))
+                .collect(),
+            max_effort,
+        };
+        if policy.allowed.is_empty() {
+            return Err(async_graphql::Error::new(
+                "allow at least one way to keep videos",
+            ));
+        }
+        storage(ctx)?
+            .set_photo_video_policy(&policy)
+            .await
+            .map_err(gql_err)?;
+        Ok(video_encoders(ctx).settings(&policy))
     }
 }

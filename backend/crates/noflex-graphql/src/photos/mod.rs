@@ -112,6 +112,13 @@ pub struct PhotoLibrarySettingsInput {
     /// The most a still's copy keeps; null leaves it. Copies already made
     /// stay as they are.
     pub saver_max_size: Option<noflex_storage::PhotoCopySize>,
+    /// How the storage saver makes a video's copy, one of
+    /// `videoChoices.offered`; null leaves it. Copies already made stay as
+    /// they are.
+    pub video_encoding: Option<noflex_storage::PhotoVideoEncoding>,
+    /// How hard the processor's encoders work, at most
+    /// `videoChoices.maxEffort`; null leaves it.
+    pub video_effort: Option<noflex_storage::PhotoVideoEffort>,
 }
 
 /// The largest file an upload takes, in bytes.
@@ -417,6 +424,8 @@ impl PhotosMutation {
             created_at: OffsetDateTime::now_utc(),
             saver_format: noflex_storage::PhotoImageFormat::Avif,
             saver_max_megapixels: Some(noflex_storage::DEFAULT_SAVER_MEGAPIXELS),
+            video_encoding: None,
+            video_effort: Default::default(),
         };
         match storage.create_photo_library(&library, &photos).await {
             Ok(()) => Ok(photos),
@@ -590,6 +599,26 @@ impl PhotosMutation {
         }
         if let Some(size) = input.saver_max_size {
             photos.saver_max_megapixels = size.megapixels();
+        }
+        if input.video_encoding.is_some() || input.video_effort.is_some() {
+            let policy = storage.photo_video_policy().await.map_err(gql_err)?;
+            let choices = noflex_storage::photos::video_encoders(ctx).choices(&policy);
+            if let Some(encoding) = input.video_encoding {
+                if !choices.offered.iter().any(|o| o.encoding == encoding) {
+                    return Err(async_graphql::Error::new(
+                        "that way of keeping videos isn't offered on this server",
+                    ));
+                }
+                photos.video_encoding = Some(encoding);
+            }
+            if let Some(effort) = input.video_effort {
+                if effort > choices.max_effort {
+                    return Err(async_graphql::Error::new(
+                        "your administrator allows less effort than that",
+                    ));
+                }
+                photos.video_effort = effort;
+            }
         }
         storage
             .update_photo_library(&photos)

@@ -11,11 +11,13 @@
 //!   size or compressed about as far, one with transparency, one too large
 //!   to decode safely, and one whose copy saves too little. Why is
 //!   recorded ([`Optimization::Kept`]).
-//! - A video kept optimized, or a Live Photo's clip, gets an AV1 copy only
-//!   where one may stand in for it ([`video::VideoProbe::copy`]), and keeps
-//!   it only at two thirds of the original's size or less. Nothing is
-//!   copied for browsers: one that can't play a video has it transcoded
-//!   live. Every video is probed, so the stream stack can choose.
+//! - A video kept optimized, or a Live Photo's clip, gets a copy in AV1 or
+//!   H.264, made on the processor or the graphics hardware as its library
+//!   chose within what the administrator allows, only where one may stand
+//!   in for it ([`video::VideoProbe::copy`]). It's kept at two thirds of
+//!   the original's size or less, or, converting a codec few browsers play
+//!   (HEVC) or an old one, whenever it's smaller. Every video is probed, so
+//!   the stream stack can choose what to send a browser.
 //! - Once an asset's `original_discard_at` passes, each copy is decoded
 //!   whole and its size checked before the upload it stands for goes.
 //! - An original goes only when its copies keep the whole capture: an
@@ -76,6 +78,7 @@ impl From<noflex_storage::StorageError> for OptimizeError {
 /// Makes optimized copies and discards originals, in the background.
 pub struct Optimizer {
     ingest: Arc<Ingest>,
+    encoders: video::VideoEncoders,
     pressure: PressureHandle,
     task: BackgroundTaskHandle,
     deriving: Option<tokio::sync::watch::Receiver<bool>>,
@@ -85,10 +88,18 @@ impl Optimizer {
     pub fn new(ingest: Arc<Ingest>) -> Self {
         Self {
             ingest,
+            encoders: video::VideoEncoders::software(),
             pressure: PressureHandle::unmonitored(),
             task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::PhotoOptimize),
             deriving: None,
         }
+    }
+
+    /// Make video copies with `encoders`, rather than SVT-AV1 and x264
+    /// alone.
+    pub fn with_video_encoders(mut self, encoders: video::VideoEncoders) -> Self {
+        self.encoders = encoders;
+        self
     }
 
     /// Hold back between assets while the host is under pressure.
@@ -394,8 +405,8 @@ impl Optimizer {
     }
 
     /// Probe `upload` for the stream stack, and when a copy is `wanted`,
-    /// its AV1 copy if it gets one ([`video::VideoProbe::copy`]) and it
-    /// comes out small enough to stand in for it.
+    /// its copy if it gets one ([`video::VideoProbe::copy`]) and it comes
+    /// out small enough to stand in for it.
     async fn video(
         &self,
         asset: &PhotoAsset,
@@ -409,7 +420,12 @@ impl Optimizer {
         if !wanted {
             return Ok(None);
         }
-        if let video::CopyPlan::Keep(why) = probe.copy() {
+        let Some(encoder) = self.video_encoder(asset).await? else {
+            tracing::info!(work = %asset.work_id, file = %upload.media_file_id, "photos: a video keeps its original, as its library keeps videos' originals");
+            return Ok(None);
+        };
+        let plan = probe.copy(encoder.codec());
+        if let video::CopyPlan::Keep(why) = plan {
             tracing::info!(work = %asset.work_id, file = %upload.media_file_id, why, "photos: a video keeps its original, uncopied");
             return Ok(None);
         }
@@ -429,10 +445,17 @@ impl Optimizer {
         let temp = key.place(dir.join(format!(".{}.tmp", uuid::Uuid::now_v7())));
         let mut writer = key.create(&temp, id.into_uuid().as_bytes())?;
         let mut size_bytes = 0u64;
-        let encoded = video::video_av1(self.ingest.ffmpeg(), &lease, &probe, |chunk| {
-            size_bytes += chunk.len() as u64;
-            writer.write_all(chunk)
-        })
+        let encoded = video::video_copy(
+            self.ingest.ffmpeg(),
+            &lease,
+            &probe,
+            &encoder,
+            plan,
+            |chunk| {
+                size_bytes += chunk.len() as u64;
+                writer.write_all(chunk)
+            },
+        )
         .await;
         let finished = encoded.map_err(OptimizeError::from).and_then(|()| {
             writer.finish()?.sync_all()?;
@@ -443,7 +466,7 @@ impl Optimizer {
             let _ = std::fs::remove_file(&temp);
             return Err(error);
         }
-        if !shrinks(size_bytes, upload.size_bytes) {
+        if !plan.keeps(size_bytes, upload.size_bytes) {
             tracing::info!(work = %asset.work_id, file = %upload.media_file_id, size_bytes, "photos: a video's copy came out too large to stand in, so the original is kept");
             let _ = tokio::fs::remove_file(&path).await;
             return Ok(None);
@@ -457,6 +480,25 @@ impl Optimizer {
             path,
         );
         Ok(Some(copy))
+    }
+
+    /// What makes `asset`'s video copies, as its library chose within the
+    /// administrator's policy; `None` when its videos keep their originals.
+    async fn video_encoder(
+        &self,
+        asset: &PhotoAsset,
+    ) -> Result<Option<video::CopyEncoder>, OptimizeError> {
+        let storage = self.ingest.storage();
+        let library = storage
+            .get_photo_library(asset.library_id)
+            .await?
+            .ok_or(noflex_storage::StorageError::NotFound)?;
+        let policy = storage.photo_video_policy().await?;
+        let (encoding, effort) =
+            self.encoders
+                .summary()
+                .resolve(&policy, library.video_encoding, library.video_effort);
+        Ok(self.encoders.encoder(encoding, effort))
     }
 
     /// Keep what the video copies among `files` were probed as.
@@ -645,21 +687,15 @@ fn copy_of(
 }
 
 /// Whether `copy` stands in for the upload it was made from, which then
-/// goes: a still's always, a video's only when [`shrinks`] says so, as the
-/// store judges it too.
+/// goes: a still's always, a video's only when it's smaller, as the store
+/// judges it too (`replaces!` in its `photo_saver.rs`). A video's copy is
+/// kept only once [`video::CopyPlan::keeps`] it, which may ask for more.
 fn stands_in(copy: &PhotoFile, files: &[PhotoFile]) -> bool {
     !copy.mime.starts_with("video/")
         || files
             .iter()
             .find(|u| Some(u.media_file_id) == copy.source_id)
-            .is_some_and(|u| shrinks(copy.size_bytes, u.size_bytes))
-}
-
-/// Whether a video's copy of `copy` bytes is worth what re-encoding an
-/// original of `original` bytes loses: two thirds of its size or less
-/// (`replaces!` in the store's `photo_saver.rs`).
-fn shrinks(copy: u64, original: u64) -> bool {
-    copy.saturating_mul(3) <= original.saturating_mul(2)
+            .is_some_and(|u| copy.size_bytes < u.size_bytes)
 }
 
 /// A still's size as shown, orientation applied.

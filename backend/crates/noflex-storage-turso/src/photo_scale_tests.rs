@@ -69,6 +69,8 @@ async fn library(store: &TursoStore, name: &str) -> LibraryId {
                 created_at: now,
                 saver_format: noflex_storage::PhotoImageFormat::Avif,
                 saver_max_megapixels: Some(noflex_storage::DEFAULT_SAVER_MEGAPIXELS),
+                video_encoding: None,
+                video_effort: Default::default(),
             },
         )
         .await

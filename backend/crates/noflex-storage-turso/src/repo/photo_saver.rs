@@ -828,10 +828,10 @@ pub(crate) async fn mark_verified(conn: &Connection, file: MediaFileId) -> Stora
 }
 
 /// Whether the optimized copy `o` stands in for the upload whose media file
-/// is `u_id`: a still's always, a video's only when it's at most two thirds
-/// of its size, as a larger one isn't worth what re-encoding loses
-/// (`docs/IMAGE_ENCODING.md#optimized-videos`). The optimizer keeps no other
-/// video copy.
+/// is `u_id`: a still's always, a video's only when it's smaller. The
+/// optimizer keeps a video's copy only when it saves enough
+/// (`docs/IMAGE_ENCODING.md#optimized-videos`): this guards against one
+/// that doesn't.
 macro_rules! replaces {
     ($o:literal, $u_id:literal) => {
         concat!(
@@ -840,10 +840,10 @@ macro_rules! replaces {
             ".mime NOT LIKE 'video/%' OR (SELECT size_bytes FROM media_files \
              WHERE id = ",
             $o,
-            ".media_file_id) * 3 <= (SELECT size_bytes FROM media_files \
+            ".media_file_id) < (SELECT size_bytes FROM media_files \
              WHERE id = ",
             $u_id,
-            ") * 2)"
+            "))"
         )
     };
 }

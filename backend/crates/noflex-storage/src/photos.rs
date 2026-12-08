@@ -84,6 +84,17 @@ pub struct PhotoLibrary {
     #[serde(default = "default_saver_megapixels")]
     #[graphql(skip)]
     pub saver_max_megapixels: Option<u32>,
+    /// How the storage saver makes a video's copy, as the owner chose it;
+    /// `None` takes what the server recommends. Read through
+    /// `videoEncoding`, which says what applies.
+    #[serde(default)]
+    #[graphql(skip)]
+    pub video_encoding: Option<crate::PhotoVideoEncoding>,
+    /// How hard a processor encoder works on a video's copy, as the owner
+    /// chose it. Read through `videoEffort`.
+    #[serde(default)]
+    #[graphql(skip)]
+    pub video_effort: crate::PhotoVideoEffort,
 }
 
 /// The most a still's storage-saver copy keeps.
@@ -455,6 +466,42 @@ impl PhotoLibrary {
         PhotoCopySize::of(self.saver_max_megapixels)
     }
 
+    /// How the storage saver makes a video's copy: the library's own
+    /// choice while it's offered, else what the server recommends.
+    async fn video_encoding(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<crate::PhotoVideoEncoding> {
+        Ok(self.video_choice(ctx).await?.0)
+    }
+
+    /// How hard the processor's encoders work on its video copies, within
+    /// the administrator's most.
+    async fn video_effort(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<crate::PhotoVideoEffort> {
+        Ok(self.video_choice(ctx).await?.1)
+    }
+
+    /// Whether it chose `videoEncoding` itself, rather than taking what the
+    /// server recommends.
+    async fn video_encoding_chosen(&self) -> bool {
+        self.video_encoding.is_some()
+    }
+
+    /// What it may choose for its video copies.
+    async fn video_choices(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<crate::PhotoVideoChoices> {
+        let policy = crate::domain::complex_storage(ctx)?
+            .photo_video_policy()
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(video_encoders(ctx).choices(&policy))
+    }
+
     /// The most days `originalGraceDays` may be, and what applies while it's
     /// null, as the administrator set.
     async fn max_original_grace_days(&self, ctx: &async_graphql::Context<'_>) -> u32 {
@@ -509,6 +556,27 @@ impl PhotoLibrary {
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))
     }
+}
+
+impl PhotoLibrary {
+    /// Its video encoding and effort as they apply.
+    async fn video_choice(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<(crate::PhotoVideoEncoding, crate::PhotoVideoEffort)> {
+        let policy = crate::domain::complex_storage(ctx)?
+            .photo_video_policy()
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(video_encoders(ctx).resolve(&policy, self.video_encoding, self.video_effort))
+    }
+}
+
+/// What this server encodes video copies with, as the schema was given it.
+pub fn video_encoders(ctx: &async_graphql::Context<'_>) -> crate::PhotoVideoEncoders {
+    ctx.data_opt::<crate::PhotoVideoEncoders>()
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// Whether an asset is a still or a video.

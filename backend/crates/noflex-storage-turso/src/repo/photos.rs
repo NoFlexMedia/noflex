@@ -4,7 +4,9 @@ use noflex_core::{LibraryId, MediaFileId, UserId, WorkId};
 use noflex_storage::{
     domain::{Library, MediaFile},
     error::{StorageError, StorageResult},
-    photo_saver::{PhotoCommit, PhotoFileRole, PhotoImageFormat},
+    photo_saver::{
+        PhotoCommit, PhotoFileRole, PhotoImageFormat, PhotoVideoEffort, PhotoVideoEncoding,
+    },
     photos::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
         PhotoLibrary, PhotoLocation, PhotoMedia, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
@@ -22,7 +24,8 @@ use crate::{
 };
 
 const LIBRARY_COLUMNS: &str = "library_id, owner_id, default_fidelity, original_grace_days, \
-     pregenerate_previews, created_at, encrypted, saver_format, saver_max_megapixels";
+     pregenerate_previews, created_at, encrypted, saver_format, saver_max_megapixels, \
+     video_encoding, video_effort";
 
 pub(crate) fn id(uuid: uuid::Uuid) -> Value {
     Value::Blob(uuid_to_blob(uuid))
@@ -159,7 +162,7 @@ pub(crate) async fn create_library(
     conn.execute(
         &format!(
             "INSERT INTO photo_libraries ({LIBRARY_COLUMNS}) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
         ),
         vec![
             id(library.id.into_uuid()),
@@ -171,11 +174,19 @@ pub(crate) async fn create_library(
             Value::Integer(i64::from(photos.encrypted)),
             Value::Text(saver_format_to_text(photos.saver_format).to_string()),
             opt_u32(photos.saver_max_megapixels),
+            video_encoding(photos),
+            Value::Text(photos.video_effort.as_str().into()),
         ],
     )
     .await
     .map_err(map_turso)?;
     Ok(())
+}
+
+fn video_encoding(photos: &PhotoLibrary) -> Value {
+    photos
+        .video_encoding
+        .map_or(Value::Null, |e| Value::Text(e.as_str().into()))
 }
 
 fn library_from_row(row: &Row) -> StorageResult<PhotoLibrary> {
@@ -195,6 +206,20 @@ fn library_from_row(row: &Row) -> StorageResult<PhotoLibrary> {
         encrypted: col_int(&get(6)?)? != 0,
         saver_format: text_to_saver_format(col_text(&get(7)?)?)?,
         saver_max_megapixels: u32_opt(&get(8)?)?,
+        video_encoding: col_text_opt(&get(9)?)?
+            .map(|text| {
+                PhotoVideoEncoding::parse(&text).ok_or_else(|| {
+                    StorageError::Backend(format!("unknown video encoding: {text}").into())
+                })
+            })
+            .transpose()?,
+        video_effort: {
+            let value = get(10)?;
+            let text = col_text(&value)?;
+            PhotoVideoEffort::parse(text).ok_or_else(|| {
+                StorageError::Backend(format!("unknown video effort: {text}").into())
+            })?
+        },
     })
 }
 
@@ -252,7 +277,7 @@ pub(crate) async fn update_library(conn: &Connection, photos: &PhotoLibrary) -> 
         .execute(
             "UPDATE photo_libraries SET default_fidelity = ?2, original_grace_days = ?3, \
                  pregenerate_previews = ?4, encrypted = ?5, saver_format = ?6, \
-                 saver_max_megapixels = ?7 \
+                 saver_max_megapixels = ?7, video_encoding = ?8, video_effort = ?9 \
              WHERE library_id = ?1",
             vec![
                 id(photos.library_id.into_uuid()),
@@ -262,6 +287,8 @@ pub(crate) async fn update_library(conn: &Connection, photos: &PhotoLibrary) -> 
                 Value::Integer(i64::from(photos.encrypted)),
                 Value::Text(saver_format_to_text(photos.saver_format).to_string()),
                 opt_u32(photos.saver_max_megapixels),
+                video_encoding(photos),
+                Value::Text(photos.video_effort.as_str().into()),
             ],
         )
         .await

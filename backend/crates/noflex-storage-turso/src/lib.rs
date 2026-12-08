@@ -2461,6 +2461,18 @@ impl Storage for TursoStore {
             repo::server_settings::set_enabled_models(conn, &models)
         })
     }
+    async fn photo_video_policy(&self) -> StorageResult<noflex_storage::PhotoVideoPolicy> {
+        let (_schema, conn) = self.reader().await?;
+        repo::server_settings::photo_video_policy(&conn).await
+    }
+    async fn set_photo_video_policy(
+        &self,
+        policy: &noflex_storage::PhotoVideoPolicy,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::server_settings::set_photo_video_policy(conn, policy)
+        })
+    }
     async fn content_category_counts(
         &self,
         access_user_id: Option<UserId>,

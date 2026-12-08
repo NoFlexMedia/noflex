@@ -1297,6 +1297,8 @@ mod tests {
                             created_at: now,
                             saver_format: Default::default(),
                             saver_max_megapixels: None,
+                            video_encoding: None,
+                            video_effort: Default::default(),
                         },
                     )
                     .await

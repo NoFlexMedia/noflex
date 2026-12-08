@@ -1737,6 +1737,11 @@ pub trait Storage:
     /// despite their terms, by dir; empty until one does.
     async fn enabled_models(&self) -> StorageResult<Vec<String>>;
     async fn set_enabled_models(&self, models: Vec<String>) -> StorageResult<()>;
+    /// What Photos libraries may make their video copies with; every
+    /// encoding at balanced effort until an administrator says otherwise.
+    async fn photo_video_policy(&self) -> StorageResult<crate::PhotoVideoPolicy>;
+    /// Errors with `InvalidInput` when it allows nothing.
+    async fn set_photo_video_policy(&self, policy: &crate::PhotoVideoPolicy) -> StorageResult<()>;
 
     /// The categories with at least one top-level work, in
     /// [`ContentCategory::ALL`][crate::domain::ContentCategory::ALL] order.

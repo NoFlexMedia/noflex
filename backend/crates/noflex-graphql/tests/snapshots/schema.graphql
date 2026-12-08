@@ -4932,6 +4932,13 @@ type Mutation {
 	"""
 	setPhotoAlbumFidelity(id: ID!, fidelity: PhotoFidelity): PhotoAlbum!
 	"""
+	Set what every Photos library may make its video copies with, and the
+	most effort it may ask of the processor's encoders. A library whose
+	choice is no longer allowed takes the recommended one; copies already
+	made stay. At least one encoding must be allowed. Administrator only.
+	"""
+	setPhotoVideoPolicy(allowed: [PhotoVideoEncoding!]!, maxEffort: PhotoVideoEffort!): PhotoVideoSettings!
+	"""
 	Set what a user may do with Photos. It gates only what comes next:
 	a library they already have stays. Administrator only.
 	"""
@@ -6647,6 +6654,25 @@ type PhotoLibrary {
 	"""
 	saverMaxSize: PhotoCopySize!
 	"""
+	How the storage saver makes a video's copy: the library's own
+	choice while it's offered, else what the server recommends.
+	"""
+	videoEncoding: PhotoVideoEncoding!
+	"""
+	How hard the processor's encoders work on its video copies, within
+	the administrator's most.
+	"""
+	videoEffort: PhotoVideoEffort!
+	"""
+	Whether it chose `videoEncoding` itself, rather than taking what the
+	server recommends.
+	"""
+	videoEncodingChosen: Boolean!
+	"""
+	What it may choose for its video copies.
+	"""
+	videoChoices: PhotoVideoChoices!
+	"""
 	The most days `originalGraceDays` may be, and what applies while it's
 	null, as the administrator set.
 	"""
@@ -6695,6 +6721,17 @@ input PhotoLibrarySettingsInput {
 	stay as they are.
 	"""
 	saverMaxSize: PhotoCopySize
+	"""
+	How the storage saver makes a video's copy, one of
+	`videoChoices.offered`; null leaves it. Copies already made stay as
+	they are.
+	"""
+	videoEncoding: PhotoVideoEncoding
+	"""
+	How hard the processor's encoders work, at most
+	`videoChoices.maxEffort`; null leaves it.
+	"""
+	videoEffort: PhotoVideoEffort
 }
 
 """
@@ -7085,6 +7122,106 @@ type PhotoUsage {
 	made while their original is kept.
 	"""
 	derivedBytes: Int!
+}
+
+"""
+What a library may choose for its video copies.
+"""
+type PhotoVideoChoices {
+	"""
+	What it may choose from, best first; `ORIGINAL` among them only when
+	the administrator allows it.
+	"""
+	offered: [PhotoVideoOption!]!
+	"""
+	What applies while it hasn't chosen.
+	"""
+	recommended: PhotoVideoEncoding!
+	"""
+	The most effort it may ask of the processor's encoders.
+	"""
+	maxEffort: PhotoVideoEffort!
+}
+
+"""
+How hard a processor encoder works on a video's copy: more effort makes
+a smaller copy and takes longer. Graphics hardware has none to choose.
+"""
+enum PhotoVideoEffort {
+	QUICK
+	BALANCED
+	THOROUGH
+}
+
+"""
+How the storage saver makes a video's copy: in which codec, and on the
+server's graphics hardware or its processor. In the order a library that
+hasn't chosen is offered them ([`PhotoVideoEncoders::recommended`]).
+"""
+enum PhotoVideoEncoding {
+	"""
+	AV1 on the graphics hardware: small copies, made quickly.
+	"""
+	AV1_HARDWARE
+	"""
+	AV1 on the processor (SVT-AV1): the smallest copies, and the slowest.
+	"""
+	AV1_SOFTWARE
+	"""
+	H.264 on the graphics hardware: copies anything plays.
+	"""
+	H264_HARDWARE
+	"""
+	H.264 on the processor (x264).
+	"""
+	H264_SOFTWARE
+	"""
+	No copy: every video keeps its original.
+	"""
+	ORIGINAL
+}
+
+"""
+One encoding as an administrator sees it.
+"""
+type PhotoVideoEncodingStatus {
+	encoding: PhotoVideoEncoding!
+	"""
+	Whether libraries may choose it.
+	"""
+	allowed: Boolean!
+	"""
+	Whether this server can run it: hardware once it has encoded a frame
+	at startup.
+	"""
+	available: Boolean!
+	hardware: String
+}
+
+"""
+One way a library may make its video copies.
+"""
+type PhotoVideoOption {
+	encoding: PhotoVideoEncoding!
+	"""
+	The hardware it runs on (`Intel Quick Sync`); null on the processor.
+	"""
+	hardware: String
+}
+
+"""
+The server-wide video policy, with what this server can run.
+"""
+type PhotoVideoSettings {
+	"""
+	Every encoding, best first.
+	"""
+	encodings: [PhotoVideoEncodingStatus!]!
+	maxEffort: PhotoVideoEffort!
+	"""
+	What a library that hasn't chosen gets.
+	"""
+	recommended: PhotoVideoEncoding!
 }
 
 """
@@ -9042,6 +9179,11 @@ type Query {
 	own; anyone else's is for administrators.
 	"""
 	photoPolicy(userId: ID): PhotoPolicy!
+	"""
+	What Photos libraries may make their video copies with, and what
+	this server can run. Administrator only.
+	"""
+	photoVideoSettings: PhotoVideoSettings!
 	"""
 	Every user's Photos usage and policy, largest first. Administrator
 	only.

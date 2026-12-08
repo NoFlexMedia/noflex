@@ -1123,6 +1123,8 @@ mod tests {
                     created_at: OffsetDateTime::now_utc(),
                     saver_format: PhotoImageFormat::Avif,
                     saver_max_megapixels: None,
+                    video_encoding: None,
+                    video_effort: Default::default(),
                 },
             )
             .await

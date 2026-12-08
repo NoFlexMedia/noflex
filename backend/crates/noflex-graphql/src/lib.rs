@@ -217,6 +217,7 @@ pub struct Mutation(
     storage_locations::StorageLocationsMutation,
     local_urls::LocalUrlsMutation,
     photo_saver::PhotoSaverMutation,
+    photo_admin::PhotoAdminMutation,
     photos::PhotosMutation,
     photos::LockedFolderMutation,
     photos::PhotoTransferMutation,
@@ -1034,6 +1035,9 @@ pub struct SchemaContext {
     /// What the administrator set for every Photos library. Absent → the
     /// defaults.
     pub photos: Option<noflex_storage::PhotoServerSettings>,
+    /// What this server can make Photos' video copies with. Absent →
+    /// SVT-AV1 and x264 alone.
+    pub photo_video_encoders: Option<noflex_storage::PhotoVideoEncoders>,
     /// Wakes the server's photo edit renderer. Absent → saved edits wait for
     /// its next round.
     pub photo_edit_wake: Option<PhotoEditWake>,
@@ -1186,6 +1190,10 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
         builder = builder.data(public_url);
     }
     builder = builder.data(ctx.photos.unwrap_or_default());
+    builder = builder.data(
+        ctx.photo_video_encoders
+            .unwrap_or_else(noflex_storage::PhotoVideoEncoders::software),
+    );
     if let Some(storage_locations) = ctx.storage_locations {
         builder = builder.data(storage_locations);
     }

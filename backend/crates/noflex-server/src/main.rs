@@ -697,6 +697,13 @@ async fn run(
     )
     .await;
     tracing::info!(codecs = ?usable_codecs, "usable transcode codecs");
+    let photo_video_encoders = noflex_server::photos::video::VideoEncoders::detect(
+        &ffmpeg_path,
+        resolved_hwaccel,
+        &hw_detect,
+    )
+    .await;
+    tracing::info!(encoders = ?photo_video_encoders, "photos: video copy encoders");
     let live_codecs = usable_codecs
         .iter()
         .copied()
@@ -867,6 +874,7 @@ async fn run(
         photos: Some(noflex_storage::PhotoServerSettings {
             original_grace_days: cfg.photos.original_grace_days,
         }),
+        photo_video_encoders: Some(photo_video_encoders.summary()),
     });
     let download_output_dir = cfg.download_dir();
     std::fs::create_dir_all(&download_output_dir)
@@ -908,6 +916,7 @@ async fn run(
     );
     Arc::new(
         noflex_server::photos::Optimizer::new(photo_ingest.clone())
+            .with_video_encoders(photo_video_encoders)
             .with_pressure(pressure.clone())
             .with_task(task(noflex_plugin_host::BackgroundTaskKind::PhotoOptimize))
             .after(photo_deriver.busy()),

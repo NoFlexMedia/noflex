@@ -1,24 +1,43 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! A library's videos: what ffprobe says of one, the frame that stands for
-//! it, and its storage-saver copy in AV1.
+//! it, and its storage-saver copy.
 //!
 //! A video is read as the transcoder reads a library's files
 //! ([`ProbeReport`]), and the report is kept in its file's `probe_json` with
 //! the RFC 6381 codecs a browser is asked about ([`VideoProbe::stored`]).
 //!
-//! A copy is made only where it may save space ([`VideoProbe::copy`],
-//! `docs/IMAGE_ENCODING.md#optimized-videos`): never of AV1, and of anything
-//! else only from [`COPY_FROM_BPP`] bits a pixel. It's kept only when it's
-//! much smaller, which a phone's HEVC, at about 0.1 bits a pixel, seldom
-//! allows. Browsers that can't play a video are sent it transcoded live by
-//! the stream stack, never a copy made for them.
+//! A copy is made in AV1 or H.264, on the processor or the graphics
+//! hardware, as its library chose within what the administrator allows
+//! ([`CopyEncoder`], [`VideoEncoders`]). Which videos get one
+//! ([`VideoProbe::copy`], `docs/IMAGE_ENCODING.md#optimized-videos`):
+//!
+//! - Never one already in the copy's codec or a more efficient one, nor an
+//!   HDR video as H.264, which would lose its HDR.
+//! - H.264 and VP9, which everything plays, only from [`COPY_FROM_BPP`]
+//!   bits a pixel ([`COPY_FROM_BPP_H264`] for an H.264 copy), and the copy
+//!   is kept only at two thirds of the original's size or less: a phone's
+//!   video, at about 0.1 bits a pixel, seldom allows it.
+//! - Anything else (HEVC, which Firefox and many browsers can't play, and
+//!   older codecs: MJPEG, MPEG-2, ProRes, DV) is converted, and the copy
+//!   kept whenever it's smaller than the original.
+//!
+//! A browser that can't play what's kept is sent it transcoded live by the
+//! stream stack.
 
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
 
 use image::RgbImage;
 use noflex_core::VideoCodec;
-use noflex_transcoder::{ProbeReport, hls, probe::map_audio_codec};
+use noflex_storage::{PhotoVideoEffort, PhotoVideoEncoders, PhotoVideoEncoding};
+use noflex_transcoder::{
+    Encoder, HwDetect, ProbeReport, encoder::HwBackend, hls, hwdetect::encoder_works,
+    probe::map_audio_codec,
+};
 use tokio::io::AsyncReadExt as _;
 
 use super::{
@@ -26,22 +45,29 @@ use super::{
     loopback::Lease,
 };
 
-/// The copy: SVT-AV1's visual-quality tune at the CRF that keeps phones'
-/// video at about SSIMULACRA2 80 against itself (`docs/IMAGE_ENCODING.md`).
+/// SVT-AV1's CRF: with its visual-quality tune, it keeps phones' video at
+/// about SSIMULACRA2 80 against itself (`docs/IMAGE_ENCODING.md`).
 pub const VIDEO_CRF: u8 = 20;
-pub const VIDEO_PRESET: u8 = 6;
 /// SVT-AV1's tune: 0 is visual quality, which holds a clip's worst frames
 /// up where PSNR's lets them sag.
 const VIDEO_TUNE: u8 = 0;
+/// x264's CRF: H.264's usual "looks like the source", which an H.264 copy
+/// needs as its codec spends about twice AV1's bits for the same picture.
+pub const H264_CRF: u8 = 18;
 /// Seconds between the copy's keyframes, so a seek decodes at most this much.
 const KEYFRAME_SECONDS: u8 = 2;
-/// Bits a pixel a source needs before its copy is worth making: below it,
-/// no H.264 measured, and no phone's HEVC, came out at two thirds of its
-/// size.
+/// Bits a pixel an H.264 or VP9 source needs before an AV1 copy is worth
+/// making: below it, no H.264 measured, and no phone's HEVC, came out at
+/// two thirds of its size.
 pub const COPY_FROM_BPP: f64 = 0.3;
+/// The same for an H.264 copy of H.264: twice [`COPY_FROM_BPP`], as H.264
+/// needs about twice AV1's bits for the same picture.
+pub const COPY_FROM_BPP_H264: f64 = 0.6;
 /// The most a copy's video spends, against its source's bits a second, so
 /// a hard clip isn't encoded far past its original only to be thrown away.
 pub const CAP_OF_SOURCE: f64 = 0.8;
+/// The same for a conversion, which is kept up to its original's size.
+pub const CAP_OF_CONVERTED: f64 = 1.0;
 /// The copy's Opus, per channel, when its audio isn't AAC.
 const OPUS_BPS_PER_CHANNEL: u32 = 80_000;
 
@@ -79,10 +105,35 @@ pub struct VideoProbe {
 /// Whether a video gets a copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyPlan {
-    /// An AV1 copy, kept if it comes out small enough to stand in.
-    Copy,
+    /// A copy, kept if it comes out small enough to stand in
+    /// ([`CopyPlan::keeps`]).
+    Copy {
+        /// It converts a codec few browsers play, or an old one: kept
+        /// whenever it's smaller, rather than at two thirds.
+        converts: bool,
+    },
     /// None, for this reason: the original is kept as it is.
     Keep(&'static str),
+}
+
+impl CopyPlan {
+    /// Whether a copy of `copy` bytes stands in for an `original` of its
+    /// bytes, as this plan says.
+    pub fn keeps(self, copy: u64, original: u64) -> bool {
+        match self {
+            Self::Copy { converts: true } => copy < original,
+            Self::Copy { converts: false } => copy.saturating_mul(3) <= original.saturating_mul(2),
+            Self::Keep(_) => false,
+        }
+    }
+
+    /// What its copy spends at most, against its source's bits a second.
+    fn cap(self) -> f64 {
+        match self {
+            Self::Copy { converts: true } => CAP_OF_CONVERTED,
+            _ => CAP_OF_SOURCE,
+        }
+    }
 }
 
 impl VideoProbe {
@@ -147,18 +198,39 @@ impl VideoProbe {
         (pixels > 0.0).then(|| rate / pixels)
     }
 
-    /// Whether to make a copy. AV1 has none: a copy would be the same codec
-    /// at a lower quality. Anything else has one only from [`COPY_FROM_BPP`]
-    /// bits a pixel up, as below it a copy at [`VIDEO_CRF`] saves too little
-    /// to stand in for it. Whether a browser plays it doesn't count: the
-    /// stream stack transcodes for one that can't.
-    pub fn copy(&self) -> CopyPlan {
-        match self.report.video.as_ref().map(|v| v.codec) {
-            Some(VideoCodec::Av1) => CopyPlan::Keep("already AV1"),
-            _ if self.bits_per_pixel().is_some_and(|bpp| bpp < COPY_FROM_BPP) => {
+    /// Whether to make a copy in `codec` (AV1 or H.264).
+    ///
+    /// None of a video already in `codec` or a more efficient one: a copy
+    /// would be the same picture at a lower quality, or larger. None as
+    /// H.264 of HDR, which it would lose. H.264 and VP9, which everything
+    /// plays, only from [`COPY_FROM_BPP`] (or [`COPY_FROM_BPP_H264`]) bits a
+    /// pixel up, as below it a copy saves too little to stand in for it.
+    /// Anything else is converted.
+    pub fn copy(&self, codec: VideoCodec) -> CopyPlan {
+        let source = self.report.video.as_ref().map(|v| v.codec);
+        let sparse = |from: f64| self.bits_per_pixel().is_some_and(|bpp| bpp < from);
+        if codec == VideoCodec::Av1 {
+            return match source {
+                Some(VideoCodec::Av1) => CopyPlan::Keep("already AV1"),
+                Some(VideoCodec::H264 | VideoCodec::Vp9) if sparse(COPY_FROM_BPP) => {
+                    CopyPlan::Keep("already few bits a pixel")
+                }
+                Some(VideoCodec::H264 | VideoCodec::Vp9) => CopyPlan::Copy { converts: false },
+                _ => CopyPlan::Copy { converts: true },
+            };
+        }
+        if self.shape.hdr {
+            return CopyPlan::Keep("HDR, which an H.264 copy loses");
+        }
+        match source {
+            Some(VideoCodec::H265 | VideoCodec::Vp9 | VideoCodec::Av1 | VideoCodec::Vvc) => {
+                CopyPlan::Keep("already in a more efficient codec than H.264")
+            }
+            Some(VideoCodec::H264) if sparse(COPY_FROM_BPP_H264) => {
                 CopyPlan::Keep("already few bits a pixel")
             }
-            _ => CopyPlan::Copy,
+            Some(VideoCodec::H264) => CopyPlan::Copy { converts: false },
+            _ => CopyPlan::Copy { converts: true },
         }
     }
 
@@ -278,14 +350,304 @@ pub async fn poster_frame(
         .ok_or_else(|| EncodeError::Failed("no frame".into()))
 }
 
-/// The options making the copy of `probe`'s video, after its input.
+/// The encoders this server makes video copies with: hardware once it has
+/// encoded a frame, on the backend the transcoder resolved.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VideoEncoders {
+    pub av1_hardware: Option<Encoder>,
+    pub h264_hardware: Option<Encoder>,
+    pub av1_software: bool,
+    pub h264_software: bool,
+    /// The render node a VAAPI encoder opens.
+    pub vaapi_device: Option<PathBuf>,
+}
+
+impl VideoEncoders {
+    /// SVT-AV1 and x264 alone.
+    pub fn software() -> Self {
+        Self {
+            av1_software: true,
+            h264_software: true,
+            ..Self::default()
+        }
+    }
+
+    /// What `det` found ffmpeg has, with hardware on `backend` proven by
+    /// encoding a frame. VideoToolbox and Media Foundation aren't used: the
+    /// one has no AV1 encoder, and neither has a constant-quality mode
+    /// that holds across their hardware.
+    pub async fn detect(ffmpeg: &Path, backend: HwBackend, det: &HwDetect) -> Self {
+        let built = |encoder: Encoder| det.encoders.iter().any(|n| n == encoder.video_flag());
+        let vaapi_device = det.vaapi_device.clone();
+        let hardware = |codec| {
+            let encoder = crate::hwaccel::pick_encoder(backend, codec);
+            let usable = encoder.is_hardware()
+                && !matches!(backend, HwBackend::VideoToolbox | HwBackend::Mf)
+                && built(encoder);
+            let device = vaapi_device.clone();
+            async move {
+                (usable && encoder_works(ffmpeg, encoder, device.as_deref()).await)
+                    .then_some(encoder)
+            }
+        };
+        let av1_hardware = hardware(VideoCodec::Av1).await;
+        let h264_hardware = hardware(VideoCodec::H264).await;
+        Self {
+            av1_hardware,
+            h264_hardware,
+            av1_software: built(Encoder::SoftwareAv1),
+            h264_software: built(Encoder::Software264),
+            vaapi_device,
+        }
+    }
+
+    /// What libraries are offered, for the API.
+    pub fn summary(&self) -> PhotoVideoEncoders {
+        PhotoVideoEncoders {
+            av1_hardware: self
+                .av1_hardware
+                .map(|e| hardware_name(e.backend()).to_string()),
+            h264_hardware: self
+                .h264_hardware
+                .map(|e| hardware_name(e.backend()).to_string()),
+            av1_software: self.av1_software,
+            h264_software: self.h264_software,
+        }
+    }
+
+    /// What makes copies as `encoding` at `effort`; `None` when it keeps
+    /// originals or doesn't run here.
+    pub fn encoder(
+        &self,
+        encoding: PhotoVideoEncoding,
+        effort: PhotoVideoEffort,
+    ) -> Option<CopyEncoder> {
+        let encoder = match encoding {
+            PhotoVideoEncoding::Av1Hardware => self.av1_hardware?,
+            PhotoVideoEncoding::H264Hardware => self.h264_hardware?,
+            PhotoVideoEncoding::Av1Software if self.av1_software => Encoder::SoftwareAv1,
+            PhotoVideoEncoding::H264Software if self.h264_software => Encoder::Software264,
+            _ => return None,
+        };
+        Some(CopyEncoder {
+            encoder,
+            effort,
+            vaapi_device: self.vaapi_device.clone(),
+        })
+    }
+}
+
+/// The hardware a backend names, as an administrator knows it.
+fn hardware_name(backend: HwBackend) -> &'static str {
+    match backend {
+        HwBackend::Nvenc => "NVIDIA NVENC",
+        HwBackend::Qsv => "Intel Quick Sync",
+        HwBackend::Vaapi => "VA-API",
+        HwBackend::Amf => "AMD AMF",
+        HwBackend::VideoToolbox => "VideoToolbox",
+        HwBackend::Mf => "Media Foundation",
+        HwBackend::Software => "processor",
+    }
+}
+
+/// The encoder making a copy, and how hard it works.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyEncoder {
+    /// SVT-AV1, x264, or an AV1 or H.264 hardware encoder.
+    pub encoder: Encoder,
+    /// Applies to SVT-AV1 and x264; hardware runs at its best quality.
+    pub effort: PhotoVideoEffort,
+    pub vaapi_device: Option<PathBuf>,
+}
+
+impl CopyEncoder {
+    /// The codec it makes.
+    pub fn codec(&self) -> VideoCodec {
+        match self.encoder {
+            Encoder::SoftwareAv1
+            | Encoder::VaapiAv1
+            | Encoder::NvencAv1
+            | Encoder::QsvAv1
+            | Encoder::AmfAv1 => VideoCodec::Av1,
+            _ => VideoCodec::H264,
+        }
+    }
+
+    /// SVT-AV1's preset: preset 4 is about 7% smaller than 6 for half again
+    /// its time, and 8 about 10% larger in 60% of it
+    /// (`docs/IMAGE_ENCODING.md#effort`). 10 and up are meant for tooling
+    /// and may show artifacts.
+    fn svt_preset(&self) -> u8 {
+        match self.effort {
+            PhotoVideoEffort::Quick => 8,
+            PhotoVideoEffort::Balanced => 6,
+            PhotoVideoEffort::Thorough => 4,
+        }
+    }
+
+    /// x264's preset.
+    fn x264_preset(&self) -> &'static str {
+        match self.effort {
+            PhotoVideoEffort::Quick => "veryfast",
+            PhotoVideoEffort::Balanced => "medium",
+            PhotoVideoEffort::Thorough => "slower",
+        }
+    }
+
+    /// What goes before the input: the device a VAAPI encoder opens.
+    pub fn global_args(&self) -> Vec<String> {
+        self.encoder.extra_args(self.vaapi_device.as_deref())
+    }
+
+    /// The video's encoding options for a copy of a `hdr` picture, spending
+    /// at most `cap_kbps`.
+    fn video_args(&self, hdr: bool, cap_kbps: Option<u64>) -> Vec<String> {
+        let mut args: Vec<String> = vec!["-c:v".into(), self.encoder.video_flag().into()];
+        let push = |args: &mut Vec<String>, items: &[&str]| {
+            args.extend(items.iter().map(|s| (*s).to_string()));
+        };
+        let av1 = self.codec() == VideoCodec::Av1;
+        // Hardware keeps 10 bits only for HDR, which needs them: an 8-bit
+        // frame is what every encoder here proved it takes.
+        let ten_bit = av1 && hdr;
+        match self.encoder {
+            Encoder::SoftwareAv1 => {
+                push(&mut args, &["-pix_fmt", "yuv420p10le", "-preset"]);
+                args.push(self.svt_preset().to_string());
+                args.extend(["-crf".into(), VIDEO_CRF.to_string()]);
+                let mut params = format!("tune={VIDEO_TUNE}:keyint={KEYFRAME_SECONDS}s");
+                // Capped CRF: a source too sparse for the CRF's quality
+                // isn't copied larger than it, only a little less sharp.
+                if let Some(kbps) = cap_kbps {
+                    params.push_str(&format!(":mbr={kbps}"));
+                }
+                args.extend(["-svtav1-params".into(), params]);
+                return args;
+            }
+            Encoder::Software264 => {
+                push(&mut args, &["-pix_fmt", "yuv420p", "-preset"]);
+                args.push(self.x264_preset().into());
+                args.extend(["-crf".into(), H264_CRF.to_string()]);
+                push_cap(&mut args, cap_kbps);
+            }
+            _ => match self.encoder.backend() {
+                HwBackend::Nvenc => {
+                    let format = if ten_bit { "p010le" } else { "yuv420p" };
+                    push(&mut args, &["-pix_fmt", format]);
+                    // Its best preset, with the look-ahead and adaptive
+                    // quantization a constant-quality encode leans on.
+                    push(
+                        &mut args,
+                        &[
+                            "-preset",
+                            "p7",
+                            "-tune",
+                            "hq",
+                            "-rc",
+                            "vbr",
+                            "-b:v",
+                            "0",
+                            "-rc-lookahead",
+                            "32",
+                            "-spatial-aq",
+                            "1",
+                            "-temporal-aq",
+                            "1",
+                            "-cq",
+                        ],
+                    );
+                    args.push(hardware_quality(self.encoder).to_string());
+                    push_cap(&mut args, cap_kbps);
+                }
+                // Intel's ICQ takes its own 1-51 scale whatever the codec on
+                // some drivers and refuses AV1's on others; a constant
+                // quantizer means the same everywhere. `-q:v` makes Quick
+                // Sync's constant.
+                HwBackend::Qsv => {
+                    let format = if ten_bit { "p010le" } else { "nv12" };
+                    push(
+                        &mut args,
+                        &["-pix_fmt", format, "-preset", "veryslow", "-q:v"],
+                    );
+                    args.push(hardware_quality(self.encoder).to_string());
+                }
+                HwBackend::Vaapi => {
+                    let format = if ten_bit { "p010" } else { "nv12" };
+                    args.extend(["-vf".into(), format!("format={format},hwupload")]);
+                    push(&mut args, &["-rc_mode", "CQP", "-global_quality"]);
+                    args.push(hardware_quality(self.encoder).to_string());
+                }
+                _ => {
+                    let format = if ten_bit { "p010le" } else { "nv12" };
+                    push(
+                        &mut args,
+                        &[
+                            "-pix_fmt",
+                            format,
+                            "-quality",
+                            "quality",
+                            "-rc",
+                            "qvbr",
+                            "-qvbr_quality_level",
+                        ],
+                    );
+                    args.push(hardware_quality(self.encoder).to_string());
+                    push_cap(&mut args, cap_kbps);
+                }
+            },
+        }
+        if !av1 {
+            push(&mut args, &["-profile:v", "high"]);
+        }
+        args.extend([
+            "-force_key_frames".into(),
+            format!("expr:gte(t,n_forced*{KEYFRAME_SECONDS})"),
+        ]);
+        push(&mut args, self.encoder.forced_keyframe_args());
+        args
+    }
+}
+
+/// A hardware encoder's quality, on its own scale, near SVT-AV1's
+/// [`VIDEO_CRF`] for AV1 and x264's [`H264_CRF`] for H.264
+/// (`docs/IMAGE_ENCODING.md#hardware`).
+fn hardware_quality(encoder: Encoder) -> u8 {
+    match encoder {
+        // NVENC's `-cq`, 0-63 for AV1 as SVT-AV1's CRF is.
+        Encoder::NvencAv1 => 24,
+        Encoder::Nvenc264 => 21,
+        // A constant quantizer: AV1's 0-255 index at SVT-AV1's CRF 20 base,
+        // and H.264's QP. Without adaptive quantization it spends more bits
+        // than they do for the same picture.
+        Encoder::QsvAv1 | Encoder::VaapiAv1 => 80,
+        Encoder::Qsv264 | Encoder::Vaapi264 => 21,
+        // QVBR's 1-51.
+        Encoder::AmfAv1 => 24,
+        _ => 21,
+    }
+}
+
+/// A rate cap on a constant-quality encode, with the buffer it's kept over.
+fn push_cap(args: &mut Vec<String>, cap_kbps: Option<u64>) {
+    if let Some(kbps) = cap_kbps {
+        args.extend([
+            "-maxrate".into(),
+            format!("{kbps}k"),
+            "-bufsize".into(),
+            format!("{}k", kbps * 2),
+        ]);
+    }
+}
+
+/// The options making `encoder`'s copy of `probe`'s video as `plan` says,
+/// after its input.
 ///
 /// The picture is turned upright and keeps its colour (an HDR video stays
-/// 10-bit HLG or PQ, with its mastering metadata), its frame times and its
-/// size; Dolby Vision's dynamic metadata goes, leaving the HLG or HDR10 it
-/// was built on. AAC is kept as it is; other audio becomes Opus. When and
-/// where it was taken carries over, Apple's keys included.
-pub fn copy_args(probe: &VideoProbe) -> Vec<String> {
+/// 10-bit HLG or PQ in AV1, with its mastering metadata), its frame times and
+/// its size; Dolby Vision's dynamic metadata goes, leaving the HLG or HDR10
+/// it was built on. AAC is kept as it is; other audio becomes Opus. When
+/// and where it was taken carries over, Apple's keys included.
+pub fn copy_args(probe: &VideoProbe, encoder: &CopyEncoder, plan: CopyPlan) -> Vec<String> {
     let mut args: Vec<String> = ["-map", "0:v:0"].map(String::from).to_vec();
     let audio = probe.audio();
     if let Some(audio) = audio {
@@ -311,24 +673,13 @@ pub fn copy_args(probe: &VideoProbe) -> Vec<String> {
             // an even grid and drifts them from their sound.
             "-enc_time_base:v",
             "demux",
-            "-c:v",
-            "libsvtav1",
-            "-pix_fmt",
-            "yuv420p10le",
-            "-preset",
         ]
         .map(String::from),
     );
-    args.push(VIDEO_PRESET.to_string());
-    args.extend(["-crf".into(), VIDEO_CRF.to_string()]);
-    let mut params = format!("tune={VIDEO_TUNE}:keyint={KEYFRAME_SECONDS}s");
-    // Capped CRF: a source too sparse for the CRF's quality isn't copied
-    // larger than it, only a little less sharp.
-    if let Some(rate) = probe.bit_rate {
-        let kbps = (rate as f64 * CAP_OF_SOURCE / 1000.0).round() as u64;
-        params.push_str(&format!(":mbr={}", kbps.max(1)));
-    }
-    args.extend(["-svtav1-params".into(), params]);
+    let cap = probe
+        .bit_rate
+        .map(|rate| ((rate as f64 * plan.cap() / 1000.0).round() as u64).max(1));
+    args.extend(encoder.video_args(probe.shape.hdr, cap));
     match audio {
         Some(audio) if audio.codec == "aac" => args.extend(["-c:a".into(), "copy".into()]),
         Some(audio) => {
@@ -358,10 +709,12 @@ pub fn copy_args(probe: &VideoProbe) -> Vec<String> {
 
 /// Encode the video `lease` lends as [`copy_args`] says, in fragmented MP4,
 /// handing each piece of it to `sink` as it comes.
-pub async fn video_av1(
+pub async fn video_copy(
     ffmpeg: &Path,
     lease: &Lease,
     probe: &VideoProbe,
+    encoder: &CopyEncoder,
+    plan: CopyPlan,
     mut sink: impl FnMut(&[u8]) -> std::io::Result<()>,
 ) -> Result<(), EncodeError> {
     let mut command = crate::subprocess::background_command(ffmpeg);
@@ -370,8 +723,9 @@ pub async fn video_av1(
         // SVT-AV1 prints its settings to stderr unless told not to.
         .env("SVT_LOG", "1")
         .args(["-nostdin", "-hide_banner", "-loglevel", "error"])
+        .args(encoder.global_args())
         .args(video_input(lease))
-        .args(copy_args(probe))
+        .args(copy_args(probe, encoder, plan))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -457,6 +811,16 @@ mod tests {
         })
     }
 
+    fn svt(effort: PhotoVideoEffort) -> CopyEncoder {
+        VideoEncoders::software()
+            .encoder(PhotoVideoEncoding::Av1Software, effort)
+            .expect("SVT-AV1")
+    }
+
+    fn args(probe: &VideoProbe, encoder: &CopyEncoder) -> String {
+        copy_args(probe, encoder, probe.copy(encoder.codec())).join(" ")
+    }
+
     #[test]
     fn reads_an_iphone_clip_upright_with_its_codecs() {
         let probe = VideoProbe::from_json(iphone_dv()).expect("probe");
@@ -491,16 +855,17 @@ mod tests {
     #[test]
     fn a_copy_keeps_the_audio_ffmpeg_can_decode_and_turns_aac_over_as_is() {
         let probe = VideoProbe::from_json(iphone_dv()).expect("probe");
-        let args = copy_args(&probe).join(" ");
+        let args = args(&probe, &svt(PhotoVideoEffort::Balanced));
         assert!(args.contains("-map 0:v:0 -map 0:2 "), "{args}");
         assert!(args.contains("-c:a copy"), "{args}");
         assert!(
             args.contains("-c:v libsvtav1 -pix_fmt yuv420p10le"),
             "{args}"
         );
+        assert!(args.contains("-preset 6 -crf 20"), "{args}");
         assert!(
-            args.contains(":mbr=6302"),
-            "capped below the source: {args}"
+            args.contains(":mbr=7877"),
+            "an HEVC conversion is capped at its source: {args}"
         );
         assert!(args.contains("+use_metadata_tags"), "Apple's keys: {args}");
     }
@@ -512,7 +877,7 @@ mod tests {
             "codec_type": "audio", "sample_rate": "48000", "channels": 2});
         let probe = VideoProbe::from_json(json).expect("probe");
         assert_eq!(probe.codecs().as_deref(), Some("hvc1.2.4.L120.B0,alac"));
-        let args = copy_args(&probe).join(" ");
+        let args = args(&probe, &svt(PhotoVideoEffort::Balanced));
         assert!(args.contains("-c:a libopus -b:a 160000"), "{args}");
     }
 
@@ -522,35 +887,125 @@ mod tests {
     fn only_apple_keys_go_in_as_quicktime_keys() {
         let mut json = iphone_dv();
         json["format"]["tags"] = serde_json::json!({"creation_time": "2026-07-04T16:30:12Z"});
-        let args = copy_args(&VideoProbe::from_json(json).expect("probe")).join(" ");
+        let args = args(
+            &VideoProbe::from_json(json).expect("probe"),
+            &svt(PhotoVideoEffort::Balanced),
+        );
         assert!(!args.contains("use_metadata_tags"), "{args}");
     }
 
-    /// Only what a copy may stand in for is copied, whichever browsers play
-    /// it, and AV1 never.
+    /// What's copied depends on the source's codec against the copy's: H.264
+    /// and VP9 only when generous, HEVC and older codecs always, nothing
+    /// into a codec no more efficient than its own, and no HDR as H.264.
     #[test]
     fn copies_by_codec_and_bits_a_pixel() {
-        let with = |codec: &str, profile: &str, bit_rate: u64| {
+        let with = |codec: &str, profile: &str, bit_rate: u64, hdr: bool, to: VideoCodec| {
             let mut json = iphone_dv();
             json["streams"][0]["codec_name"] = codec.into();
             json["streams"][0]["profile"] = profile.into();
             json["streams"][0]["bit_rate"] = bit_rate.to_string().into();
-            VideoProbe::from_json(json).expect("probe").copy()
+            if !hdr {
+                json["streams"][0]["color_transfer"] = "bt709".into();
+            }
+            VideoProbe::from_json(json).expect("probe").copy(to)
         };
-        // 1080p30 at 12 Mb/s is 0.19 bits a pixel; at 40, 0.64.
+        let saving = CopyPlan::Copy { converts: false };
+        let converting = CopyPlan::Copy { converts: true };
+        // 1080p30 at 12 Mb/s is 0.19 bits a pixel; at 30, 0.48; at 40, 0.64.
+        let av1 = VideoCodec::Av1;
+        assert_eq!(with("hevc", "Main 10", 12_000_000, true, av1), converting);
         assert_eq!(
-            with("hevc", "Main 10", 12_000_000),
+            with("h264", "High", 12_000_000, false, av1),
             CopyPlan::Keep("already few bits a pixel")
         );
-        assert_eq!(with("hevc", "Main 10", 40_000_000), CopyPlan::Copy);
+        assert_eq!(with("h264", "High", 40_000_000, false, av1), saving);
+        assert_eq!(with("mjpeg", "", 12_000_000, false, av1), converting);
         assert_eq!(
-            with("h264", "High", 12_000_000),
-            CopyPlan::Keep("already few bits a pixel")
-        );
-        assert_eq!(with("h264", "High", 40_000_000), CopyPlan::Copy);
-        assert_eq!(
-            with("av1", "Main", 40_000_000),
+            with("av1", "Main", 40_000_000, false, av1),
             CopyPlan::Keep("already AV1")
+        );
+        let h264 = VideoCodec::H264;
+        assert_eq!(
+            with("hevc", "Main", 40_000_000, false, h264),
+            CopyPlan::Keep("already in a more efficient codec than H.264")
+        );
+        assert_eq!(
+            with("mjpeg", "", 40_000_000, true, h264),
+            CopyPlan::Keep("HDR, which an H.264 copy loses")
+        );
+        assert_eq!(
+            with("h264", "High", 30_000_000, false, h264),
+            CopyPlan::Keep("already few bits a pixel")
+        );
+        assert_eq!(with("h264", "High", 40_000_000, false, h264), saving);
+        assert_eq!(
+            with("mpeg2video", "Main", 12_000_000, false, h264),
+            converting
+        );
+    }
+
+    /// A conversion is kept whenever it's smaller; anything else only at
+    /// two thirds of its original.
+    #[test]
+    fn a_conversion_is_kept_on_less_than_a_saving() {
+        assert!(CopyPlan::Copy { converts: true }.keeps(90, 100));
+        assert!(!CopyPlan::Copy { converts: true }.keeps(100, 100));
+        assert!(!CopyPlan::Copy { converts: false }.keeps(90, 100));
+        assert!(CopyPlan::Copy { converts: false }.keeps(66, 100));
+    }
+
+    /// Effort picks SVT-AV1's and x264's presets; hardware has none.
+    #[test]
+    fn effort_sets_the_software_preset() {
+        let mut json = iphone_dv();
+        json["streams"][0]["codec_name"] = "mjpeg".into();
+        json["streams"][0]["color_transfer"] = "bt709".into();
+        let probe = VideoProbe::from_json(json).expect("probe");
+        assert!(args(&probe, &svt(PhotoVideoEffort::Quick)).contains("-preset 8 "));
+        assert!(args(&probe, &svt(PhotoVideoEffort::Thorough)).contains("-preset 4 "));
+        let x264 = VideoEncoders::software()
+            .encoder(PhotoVideoEncoding::H264Software, PhotoVideoEffort::Thorough)
+            .expect("x264");
+        let x264 = args(&probe, &x264);
+        assert!(
+            x264.contains("-c:v libx264 -pix_fmt yuv420p -preset slower -crf 18 -maxrate 7877k"),
+            "{x264}"
+        );
+        assert!(x264.contains("-profile:v high -force_key_frames"), "{x264}");
+    }
+
+    /// A hardware copy keeps HDR in 10 bits, and VAAPI's frames are moved
+    /// onto its device first.
+    #[test]
+    fn hardware_copies_upload_and_keep_ten_bits_for_hdr() {
+        let encoders = VideoEncoders {
+            av1_hardware: Some(Encoder::VaapiAv1),
+            vaapi_device: Some(PathBuf::from("/dev/dri/renderD129")),
+            ..VideoEncoders::software()
+        };
+        let vaapi = encoders
+            .encoder(PhotoVideoEncoding::Av1Hardware, PhotoVideoEffort::Thorough)
+            .expect("VAAPI");
+        assert_eq!(
+            vaapi.global_args(),
+            ["-vaapi_device", "/dev/dri/renderD129"]
+        );
+        let probe = VideoProbe::from_json(iphone_dv()).expect("probe");
+        let args = args(&probe, &vaapi);
+        assert!(
+            args.contains("-c:v av1_vaapi -vf format=p010,hwupload"),
+            "{args}"
+        );
+        assert!(!args.contains("-preset"), "no effort on hardware: {args}");
+        assert_eq!(
+            encoders.summary().av1_hardware.as_deref(),
+            Some("VA-API"),
+            "named for the administrator"
+        );
+        assert!(
+            encoders
+                .encoder(PhotoVideoEncoding::H264Hardware, PhotoVideoEffort::Balanced)
+                .is_none()
         );
     }
 

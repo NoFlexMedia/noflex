@@ -741,7 +741,12 @@ CREATE TABLE IF NOT EXISTS photo_libraries (
     -- the most megapixels it keeps; NULL keeps every pixel. A change applies
     -- to copies made after it.
     saver_format         TEXT NOT NULL DEFAULT 'avif',
-    saver_max_megapixels INTEGER DEFAULT 50
+    saver_max_megapixels INTEGER DEFAULT 50,
+    -- How the storage saver makes a video's copy (`PhotoVideoEncoding`);
+    -- NULL takes what the server recommends. The effort applies to the
+    -- processor's encoders, up to the server's most.
+    video_encoding       TEXT,
+    video_effort         TEXT NOT NULL DEFAULT 'balanced'
 );
 
 -- A photo or video in a Photos library: the `works` subtype carrying what
@@ -1640,7 +1645,12 @@ CREATE TABLE IF NOT EXISTS server_settings (
     local_urls        TEXT,
     -- JSON array of the pinned models whose terms an administrator accepted,
     -- by dir; the server downloads those only once they're here.
-    enabled_models    TEXT
+    enabled_models    TEXT,
+    -- JSON array of the encodings Photos libraries may make video copies
+    -- with (`PhotoVideoEncoding`); null allows every one. And the most
+    -- effort a library may ask of the processor's encoders.
+    photo_video_allowed    TEXT,
+    photo_video_max_effort TEXT
 );
 
 -- Transcoding choices an administrator made from the web UI. A null column falls

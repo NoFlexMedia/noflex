@@ -234,7 +234,7 @@ Thumbnails (CRF 30) and previews (CRF 24) use preset 8: they're remade freely an
 
 ## Optimized videos
 
-The storage saver's copy of a video, made only where it may stand in for the original (`noflex-server/src/photos/video.rs`). No copy is kept for browsers: one that can't decode a video (HEVC in Firefox, or in Chrome without a hardware decoder) gets it transcoded live by the stream stack, as a title is. Measured 2026-12-06 on the same machine, under load from other builds, with the pinned ffmpeg 9.0.3 and SVT-AV1 4.3.1.
+The storage saver's copy of a video, made only where it may stand in for the original (`noflex-server/src/photos/video.rs`). A video kept as it is that a browser can't decode (HEVC in Firefox, or in Chrome without a hardware decoder) is transcoded live by the stream stack, as a title is. Measured 2026-12-06 on the same machine, under load from other builds, with the pinned ffmpeg 9.0.3 and SVT-AV1 4.3.1.
 
 - **Corpus.** Six of Xiph's test sequences (natural camera video, uncompressed): five 1080p50 clips of 150 frames (crowd_run, park_joy, ducks_take_off, old_town_cross, in_to_tree) and Netflix's Boat, 4K60 10-bit, 60 frames cropped to 3840x2160. Each was made into a phone's original as a phone's hardware encoder would: x265 `fast`, one pass at a bit rate (12 Mb/s for 1080p50 and 50 Mb/s for 4K60, as an iPhone's 1080p60 and 4K60 HEVC, about 0.1 bits a pixel), and again at half, double and four times that. A second set was made with x264 `fast` at 12–100 Mb/s, as phones' "most compatible" H.264.
 - **Score.** SSIMULACRA2 2.1 on every 10th frame, as RGB through ffmpeg's `full_chroma_int` conversion, against the decoded original: the copy replaces it, so that's the reference. Against the uncompressed source too, to see what re-encoding adds to what the phone already lost. VMAF (nixpkgs' ffmpeg, `vmaf_v0.6.1`, the pinned build has no libvmaf) sat at 97–100 for every setting below and told them apart no better than size did.
@@ -274,9 +274,31 @@ The 4K60 Boat (in the first three rows at 25, 50 and 100 Mb/s) came out at 281%,
 
 So:
 
-- **AV1 is never copied**, and **nothing below 0.3 bits a pixel** is either (`COPY_FROM_BPP`), HEVC included: a copy wouldn't come out small enough to stand in. Capping the copy at 0.8 of the source's bit rate keeps a hard clip from being encoded far past its original only to be thrown away; it rarely binds on a copy small enough to stand in.
-- **A copy is kept only at two thirds of its original's size or less**, and then stands in for it; otherwise it's thrown away and the original kept as it is, whatever the library keeps. Phones' video mostly keeps its original: the storage saver shrinks generously recorded video (100 Mb/s 4K, H.264 at high bit rates, screen recordings), and leaves the rest as it was shot.
+- **Nothing is copied into its own codec or a less efficient one**: AV1 is never re-encoded, and an H.264 copy is never made of HEVC, VP9 or AV1, nor of HDR, which H.264 would flatten.
+- **H.264 and VP9, which every browser plays, are copied only from 0.3 bits a pixel** (`COPY_FROM_BPP`; 0.6 for an H.264 copy, `COPY_FROM_BPP_H264`, as H.264 needs about twice AV1's bits), and the copy is kept only at two thirds of its original's size or less. Capping it at 0.8 of the source's bit rate keeps a hard clip from being encoded far past its original only to be thrown away.
+- **Anything else is converted**: HEVC, which Firefox and Chrome without a hardware decoder can't play, and older codecs (MJPEG, MPEG-2, MPEG-4, DV, ProRes). The copy is capped at the source's bit rate and kept whenever it's smaller, so a phone's HEVC usually becomes AV1 of about its size: a browser plays it without a live transcode, at the cost of a second generation of loss on the hardest clips, where the cap binds.
+- A copy that isn't kept is thrown away and the original kept as it is, whatever the library keeps.
 - **A motion photo's or Live Photo's clip gets no copy for browsers either.** A Live Photo's 3 s 1440x1080 HEVC clip took 650–850 ms from `startPhotoPlayback` to its one segment transcoded (H.264 on the CPU of a desktop under a load average of 50, or AV1 on NVENC), against 20 ms to the first bytes played directly; a 30 s 1080x1920 HLG clip took 2 s to its first segment on NVENC, tone-mapped. A copy beside it would cost about 80% of the clip again for every Live Photo, so the web viewer hides the wait instead: it opens the clip's session a quarter second after the photo is shown, so holding it plays at once.
+
+### Encoders and effort
+
+Each library chooses how its copies are made, among what the administrator allows server-wide (Administration → Photos → Videos) and what the server runs (`video::VideoEncoders`): AV1 or H.264, on the graphics hardware the transcoder resolved or on the processor, or no copies at all. One that hasn't chosen gets the first offered of hardware AV1, SVT-AV1, hardware H.264, x264 and originals.
+
+#### Effort
+
+The processor's encoders take an effort, at most the administrator's (Balanced unless raised). Measured 2026-12-07 on 8 s of 1080p24 film (lossless source) pinned to 4 cores, as a small server has, CRF 20 and x264 CRF 18:
+
+| Effort   | SVT-AV1 preset | Time  | Size  | x264 preset | Time   |
+| -------- | -------------- | ----- | ----- | ----------- | ------ |
+| Quick    | 8              | 4.1 s | +10%  | `veryfast`  | ~3 s   |
+| Balanced | 6              | 7.1 s | —     | `medium`    | 8.1 s  |
+| Thorough | 4              | 10.8 s | −6.5% | `slower`   | 20.5 s |
+
+Preset 10 was 3.3 s at +15%, and SVT-AV1 warns that presets past 9 are for tooling and may show artifacts, so Quick stops at 8. x264's presets moved its size by under 2% at a CRF: what they buy is quality at that size.
+
+#### Hardware
+
+Hardware runs at its best preset with no effort to choose, 10-bit only for HDR (an 8-bit frame is what each encoder proved at startup), on NVENC, Quick Sync, VAAPI or AMF; VideoToolbox and Media Foundation aren't used. Its quality (`video::hardware_quality`) is on each encoder's own scale: NVENC's `-cq` and AMF's QVBR level near SVT-AV1's CRF for AV1, and a constant quantizer on Quick Sync and VAAPI (AV1's index 80, SVT-AV1's CRF 20 base, and QP 21 for H.264), since Intel's ICQ scale differs by driver for AV1. These are set from the encoders' documented ranges and haven't been measured against SVT-AV1's copies yet; hardware copies come out larger at the same quality, which the size rules above absorb.
 
 Rerun this before changing `VIDEO_CRF` or its neighbours, and when SVT-AV1 moves a minor version: make the originals from Xiph's sequences with x265 and x264 at phones' bit rates, encode each with the server's own arguments (`video::copy_args`), take every 10th frame of both as PNG through `scale=flags=accurate_rnd+full_chroma_int,format=rgb24`, and score them with `ssimulacra2`.
 

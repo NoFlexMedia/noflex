@@ -25,6 +25,9 @@ import '../player/decoder_probe.dart';
 import '../player/decoders.dart';
 import '../player/playback_service.dart';
 import 'work_actions.dart';
+import '../books/book_files.dart';
+import '../books/books.dart';
+import '../discover/requests.dart';
 
 enum _Act {
   play,
@@ -33,6 +36,7 @@ enum _Act {
   watched,
   unwatched,
   favorite,
+  watchlist,
   download,
   playlist,
   collection,
@@ -41,12 +45,15 @@ enum _Act {
   open,
   season,
   show,
+  report,
 }
 
 Future<void> openWorkMenu(WorkSummary work) async {
   final watch = getIt<WatchStateService>().of(work);
   final resumeMs = !watch.played ? watch.positionMs ?? 0 : 0;
   final playable = !work.isContainer;
+  final book = isBookKind(work.kind);
+  final words = markWords(work.kind);
   final downloads = getIt<DownloadsService>();
   final placing = lookUpPlace(work);
   final downloadable =
@@ -54,6 +61,12 @@ Future<void> openWorkMenu(WorkSummary work) async {
       downloads.itemsFor(work.id).isEmpty &&
       await _downloadsAllowed(work);
   final place = await placing;
+  final requests = watchable(work) ? getIt<RequestsService>() : null;
+  if (requests != null && !requests.watchlistLoaded.peek()) {
+    await requests.loadWatchlist();
+  }
+  final saved = requests?.workSaved(work) ?? false;
+  final reportable = await canReportProblem(work);
   Icon icon(IconData data) => Icon(data, size: 18);
   final line = [
     work.subtitle,
@@ -65,19 +78,25 @@ Future<void> openWorkMenu(WorkSummary work) async {
     options: [
       NfOption(
         _Act.play,
-        playable && resumeMs > 30000
+        book
+            ? bookActionLabel(work, watch)
+            : playable && resumeMs > 30000
             ? 'Resume from ${timecode(resumeMs)}'
             : 'Play',
         detail: playable ? null : 'Picks up where you are',
-        leading: icon(PhosphorIconsFill.play),
+        leading: icon(
+          isEbookKind(work.kind)
+              ? PhosphorIconsFill.bookOpen
+              : PhosphorIconsFill.play,
+        ),
       ),
-      if (playable && resumeMs > 30000)
+      if (playable && !book && resumeMs > 30000)
         NfOption(
           _Act.fromStart,
           'Play from the beginning',
           leading: icon(PhosphorIconsRegular.clockCounterClockwise),
         ),
-      if (playable)
+      if (playable && !book)
         NfOption(
           _Act.version,
           'Play version…',
@@ -87,14 +106,14 @@ Future<void> openWorkMenu(WorkSummary work) async {
       if (touched(watch))
         NfOption(
           _Act.unwatched,
-          'Mark unwatched',
+          words.undo,
           detail: watch.played ? null : 'Clears your progress',
           leading: icon(PhosphorIconsRegular.arrowCounterClockwise),
         ),
       if (!watch.played)
         NfOption(
           _Act.watched,
-          'Mark watched',
+          words.done,
           leading: icon(PhosphorIconsRegular.check),
         ),
       NfOption(
@@ -104,6 +123,16 @@ Future<void> openWorkMenu(WorkSummary work) async {
           watch.favorite ? PhosphorIconsFill.heart : PhosphorIconsRegular.heart,
         ),
       ),
+      if (requests != null)
+        NfOption(
+          _Act.watchlist,
+          saved ? 'Remove from watchlist' : 'Add to watchlist',
+          leading: icon(
+            saved
+                ? PhosphorIconsFill.bookmarkSimple
+                : PhosphorIconsRegular.bookmarkSimple,
+          ),
+        ),
       if (downloadable)
         NfOption(
           _Act.download,
@@ -121,7 +150,7 @@ Future<void> openWorkMenu(WorkSummary work) async {
           'Add to collection',
           leading: icon(PhosphorIconsRegular.books),
         ),
-      if (playable && work.server == null)
+      if (playable && !book && work.server == null)
         NfOption(
           _Act.room,
           'Start a watch room',
@@ -138,6 +167,12 @@ Future<void> openWorkMenu(WorkSummary work) async {
         'Go to title',
         leading: icon(PhosphorIconsRegular.arrowRight),
       ),
+      if (reportable)
+        NfOption(
+          _Act.report,
+          'Report a problem',
+          leading: icon(PhosphorIconsRegular.flag),
+        ),
       if (place.season != null)
         NfOption(
           _Act.season,
@@ -170,6 +205,10 @@ Future<void> openWorkMenu(WorkSummary work) async {
       await setPlayed(work, false);
     case _Act.favorite:
       await setFavorite(work, !watch.favorite);
+    case _Act.watchlist:
+      await requests?.toggleWork(work);
+    case _Act.download when book:
+      await downloadBook(work);
     case _Act.download:
       final best = await _best(work);
       if (best != null) {
@@ -190,6 +229,8 @@ Future<void> openWorkMenu(WorkSummary work) async {
       openWorkById(place.season!, server: work.server);
     case _Act.show:
       openWorkById(place.show!, server: work.server);
+    case _Act.report:
+      await reportProblem(work);
   }
 }
 

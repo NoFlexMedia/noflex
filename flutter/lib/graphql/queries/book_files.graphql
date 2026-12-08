@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# A book's files with their URLs, which last six hours: read fresh, never
+# from the cache.
+query BookFiles($edition: ID!) {
+  mediaFiles(editionId: $edition) { id editionId path partIndex sizeBytes container probe fileUrl }
+}

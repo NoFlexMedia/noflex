@@ -26,6 +26,7 @@ import '../../services/tokens.dart';
 import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
@@ -337,10 +338,11 @@ class ModelFormView extends StatelessWidget {
                 runSpacing: 6,
                 children: [
                   for (final preset in templatePresets)
-                    NfChoiceChip(
-                      label: preset.name,
+                    NfChip(
+                      preset.name,
                       selected: form.preset.value == preset.name,
                       onTap: () => form.applyPreset(preset),
+                      size: NfChipSize.regular,
                     ),
                 ],
               ),
@@ -814,14 +816,14 @@ class _FolderRow extends StatelessWidget {
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      if (inUse) const StatePill('In use', tone: StateTone.ok),
+                      if (inUse) const NfChip('In use', tone: ChipTone.success),
                       if (folder.tokenizerFile == null)
-                        const StatePill(
+                        const NfChip(
                           'No tokenizer.json',
-                          tone: StateTone.warn,
+                          tone: ChipTone.warning,
                         ),
                       if (graphs == 0)
-                        const StatePill('No ONNX file', tone: StateTone.warn),
+                        const NfChip('No ONNX file', tone: ChipTone.warning),
                     ],
                   ),
               ],

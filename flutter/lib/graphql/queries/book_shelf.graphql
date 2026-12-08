@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/work_card.graphql'
+
+# A page of a category's or a library's books in the order the server keeps
+# for them, with the line a card shows under its title.
+query BookShelf($category: ContentCategory, $library: ID, $sort: SortOrder!, $after: String) {
+  works(category: $category, libraryId: $library, filter: { recursive: false, kinds: [BOOK, AUDIO_BOOK] }, sort: $sort, first: 60, after: $after) {
+    nodes {
+      ...WorkCard
+      credits { personId name role }
+      bookSeries { position series { id display } }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}

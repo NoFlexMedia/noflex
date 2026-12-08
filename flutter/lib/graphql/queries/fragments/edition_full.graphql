@@ -5,7 +5,10 @@ fragment EditionFull on Edition {
   name
   runtimeMs
   segments { kind source startMs endMs }
+  segmentFetch { provider providerName providerUrl fetchedAt nextFetchAt outcome failures message }
   chapters { positionMs title }
+  chaptersSource
+  book { subtitle editionTitle publisher imprint language releaseDate pageCount abridged dramatized isbn asin format }
   trickplay {
     intervalMs
     thumbWidth

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// The navigation with room to spare, as on the web: the same destinations in the
-// same order, then the foot with Administration and the server's status. It
+// The navigation with room to spare, as on the web: the viewer's destinations
+// in their order (`navigation.dart`), then Downloads, the libraries, and the
+// foot with Administration and the server's status. It
 // collapses to a strip of icons. Everything centers on the strip's axis, so
 // collapsing only clips and fades, and nothing moves.
 
@@ -21,17 +22,16 @@ import '../../services/graphql.dart';
 import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../theme.dart';
-import '../../utils/categories.dart';
 import '../../widgets/brand_mark.dart';
 import '../../widgets/nf_button.dart';
 import '../admin/admin_screen.dart';
-import '../browse/category_screen.dart';
-import '../browse/collections_screen.dart';
+import '../discover/notifications.dart';
 import '../browse/library_screen.dart';
-import '../livetv/live_tv_screen.dart';
 import '../photos/photos_places.dart';
 import '../photos/photos_service.dart';
-import '../rooms/watch_rooms_screen.dart';
+import '../../widgets/nf_overlays.dart';
+import 'navigation.dart';
+import 'navigation_editor.dart';
 import 'server_status.dart';
 
 const _insetX = 12.0;
@@ -45,7 +45,8 @@ IconData _libraryIcon(GLibraryFields library) => switch (library.kind.name) {
   'MOVIES' => PhosphorIconsRegular.filmStrip,
   'SHOWS' => PhosphorIconsRegular.television,
   'MUSIC' => PhosphorIconsRegular.musicNotes,
-  'AUDIOBOOKS' => PhosphorIconsRegular.bookOpen,
+  'AUDIOBOOKS' => PhosphorIconsRegular.headphones,
+  'BOOKS' => PhosphorIconsRegular.book,
   'PHOTOS' => PhosphorIconsRegular.image,
   'MIXED' => PhosphorIconsRegular.stack,
   _ => PhosphorIconsRegular.books,
@@ -117,6 +118,33 @@ class _SidebarState extends State<Sidebar> {
       }),
     );
     if (mounted) _linked.value = {for (final (id, libs) in answers) id: libs};
+  }
+
+  /// The sidebar's own menu: a right click or a long press on it.
+  Future<void> _menu() async {
+    final nav = getIt<NavService>();
+    final collapsed = nav.sidebarCollapsed.value;
+    final choice = await pickOption<String>(
+      title: 'Sidebar',
+      options: [
+        const NfOption(
+          'customize',
+          'Customize sidebar',
+          leading: Icon(PhosphorIconsRegular.slidersHorizontal, size: 18),
+        ),
+        NfOption(
+          'collapse',
+          collapsed ? 'Expand sidebar' : 'Collapse sidebar',
+          leading: const Icon(PhosphorIconsRegular.sidebarSimple, size: 18),
+        ),
+      ],
+    );
+    switch (choice) {
+      case 'customize':
+        await openNavigationEditor();
+      case 'collapse':
+        nav.toggleSidebar();
+    }
   }
 
   /// `[`, as on the web, unless it's being typed or something covers the shell.
@@ -207,75 +235,56 @@ class _SidebarState extends State<Sidebar> {
             children: [
               _Brand(collapsed: collapsed),
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: _insetX),
-                  children: [
-                    tabItem(ShellTab.home, 'Home', PhosphorIconsRegular.house),
-                    tabItem(
-                      ShellTab.search,
-                      'Search',
-                      PhosphorIconsRegular.magnifyingGlass,
-                    ),
-                    // The viewer's own photos, apart from the server's media.
-                    if (session.photosAvailable.value)
-                      _PhotosGroup(
-                        collapsed: collapsed,
-                        active: onTab(ShellTab.photos),
+                child: GestureDetector(
+                  onSecondaryTap: () => unawaited(_menu()),
+                  onLongPress: () => unawaited(_menu()),
+                  child: ListView(
+                    padding: const EdgeInsets.symmetric(horizontal: _insetX),
+                    children: [
+                      for (final destination in shown())
+                        if (destination.tab == ShellTab.photos)
+                          // The viewer's own photos, with Photos' places
+                          // under it while it's open.
+                          _PhotosGroup(
+                            collapsed: collapsed,
+                            active: onTab(ShellTab.photos),
+                          )
+                        else
+                          _SidebarItem(
+                            label: destination.label,
+                            icon: destination.icon,
+                            collapsed: collapsed,
+                            selected: destination.selected,
+                            onTap: destination.open,
+                          ),
+                      tabItem(
+                        ShellTab.downloads,
+                        'Downloads',
+                        PhosphorIconsRegular.downloadSimple,
                       ),
-                    for (final category in categories)
-                      if (session.categories.value[category.value]
-                          case final count?)
-                        placeItem(
-                          NavPlace.category(category.value.name),
-                          category.label,
-                          category.icon,
-                          CategoryScreen(category: category.withCount(count)),
-                        ),
-                    placeItem(
-                      NavPlace.collections,
-                      'Collections',
-                      PhosphorIconsRegular.cardsThree,
-                      const CollectionsScreen(),
-                    ),
-                    placeItem(
-                      NavPlace.liveTv,
-                      'Live TV',
-                      PhosphorIconsRegular.television,
-                      const LiveTvScreen(),
-                    ),
-                    placeItem(
-                      NavPlace.watchRooms,
-                      'Watch together',
-                      PhosphorIconsRegular.broadcast,
-                      const WatchRoomsScreen(),
-                    ),
-                    tabItem(
-                      ShellTab.downloads,
-                      'Downloads',
-                      PhosphorIconsRegular.downloadSimple,
-                    ),
-                    if (session.showLibraries.value) ...[
-                      if (session.libraries.value.isNotEmpty) ...[
-                        _SidebarHeading(
-                          linked.isEmpty
-                              ? 'Libraries'
-                              : session.serverName.value ?? 'This server',
-                          collapsed: collapsed,
-                        ),
-                        ...libraryItems(session.libraries.value, null),
-                      ],
-                      for (final server in connected)
-                        if (linked[server.id] case final answer?) ...[
-                          _SidebarHeading(server.name, collapsed: collapsed),
-                          if (answer.failed)
-                            _SidebarNote(
-                              'Can’t reach this server',
-                              collapsed: collapsed,
-                            ),
-                          ...libraryItems(answer.items, server),
+                      if (session.showLibraries.value) ...[
+                        if (session.libraries.value.isNotEmpty) ...[
+                          _SidebarHeading(
+                            linked.isEmpty
+                                ? 'Libraries'
+                                : session.serverName.value ?? 'This server',
+                            collapsed: collapsed,
+                          ),
+                          ...libraryItems(session.libraries.value, null),
                         ],
+                        for (final server in connected)
+                          if (linked[server.id] case final answer?) ...[
+                            _SidebarHeading(server.name, collapsed: collapsed),
+                            if (answer.failed)
+                              _SidebarNote(
+                                'Can’t reach this server',
+                                collapsed: collapsed,
+                              ),
+                            ...libraryItems(answer.items, server),
+                          ],
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
               Container(
@@ -370,7 +379,11 @@ class _Brand extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            if (!collapsed) const _CollapseButton(size: 32),
+                            if (!collapsed) ...[
+                              const NotificationBell(size: 32),
+                              const SizedBox(width: 2),
+                              const _CollapseButton(size: 32),
+                            ],
                           ],
                         ),
                       ),
@@ -389,7 +402,13 @@ class _Brand extends StatelessWidget {
             child: collapsed
                 ? const Padding(
                     padding: EdgeInsets.only(top: 8),
-                    child: Center(child: _CollapseButton(size: 36)),
+                    child: Column(
+                      children: [
+                        _CollapseButton(size: 36),
+                        SizedBox(height: 4),
+                        NotificationBell(size: 36),
+                      ],
+                    ),
                   )
                 : const SizedBox(width: double.infinity),
           ),

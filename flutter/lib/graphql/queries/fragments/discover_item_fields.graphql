@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'work_card.graphql'
+#import 'request_chip_fields.graphql'
+
+# A title from a discovery provider, in the library or not.
+fragment DiscoverItemFields on DiscoverItem {
+  kind
+  provider
+  externalIds { ...ExternalIdFields }
+  title
+  originalTitle
+  year
+  releaseDate
+  overview
+  posterUrl
+  backdropUrl
+  rating
+  genres
+  originalLanguage
+  credit
+  onWatchlist
+  work { ...WorkCard }
+  request { ...RequestChipFields }
+}

@@ -8,6 +8,7 @@ import 'package:noflex/di.dart';
 import 'package:noflex/features/detail/work_menu.dart';
 import 'package:noflex/features/downloads/downloads_service.dart';
 import 'package:noflex/features/player/decoder_probe.dart';
+import 'package:noflex/features/reports/reports.dart';
 import 'package:noflex/graphql/queries/__generated__/work_crumb.data.gql.dart';
 import 'package:noflex/graphql/queries/__generated__/work_crumb.req.gql.dart';
 import 'package:noflex/models/work.dart';
@@ -68,6 +69,7 @@ void main() {
       ..registerSingleton(NavService())
       ..registerSingleton(WatchStateService())
       ..registerSingleton(DownloadsService())
+      ..registerLazySingleton(ReportsService.new)
       ..registerSingleton(
         SessionService(
           tokens: tokens,

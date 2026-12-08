@@ -10,6 +10,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
+import '../../graphql/enums.dart';
 import '../../graphql/queries/__generated__/admin.data.gql.dart';
 import '../../graphql/queries/__generated__/admin_plugin_events.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_plugin_events_added.req.gql.dart';
@@ -25,6 +26,7 @@ import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
@@ -34,12 +36,13 @@ import 'admin_controller.dart';
 import 'admin_format.dart';
 import 'admin_plugin_access.dart';
 import 'admin_widgets.dart';
+import 'plugin_settings.dart';
 
 typedef _Plugin = GAdminData_plugins;
 typedef _Override = GAdminData_pluginOverrides;
 typedef _Event = GPluginEventFields;
 
-final _allHooks = GHookKind.values.toList();
+final _allHooks = GHookKind.values.known.toList();
 const _workKinds = [
   GWorkKindFilter.MOVIE,
   GWorkKindFilter.SERIES,
@@ -61,6 +64,9 @@ const _unloadReasons = {
 };
 
 String hookLabel(GHookKind hook) => switch (hook) {
+  GHookKind.SEGMENTS => 'Skip markers',
+  GHookKind.DISCOVERY => 'Discovery',
+  GHookKind.ACQUISITION => 'Requests',
   GHookKind.EVENT_CONSUMER => 'Event consumer',
   GHookKind.USER_LINK => 'Account link',
   GHookKind.MAP_TILES => 'Map tiles',
@@ -71,33 +77,33 @@ String hookLabel(GHookKind hook) => switch (hook) {
 };
 
 /// How a plugin is doing, in order of what matters most.
-({StateTone tone, String label, String detail}) pluginHealth({
+({ChipTone tone, String label, String detail}) pluginHealth({
   required bool circuitOpen,
   required bool taskFailing,
   required int restarts,
 }) {
   if (circuitOpen) {
     return (
-      tone: StateTone.bad,
+      tone: ChipTone.danger,
       label: 'Circuit open',
       detail: 'Disabled after repeated crashes — reload the plugin to recover.',
     );
   }
   if (taskFailing) {
     return (
-      tone: StateTone.warn,
+      tone: ChipTone.warning,
       label: 'Task failing',
       detail: 'A background task failed on its last run.',
     );
   }
   if (restarts > 0) {
     return (
-      tone: StateTone.warn,
+      tone: ChipTone.warning,
       label: 'Recovered',
       detail: 'Restarted ${plural(restarts, 'time')} after a crash.',
     );
   }
-  return (tone: StateTone.ok, label: 'Healthy', detail: '');
+  return (tone: ChipTone.success, label: 'Healthy', detail: '');
 }
 
 class PluginsSection extends StatefulWidget {
@@ -288,30 +294,30 @@ class _PluginsSectionState extends State<PluginsSection> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  StatePill(
+                  NfChip(
                     '${health.loaded - health.circuitOpen} healthy',
-                    tone: StateTone.ok,
+                    tone: ChipTone.success,
                   ),
                   if (health.circuitOpen > 0)
-                    StatePill(
+                    NfChip(
                       '${health.circuitOpen} disabled',
-                      tone: StateTone.bad,
+                      tone: ChipTone.danger,
                     ),
-                  StatePill(
+                  NfChip(
                     '${health.instanceRestarts} restarts',
                     tone: health.instanceRestarts > 0
-                        ? StateTone.warn
-                        : StateTone.none,
+                        ? ChipTone.warning
+                        : ChipTone.neutral,
                   ),
-                  StatePill(
+                  NfChip(
                     '${health.traps} traps since start',
-                    tone: health.traps > 0 ? StateTone.bad : StateTone.none,
+                    tone: health.traps > 0 ? ChipTone.danger : ChipTone.neutral,
                   ),
-                  StatePill(
+                  NfChip(
                     '${health.loadFailures} load failures',
                     tone: health.loadFailures > 0
-                        ? StateTone.bad
-                        : StateTone.none,
+                        ? ChipTone.danger
+                        : ChipTone.neutral,
                   ),
                 ],
               ),
@@ -322,6 +328,16 @@ class _PluginsSectionState extends State<PluginsSection> {
                   _PluginCard(
                     plugin: plugin,
                     onRun: _runTask,
+                    onSettings: plugin.settings.isEmpty
+                        ? null
+                        : () => unawaited(
+                            openPluginSettings(widget.controller, plugin),
+                          ),
+                    onConnections: plugin.connectionSchema == null
+                        ? null
+                        : () => unawaited(
+                            openPluginConnections(widget.controller, plugin.id),
+                          ),
                     onAccess: offersAccess(plugin.access)
                         ? () => _access(plugin)
                         : null,
@@ -358,7 +374,7 @@ class _PluginsSectionState extends State<PluginsSection> {
                           cellText(hookLabel(row.hook)),
                           cellText(titleCase(row.workKind.name)),
                           row.adminSet
-                              ? const StatePill('Admin', tone: StateTone.accent)
+                              ? const NfChip('Admin', tone: ChipTone.progress)
                               : cellText('Default', color: NfColors.text3),
                           cellText('${row.priority}'),
                           Row(
@@ -515,12 +531,12 @@ class _EventRow extends StatelessWidget {
     final event = node.event;
     final kind = event.kind;
     final (label, tone) = switch (kind) {
-      GPluginLifecycleKind.DISCOVERED => ('Discovered', StateTone.info),
-      GPluginLifecycleKind.LOADED => ('Loaded', StateTone.ok),
-      GPluginLifecycleKind.LOAD_FAILED => ('Load failed', StateTone.bad),
-      GPluginLifecycleKind.UNLOADED => ('Unloaded', StateTone.none),
-      GPluginLifecycleKind.TRAPPED => ('Trapped', StateTone.bad),
-      _ => (kind.name, StateTone.none),
+      GPluginLifecycleKind.DISCOVERED => ('Discovered', ChipTone.neutral),
+      GPluginLifecycleKind.LOADED => ('Loaded', ChipTone.success),
+      GPluginLifecycleKind.LOAD_FAILED => ('Load failed', ChipTone.danger),
+      GPluginLifecycleKind.UNLOADED => ('Unloaded', ChipTone.neutral),
+      GPluginLifecycleKind.TRAPPED => ('Trapped', ChipTone.danger),
+      _ => (kind.name, ChipTone.neutral),
     };
     final who =
         (event.pluginId == null
@@ -559,7 +575,7 @@ class _EventRow extends StatelessWidget {
               message: stamp(node.at),
               child: Text(relative(node.at), style: NfType.caption),
             ),
-            StatePill(label, tone: tone),
+            NfChip(label, tone: tone),
             Text(who, style: nfText(13.5, weight: 600)),
           ],
         ),
@@ -577,11 +593,19 @@ class _PluginCard extends StatelessWidget {
     required this.plugin,
     required this.onRun,
     this.onAccess,
+    this.onSettings,
+    this.onConnections,
     this.credit,
   });
   final _Plugin plugin;
   final GProviderAttributionFields? credit;
   final Future<void> Function(_Plugin, String) onRun;
+
+  /// Null when the plugin has no settings.
+  final VoidCallback? onSettings;
+
+  /// Null when the plugin takes no connections.
+  final VoidCallback? onConnections;
 
   /// Null when the plugin offers nothing to grant.
   final VoidCallback? onAccess;
@@ -605,7 +629,7 @@ class _PluginCard extends StatelessWidget {
           : ProviderLogo(credit: credit!, height: 22),
       title: plugin.displayName,
       detail: '${plugin.id} · v${plugin.version}',
-      trailing: StatePill(vital.label, tone: vital.tone),
+      trailing: NfChip(vital.label, tone: vital.tone),
       child: AdminStack(
         children: [
           if (vital.detail.isNotEmpty)
@@ -620,7 +644,8 @@ class _PluginCard extends StatelessWidget {
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final hook in plugin.hooks) TagChip(hookLabel(hook)),
+              for (final hook in plugin.hooks)
+                NfChip(hookLabel(hook), look: NfChipLook.outline),
             ],
           ),
           Facts([
@@ -650,21 +675,61 @@ class _PluginCard extends StatelessWidget {
                       runSpacing: 5,
                       children: [
                         for (final capability in plugin.capabilities)
-                          TagChip(capability, mono: true),
+                          NfChip(
+                            capability,
+                            mono: true,
+                            look: NfChipLook.outline,
+                          ),
                       ],
                     ),
             ),
           ], minWidth: 110),
-          if (onAccess != null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: NfButton(
-                label: 'Access',
-                style: NfButtonStyle.ghost,
-                size: NfButtonSize.small,
-                icon: const Icon(PhosphorIconsRegular.key),
-                onPressed: onAccess,
+          if (plugin.connectionSchema case final schema?) ...[
+            const Divider(height: 1),
+            Text('${schema.label}s'.toUpperCase(), style: NfType.eyebrow),
+            if (plugin.connections.isEmpty)
+              Text(
+                'None yet. Add one to send requests to it.',
+                style: NfType.small,
+              )
+            else
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final connection in plugin.connections)
+                    NfChip(connection.name, look: NfChipLook.outline),
+                ],
               ),
+          ],
+          if (onConnections != null || onSettings != null || onAccess != null)
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (onConnections != null)
+                  NfButton(
+                    label: '${plugin.connectionSchema!.label}s',
+                    size: NfButtonSize.small,
+                    icon: const Icon(PhosphorIconsRegular.plugsConnected),
+                    onPressed: onConnections,
+                  ),
+                if (onSettings != null)
+                  NfButton(
+                    label: 'Settings',
+                    size: NfButtonSize.small,
+                    icon: const Icon(PhosphorIconsRegular.gearSix),
+                    onPressed: onSettings,
+                  ),
+                if (onAccess != null)
+                  NfButton(
+                    label: 'Access',
+                    style: NfButtonStyle.ghost,
+                    size: NfButtonSize.small,
+                    icon: const Icon(PhosphorIconsRegular.key),
+                    onPressed: onAccess,
+                  ),
+              ],
             ),
           if (plugin.tasks.isNotEmpty) ...[
             const Divider(height: 1),

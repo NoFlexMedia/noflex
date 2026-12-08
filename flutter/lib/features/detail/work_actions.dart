@@ -29,9 +29,11 @@ import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../services/watch_state.dart';
 import '../../widgets/nf_overlays.dart';
+import '../books/books.dart';
 import '../downloads/downloads_service.dart';
 import '../player/decoders.dart';
 import '../player/playback_service.dart';
+import '../reports/reports.dart';
 import '../rooms/watch_rooms_screen.dart';
 
 /// Where a show or season picks up: the episode in progress, else the first
@@ -122,7 +124,8 @@ Future<Place> lookUpPlace(WorkSummary work) async {
 }
 
 /// Watched or started: either way, marking it unwatched starts it over.
-bool touched(WatchData data) => data.played || (data.positionMs ?? 0) > 0;
+bool touched(WatchData data) =>
+    data.played || (data.positionMs ?? 0) > 0 || (data.bookProgress ?? 0) > 0;
 
 Future<void> setFavorite(WorkSummary work, bool favorite) async {
   final watch = getIt<WatchStateService>();
@@ -171,7 +174,11 @@ Future<bool> setPlayed(
             GMarkUnplayedReq((b) => b.vars.id = target.id),
             server: target.server,
           ),
-    success: success ?? (played ? 'Marked as watched' : 'Marked as unwatched'),
+    success:
+        success ??
+        (played
+            ? markWords(target.kind).doneToast
+            : markWords(target.kind).undoToast),
   );
   if (ok == null) {
     before.forEach(watch.set);
@@ -392,6 +399,28 @@ Future<void> createWatchRoom(String mediaFileId) async {
     WatchRoomsScreen(roomId: data.createWatchRoom.id),
   );
 }
+
+/// Whether the viewer may report a problem with [work] here.
+Future<bool> canReportProblem(WorkSummary work) =>
+    getIt<ReportsService>().canReport(work);
+
+/// Report a problem with [work], naming the edition and file the viewer has
+/// chosen when there is one. [editionName] is shown only for one of several
+/// cuts.
+Future<void> reportProblem(
+  WorkSummary work, {
+  String? editionId,
+  String? editionName,
+  MediaVersion? version,
+}) => getIt<ReportsService>().openReport(
+  ReportTarget(
+    work: work,
+    editionId: editionId,
+    editionName: editionName,
+    versionName: version == null ? null : version.label ?? version.fileName,
+    mediaFileId: version?.id,
+  ),
+);
 
 GPlayTargetInput playTarget(String workId) => GPlayTargetInput(
   (b) => b

@@ -11,10 +11,8 @@ import '../../services/session.dart';
 import '../../theme.dart';
 import '../../utils/categories.dart';
 import '../../widgets/nf_state.dart';
-import '../livetv/live_tv_screen.dart';
-import '../rooms/watch_rooms_screen.dart';
+import '../shell/navigation.dart';
 import 'category_screen.dart';
-import 'collections_screen.dart';
 import 'library_screen.dart';
 
 class BrowseScreen extends SignalWidget {
@@ -31,6 +29,13 @@ class BrowseScreen extends SignalWidget {
     ];
     final libraries = session.libraries.value;
     final gutter = context.gutter;
+    // Categories are the tiles above.
+    final more = [
+      for (final destination in browseMore(
+        navigationSlots(MediaQuery.sizeOf(context).width),
+      ))
+        if (!destination.id.startsWith('category:')) destination,
+    ];
     return SafeArea(
       child: CustomScrollView(
         slivers: [
@@ -54,50 +59,36 @@ class BrowseScreen extends SignalWidget {
                     detail: '${category.workCount}',
                     icon: category.icon,
                     onTap: () => nav.push(
-                      CategoryScreen(category: category),
+                      CategoryScreen.of(category),
                       place: NavPlace.category(category.value.name),
                     ),
                   ),
               ],
             ),
           ),
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(gutter, 28, gutter, 12),
-            sliver: const SliverToBoxAdapter(child: NfSectionHead('More')),
-          ),
-          SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: gutter),
-            sliver: SliverGrid.extent(
-              maxCrossAxisExtent: 240,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: 1.7,
-              children: [
-                _Tile(
-                  label: 'Collections',
-                  icon: PhosphorIconsRegular.cardsThree,
-                  onTap: () => nav.push(
-                    const CollectionsScreen(),
-                    place: NavPlace.collections,
-                  ),
-                ),
-                _Tile(
-                  label: 'Live TV',
-                  icon: PhosphorIconsRegular.television,
-                  onTap: () =>
-                      nav.push(const LiveTvScreen(), place: NavPlace.liveTv),
-                ),
-                _Tile(
-                  label: 'Watch together',
-                  icon: PhosphorIconsRegular.broadcast,
-                  onTap: () => nav.push(
-                    const WatchRoomsScreen(),
-                    place: NavPlace.watchRooms,
-                  ),
-                ),
-              ],
+          if (more.isNotEmpty) ...[
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(gutter, 28, gutter, 12),
+              sliver: const SliverToBoxAdapter(child: NfSectionHead('More')),
             ),
-          ),
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: gutter),
+              sliver: SliverGrid.extent(
+                maxCrossAxisExtent: 240,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: 1.7,
+                children: [
+                  for (final destination in more)
+                    _Tile(
+                      label: destination.label,
+                      icon: destination.icon,
+                      onTap: destination.open,
+                    ),
+                ],
+              ),
+            ),
+          ],
           if (libraries.isNotEmpty) ...[
             SliverPadding(
               padding: EdgeInsets.fromLTRB(gutter, 28, gutter, 12),

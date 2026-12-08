@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'request_fields.graphql'
+
+# What administrators see besides: who asked, and where it's acquired.
+fragment AdminRequestFields on MediaRequest {
+  ...RequestFields
+  requestedBy { id name username avatarUrl }
+  requestedByName
+  madeBy { id name }
+  acquisition { pluginId pluginName connectionId upstreamUrl options { key label values labels } searchNow attempts lastSyncedAt }
+}

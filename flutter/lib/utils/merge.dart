@@ -7,22 +7,35 @@ import '../models/work.dart';
 
 const _rrfK = 60;
 
-Iterable<String> _idKeys(List<ExternalId> ids) => ids
-    .where((id) => id.kind != 'CUSTOM')
-    .map((id) => '${id.kind}:${id.value}');
-
-/// What makes two works the same title: a shared provider ID. Paths and other
-/// server-local IDs never count, and unidentified works never merge, since a
-/// wrong merge is worse than a duplicate. Episodes rarely have IDs of their
-/// own, so their series' IDs and their numbers identify them too.
+/// What makes two works the same title: any id they share, within a kind.
+/// The server never lists paths or other local keys among them, and
+/// unidentified works never merge, since a wrong merge is worse than a
+/// duplicate. Episodes rarely have ids of their own, so their series' ids and
+/// their numbers identify them too.
 List<String> providerKeys(WorkSummary work) {
-  final own = _idKeys(work.externalIds).toList();
+  final own = idKeys(work.kind, work.externalIds).toList();
   if (work.parentIndex == null || work.indexNumber == null) return own;
   return [
     ...own,
-    ..._idKeys(work.seriesExternalIds)
-        .map((key) => '$key/S${work.parentIndex}E${work.indexNumber}'),
+    ...idKeys(
+      'SERIES',
+      work.seriesExternalIds,
+    ).map((key) => '$key/S${work.parentIndex}E${work.indexNumber}'),
   ];
+}
+
+/// [items] with each title once, the first of any sharing an id kept: lists
+/// from a provider and the library may name one title by different ids.
+List<T> dedupeByIds<T>(Iterable<T> items, Iterable<String> Function(T) keysOf) {
+  final seen = <String>{};
+  final kept = <T>[];
+  for (final item in items) {
+    final keys = keysOf(item).toList();
+    if (keys.any(seen.contains)) continue;
+    seen.addAll(keys);
+    kept.add(item);
+  }
+  return kept;
 }
 
 class _Entry {

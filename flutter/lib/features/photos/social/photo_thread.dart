@@ -18,6 +18,7 @@ import '../../../services/session.dart';
 import '../../../theme.dart';
 import '../../../utils/format.dart';
 import '../../../widgets/nf_button.dart';
+import '../../../widgets/nf_chip.dart';
 import '../../../widgets/nf_state.dart';
 import 'album_social.dart';
 
@@ -175,21 +176,7 @@ class CommentView extends StatelessWidget {
                     comment.mine ? 'You' : name,
                     style: nfText(13.5, weight: 650),
                   ),
-                  if (comment.formerMember)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: NfColors.surface2,
-                        borderRadius: BorderRadius.circular(NfRadii.pill),
-                      ),
-                      child: Text(
-                        'Former member',
-                        style: nfText(11, weight: 600, color: NfColors.text3),
-                      ),
-                    ),
+                  if (comment.formerMember) const NfChip('Former member'),
                   Tooltip(
                     message: DateFormat.yMMMd().add_jm().format(
                       comment.at.toLocal(),

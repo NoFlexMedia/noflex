@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The open report reporting this again would join.
+query OpenProblemReport($work: ID!, $category: ProblemCategory!) {
+  openProblemReport(workId: $work, category: $category) { id description alsoReportedBy mine following createdAt }
+}

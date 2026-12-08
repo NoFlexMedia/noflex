@@ -14,6 +14,7 @@ import '../../services/nav_service.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import 'channel_logo.dart';
@@ -226,18 +227,10 @@ class _ScheduledPanel extends SignalWidget {
     final channelName = channel?.name ?? 'Unknown channel';
     final title = controller.programById.value[schedule.programId]?.title;
     final isUpcoming = schedule.status == GRecordingScheduleStatus.SCHEDULED;
-    final (label, color, background) = switch (schedule.status) {
-      GRecordingScheduleStatus.SCHEDULED => (
-        'Scheduled',
-        NfColors.accent,
-        NfColors.accentSoft,
-      ),
-      GRecordingScheduleStatus.TRIGGERED => (
-        'Started',
-        NfColors.text2,
-        NfColors.surface2,
-      ),
-      _ => ('Cancelled', NfColors.text2, NfColors.surface2),
+    final (label, tone) = switch (schedule.status) {
+      GRecordingScheduleStatus.SCHEDULED => ('Scheduled', ChipTone.progress),
+      GRecordingScheduleStatus.TRIGGERED => ('Started', ChipTone.neutral),
+      _ => ('Cancelled', ChipTone.neutral),
     };
     return _Row(
       channel: channel,
@@ -245,7 +238,7 @@ class _ScheduledPanel extends SignalWidget {
       detail:
           '${title != null ? '$channelName · ' : ''}'
           '${_span(schedule.startAt, schedule.endAt)}',
-      badge: NfBadge(label, color: color, background: background),
+      badge: NfChip(label, tone: tone),
       dimmed: !isUpcoming,
       trailing: isUpcoming
           ? NfIconButton(
@@ -299,28 +292,12 @@ class _RecordingsPanel extends SignalWidget {
     final failed = recording.status == GRecordingStatus.FAILED;
     final started = recording.startedAt;
     final completed = recording.completedAt;
-    final (label, color, background) = switch (recording.status) {
-      GRecordingStatus.SCHEDULED => (
-        'Waiting',
-        NfColors.text2,
-        NfColors.surface2,
-      ),
-      GRecordingStatus.RUNNING => (
-        'Recording',
-        NfColors.danger,
-        NfColors.dangerSoft,
-      ),
-      GRecordingStatus.COMPLETED => (
-        'Ready',
-        NfColors.success,
-        NfColors.successSoft,
-      ),
-      GRecordingStatus.FAILED => (
-        'Failed',
-        NfColors.danger,
-        NfColors.dangerSoft,
-      ),
-      _ => ('Cancelled', NfColors.text2, NfColors.surface2),
+    final (label, tone) = switch (recording.status) {
+      GRecordingStatus.SCHEDULED => ('Waiting', ChipTone.neutral),
+      GRecordingStatus.RUNNING => ('Recording', ChipTone.danger),
+      GRecordingStatus.COMPLETED => ('Ready', ChipTone.success),
+      GRecordingStatus.FAILED => ('Failed', ChipTone.danger),
+      _ => ('Cancelled', ChipTone.neutral),
     };
     return _Row(
       channel: channel,
@@ -338,7 +315,7 @@ class _RecordingsPanel extends SignalWidget {
               if ((recording.sizeBytes ?? 0) > 0) bytes(recording.sizeBytes),
             ].where((part) => part.isNotEmpty).join(' · '),
       detailIsError: failed,
-      badge: NfBadge(label, color: color, background: background),
+      badge: NfChip(label, tone: tone),
       trailing: NfIconButton(
         icon: PhosphorIconsRegular.trash,
         label: 'Remove recording',

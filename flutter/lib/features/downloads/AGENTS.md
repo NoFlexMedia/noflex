@@ -5,6 +5,7 @@
 - `background_downloader` owns transfers natively (URLSession, WorkManager or UIDT, isolates on desktop). `DownloadsService` keeps a JSON manifest (`OfflineStore`) and mirrors updates into signals.
 - `smart_planner.dart` decides what to fetch and evict. The server ranks and enforces the budget (`smartDownloads`); the client enforces Wi-Fi.
 - Only what the server put here (`OfflineOrigin.smart`) is evicted. What the viewer chose stays until they remove it.
+- **Word a download by what it's for through `OfflineUse`** (`download_models.dart`): ready to watch, read or listen, never "watch" for a book. The finished notification's title is each task's `metaData`, set from it in `enqueueTransfer`.
 - Offline copies (`ExportJob`) are stream copies kept on the server that made it, so You → Offline copies asks every connected server. Smart transcode marks prepare a title on the server; neither is a download.
 
 ## Accounts

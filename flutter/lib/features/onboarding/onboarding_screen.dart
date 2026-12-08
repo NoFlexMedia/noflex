@@ -67,9 +67,16 @@ const List<_Kind> _kinds = [
   (
     kind: GLibraryKind.AUDIOBOOKS,
     label: 'Audiobooks',
-    hint: 'Books, chapter by chapter',
-    icon: PhosphorIconsRegular.bookOpen,
+    hint: 'Books read aloud, chapter by chapter',
+    icon: PhosphorIconsRegular.headphones,
     name: 'Audiobooks',
+  ),
+  (
+    kind: GLibraryKind.BOOKS,
+    label: 'Books',
+    hint: 'EPUB, PDF and comics',
+    icon: PhosphorIconsRegular.book,
+    name: 'Books',
   ),
   (
     kind: GLibraryKind.PHOTOS,

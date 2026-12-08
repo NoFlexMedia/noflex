@@ -31,11 +31,15 @@ import '../../services/graphql.dart';
 import '../../services/local_route.dart';
 import '../../services/nav_service.dart';
 import '../../services/pip_service.dart';
+import '../../services/playback_focus.dart';
 import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
 import '../../utils/tracks.dart';
 import '../downloads/download_models.dart';
+import '../books/audiobook_service.dart';
+import '../books/books.dart';
+import '../books/reader/reader_screen.dart';
 import '../connect/connect_service.dart';
 import '../downloads/downloads_service.dart';
 import '../home/home_service.dart';
@@ -262,7 +266,6 @@ int displayPixels() {
 }
 
 const _qualityKey = 'noflex.quality';
-const _autoSkipKey = 'noflex.autoSkip';
 const _skipStepKey = 'noflex.skipStep';
 
 /// The steps, in seconds, the viewer can skip by.
@@ -278,6 +281,29 @@ class PlaybackService {
   PlaybackService() {
     unawaited(_loadPrefs());
     _bridgePip();
+    _bridgeFocus();
+  }
+
+  /// A video playing holds the one playback focus (PlaybackFocus): it pauses
+  /// a book, and a book, a call or another app pauses it.
+  void _bridgeFocus() {
+    if (!getIt.isRegistered<PlaybackFocus>()) return;
+    final focus = getIt<PlaybackFocus>()
+      ..register(PlaybackKind.video, (
+        pause: () => player.peek()?.pause(),
+        resume: () {
+          final playing = player.peek();
+          if (playing != null && !playing.playing.peek()) playing.toggle();
+        },
+      ));
+    effect(() {
+      final playing = player.value;
+      if (playing == null) {
+        untracked(() => focus.release(PlaybackKind.video));
+      } else if (playing.playing.value) {
+        untracked(() => focus.claim(PlaybackKind.video));
+      }
+    });
   }
 
   /// Picture-in-picture follows whatever's playing: the window's shape,
@@ -394,9 +420,6 @@ class PlaybackService {
     ),
   );
 
-  /// Whether recaps and intros skip themselves on this device.
-  final autoSkip = signal(false);
-
   /// Seconds the skip buttons, double taps, arrow keys and picture-in-picture's
   /// buttons move by on this device.
   final skipStep = signal(10);
@@ -412,7 +435,6 @@ class PlaybackService {
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     _pickedQuality.value = prefs.getString(_qualityKey);
-    autoSkip.value = prefs.getBool(_autoSkipKey) ?? false;
     final step = prefs.getInt(_skipStepKey);
     skipStep.value = skipSteps.contains(step) ? step! : 10;
     backdrop.value = prefs.getBool(_backdropKey) ?? true;
@@ -458,12 +480,6 @@ class PlaybackService {
         width,
       );
     }
-  }
-
-  Future<void> rememberAutoSkip(bool value) async {
-    autoSkip.value = value;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_autoSkipKey, value);
   }
 
   Future<void> rememberSkipStep(int seconds) async {
@@ -581,6 +597,20 @@ class PlaybackService {
     int? positionMs,
     RoomRef? room,
   }) async {
+    // A book reads in the reader, an audiobook plays in a player of its own.
+    if (room == null && isAudiobookKind(work.kind)) {
+      await getIt<AudiobookService>().play(
+        work,
+        editionId: editionId,
+        positionMs: positionMs,
+        fromStart: fromStart,
+      );
+      return true;
+    }
+    if (room == null && isEbookKind(work.kind)) {
+      await openReader(work, editionId: editionId, fileId: mediaFileId);
+      return true;
+    }
     if (preparing.value != null) return false;
     preparing.value = work.id;
     try {
@@ -976,6 +1006,10 @@ class PlaybackService {
 
   Future<void> _show(ActivePlayback next) async {
     if (_ending case final ending?) await ending;
+    // A video starting pauses the book.
+    if (getIt.isRegistered<AudiobookService>()) {
+      await getIt<AudiobookService>().pause();
+    }
     final playing = player.value;
     if (playing == null) {
       current.value = next;

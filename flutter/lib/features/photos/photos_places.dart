@@ -19,6 +19,7 @@ import '../../services/nav_service.dart';
 import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import 'albums_page.dart';
@@ -220,7 +221,12 @@ class _Place extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(right: 6),
-    child: NfChoiceChip(label: label, selected: selected, onTap: onTap),
+    child: NfChip(
+      label,
+      selected: selected,
+      onTap: onTap,
+      size: NfChipSize.regular,
+    ),
   );
 }
 

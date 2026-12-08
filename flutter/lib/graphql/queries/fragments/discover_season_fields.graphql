@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment DiscoverSeasonFields on DiscoverSeason {
+  number
+  title
+  airDate
+  episodeCount
+  airedEpisodeCount
+  overview
+  posterUrl
+  episodesInLibrary
+  availability
+}

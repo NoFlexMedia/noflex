@@ -15,6 +15,7 @@ import '../../services/tokens.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/user_avatar.dart';
@@ -129,11 +130,10 @@ class _NearbyTvsPanelState extends State<_NearbyTvsPanel> {
         TvSetupPhase.failed => state?.message,
       },
       trailing: phase == TvSetupPhase.done
-          ? const NfBadge(
+          ? const NfChip(
               'Signed in',
               icon: PhosphorIconsBold.check,
-              color: NfColors.success,
-              background: NfColors.successSoft,
+              tone: ChipTone.success,
             )
           : NfButton(
               label: phase == TvSetupPhase.failed ? 'Try again' : 'Set up',

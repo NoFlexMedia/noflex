@@ -8,6 +8,7 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart' show listEquals;
 
+import '../features/player/segments.dart';
 import '../graphql/queries/fragments/__generated__/playback_preferences_fields.data.gql.dart';
 import '../models/media_probe.dart';
 import 'format.dart';
@@ -20,6 +21,8 @@ class PlaybackPrefs {
     this.audioLanguages = const [],
     this.subtitlesOn = false,
     this.subtitleLanguages = const [],
+    this.skip = defaultSkip,
+    this.audiobookSpeed = 1,
   });
 
   factory PlaybackPrefs.fromFields(GPlaybackPreferencesFields fields) =>
@@ -29,6 +32,13 @@ class PlaybackPrefs {
         audioLanguages: fields.audioLanguages.toList(),
         subtitlesOn: fields.subtitles,
         subtitleLanguages: fields.subtitleLanguages.toList(),
+        skip: SegmentSkip(
+          recap: fields.skip.recap,
+          intro: fields.skip.intro,
+          credits: fields.skip.credits,
+          preview: fields.skip.preview,
+        ),
+        audiobookSpeed: fields.audiobookSpeed,
       );
 
   /// Where a device that hasn't picked a quality starts, or the ceiling the
@@ -41,6 +51,12 @@ class PlaybackPrefs {
   final bool subtitlesOn;
   final List<String> subtitleLanguages;
 
+  /// What the player does as a recap, intro, credits or preview starts.
+  final SegmentSkip skip;
+
+  /// Where a book starts until the viewer sets its own speed.
+  final double audiobookSpeed;
+
   // By value, so a refetch that changed nothing doesn't reseed a form.
   @override
   bool operator ==(Object other) =>
@@ -48,6 +64,8 @@ class PlaybackPrefs {
       other.quality == quality &&
       other.autoplayNext == autoplayNext &&
       other.subtitlesOn == subtitlesOn &&
+      other.skip == skip &&
+      other.audiobookSpeed == audiobookSpeed &&
       listEquals(other.audioLanguages, audioLanguages) &&
       listEquals(other.subtitleLanguages, subtitleLanguages);
 
@@ -56,6 +74,8 @@ class PlaybackPrefs {
     quality,
     autoplayNext,
     subtitlesOn,
+    skip,
+    audiobookSpeed,
     Object.hashAll(audioLanguages),
     Object.hashAll(subtitleLanguages),
   );

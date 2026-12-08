@@ -14,8 +14,10 @@ import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_state.dart';
 import '../browse/work_browser.dart';
+import '../reports/reports.dart';
 import 'admin_acceleration.dart';
 import 'admin_activity.dart';
 import 'admin_controller.dart';
@@ -26,6 +28,8 @@ import 'admin_overview.dart';
 import 'admin_photos.dart';
 import 'admin_playback.dart';
 import 'admin_plugins.dart';
+import 'admin_reports.dart';
+import 'admin_requests.dart';
 import 'admin_resources.dart';
 import 'admin_server.dart';
 import 'admin_transcoding.dart';
@@ -148,6 +152,7 @@ class _SectionList extends SignalWidget {
     final selected = panes
         ? controller.section.value ?? AdminSection.overview
         : null;
+    final openReports = getIt<ReportsService>().openCount.value;
     int? countOf(AdminSection section) => switch (section) {
       AdminSection.libraries => data?.libraries.length,
       AdminSection.plugins => data?.plugins.length,
@@ -189,6 +194,12 @@ class _SectionList extends SignalWidget {
                     section: section,
                     selected: section == selected,
                     count: countOf(section),
+                    // What waits for someone, rather than how many there are.
+                    badge:
+                        section == AdminSection.reports &&
+                            (openReports ?? 0) > 0
+                        ? openReports
+                        : null,
                     chevron: !panes,
                     onTap: () => controller.open(section),
                   ),
@@ -214,11 +225,13 @@ class _SectionItem extends StatelessWidget {
     required this.count,
     required this.chevron,
     required this.onTap,
+    this.badge,
   });
 
   final AdminSection section;
   final bool selected;
   final int? count;
+  final int? badge;
   final bool chevron;
   final VoidCallback onTap;
 
@@ -260,6 +273,8 @@ class _SectionItem extends StatelessWidget {
                   ),
                 ),
                 if (count != null) Text('$count', style: NfType.caption),
+                if (badge case final badge?)
+                  NfBadge(badge, label: '$badge open'),
                 if (chevron) ...[
                   const SizedBox(width: 6),
                   const Icon(
@@ -293,13 +308,15 @@ class _SectionPane extends StatelessWidget {
       child: switch (section) {
         AdminSection.overview => OverviewSection(controller: controller),
         AdminSection.activity => ActivitySection(controller: controller),
-        AdminSection.playback => const PlaybackSection(),
+        AdminSection.playback => PlaybackSection(controller: controller),
         AdminSection.libraries => LibrariesSection(controller: controller),
         AdminSection.indexing => IndexingSection(controller: controller),
         AdminSection.transcoding => const TranscodingSection(),
         AdminSection.acceleration => const AccelerationSection(),
         AdminSection.resources => ResourcesSection(live: controller.live),
         AdminSection.plugins => PluginsSection(controller: controller),
+        AdminSection.requests => RequestsSection(controller: controller),
+        AdminSection.reports => ReportsSection(controller: controller),
         AdminSection.users => UsersSection(controller: controller),
         AdminSection.photos => PhotosSection(controller: controller),
         AdminSection.logs => const LogsSection(),

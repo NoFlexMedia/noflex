@@ -17,6 +17,7 @@ import '../../services/nav_service.dart';
 import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import 'photo_actions.dart' as act;
 import 'photo_models.dart';
@@ -248,10 +249,11 @@ class _EditSheetState extends State<_EditSheet> {
                   (_Place.set, 'Set'),
                   (_Place.clear, 'Remove'),
                 ])
-                  NfChoiceChip(
-                    label: label,
+                  NfChip(
+                    label,
                     selected: _place.value == place,
                     onTap: () => _place.value = place,
+                    size: NfChipSize.regular,
                   ),
               ],
             ),

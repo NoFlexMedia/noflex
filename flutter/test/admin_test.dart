@@ -5,8 +5,8 @@ import 'package:noflex/features/admin/admin_controller.dart';
 import 'package:noflex/features/admin/admin_format.dart';
 import 'package:noflex/features/admin/admin_issues.dart';
 import 'package:noflex/features/admin/admin_plugins.dart';
-import 'package:noflex/features/admin/admin_widgets.dart';
 import 'package:noflex/graphql/queries/fragments/__generated__/system_status_fields.data.gql.dart';
+import 'package:noflex/widgets/nf_chip.dart';
 
 const _gib = 1024 * 1024 * 1024;
 
@@ -499,7 +499,7 @@ void main() {
     test('a crash outranks a failing task, which outranks a past restart', () {
       expect(
         pluginHealth(circuitOpen: true, taskFailing: true, restarts: 3).tone,
-        StateTone.bad,
+        ChipTone.danger,
       );
       expect(
         pluginHealth(circuitOpen: false, taskFailing: true, restarts: 3).label,

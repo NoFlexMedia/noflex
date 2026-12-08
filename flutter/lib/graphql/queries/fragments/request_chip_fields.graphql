@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Where a request is, as a card or a title's page shows it.
+fragment RequestChipFields on MediaRequest {
+  id
+  kind
+  title
+  year
+  status
+  progress
+  quality
+  seasons
+  monitorFuture
+  mine
+  origin
+  onBehalf
+  canCancel
+  updatedAt
+}

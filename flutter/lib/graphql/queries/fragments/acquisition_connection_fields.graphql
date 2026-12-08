@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'acquisition_option_field_fields.graphql'
+# One acquisition service connection and what it offers.
+fragment AcquisitionConnectionFields on AcquisitionConnection {
+  pluginId
+  pluginName
+  connectionId
+  name
+  quality4K
+  anime
+  service
+  version
+  kinds
+  namespaces
+  options { ...AcquisitionOptionFieldFields }
+  capabilities
+  warnings
+  error
+}

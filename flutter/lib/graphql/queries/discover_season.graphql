@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/discover_season_fields.graphql'
+
+query DiscoverSeason($series: [ExternalIdInput!]!, $number: Int!) {
+  discoverSeason(series: $series, number: $number) {
+    ...DiscoverSeasonFields
+    episodes { season episode title airDate runtimeMs overview stillUrl inLibrary }
+  }
+}

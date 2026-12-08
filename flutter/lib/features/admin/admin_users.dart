@@ -35,12 +35,14 @@ import '../../theme.dart';
 import '../../utils/device_icon.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/user_avatar.dart';
 import '../account/account_widgets.dart';
 import 'admin_controller.dart';
+import 'admin_requests.dart';
 import 'admin_format.dart';
 import 'admin_widgets.dart';
 
@@ -162,6 +164,11 @@ class UsersSection extends StatelessWidget {
           leading: Icon(PhosphorIconsRegular.shieldCheck, size: 18),
         ),
         const NfOption(
+          'requests',
+          'Discover and requests…',
+          leading: Icon(PhosphorIconsRegular.tray, size: 18),
+        ),
+        const NfOption(
           'devices',
           'Devices…',
           leading: Icon(PhosphorIconsRegular.devices, size: 18),
@@ -191,6 +198,8 @@ class UsersSection extends StatelessWidget {
         await getIt<NavService>().openSheet<void>(
           (context) => _RestrictionsSheet(user: user),
         );
+      case 'requests':
+        await openUserRequestPolicy(userId: user.id, name: user.name);
       case 'devices':
         await getIt<NavService>().openSheet<void>(
           (context) => _DevicesSheet(user: user),
@@ -210,9 +219,9 @@ class UsersSection extends StatelessWidget {
     required String grants,
     required bool narrow,
   }) {
-    final role = StatePill(
+    final role = NfChip(
       titleCase(user.role.name),
-      tone: user.role == GUserRole.ADMIN ? StateTone.accent : StateTone.none,
+      tone: user.role == GUserRole.ADMIN ? ChipTone.progress : ChipTone.neutral,
     );
     return Row(
       children: [
@@ -228,7 +237,8 @@ class UsersSection extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(user.name, style: nfText(14.5, weight: 600)),
-                  if (user.id == viewerId) const TagChip('You'),
+                  if (user.id == viewerId)
+                    const NfChip('You', look: NfChipLook.outline),
                   if (narrow) role,
                 ],
               ),
@@ -1290,12 +1300,13 @@ class _RestrictionsSheetState extends State<_RestrictionsSheet> {
                 runSpacing: 6,
                 children: [
                   for (final tag in tags)
-                    NfChoiceChip(
-                      label: tag.display,
+                    NfChip(
+                      tag.display,
                       selected: ids.contains(tag.id),
                       onTap: () => _ids.value = ids.contains(tag.id)
                           ? ({...ids}..remove(tag.id))
                           : {...ids, tag.id},
+                      size: NfChipSize.regular,
                     ),
                 ],
               ),

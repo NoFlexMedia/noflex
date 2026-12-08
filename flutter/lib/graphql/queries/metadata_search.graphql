@@ -3,7 +3,7 @@
 
 query MetadataSearch($query: String!, $kind: WorkKind!, $year: Int) {
   searchMetadata(query: $query, kind: $kind, year: $year) {
-    externalId { kind value }
+    externalId { namespace value }
     title
     year
     confidence

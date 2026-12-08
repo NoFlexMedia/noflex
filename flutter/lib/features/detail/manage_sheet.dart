@@ -13,13 +13,16 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
+import '../../graphql/enums.dart';
 import '../../graphql/queries/__generated__/delete_edition.req.gql.dart';
 import '../../graphql/queries/__generated__/delete_media_file.req.gql.dart';
 import '../../graphql/queries/__generated__/delete_work.req.gql.dart';
+import '../../graphql/queries/__generated__/fetch_edition_segments.req.gql.dart';
 import '../../graphql/queries/__generated__/identify_work.req.gql.dart';
 import '../../graphql/queries/__generated__/lock_work_field.req.gql.dart';
 import '../../graphql/queries/__generated__/metadata_search.data.gql.dart';
 import '../../graphql/queries/__generated__/metadata_search.req.gql.dart';
+import '../../graphql/queries/fragments/__generated__/edition_full.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/provider_attribution_fields.data.gql.dart';
 import '../../graphql/queries/__generated__/refresh_metadata.req.gql.dart';
 import '../../graphql/queries/__generated__/update_work_fields.req.gql.dart';
@@ -30,10 +33,14 @@ import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_press.dart';
 import '../../widgets/provider_logo.dart';
+import '../admin/admin_format.dart';
+import '../books/books.dart';
+import '../books/chapter_editor.dart';
 import 'work_detail_controller.dart';
 
 typedef _Match = GMetadataSearchData_searchMetadata;
@@ -55,6 +62,35 @@ Future<void> openManageSheet(WorkDetailController controller) =>
       (context) => _ManageSheet(controller: controller),
       wide: true,
     );
+
+/// The same sheet from outside the title's page, as a problem report's fix
+/// opens it: the title is read first, as the sheet fills its form from it.
+Future<void> openManageSheetFor(String workId) async {
+  final controller = WorkDetailController(workId: workId);
+  try {
+    if (controller.query.data.peek() == null) {
+      final loaded = Completer<void>();
+      final stop = effect(() {
+        final settled =
+            controller.query.data.value != null ||
+            controller.query.error.value != null;
+        if (settled && !loaded.isCompleted) loaded.complete();
+      });
+      await loaded.future;
+      stop();
+    }
+    if (controller.query.data.peek() == null) {
+      getIt<ToastService>().show(
+        'That title couldn’t be read',
+        kind: ToastKind.error,
+      );
+      return;
+    }
+    await openManageSheet(controller);
+  } finally {
+    controller.dispose();
+  }
+}
 
 class _ManageSheet extends StatefulWidget {
   const _ManageSheet({required this.controller});
@@ -174,7 +210,7 @@ class _ManageSheetState extends State<_ManageSheet> {
           (b) => b.vars
             ..id = _controller.workId
             ..provider = match.provider
-            ..kind = match.externalId.kind
+            ..namespace = match.externalId.namespace
             ..value = match.externalId.value,
         ),
       ),
@@ -306,6 +342,19 @@ class _ManageSheetState extends State<_ManageSheet> {
     if (data == null || !mounted) return;
     Navigator.of(context).pop();
     contentNavigatorKey.currentState?.pop();
+  }
+
+  /// Ask marker providers about the edition again, in the background; what
+  /// it shows stays until their answer replaces it.
+  Future<void> _askMarkers(String editionId) async {
+    _busy.value = 'markers';
+    await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GFetchEditionSegmentsReq((b) => b.vars.id = editionId),
+      ),
+      success: 'Asking marker providers again in the background',
+    );
+    if (mounted) _busy.value = null;
   }
 
   Future<void> _deleteEdition(String id, String name) async {
@@ -566,16 +615,34 @@ class _ManageSheetState extends State<_ManageSheet> {
               spacing: 6,
               runSpacing: 6,
               children: [
-                for (final field in GWorkField.values)
+                for (final field in GWorkField.values.known)
                   if (!_inlineLocks.contains(field))
-                    NfChoiceChip(
-                      label: titleCase(field.name),
+                    NfChip(
+                      titleCase(field.name),
                       selected: locked.contains(field),
                       onTap: () =>
                           unawaited(_toggleLock(field, locked.contains(field))),
+                      size: NfChipSize.regular,
                     ),
               ],
             ),
+            if (edition != null &&
+                work != null &&
+                isAudiobookKind(work.kind)) ...[
+              _heading(PhosphorIconsRegular.listNumbers, 'Chapters'),
+              ChapterEditor(edition: edition, workId: work.id),
+            ],
+            if (edition != null &&
+                work != null &&
+                !work.isContainer &&
+                !isBookKind(work.kind)) ...[
+              _heading(PhosphorIconsRegular.fastForward, 'Skip markers'),
+              _MarkerFetch(
+                fetch: edition.segmentFetch,
+                busy: busy == 'markers',
+                onAsk: () => unawaited(_askMarkers(edition.id)),
+              ),
+            ],
             _heading(PhosphorIconsRegular.trash, 'Remove'),
             Wrap(
               spacing: 8,
@@ -611,6 +678,70 @@ class _ManageSheetState extends State<_ManageSheet> {
       );
     },
   );
+}
+
+/// When marker providers were last asked about the edition, and what they
+/// said.
+class _MarkerFetch extends SignalWidget {
+  const _MarkerFetch({
+    required this.fetch,
+    required this.busy,
+    required this.onAsk,
+  });
+
+  final GEditionFull_segmentFetch? fetch;
+  final bool busy;
+  final VoidCallback onAsk;
+
+  @override
+  Widget build(BuildContext context) {
+    final fetch = this.fetch;
+    final from = fetch?.providerName ?? fetch?.provider ?? 'Marker providers';
+    final outcome = switch (fetch?.outcome) {
+      GSegmentFetchOutcome.FOUND => 'had markers',
+      GSegmentFetchOutcome.UNKNOWN => 'had none',
+      _ => 'couldn’t be asked',
+    };
+    final line = fetch == null
+        ? 'Marker providers haven’t been asked about it yet.'
+        : '$from $outcome ${relative(fetch.fetchedAt)}'
+              '${fetch.failures > 1 ? ' (${fetch.failures} times in a row)' : ''}'
+              '; asked again ${relative(fetch.nextFetchAt)}.';
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: NfColors.surface,
+        borderRadius: BorderRadius.circular(NfRadii.s),
+      ),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(line, style: NfType.small),
+                if (fetch?.message case final message?)
+                  Text(message, style: nfText(12, color: NfColors.danger)),
+              ],
+            ),
+          ),
+          NfButton(
+            label: 'Ask providers again',
+            style: NfButtonStyle.ghost,
+            size: NfButtonSize.small,
+            busy: busy,
+            icon: const Icon(PhosphorIconsRegular.arrowsClockwise),
+            onPressed: busy ? null : onAsk,
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Whose match this is: the provider's logo when it has one, then its id there.

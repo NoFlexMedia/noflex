@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/discover_season_fields.graphql'
+
+# A request as an administrator changes it, read when the form opens: the
+# season choices ask the catalogue, too slow for every row of a list.
+query MediaRequestEdit($id: ID!) {
+  mediaRequest(id: $id) {
+    id
+    kind
+    quality
+    seasons
+    monitorFuture
+    acquisition { pluginId pluginName connectionId }
+    options { searchNow values { key values } }
+    seasonChoices { ...DiscoverSeasonFields }
+  }
+}

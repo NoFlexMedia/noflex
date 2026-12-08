@@ -3,6 +3,8 @@
 // A title's page. One column on a phone; two panes once there's room, split on a
 // foldable's hinge so neither runs across it.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -21,6 +23,7 @@ import '../../utils/images.dart';
 import '../../widgets/ambient_glow.dart';
 import '../../widgets/artwork.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/person_photo.dart';
@@ -28,6 +31,8 @@ import '../../widgets/poster_flight.dart';
 import '../../widgets/rollout.dart';
 import '../../widgets/work_card.dart';
 import 'attributions.dart';
+import '../books/book_page.dart';
+import '../books/books.dart';
 import '../downloads/download_models.dart';
 import '../connect/connect_picker.dart';
 import '../downloads/downloads_service.dart';
@@ -39,6 +44,9 @@ import 'manage_sheet.dart';
 import 'work_actions.dart';
 import 'work_menu.dart';
 import 'work_detail_controller.dart';
+import '../discover/person_screen.dart';
+import '../discover/requests.dart';
+import '../discover/title_screen.dart';
 
 class WorkDetailScreen extends StatefulWidget {
   const WorkDetailScreen({
@@ -113,6 +121,9 @@ class _WorkDetailScreenState extends State<WorkDetailScreen> {
                       title: 'This title isn’t here',
                       message: 'It may have been removed, or you don’t have access to its library.',
                     );
+            }
+            if (isBookKind(work.kind)) {
+              return BookPage(controller: _controller, work: work);
             }
             return _Layout(controller: _controller, work: work);
           },
@@ -610,7 +621,12 @@ class _Meta extends SignalWidget {
                 parts,
                 style: nfText(14, weight: 550, color: NfColors.text2),
               ),
-            if (parental != null) NfBadge(parental),
+            if (parental != null)
+              NfChip(
+                parental,
+                shape: NfChipShape.square,
+                look: NfChipLook.outline,
+              ),
           ],
         ),
         if (genres.isNotEmpty) ...[
@@ -626,7 +642,11 @@ class _Meta extends SignalWidget {
               for (final badge in version.probe.techBadges(
                 controller.chosenAudio.value,
               ))
-                NfBadge(badge),
+                NfChip(
+                  badge,
+                  shape: NfChipShape.square,
+                  look: NfChipLook.outline,
+                ),
             ],
           ),
         ],
@@ -768,6 +788,7 @@ class _Actions extends SignalWidget {
           color: watch.played ? NfColors.accent : NfColors.text,
           onPressed: controller.togglePlayed,
         ),
+        if (watchable(work)) _WatchlistButton(work: work),
         if (!isContainer && (controller.downloadsAllowed.value || _isOnDevice))
           _DownloadButton(controller: controller, work: work),
       ],
@@ -779,6 +800,25 @@ class _Actions extends SignalWidget {
 
   bool get _isOnDevice =>
       getIt<DownloadsService>().itemsFor(work.id).isNotEmpty;
+}
+
+class _WatchlistButton extends SignalWidget {
+  const _WatchlistButton({required this.work});
+  final WorkSummary work;
+
+  @override
+  Widget build(BuildContext context) {
+    final requests = getIt<RequestsService>()..ensureWatchlist();
+    final saved = requests.workSaved(work);
+    return NfIconButton.glass(
+      icon: saved
+          ? PhosphorIconsFill.bookmarkSimple
+          : PhosphorIconsRegular.bookmarkSimple,
+      label: saved ? 'Remove from watchlist' : 'Add to watchlist',
+      color: saved ? NfColors.accent : NfColors.text,
+      onPressed: () => unawaited(requests.toggleWork(work)),
+    );
+  }
 }
 
 class _DownloadButton extends SignalWidget {
@@ -861,10 +901,9 @@ class _Tracks extends SignalWidget {
       runSpacing: 8,
       children: [
         if (audio.length > 1)
-          NfChoiceChip(
-            label: _audioLabel(controller.chosenAudio.value),
-            selected: false,
-            leading: const Icon(PhosphorIconsRegular.speakerHigh),
+          NfChip(
+            _audioLabel(controller.chosenAudio.value),
+            icon: PhosphorIconsRegular.speakerHigh,
             onTap: () async {
               final choice = await pickOption<int>(
                 title: 'Audio',
@@ -880,18 +919,18 @@ class _Tracks extends SignalWidget {
               );
               if (choice != null) controller.audioChoice.value = choice;
             },
+            size: NfChipSize.regular,
           ),
         if (subtitles.isNotEmpty)
-          NfChoiceChip(
-            label: chosenSubtitle == null
+          NfChip(
+            chosenSubtitle == null
                 ? 'No subtitles'
                 : subtitles
                           .where((t) => t.index == chosenSubtitle)
                           .firstOrNull
                           ?.label ??
                       'Subtitles',
-            selected: false,
-            leading: const Icon(PhosphorIconsRegular.closedCaptioning),
+            icon: PhosphorIconsRegular.closedCaptioning,
             onTap: () async {
               const off = -1;
               final choice = await pickOption<int>(
@@ -911,6 +950,7 @@ class _Tracks extends SignalWidget {
                 controller.subtitleChoice.value = choice == off ? null : choice;
               }
             },
+            size: NfChipSize.regular,
           ),
       ],
     );
@@ -953,7 +993,9 @@ class _Body extends StatelessWidget {
       children: [
         if (withVersions) _Versions(controller: controller),
         if (work.isContainer) _Children(controller: controller),
+        _Missing(controller: controller, work: work),
         _Credits(controller: controller),
+        _Collection(controller: controller),
         _Ratings(controller: controller, work: work),
         if (!work.isContainer) _TechSpecs(controller: controller),
         _Attributions(controller: controller),
@@ -1002,13 +1044,14 @@ class _Versions extends SignalWidget {
               runSpacing: 8,
               children: [
                 for (final edition in editions)
-                  NfChoiceChip(
-                    label: edition.name,
+                  NfChip(
+                    edition.name,
                     detail: runtime(edition.runtimeMs).isEmpty
                         ? null
                         : runtime(edition.runtimeMs),
                     selected: controller.edition.value?.id == edition.id,
                     onTap: () => controller.chooseEdition(edition.id),
+                    size: NfChipSize.regular,
                   ),
               ],
             ),
@@ -1022,8 +1065,8 @@ class _Versions extends SignalWidget {
               runSpacing: 8,
               children: [
                 for (final version in versions)
-                  NfChoiceChip(
-                    label: [
+                  NfChip(
+                    [
                       if (multiPart) 'Part ${version.partIndex + 1}',
                       version.label ?? version.fileName,
                     ].join(' · '),
@@ -1031,6 +1074,7 @@ class _Versions extends SignalWidget {
                     selected: controller.version.value?.id == version.id,
                     leading: _tierIcon(version, profile),
                     onTap: () => controller.chooseVersion(version.id),
+                    size: NfChipSize.regular,
                   ),
               ],
             ),
@@ -1078,10 +1122,11 @@ class _Children extends SignalWidget {
                         index: index,
                         child: Padding(
                           padding: const EdgeInsets.only(right: 8),
-                          child: NfChoiceChip(
-                            label: season.title,
+                          child: NfChip(
+                            season.title,
                             selected: selected?.id == season.id,
                             onTap: () => controller.chooseSeason(season),
+                            size: NfChipSize.regular,
                           ),
                         ),
                       ),
@@ -1465,6 +1510,44 @@ class _Score extends StatelessWidget {
   }
 }
 
+/// A series' seasons the library lacks some of, to request.
+class _Missing extends SignalWidget {
+  const _Missing({required this.controller, required this.work});
+  final WorkDetailController controller;
+  final WorkSummary work;
+
+  @override
+  Widget build(BuildContext context) {
+    final outside = controller.outside.value;
+    if (outside == null || work.kind != 'SERIES') {
+      return const SizedBox.shrink();
+    }
+    return DiscoverSeasons(
+      item: Discovered.from(outside.item).alsoKnownBy(work.externalIds),
+      seasons: outside.seasons.toList(),
+      missing: true,
+      inset: false,
+    );
+  }
+}
+
+/// A film's collection, every part marked as in the library or not.
+class _Collection extends SignalWidget {
+  const _Collection({required this.controller});
+  final WorkDetailController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final collection = controller.outside.value?.collection;
+    if (collection == null) return const SizedBox.shrink();
+    return Franchise(
+      name: collection.name,
+      parts: collection.parts.map(Discovered.from).toList(),
+      inset: false,
+    );
+  }
+}
+
 class _Credits extends SignalWidget {
   const _Credits({required this.controller});
   final WorkDetailController controller;
@@ -1491,30 +1574,40 @@ class _Credits extends SignalWidget {
                 final credit = credits[index];
                 return SizedBox(
                   width: 96,
-                  child: Column(
-                    children: [
-                      PersonPhoto(
-                        name: credit.name,
-                        url: credit.photo?.url,
-                        size: 76,
-                        server: controller.server?.origin,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        credit.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: nfText(13.5, weight: 600),
-                      ),
-                      Text(
-                        credit.character ?? titleCase(credit.role ?? ''),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: NfType.caption,
-                      ),
-                    ],
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(NfRadii.m),
+                    // A linked server's people aren't this one's tags.
+                    onTap: controller.server != null
+                        ? null
+                        : () => openPerson(
+                            tagId: credit.personId,
+                            name: credit.name,
+                          ),
+                    child: Column(
+                      children: [
+                        PersonPhoto(
+                          name: credit.name,
+                          url: credit.photo?.url,
+                          size: 76,
+                          server: controller.server?.origin,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          credit.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: nfText(13.5, weight: 600),
+                        ),
+                        Text(
+                          credit.character ?? titleCase(credit.role ?? ''),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: NfType.caption,
+                        ),
+                      ],
+                    ),
                   ),
                 );
               },
@@ -1619,11 +1712,11 @@ class _TechSpecs extends SignalWidget {
         );
       }
       final chapter = chapters[index];
-      return NfChoiceChip(
-        label: chapter.title ?? 'Chapter ${index + 1}',
+      return NfChip(
+        chapter.title ?? 'Chapter ${index + 1}',
         detail: timecode(chapter.positionMs),
-        selected: false,
         onTap: () => controller.play(positionMs: chapter.positionMs),
+        size: NfChipSize.regular,
       );
     }
 
@@ -1698,15 +1791,19 @@ class _MoreMenu extends SignalWidget {
         const show = 'show';
         const markDevices = 'mark';
         const markHere = 'mark-here';
+        const report = 'report';
         // A linked server's rooms are that server's list.
         final linked = controller.server != null;
         final manageable = canManage(work);
+        // A book is a file to keep as it is, and nothing to watch together.
+        final book = isBookKind(work.kind);
         final exportable =
-            !work.isContainer && controller.downloadsAllowed.value;
+            !work.isContainer && !book && controller.downloadsAllowed.value;
         final data = await (canMarkForSmartTranscoding(work)
             ? smartMarksFor(work)
             : Future<GSmartMarksForWorkData?>.value());
         final marks = data == null ? null : SmartMarkOptions(data);
+        final reportable = await canReportProblem(work);
         final place = placeOf(work);
         // Watched has its own button; a title in progress starts over here.
         final watch = getIt<WatchStateService>().of(work);
@@ -1715,11 +1812,11 @@ class _MoreMenu extends SignalWidget {
           title: work.title,
           options: [
             if (inProgress)
-              const NfOption(
+              NfOption(
                 unwatch,
-                'Mark unwatched',
+                markWords(work.kind).undo,
                 detail: 'Clears your progress',
-                leading: Icon(
+                leading: const Icon(
                   PhosphorIconsRegular.arrowCounterClockwise,
                   size: 18,
                 ),
@@ -1760,7 +1857,7 @@ class _MoreMenu extends SignalWidget {
                 'Add to collection',
                 leading: Icon(PhosphorIconsRegular.books, size: 18),
               ),
-            if (!work.isContainer && !linked)
+            if (!work.isContainer && !linked && !book)
               const NfOption(
                 room,
                 'Start a watch room',
@@ -1789,6 +1886,12 @@ class _MoreMenu extends SignalWidget {
                 show,
                 'Go to show',
                 leading: Icon(PhosphorIconsRegular.television, size: 18),
+              ),
+            if (reportable)
+              const NfOption(
+                report,
+                'Report a problem',
+                leading: Icon(PhosphorIconsRegular.flag, size: 18),
               ),
             if (manageable)
               const NfOption(
@@ -1831,6 +1934,16 @@ class _MoreMenu extends SignalWidget {
             await makeCopy(GExportFormat.MKV);
           case manage:
             await openManageSheet(controller);
+          case report:
+            final edition = controller.edition.value;
+            await reportProblem(
+              work,
+              editionId: work.isContainer ? null : edition?.id,
+              editionName: controller.editions.value.length > 1
+                  ? edition?.name
+                  : null,
+              version: work.isContainer ? null : controller.version.value,
+            );
           case season:
             goTo(place.season!);
           case show:

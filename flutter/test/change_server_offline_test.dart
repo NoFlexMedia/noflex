@@ -29,6 +29,9 @@ import 'package:noflex/services/tokens.dart';
 import 'package:noflex/services/watch_state.dart';
 import 'package:noflex/widgets/nf_button.dart';
 import 'package:noflex/widgets/nf_state.dart';
+import 'package:noflex/services/provider_credits.dart';
+import 'package:noflex/features/discover/requests.dart';
+import 'package:noflex/features/reports/reports.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
@@ -130,6 +133,9 @@ void main() {
       ..registerSingleton(NavService())
       ..registerSingleton(ToastService())
       ..registerLazySingleton(HomeService.new)
+      ..registerLazySingleton(ProviderCredits.new)
+      ..registerLazySingleton(RequestsService.new)
+      ..registerLazySingleton(ReportsService.new)
       ..registerLazySingleton(IndexingService.new)
       ..registerLazySingleton(LibrarySetup.new)
       ..registerLazySingleton(PhotosService.new)

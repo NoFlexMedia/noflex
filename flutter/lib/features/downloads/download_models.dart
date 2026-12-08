@@ -1,6 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import '../../models/work.dart';
+import '../books/books.dart';
+
+/// What a download is kept for, in its kind's words: a film is watched, a
+/// book read, an audiobook listened to. Downloads and offline copy word
+/// themselves from here, never with "watch" for everything.
+enum OfflineUse {
+  watch('watch'),
+  read('read'),
+  listen('listen');
+
+  const OfflineUse(this.verb);
+
+  final String verb;
+
+  static OfflineUse of(String kind) => isEbookKind(kind)
+      ? read
+      : isAudiobookKind(kind)
+      ? listen
+      : watch;
+
+  /// "Ready to read": finished downloads, and what their notification says.
+  String get ready => 'Ready to $verb';
+}
 
 enum OfflineStatus { queued, downloading, paused, complete, failed }
 
@@ -214,6 +237,7 @@ class WantedFile {
     required this.sizeBytes,
     this.optimized = false,
     this.subtitles = const [],
+    this.extension = 'mkv',
   });
 
   final WorkSummary work;
@@ -222,6 +246,10 @@ class WantedFile {
   final int sizeBytes;
   final bool optimized;
   final List<WantedSubtitle> subtitles;
+
+  /// The file's own, so a book keeps the format the reader and other apps
+  /// know it by; a film's download is always Matroska.
+  final String extension;
 
   String get key => '${work.id}-$partIndex';
 }

@@ -24,6 +24,7 @@ import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_state.dart';
 import '../account/account_widgets.dart';
 import 'admin_activity.dart';
@@ -267,12 +268,12 @@ class _IndexingSectionState extends State<IndexingSection> {
           Wrap(
             children: [
               running > 0
-                  ? StatePill(
+                  ? NfChip(
                       '$running running',
-                      tone: StateTone.accent,
-                      busy: true,
+                      tone: ChipTone.progress,
+                      leading: const ChipSpinner(),
                     )
-                  : const StatePill('All caught up', tone: StateTone.ok),
+                  : const NfChip('All caught up', tone: ChipTone.success),
             ],
           ),
           for (final task in tasks.tasks)
@@ -298,15 +299,15 @@ class _IndexingSectionState extends State<IndexingSection> {
     final (scanLabel, scanTone) = running
         ? (
             'Scanning ${startedAt == null ? '' : timecode(now.difference(startedAt).inMilliseconds)}',
-            StateTone.accent,
+            ChipTone.progress,
           )
         : entry.scan.state == GScanState.FAILED
-        ? ('Last scan failed', StateTone.bad)
+        ? ('Last scan failed', ChipTone.danger)
         : entry.scan.state == GScanState.CANCELLED
-        ? ('Last scan cancelled', StateTone.warn)
+        ? ('Last scan cancelled', ChipTone.warning)
         : last != null
-        ? ('Indexed', StateTone.ok)
-        : ('Never scanned', StateTone.none);
+        ? ('Indexed', ChipTone.success)
+        : ('Never scanned', ChipTone.neutral);
     final watcher = entry.watcher;
     final (
       watcherLabel,
@@ -315,24 +316,24 @@ class _IndexingSectionState extends State<IndexingSection> {
     ) = !library.config.watchEnabled
         ? (
             'Off',
-            StateTone.none,
+            ChipTone.neutral,
             'Filesystem watching is disabled for this library.',
           )
         : watcher.state == GWatcherState.ACTIVE
         ? (
             'Watching',
-            StateTone.ok,
+            ChipTone.success,
             watcher.since == null ? '' : 'Since ${stamp(watcher.since)}',
           )
         : watcher.state == GWatcherState.FAILED
         ? (
             'Failed',
-            StateTone.bad,
+            ChipTone.danger,
             watcher.error ?? 'The watcher couldn’t start.',
           )
         : (
             'Not running',
-            StateTone.warn,
+            ChipTone.warning,
             'Watching is enabled but no watcher is running.',
           );
     final failedStarted = _expanded.value.contains(library.id);
@@ -350,7 +351,11 @@ class _IndexingSectionState extends State<IndexingSection> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              StatePill(scanLabel, tone: scanTone, busy: running),
+              NfChip(
+                scanLabel,
+                tone: scanTone,
+                leading: running ? const ChipSpinner() : null,
+              ),
               if (entry.scan.state == GScanState.RUNNING)
                 NfButton(
                   label: 'Cancel scan',
@@ -394,7 +399,7 @@ class _IndexingSectionState extends State<IndexingSection> {
               '',
               child: Tooltip(
                 message: watcherDetail,
-                child: StatePill(watcherLabel, tone: watcherTone),
+                child: NfChip(watcherLabel, tone: watcherTone),
               ),
             ),
           ]),
@@ -442,14 +447,14 @@ class _IndexingSectionState extends State<IndexingSection> {
                           ),
                           const SizedBox(width: 8),
                           root.readable
-                              ? const StatePill('Readable', tone: StateTone.ok)
-                              : StatePill(
+                              ? const NfChip('Readable', tone: ChipTone.success)
+                              : NfChip(
                                   root.exists
                                       ? (root.isDir
                                             ? 'Unreadable'
                                             : 'Not a folder')
                                       : 'Missing',
-                                  tone: StateTone.bad,
+                                  tone: ChipTone.danger,
                                 ),
                         ],
                       ),
@@ -528,10 +533,10 @@ class _IndexingSectionState extends State<IndexingSection> {
           Align(
             alignment: Alignment.centerLeft,
             child: namespace == null
-                ? const StatePill('No embedder', tone: StateTone.warn)
+                ? const NfChip('No embedder', tone: ChipTone.warning)
                 : search.pendingWorks > 0
-                ? const StatePill('Backfilling', tone: StateTone.accent)
-                : const StatePill('Up to date', tone: StateTone.ok),
+                ? const NfChip('Backfilling', tone: ChipTone.progress)
+                : const NfChip('Up to date', tone: ChipTone.success),
           ),
           if (namespace != null)
             Facts([
@@ -598,12 +603,12 @@ class _TaskCard extends StatelessWidget {
     // Waiting on a scan or another sweep is the order things go in, not
     // trouble.
     final (state, tone) = run == null
-        ? ('Idle', StateTone.none)
+        ? ('Idle', ChipTone.neutral)
         : waitingFor == 'HOST'
-        ? ('Held back', StateTone.warn)
+        ? ('Held back', ChipTone.warning)
         : waitingFor != null
-        ? ('Queued', StateTone.none)
-        : ('Running', StateTone.accent);
+        ? ('Queued', ChipTone.neutral)
+        : ('Running', ChipTone.progress);
     final progress = summary == null
         ? ''
         : stepProgress(summary.stepDone, summary.stepTotal);
@@ -629,7 +634,7 @@ class _TaskCard extends StatelessWidget {
             runSpacing: 6,
             children: [
               Text(label, style: nfText(14, weight: 600)),
-              StatePill(state, tone: tone),
+              NfChip(state, tone: tone),
             ],
           ),
           if (run != null) ...[

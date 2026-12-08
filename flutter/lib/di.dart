@@ -2,8 +2,12 @@
 
 import 'package:get_it/get_it.dart';
 
+import 'features/books/audiobook_expansion.dart';
+import 'features/books/audiobook_service.dart';
 import 'features/cast/cast_service.dart';
 import 'features/connect/connect_service.dart';
+import 'features/discover/discover_filter.dart';
+import 'features/discover/requests.dart';
 import 'features/downloads/downloads_service.dart';
 import 'features/home/home_service.dart';
 import 'features/photos/backup/backup_service.dart';
@@ -14,11 +18,14 @@ import 'features/onboarding/library_setup.dart';
 import 'services/indexing_service.dart';
 import 'features/player/decoder_probe.dart';
 import 'features/player/playback_service.dart';
+import 'features/reports/reports.dart';
 import 'services/device_identity.dart';
 import 'services/graphql.dart';
 import 'services/nav_service.dart';
 import 'services/network_service.dart';
 import 'services/pip_service.dart';
+import 'services/playback_focus.dart';
+import 'services/provider_credits.dart';
 import 'services/session.dart';
 import 'services/toast_service.dart';
 import 'services/local_route.dart';
@@ -36,6 +43,7 @@ void configureDependencies() {
     ..registerSingleton(NetworkService())
     ..registerSingleton(WatchStateService())
     ..registerSingleton(PipService())
+    ..registerSingleton(PlaybackFocus())
     ..registerSingleton(DecoderProbeService())
     ..registerSingleton(GraphqlService(getIt<TokenStore>()))
     ..registerSingleton(
@@ -55,7 +63,22 @@ void configureDependencies() {
       ),
     )
     ..registerSingleton(DownloadsService())
+    ..registerLazySingleton(
+      AudiobookService.new,
+      dispose: (service) => service.dispose(),
+    )
+    ..registerLazySingleton(AudiobookExpansion.new)
+    ..registerLazySingleton(DiscoverChoices.new)
     ..registerLazySingleton(HomeService.new)
+    ..registerLazySingleton(ProviderCredits.new)
+    ..registerLazySingleton(
+      RequestsService.new,
+      dispose: (service) => service.dispose(),
+    )
+    ..registerLazySingleton(
+      ReportsService.new,
+      dispose: (service) => service.dispose(),
+    )
     ..registerLazySingleton(
       PhotosService.new,
       dispose: (service) => service.dispose(),

@@ -25,6 +25,7 @@ import '../../services/nav_service.dart';
 import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../account/account_widgets.dart';
@@ -305,7 +306,7 @@ class AccelerationView extends SignalWidget {
           children: [
             Expanded(child: Text(device.label, style: nfText(14, weight: 600))),
             const SizedBox(width: 8),
-            TagChip(device.kind.name),
+            NfChip(device.kind.name, look: NfChipLook.outline),
           ],
         ),
         if (several && device.location != null)
@@ -329,7 +330,10 @@ class AccelerationView extends SignalWidget {
           Wrap(
             spacing: 5,
             runSpacing: 5,
-            children: [for (final backend in device.backends) TagChip(backend)],
+            children: [
+              for (final backend in device.backends)
+                NfChip(backend, look: NfChipLook.outline),
+            ],
           ),
       ],
     );
@@ -407,11 +411,12 @@ class AccelerationView extends SignalWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (pack.recommended)
-              const StatePill(
+              const NfChip(
                 'Recommended for your hardware',
-                tone: StateTone.accent,
+                tone: ChipTone.progress,
               ),
-            for (final vendor in pack.vendors) TagChip(vendor),
+            for (final vendor in pack.vendors)
+              NfChip(vendor, look: NfChipLook.outline),
             Padding(
               padding: const EdgeInsets.only(left: 3),
               child: Text('$origin · ${pack.license}', style: NfType.caption),
@@ -465,25 +470,25 @@ class AccelerationView extends SignalWidget {
   }
 
   Widget? _status(AcceleratorPack pack) => switch (pack.state) {
-    GAcceleratorState.LOADED => StatePill(
+    GAcceleratorState.LOADED => NfChip(
       'Loaded · ${plural(pack.devices ?? 0, 'device')}',
-      tone: StateTone.ok,
+      tone: ChipTone.success,
     ),
-    GAcceleratorState.INSTALLED => const StatePill('Installed'),
-    GAcceleratorState.LOAD_FAILED => const StatePill(
+    GAcceleratorState.INSTALLED => const NfChip('Installed'),
+    GAcceleratorState.LOAD_FAILED => const NfChip(
       'Couldn’t load',
-      tone: StateTone.warn,
+      tone: ChipTone.warning,
     ),
-    GAcceleratorState.DOWNLOADING => const StatePill(
+    GAcceleratorState.DOWNLOADING => const NfChip(
       'Downloading',
-      tone: StateTone.accent,
+      tone: ChipTone.progress,
     ),
-    GAcceleratorState.UNPACKING => const StatePill(
+    GAcceleratorState.UNPACKING => const NfChip(
       'Unpacking…',
-      tone: StateTone.accent,
-      busy: true,
+      tone: ChipTone.progress,
+      leading: ChipSpinner(),
     ),
-    GAcceleratorState.FAILED => const StatePill('Failed', tone: StateTone.bad),
+    GAcceleratorState.FAILED => const NfChip('Failed', tone: ChipTone.danger),
     _ => null,
   };
 
@@ -532,7 +537,7 @@ class AccelerationView extends SignalWidget {
             ),
             if (workload.gpuOnly) ...[
               const SizedBox(width: 8),
-              const TagChip('GPU only'),
+              const NfChip('GPU only', look: NfChipLook.outline),
             ],
           ],
         ),

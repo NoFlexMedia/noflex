@@ -22,6 +22,9 @@ import 'package:noflex/services/nav_service.dart';
 import 'package:noflex/services/session.dart';
 import 'package:noflex/services/tokens.dart';
 import 'package:noflex/services/watch_state.dart';
+import 'package:noflex/services/provider_credits.dart';
+import 'package:noflex/features/discover/requests.dart';
+import 'package:noflex/features/reports/reports.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 StoredAccount account(String name) =>
@@ -64,6 +67,9 @@ void main() {
     getIt
       ..registerSingleton(NavService())
       ..registerLazySingleton(HomeService.new)
+      ..registerLazySingleton(ProviderCredits.new)
+      ..registerLazySingleton(RequestsService.new)
+      ..registerLazySingleton(ReportsService.new)
       ..registerLazySingleton(IndexingService.new)
       ..registerLazySingleton(LibrarySetup.new)
       ..registerLazySingleton(PhotosService.new)

@@ -8,6 +8,8 @@ import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/library_works.req.gql.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
+import '../../services/session.dart';
+import '../books/book_shelf.dart';
 import 'work_browser.dart';
 
 /// Every top-level work in one library, for those who browse by folder.
@@ -54,8 +56,21 @@ class LibraryScreen extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: NfPageBar(title: title),
-    body: WorkBrowser(page: _page),
-  );
+  Widget build(BuildContext context) {
+    // A Books or Audiobooks library opens on the book shelf.
+    final kind = server != null
+        ? null
+        : getIt<SessionService>().libraries
+              .peek()
+              .where((library) => library.id == libraryId)
+              .firstOrNull
+              ?.kind;
+    if (kind == GLibraryKind.BOOKS || kind == GLibraryKind.AUDIOBOOKS) {
+      return BookShelfScreen(title: title, libraryId: libraryId);
+    }
+    return Scaffold(
+      appBar: NfPageBar(title: title),
+      body: WorkBrowser(page: _page),
+    );
+  }
 }

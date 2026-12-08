@@ -8,11 +8,14 @@ import '../../graphql/__generated__/schema.schema.gql.dart';
 
 /// A stretch of an edition, as `Edition.segments` gives it.
 class Span {
-  const Span(this.kind, this.startMs, this.endMs);
+  const Span(this.kind, this.startMs, this.endMs, {this.source});
 
   final GSegmentKind kind;
   final int startMs;
   final int endMs;
+
+  /// Who found it; a marker provider's (`REMOTE`) are credited.
+  final GSegmentSource? source;
 }
 
 /// What to offer: skip [span], or play next because it runs to the end.
@@ -38,11 +41,6 @@ const skipLeadMs = 1500;
 /// logo.
 const _tailMs = 3000;
 
-/// Recaps and intros are skipped by themselves where a viewer asks; credits
-/// and previews never are.
-bool autoSkips(GSegmentKind kind) =>
-    kind == GSegmentKind.RECAP || kind == GSegmentKind.INTRO;
-
 /// What to offer [atMs] into an edition [durationMs] long. Credits, or a
 /// preview after them, that run to the end lead to the next episode, or to
 /// nothing without one; credits a scene follows offer to skip to the scene.
@@ -67,4 +65,76 @@ SegmentOffer? offerAt(
     return hasNext ? SegmentOffer.next(span) : null;
   }
   return SegmentOffer.skip(span);
+}
+
+/// What a viewer has a player do as each kind of segment starts
+/// (`PlaybackPreferences.skip`).
+class SegmentSkip {
+  const SegmentSkip({
+    this.recap = GSkipMode.ASK,
+    this.intro = GSkipMode.ASK,
+    this.credits = GSkipMode.ASK,
+    this.preview = GSkipMode.ASK,
+  });
+
+  final GSkipMode recap;
+  final GSkipMode intro;
+  final GSkipMode credits;
+  final GSkipMode preview;
+
+  GSkipMode of(GSegmentKind kind) => switch (kind) {
+    GSegmentKind.RECAP => recap,
+    GSegmentKind.CREDITS => credits,
+    GSegmentKind.PREVIEW => preview,
+    _ => intro,
+  };
+
+  SegmentSkip withMode(GSegmentKind kind, GSkipMode mode) => SegmentSkip(
+    recap: kind == GSegmentKind.RECAP ? mode : recap,
+    intro: kind == GSegmentKind.INTRO ? mode : intro,
+    credits: kind == GSegmentKind.CREDITS ? mode : credits,
+    preview: kind == GSegmentKind.PREVIEW ? mode : preview,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is SegmentSkip &&
+      other.recap == recap &&
+      other.intro == intro &&
+      other.credits == credits &&
+      other.preview == preview;
+
+  @override
+  int get hashCode => Object.hash(recap, intro, credits, preview);
+}
+
+/// What the server answers for a viewer who has set nothing.
+const defaultSkip = SegmentSkip();
+
+enum SkipAction {
+  /// Skip it now.
+  auto,
+
+  /// Show its button.
+  ask,
+}
+
+/// What to do with [offer] under the viewer's modes: skip it now, show its
+/// button, or (null) show nothing. AUTO skips a segment once per playthrough:
+/// a player remembers what it skipped (by its start) and asks again for one
+/// seeked back into, which [skipped] says. Up Next offers (credits running to
+/// the end) aren't skips, so they pass as [SkipAction.ask].
+SkipAction? skipAction(
+  SegmentOffer? offer,
+  SegmentSkip? skip, {
+  bool Function(Span span)? skipped,
+}) {
+  if (offer == null) return null;
+  if (offer.next) return SkipAction.ask;
+  final mode = (skip ?? defaultSkip).of(offer.span.kind);
+  if (mode == GSkipMode.NEVER) return null;
+  if (mode == GSkipMode.AUTO && !(skipped?.call(offer.span) ?? false)) {
+    return SkipAction.auto;
+  }
+  return SkipAction.ask;
 }

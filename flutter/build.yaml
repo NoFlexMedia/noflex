@@ -14,6 +14,9 @@ targets:
         enabled: true
         options:
           schema: noflex|lib/graphql/schema.graphql
+          # Every enum gains `gUnknownEnumValue`, which a value this build
+          # doesn't know decodes to, so a newer server never fails a read.
+          global_enum_fallbacks: true
           type_overrides:
             DateTime:
               name: DateTime

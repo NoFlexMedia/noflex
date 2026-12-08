@@ -6,4 +6,7 @@ fragment UserDataFields on UserData {
   rating
   favorite
   lastPlayed
+  playbackSpeed
+  bookLocator
+  bookProgress
 }

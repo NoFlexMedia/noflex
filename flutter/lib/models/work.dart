@@ -4,47 +4,82 @@
 // can't carry a linked server or live in the offline manifest, so everything
 // is mapped to this once, at the seam, right where a query's answer arrives.
 
+import 'package:flutter/foundation.dart';
+
 import '../graphql/__generated__/schema.schema.gql.dart';
+import '../graphql/queries/fragments/__generated__/external_id_fields.data.gql.dart';
 import '../graphql/queries/fragments/__generated__/work_card.data.gql.dart';
 import '../utils/images.dart';
 
+/// An id in a namespace (`imdb`, `isbn`, a plugin's own). Opaque: the app
+/// never reads meaning into a namespace, and two ids name the same thing only
+/// when both parts match and they're read with the same kind of title.
+@immutable
 class ExternalId {
-  const ExternalId(this.kind, this.value);
-  factory ExternalId.fromJson(Map<String, dynamic> json) =>
-      ExternalId(json['kind'] as String, json['value'] as String);
-  final String kind;
+  const ExternalId(this.namespace, this.value);
+  factory ExternalId.of(GExternalIdFields id) =>
+      ExternalId(id.namespace, id.value);
+  final String namespace;
   final String value;
-  Map<String, dynamic> toJson() => {'kind': kind, 'value': value};
+
+  @override
+  bool operator ==(Object other) =>
+      other is ExternalId &&
+      other.namespace == namespace &&
+      other.value == value;
+
+  @override
+  int get hashCode => Object.hash(namespace, value);
 }
+
+List<ExternalId> externalIdsOf(Iterable<GExternalIdFields> ids) => [
+  for (final id in ids) ExternalId.of(id),
+];
+
+/// What makes two titles of [kind] the same: any id they share. One
+/// provider's film and series ids may overlap, so the kind is part of it.
+Iterable<String> idKeys(String kind, Iterable<ExternalId> ids) =>
+    ids.map((id) => '$kind:${id.namespace}:${id.value}');
 
 class WatchData {
   const WatchData({
     this.played = false,
     this.positionMs,
     this.favorite = false,
+    this.bookProgress,
   });
 
   factory WatchData.fromJson(Map<String, dynamic> json) => WatchData(
     played: json['played'] as bool? ?? false,
     positionMs: json['positionMs'] as int?,
     favorite: json['favorite'] as bool? ?? false,
+    bookProgress: (json['bookProgress'] as num?)?.toDouble(),
   );
 
   final bool played;
   final int? positionMs;
   final bool favorite;
 
-  WatchData copyWith({bool? played, int? positionMs, bool? favorite}) =>
-      WatchData(
-        played: played ?? this.played,
-        positionMs: positionMs ?? this.positionMs,
-        favorite: favorite ?? this.favorite,
-      );
+  /// How far through an ebook the reader is, 0 to 1.
+  final double? bookProgress;
+
+  WatchData copyWith({
+    bool? played,
+    int? positionMs,
+    bool? favorite,
+    double? bookProgress,
+  }) => WatchData(
+    played: played ?? this.played,
+    positionMs: positionMs ?? this.positionMs,
+    favorite: favorite ?? this.favorite,
+    bookProgress: bookProgress ?? this.bookProgress,
+  );
 
   Map<String, dynamic> toJson() => {
     'played': played,
     'positionMs': positionMs,
     'favorite': favorite,
+    'bookProgress': bookProgress,
   };
 }
 
@@ -108,9 +143,7 @@ class WorkSummary {
     indexEnd: card.indexEnd,
     parentIndex: card.parentIndex,
     runtimeMs: card.runtimeMs,
-    externalIds: [
-      for (final id in card.externalIds) ExternalId(id.kind.name, id.value),
-    ],
+    externalIds: externalIdsOf(card.externalIds),
     seriesExternalIds: seriesExternalIds,
     images: [
       for (final image in card.images)
@@ -122,6 +155,7 @@ class WorkSummary {
             played: card.userData!.played,
             positionMs: card.userData!.positionMs,
             favorite: card.userData!.favorite,
+            bookProgress: card.userData!.bookProgress,
           ),
     seriesTitle: seriesTitle,
     overview: overview,

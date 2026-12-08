@@ -21,6 +21,7 @@ import '../../../layout/window.dart';
 import '../../../services/graphql.dart';
 import '../../../services/nav_service.dart';
 import '../../../theme.dart';
+import '../../../widgets/nf_chip.dart';
 import '../../../widgets/nf_press.dart';
 import '../../../widgets/nf_state.dart';
 import '../albums_page.dart' show ThumbSquare;
@@ -344,12 +345,11 @@ class _DotPhotos extends StatelessWidget {
     final gutter = context.gutter;
     final head = Padding(
       padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 8),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: _FilterChip(
-          label: '$count ${count == 1 ? 'photo' : 'photos'} here',
-          onClear: onClear,
-        ),
+      child: NfChip(
+        '$count ${count == 1 ? 'photo' : 'photos'} here',
+        size: NfChipSize.regular,
+        icon: PhosphorIconsFill.mapPin,
+        onRemove: onClear,
       ),
     );
     if (reading) {
@@ -366,60 +366,6 @@ class _DotPhotos extends StatelessWidget {
       headerExtent: _extent,
     );
   }
-}
-
-/// What the photos are filtered to, and a way to stop.
-class _FilterChip extends StatelessWidget {
-  const _FilterChip({required this.label, required this.onClear});
-
-  final String label;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    label: '$label. Show all places',
-    excludeSemantics: true,
-    child: NfPressable(
-      builder: (context, onPress) => Material(
-        color: NfColors.text,
-        shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onClear,
-          onHighlightChanged: onPress,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  PhosphorIconsFill.mapPin,
-                  size: 14,
-                  color: Color(0xFF0B0C0F),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: nfText(
-                    13,
-                    weight: 600,
-                    color: const Color(0xFF0B0C0F),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Icon(
-                  PhosphorIconsBold.x,
-                  size: 13,
-                  color: Color(0xFF0B0C0F),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 class _PlaceCard extends StatefulWidget {

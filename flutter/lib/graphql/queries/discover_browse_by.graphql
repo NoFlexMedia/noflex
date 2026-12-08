@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Discover's rails of ways in: genres, studios, networks and streaming services.
+query DiscoverBrowseBy {
+  movieGenres: discoverChoices(kind: MOVIE, facet: GENRE) { value name image { url } }
+  seriesGenres: discoverChoices(kind: SERIES, facet: GENRE) { value name image { url } }
+  studios: discoverChoices(kind: MOVIE, facet: STUDIO) { value name image { url tone } }
+  networks: discoverChoices(kind: SERIES, facet: NETWORK) { value name image { url tone } }
+  services: discoverChoices(kind: MOVIE, facet: STREAMING_SERVICE) { value name image { url } }
+}

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/acquisition_connection_fields.graphql'
+
+# What each connection that could take a request offers, for a viewer
+# allowed to choose.
+query RequestChoices($kind: WorkKind!) {
+  standard: requestChoices(kind: $kind, quality: STANDARD) { ...AcquisitionConnectionFields }
+  uhd: requestChoices(kind: $kind, quality: UHD) { ...AcquisitionConnectionFields }
+}

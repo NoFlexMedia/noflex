@@ -28,6 +28,7 @@ import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_state.dart';
 import '../account/account_widgets.dart';
 import 'admin_controller.dart';
@@ -475,7 +476,7 @@ class _PluginAccessSheetState extends State<PluginAccessSheet> {
           children: [
             Text(route.contract, style: NfType.mono),
             if (route.required)
-              const StatePill('Required', tone: StateTone.warn),
+              const NfChip('Required', tone: ChipTone.warning),
             if (!route.declared)
               Text('Not in its manifest', style: NfType.caption),
           ],
@@ -545,11 +546,11 @@ class _PluginAccessSheetState extends State<PluginAccessSheet> {
             runSpacing: 6,
             children: [
               for (final candidate in offered)
-                NfChoiceChip(
-                  label: names[candidate] ?? candidate,
-                  leading: const Icon(PhosphorIconsRegular.plus, size: 14),
-                  selected: false,
+                NfChip(
+                  names[candidate] ?? candidate,
+                  icon: PhosphorIconsRegular.plus,
                   onTap: () => update([...granted, candidate]),
+                  size: NfChipSize.regular,
                 ),
             ],
           ),

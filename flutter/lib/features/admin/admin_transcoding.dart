@@ -38,6 +38,7 @@ import '../../theme.dart';
 import '../../utils/device_icon.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
@@ -343,9 +344,9 @@ class _TranscodingSectionState extends State<TranscodingSection> {
       detail:
           version?.replaceFirst(RegExp(r'\s+Copyright.*$'), '') ??
           'Version unknown',
-      trailing: StatePill(
+      trailing: NfChip(
         error != null ? 'Unavailable' : 'Found',
-        tone: error != null ? StateTone.bad : StateTone.ok,
+        tone: error != null ? ChipTone.danger : ChipTone.success,
       ),
       child: AdminStack(
         children: [
@@ -378,7 +379,11 @@ class _TranscodingSectionState extends State<TranscodingSection> {
               runSpacing: 5,
               children: [
                 for (final flag in buildFlags)
-                  TagChip(flag.replaceFirst('--enable-', ''), mono: true),
+                  NfChip(
+                    flag.replaceFirst('--enable-', ''),
+                    mono: true,
+                    look: NfChipLook.outline,
+                  ),
               ],
             ),
         ],
@@ -889,9 +894,9 @@ class _TranscodingSectionState extends State<TranscodingSection> {
       icon: PhosphorIconsRegular.sparkle,
       title: 'Hardware acceleration',
       detail: 'Resolved once at startup from transcoder.hwaccel and what ffmpeg reports.',
-      trailing: StatePill(
+      trailing: NfChip(
         info.hardwareAccelerated ? 'Hardware' : 'Software only',
-        tone: info.hardwareAccelerated ? StateTone.accent : StateTone.none,
+        tone: info.hardwareAccelerated ? ChipTone.progress : ChipTone.neutral,
       ),
       child: AdminStack(
         children: [
@@ -916,7 +921,8 @@ class _TranscodingSectionState extends State<TranscodingSection> {
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        for (final accel in info.hwaccels) TagChip(accel),
+                        for (final accel in info.hwaccels)
+                          NfChip(accel, look: NfChipLook.outline),
                       ],
                     ),
             ),
@@ -980,16 +986,18 @@ class _TranscodingSectionState extends State<TranscodingSection> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 cellMono(rung.encoder),
-                StatePill(
+                NfChip(
                   rung.encoderAvailable ? 'available' : 'missing',
-                  tone: rung.encoderAvailable ? StateTone.ok : StateTone.bad,
+                  tone: rung.encoderAvailable
+                      ? ChipTone.success
+                      : ChipTone.danger,
                 ),
               ],
             ),
             profile == null
                 ? cellText('—')
                 : devicePlays(profile, rung.videoCodec.name, rung.maxPixels)
-                ? const StatePill('plays', tone: StateTone.ok)
+                ? const NfChip('plays', tone: ChipTone.success)
                 : cellText('can’t decode', color: NfColors.text3),
           ],
       ],
@@ -1030,9 +1038,11 @@ class _TranscodingSectionState extends State<TranscodingSection> {
                         runSpacing: 6,
                         children: [
                           for (final (name, _, _, available) in group)
-                            StatePill(
+                            NfChip(
                               name,
-                              tone: available ? StateTone.ok : StateTone.none,
+                              tone: available
+                                  ? ChipTone.success
+                                  : ChipTone.neutral,
                               icon: available
                                   ? PhosphorIconsBold.check
                                   : PhosphorIconsBold.x,

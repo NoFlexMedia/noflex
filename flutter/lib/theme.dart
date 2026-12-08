@@ -28,8 +28,16 @@ abstract final class NfColors {
   static const warning = Color(0xFFFFC164);
   static const success = Color(0xFF6EE7A8);
   static const successSoft = Color(0x1F6EE7A8);
+  static const warningSoft = Color(0x1FFFC164);
   static const focus = Color(0xFFA5DCFF);
   static const heart = Color(0xFFFF6B8B);
+
+  /// A studio's or network's logo tile by its tone: dark and colourful
+  /// marks on soft white, mixed or unmeasured ones on mid grey, light ones
+  /// on [surface].
+  static const logoLight = Color(0xFFEBEAE5);
+  static const logoMid = Color(0xFF74777E);
+  static const logoInk = Color(0xFF2B2D33);
 
   /// A page's tint until its artwork gives it one.
   static const ambient = Color(0xFF5A688C);

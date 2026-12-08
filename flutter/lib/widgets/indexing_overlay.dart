@@ -6,6 +6,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../di.dart';
 import '../services/indexing_service.dart';
 import '../theme.dart';
+import 'nf_chip.dart';
 
 /// Over a title the server is still working on. In place of art it doesn't have
 /// yet it's a tag with a slow sheen, and over art it does have, a small pill. The
@@ -85,39 +86,17 @@ class _IndexingOverlayState extends State<IndexingOverlay>
     alignment: Alignment.topLeft,
     child: Padding(
       padding: const EdgeInsets.all(8),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: const Color(0xB3000000),
-          borderRadius: BorderRadius.circular(NfRadii.pill),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              FadeTransition(
-                opacity: _motion.drive(
-                  TweenSequence([
-                    TweenSequenceItem(
-                      tween: Tween(begin: 1, end: 0.4),
-                      weight: 1,
-                    ),
-                    TweenSequenceItem(
-                      tween: Tween(begin: 0.4, end: 1),
-                      weight: 1,
-                    ),
-                  ]),
-                ),
-                child: Icon(
-                  PhosphorIconsRegular.tag,
-                  size: 14,
-                  color: NfColors.text,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Flexible(child: _Label(label, color: NfColors.text)),
-            ],
+      child: NfChip(
+        label,
+        solid: true,
+        leading: FadeTransition(
+          opacity: _motion.drive(
+            TweenSequence([
+              TweenSequenceItem(tween: Tween(begin: 1, end: 0.4), weight: 1),
+              TweenSequenceItem(tween: Tween(begin: 0.4, end: 1), weight: 1),
+            ]),
           ),
+          child: const Icon(PhosphorIconsRegular.tag, color: NfColors.text),
         ),
       ),
     ),

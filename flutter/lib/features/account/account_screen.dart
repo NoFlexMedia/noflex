@@ -16,11 +16,19 @@ import '../../services/session.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/user_avatar.dart';
 import '../../widgets/nf_state.dart';
 import '../admin/admin_screen.dart';
+import '../discover/discover_screen.dart';
+import '../discover/my_requests.dart';
+import '../discover/request_preferences.dart';
+import '../discover/requests.dart';
 import '../downloads/leave_account.dart';
 import '../photos/photos_settings.dart';
+import '../reports/my_reports.dart';
+import '../reports/reports.dart';
+import '../shell/navigation_editor.dart';
 import 'about_section.dart';
 import 'account_controller.dart';
 import 'account_widgets.dart';
@@ -109,6 +117,10 @@ class _Stacked extends StatelessWidget {
         ),
         SliverPadding(
           padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 6),
+          sliver: const SliverToBoxAdapter(child: _WatchlistEntry()),
+        ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 6),
           sliver: const SliverToBoxAdapter(child: _AdminEntry()),
         ),
         SliverToBoxAdapter(child: _SectionChips(controller: controller)),
@@ -138,6 +150,20 @@ class _DownloadsEntry extends SignalWidget {
       onPressed: () => getIt<NavService>().selectTab(ShellTab.downloads),
     );
   }
+}
+
+/// The viewer's watchlist, the web's account menu entry.
+class _WatchlistEntry extends StatelessWidget {
+  const _WatchlistEntry();
+
+  @override
+  Widget build(BuildContext context) => NfButton(
+    label: 'Watchlist',
+    icon: const Icon(PhosphorIconsRegular.bookmarkSimple),
+    expand: true,
+    onPressed: () =>
+        unawaited(getIt<NavService>().push(const WatchlistScreen())),
+  );
 }
 
 /// The way in for those it's for, as neither a phone's bottom bar nor a rail has
@@ -179,6 +205,8 @@ class _SideNav extends StatelessWidget {
       children: [
         const _Header(stacked: true),
         const SizedBox(height: 14),
+        const _WatchlistEntry(),
+        const SizedBox(height: 6),
         const _AdminEntry(),
         const SizedBox(height: 10),
         SignalBuilder(
@@ -207,6 +235,14 @@ List<AccountSection> _shownSections(AccountController controller) => [
   for (final section in AccountSection.values)
     if (switch (section) {
       AccountSection.photos => getIt<SessionService>().photosAvailable.value,
+      // Wherever Discover is, and while it's open from a notification.
+      AccountSection.requests =>
+        getIt<RequestsService>().enabled.value ||
+            controller.section.value == section,
+      // For whoever may report, and while it's open from a notification.
+      AccountSection.reports =>
+        getIt<ReportsService>().allowed.value ||
+            controller.section.value == section,
       AccountSection.webhooks =>
         controller.webhooks.value.isNotEmpty ||
             controller.section.value == section,
@@ -327,11 +363,12 @@ class _SectionChips extends SignalWidget {
           for (final section in _shownSections(controller))
             Padding(
               padding: const EdgeInsets.only(right: 8),
-              child: NfChoiceChip(
-                label: section.label,
+              child: NfChip(
+                section.label,
                 detail: _countOf(controller, section)?.toString(),
                 selected: controller.section.value == section,
                 onTap: () => controller.select(section),
+                size: NfChipSize.regular,
               ),
             ),
         ],
@@ -359,6 +396,42 @@ class _SectionSliver extends StatelessWidget {
           return const SliverToBoxAdapter(child: AboutSection());
         case AccountSection.photos:
           return const SliverToBoxAdapter(child: PhotosSettingsSection());
+        case AccountSection.sidebar:
+          return const SliverToBoxAdapter(
+            child: AccountColumn(
+              children: [
+                AccountPanel(
+                  icon: PhosphorIconsRegular.sidebarSimple,
+                  title: 'Sidebar',
+                  detail: 'What the navigation shows, and in what order.',
+                  child: NavigationEditor(),
+                ),
+              ],
+            ),
+          );
+        case AccountSection.requests:
+          return SliverToBoxAdapter(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: accountMaxWidth),
+                child: const Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [RequestPreferencesPanel(), MyRequestsList()],
+                ),
+              ),
+            ),
+          );
+        case AccountSection.reports:
+          return SliverToBoxAdapter(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: accountMaxWidth),
+                child: const MyReportsList(),
+              ),
+            ),
+          );
         case AccountSection.profile ||
             AccountSection.devices ||
             AccountSection.webhooks ||

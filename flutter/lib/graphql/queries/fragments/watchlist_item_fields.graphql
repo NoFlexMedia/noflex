@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'work_card.graphql'
+#import 'request_chip_fields.graphql'
+
+fragment WatchlistItemFields on WatchlistItem {
+  key
+  kind
+  title
+  year
+  externalIds { ...ExternalIdFields }
+  addedAt
+  posterUrl
+  work { ...WorkCard }
+  request { ...RequestChipFields }
+}

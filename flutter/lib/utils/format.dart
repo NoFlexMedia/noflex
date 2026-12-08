@@ -25,6 +25,22 @@ String formatDate(DateTime? value, {bool time = false}) {
 
 String monthYear(DateTime value) => DateFormat.yMMMM().format(value.toLocal());
 
+/// An ISO 8601 date only as precise as it's known (`1970`, `1970-03`,
+/// `1970-03-14`), as providers know a person's. Null for anything else.
+String? partialDate(String? value) {
+  final match = RegExp(r'^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$')
+      .firstMatch(value ?? '');
+  if (match == null) return null;
+  final year = int.parse(match[1]!);
+  final month = match[2];
+  if (month == null) return '$year';
+  final day = match[3];
+  final date = DateTime(year, int.parse(month), int.parse(day ?? '1'));
+  return day == null
+      ? DateFormat.yMMMM().format(date)
+      : DateFormat.yMMMd().format(date);
+}
+
 /// How long ago, for sessions and history.
 String ago(DateTime value, {DateTime? now}) {
   final delta = (now ?? DateTime.now()).difference(value);
@@ -105,6 +121,11 @@ const _audioNames = {
   'pcm_s24le': 'PCM',
 };
 const _channelNames = {1: 'Mono', 2: 'Stereo', 6: '5.1', 8: '7.1'};
+
+/// A channel layout as people say it ("5.1", "Stereo"); empty when unknown.
+String channelsName(int? channels) =>
+    _channelNames[channels] ??
+    (channels != null && channels > 0 ? '$channels ch' : '');
 
 String audioFormatName(String codec, int? channels) {
   final lower = codec.toLowerCase();
@@ -218,3 +239,9 @@ String languageName(String? code) {
   if (code == null || code.isEmpty) return '';
   return _languages[languageCode(code)] ?? code.toUpperCase();
 }
+
+/// Names as a sentence lists them: `A`, `A or B`, `A, B or C`; [last] joins
+/// the final two.
+String listPhrase(List<String> names, {String last = 'or'}) => names.length < 2
+    ? names.join()
+    : '${names.sublist(0, names.length - 1).join(', ')} $last ${names.last}';

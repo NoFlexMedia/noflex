@@ -13,6 +13,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
+import '../../graphql/enums.dart';
 import '../../graphql/queries/fragments/__generated__/photo_library_fields.data.gql.dart';
 import '../../layout/window.dart';
 import '../../services/nav_service.dart';
@@ -21,6 +22,7 @@ import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
 import '../account/account_widgets.dart';
@@ -274,16 +276,18 @@ class _LibraryPanelState extends State<_LibraryPanel> {
             Wrap(
               spacing: 6,
               children: [
-                NfChoiceChip(
-                  label: 'Storage saver',
+                NfChip(
+                  'Storage saver',
                   selected: optimized,
                   onTap: () => _fidelity.value = GPhotoFidelity.OPTIMIZED,
+                  size: NfChipSize.regular,
                 ),
                 if (allowOriginal)
-                  NfChoiceChip(
-                    label: 'Original',
+                  NfChip(
+                    'Original',
                     selected: !optimized,
                     onTap: () => _fidelity.value = GPhotoFidelity.ORIGINAL,
+                    size: NfChipSize.regular,
                   ),
               ],
             ),
@@ -300,11 +304,12 @@ class _LibraryPanelState extends State<_LibraryPanel> {
               Wrap(
                 spacing: 6,
                 children: [
-                  for (final format in GPhotoImageFormat.values)
-                    NfChoiceChip(
-                      label: format.name,
+                  for (final format in GPhotoImageFormat.values.known)
+                    NfChip(
+                      format.name,
                       selected: _format.value == format,
                       onTap: () => _format.value = format,
+                      size: NfChipSize.regular,
                     ),
                 ],
               ),
@@ -323,10 +328,11 @@ class _LibraryPanelState extends State<_LibraryPanel> {
                 runSpacing: 6,
                 children: [
                   for (final size in _sizes)
-                    NfChoiceChip(
-                      label: _sizeLabel(size),
+                    NfChip(
+                      _sizeLabel(size),
                       selected: _size.value == size,
                       onTap: () => _size.value = size,
+                      size: NfChipSize.regular,
                     ),
                 ],
               ),
@@ -458,10 +464,11 @@ class _PrivacyPanelState extends State<_PrivacyPanel> {
         (PhotoStripChoice.location, 'Remove location'),
         (PhotoStripChoice.all, 'Remove all details'),
       ])
-        NfChoiceChip(
-          label: label,
+        NfChip(
+          label,
           selected: current == choice,
           onTap: () => _choose(kind, choice),
+          size: NfChipSize.regular,
         ),
     ],
   );

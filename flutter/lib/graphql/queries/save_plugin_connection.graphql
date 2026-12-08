@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/plugin_setting_fields.graphql'
+
+mutation SavePluginConnection($plugin: String!, $connection: PluginConnectionInput!) {
+  savePluginConnection(pluginId: $plugin, connection: $connection) { id connections { id name values { ...PluginSettingFields } } }
+}

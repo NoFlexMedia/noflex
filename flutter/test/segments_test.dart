@@ -49,4 +49,40 @@ void main() {
       isNull,
     );
   });
+
+  group('skipAction', () {
+    final intro = offerAt(film, 30000, 115 * _minute, hasNext: true);
+    const autoIntro = SegmentSkip(intro: GSkipMode.AUTO);
+
+    test('follows the viewer’s mode for the segment’s kind', () {
+      expect(skipAction(intro, defaultSkip), SkipAction.ask);
+      expect(skipAction(intro, autoIntro), SkipAction.auto);
+      expect(
+        skipAction(intro, const SegmentSkip(intro: GSkipMode.NEVER)),
+        isNull,
+      );
+      expect(
+        skipAction(intro, const SegmentSkip(credits: GSkipMode.NEVER)),
+        SkipAction.ask,
+      );
+    });
+
+    test('skips by itself once a playthrough, then offers the button', () {
+      expect(
+        skipAction(intro, autoIntro, skipped: (_) => true),
+        SkipAction.ask,
+      );
+    });
+
+    test('leaves Up Next to the credits that run to the end', () {
+      const episode = [Span(GSegmentKind.CREDITS, 40 * _minute, 42 * _minute)];
+      expect(
+        skipAction(
+          offerAt(episode, 41 * _minute, 42 * _minute, hasNext: true),
+          const SegmentSkip(credits: GSkipMode.NEVER),
+        ),
+        SkipAction.ask,
+      );
+    });
+  });
 }

@@ -104,6 +104,13 @@
         "files": [
           "inter.txt"
         ]
+      },
+      {
+        "name": "PDFium",
+        "version": "chromium/8125",
+        "files": [
+          "pdfium.txt"
+        ]
       }
     ],
     "ios": [
@@ -206,6 +213,13 @@
         "version": "3.4.0",
         "files": [
           "libdovi.txt"
+        ]
+      },
+      {
+        "name": "PDFium",
+        "version": "chromium/8125",
+        "files": [
+          "pdfium.txt"
         ]
       }
     ],
@@ -319,6 +333,13 @@
         "files": [
           "ffnvcodec.txt"
         ]
+      },
+      {
+        "name": "PDFium",
+        "version": "chromium/8125",
+        "files": [
+          "pdfium.txt"
+        ]
       }
     ],
     "macos": [
@@ -415,6 +436,13 @@
         "files": [
           "libdovi.txt"
         ]
+      },
+      {
+        "name": "PDFium",
+        "version": "chromium/8125",
+        "files": [
+          "pdfium.txt"
+        ]
       }
     ],
     "windows": [
@@ -448,6 +476,13 @@
         "name": "Inter",
         "files": [
           "inter.txt"
+        ]
+      },
+      {
+        "name": "PDFium",
+        "version": "chromium/8125",
+        "files": [
+          "pdfium.txt"
         ]
       },
       {

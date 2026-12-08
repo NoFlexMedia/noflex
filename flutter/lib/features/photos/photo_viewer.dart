@@ -28,6 +28,7 @@ import '../../services/session.dart';
 import '../../services/tokens.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../player/playback_service.dart';
 import 'backup/device_library.dart';
 import 'capture_state.dart';
@@ -569,19 +570,27 @@ class _Bar extends StatelessWidget {
                 if (item is LocalPhoto)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
-                    child: NfBadge('Not backed up'),
+                    child: NfChip('Not backed up', solid: true),
                   )
                 else if (item case RemotePhoto(:final trashedAt?))
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
-                    child: NfBadge(daysLeft(daysLeftInTrash(trashedAt))),
+                    child: NfChip(
+                      daysLeft(daysLeftInTrash(trashedAt)),
+                      solid: true,
+                    ),
                   ),
                 if (raw)
                   const Padding(
                     padding: EdgeInsets.only(right: 4),
                     child: Tooltip(
                       message: 'Shot with a RAW file beside it',
-                      child: NfBadge('RAW', color: Colors.white),
+                      child: NfChip(
+                        'RAW',
+                        shape: NfChipShape.square,
+                        look: NfChipLook.outline,
+                        solid: true,
+                      ),
                     ),
                   ),
                 if (still && detail.isPanorama)

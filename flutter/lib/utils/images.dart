@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Image URLs carry a user-bound media token, stable for about an hour. The
-// server resizes on `w`/`h`/`fill`, cropping from the top with `anchor=top`.
+// server resizes on `w`/`h`/`fill`.
 
 import 'dart:async';
 
@@ -41,21 +41,11 @@ String? pickImage(List<ArtImage> images, ArtKind kind) {
 /// hundreds of them in a moment shouldn't mean hundreds of requests.
 double imageWidthStep(double width) => (width / 120).ceil() * 120.0;
 
-/// [top] keeps the top of a filled crop, as a headshot needs; otherwise it
-/// keeps the middle.
-String sizedImage(
-  String url,
-  double width, {
-  double? height,
-  bool top = false,
-}) {
+/// With [height] too, the server fills that box, cropping the middle.
+String sizedImage(String url, double width, {double? height}) {
   final params = [
     'w=${width.round()}',
-    if (height != null) ...[
-      'h=${height.round()}',
-      'fill=true',
-      if (top) 'anchor=top',
-    ],
+    if (height != null) ...['h=${height.round()}', 'fill=true'],
   ].join('&');
   return '$url${url.contains('?') ? '&' : '?'}$params';
 }

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/discover_item_fields.graphql'
+
+query DiscoverList($kind: WorkKind!, $list: DiscoverList!, $input: DiscoverInput!, $page: Int!) {
+  discover(kind: $kind, list: $list, input: $input, page: $page) {
+    page
+    totalPages
+    totalResults
+    items { ...DiscoverItemFields }
+  }
+}

@@ -18,6 +18,7 @@ import '../../graphql/query.dart';
 import '../../services/graphql.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_state.dart';
 import '../account/account_widgets.dart';
 import 'admin_controller.dart';
@@ -27,8 +28,8 @@ import 'admin_playback.dart';
 import 'admin_widgets.dart';
 
 /// The live sample's state: how fresh these numbers are.
-class LiveBadge extends SignalWidget {
-  const LiveBadge({super.key, required this.live});
+class LiveIndicator extends SignalWidget {
+  const LiveIndicator({super.key, required this.live});
   final LiveStatus live;
 
   @override
@@ -43,35 +44,13 @@ class LiveBadge extends SignalWidget {
     };
     return Tooltip(
       message: live.error.value ?? mode.detail,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        decoration: BoxDecoration(
-          color: NfColors.surface2,
-          borderRadius: BorderRadius.circular(NfRadii.pill),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              mode.label,
-              style: nfText(12, weight: 600, color: NfColors.text2),
-            ),
-            if (sampled != null)
-              Text(
-                ' · ${clock(sampled)}',
-                style: nfText(
-                  12,
-                  color: NfColors.text3,
-                  features: NfType.tabular,
-                ),
-              ),
-          ],
+      child: NfChip(
+        mode.label,
+        detail: sampled == null ? null : clock(sampled),
+        size: NfChipSize.regular,
+        leading: DecoratedBox(
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          child: const SizedBox.square(dimension: 7),
         ),
       ),
     );
@@ -154,7 +133,7 @@ class _OverviewSectionState extends State<OverviewSection> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              LiveBadge(live: live),
+              LiveIndicator(live: live),
               if (status != null)
                 Text(
                   '${status.host.hostname ?? 'Server'} · ${status.host.osName ?? ''} · up ${uptime(status.server.uptimeSeconds)}',
@@ -179,8 +158,8 @@ class _OverviewSectionState extends State<OverviewSection> {
                     '${status.cpu.logicalCores} threads',
                   ].join(' · '),
                   tone: status.cpu.usagePercent >= 85
-                      ? StateTone.warn
-                      : StateTone.none,
+                      ? ChipTone.warning
+                      : ChipTone.neutral,
                   onTap: () => go(AdminSection.resources),
                   spark: Sparkline(
                     values: [for (final h in history) h.cpuPercent],
@@ -200,8 +179,8 @@ class _OverviewSectionState extends State<OverviewSection> {
                       'swap ${size(status.memory.swapUsedBytes)}',
                   ].join(' · '),
                   tone: memoryPercent(status) >= 90
-                      ? StateTone.warn
-                      : StateTone.none,
+                      ? ChipTone.warning
+                      : ChipTone.neutral,
                   onTap: () => go(AdminSection.resources),
                   spark: Sparkline(
                     values: [
@@ -266,10 +245,10 @@ class _OverviewSectionState extends State<OverviewSection> {
                 value: '${status?.logs.errors ?? '—'}',
                 small: '${status?.logs.warnings ?? 0} warn',
                 tone: (status?.logs.errors ?? 0) > 0
-                    ? StateTone.bad
+                    ? ChipTone.danger
                     : (status?.logs.warnings ?? 0) > 0
-                    ? StateTone.warn
-                    : StateTone.none,
+                    ? ChipTone.warning
+                    : ChipTone.neutral,
                 onTap: () => go(AdminSection.logs),
               ),
               StatTile(
@@ -280,8 +259,8 @@ class _OverviewSectionState extends State<OverviewSection> {
                     : '${status.plugins.loaded - status.plugins.circuitOpen}',
                 small: 'of ${status?.plugins.loaded ?? 0} healthy',
                 tone: (status?.plugins.circuitOpen ?? 0) > 0
-                    ? StateTone.bad
-                    : StateTone.none,
+                    ? ChipTone.danger
+                    : ChipTone.neutral,
                 onTap: () => go(AdminSection.plugins),
               ),
               StatTile(
@@ -408,12 +387,12 @@ class _OverviewSectionState extends State<OverviewSection> {
   Widget _streamState(GAdminStreamFields stream) {
     final decision = stream.decision;
     if (decision.route == GPlaybackRouteKind.DIRECT) {
-      return const StatePill('Direct', tone: StateTone.ok);
+      return const NfChip('Direct', tone: ChipTone.success);
     }
     final speed = stream.transcode?.speed;
-    return StatePill(
+    return NfChip(
       '${decision.hardware ? 'HW' : 'SW'} transcode${speed == null ? '' : ' · ${speed.toStringAsFixed(1)}×'}',
-      tone: decision.hardware ? StateTone.accent : StateTone.info,
+      tone: ChipTone.progress,
     );
   }
 }
@@ -439,17 +418,15 @@ class _Issues extends StatelessWidget {
                   width: 30,
                   height: 30,
                   decoration: BoxDecoration(
-                    color: toneColors(
-                      issue.bad ? StateTone.bad : StateTone.warn,
-                    ).bg,
+                    color: issue.bad
+                        ? NfColors.dangerSoft
+                        : NfColors.warningSoft,
                     borderRadius: BorderRadius.circular(9),
                   ),
                   child: Icon(
                     issue.icon,
                     size: 15,
-                    color: toneColors(
-                      issue.bad ? StateTone.bad : StateTone.warn,
-                    ).fg,
+                    color: issue.bad ? NfColors.danger : NfColors.warning,
                   ),
                 ),
                 const SizedBox(width: 12),

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/discover_item_fields.graphql'
+#import 'fragments/discover_season_fields.graphql'
+
+query DiscoverTitle($kind: WorkKind!, $ids: [ExternalIdInput!]!) {
+  discoverTitle(kind: $kind, ids: $ids) {
+    item { ...DiscoverItemFields }
+    tagline
+    runtimeMs
+    status
+    certification
+    studios
+    cast { name role externalIds { ...ExternalIdFields } photoUrl }
+    crew { name role externalIds { ...ExternalIdFields } photoUrl }
+    seasons { ...DiscoverSeasonFields }
+    collection { id { ...ExternalIdFields } name overview posterUrl backdropUrl parts { ...DiscoverItemFields } }
+    nextAirDate
+    anime
+    trailerUrl
+    availability
+  }
+}

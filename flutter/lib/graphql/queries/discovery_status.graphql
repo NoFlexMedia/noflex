@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# What the viewer may discover and request, read at sign-in.
+query DiscoveryStatus {
+  discoveryStatus { enabled canRequestMovies canRequestSeries canRequestUhd providers acquisition region }
+}

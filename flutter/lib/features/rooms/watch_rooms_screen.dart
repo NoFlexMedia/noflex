@@ -34,6 +34,7 @@ import '../../utils/format.dart';
 import '../../utils/images.dart';
 import '../../widgets/artwork.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
@@ -718,15 +719,11 @@ class _People extends StatelessWidget {
                   ),
                   if (member.userId == viewerId) ...[
                     const SizedBox(width: 6),
-                    const NfBadge('You'),
+                    const NfChip('You'),
                   ],
                   if (member.userId == room.hostUserId) ...[
                     const SizedBox(width: 6),
-                    const NfBadge(
-                      'Host',
-                      color: NfColors.accent,
-                      background: NfColors.accentSoft,
-                    ),
+                    const NfChip('Host', tone: ChipTone.progress),
                   ],
                 ],
               ),
@@ -806,22 +803,13 @@ class _RoomCard extends StatelessWidget {
                 Positioned(
                   left: 10,
                   top: 10,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: NfColors.bgOverlay,
-                      borderRadius: BorderRadius.circular(NfRadii.pill),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(PhosphorIconsFill.circle, size: 8, color: dot),
-                        const SizedBox(width: 7),
-                        Text(stateLabel, style: nfText(12, weight: 650)),
-                      ],
+                  child: NfChip(
+                    stateLabel,
+                    solid: true,
+                    leading: Icon(
+                      PhosphorIconsFill.circle,
+                      size: 8,
+                      color: dot,
                     ),
                   ),
                 ),

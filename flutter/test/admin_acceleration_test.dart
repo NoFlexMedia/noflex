@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/features/admin/admin_acceleration.dart';
 import 'package:noflex/graphql/__generated__/schema.schema.gql.dart';
 import 'package:noflex/graphql/queries/__generated__/admin_inference.data.gql.dart';
-import 'package:noflex/widgets/nf_button.dart';
+import 'package:noflex/widgets/nf_chip.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 const _mb = 1024 * 1024;
@@ -163,20 +163,22 @@ void main() {
     expect(find.text('GPU only'), findsOneWidget);
     expect(find.text('Needs 4 GB free'), findsOneWidget);
 
-    NfChoiceChip chip(String label, int workload) =>
-        tester.widget(find.widgetWithText(NfChoiceChip, label).at(workload));
+    // A workload's device choices, not the hardware's tags.
+    Finder choice(String label) => find.byWidgetPredicate(
+      (widget) =>
+          widget is NfChip && widget.label == label && widget.selected != null,
+    );
+    NfChip chip(String label, int workload) =>
+        tester.widget(choice(label).at(workload));
     expect(chip('CPU', 0).onTap, isNotNull);
     expect(chip('CPU', 1).onTap, isNull);
     expect(chip('NPU', 1).onTap, isNull);
     expect(chip('Auto', 1).onTap, isNotNull);
 
-    await tester.ensureVisible(find.widgetWithText(NfChoiceChip, 'CPU').at(1));
-    await tester.tap(
-      find.widgetWithText(NfChoiceChip, 'CPU').at(1),
-      warnIfMissed: false,
-    );
-    await tester.ensureVisible(find.widgetWithText(NfChoiceChip, 'GPU').at(0));
-    await tester.tap(find.widgetWithText(NfChoiceChip, 'GPU').at(0));
+    await tester.ensureVisible(choice('CPU').at(1));
+    await tester.tap(choice('CPU').at(1), warnIfMissed: false);
+    await tester.ensureVisible(choice('GPU').at(0));
+    await tester.tap(choice('GPU').at(0));
     expect(actions.devices, [('search', GInferenceDevice.GPU)]);
 
     await tester.ensureVisible(find.text('Install'));

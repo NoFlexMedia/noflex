@@ -14,6 +14,7 @@ import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
 import '../account/account_widgets.dart';
@@ -128,15 +129,15 @@ class _ServerSectionState extends State<ServerSection> {
                 title: 'Database',
                 detail:
                     '${database.backend.isEmpty ? 'Storage' : database.backend} engine ${database.engineVersion}',
-                trailing: StatePill(
+                trailing: NfChip(
                   database.error != null
                       ? 'Unreachable'
                       : database.healthy
                       ? 'Healthy'
                       : 'Unhealthy',
                   tone: database.healthy && database.error == null
-                      ? StateTone.ok
-                      : StateTone.bad,
+                      ? ChipTone.success
+                      : ChipTone.danger,
                 ),
                 child: AdminStack(
                   children: [
@@ -213,9 +214,9 @@ class _ServerSectionState extends State<ServerSection> {
                       [
                         cellMono(row.key),
                         if (row.redacted)
-                          const StatePill(
+                          const NfChip(
                             'hidden',
-                            tone: StateTone.warn,
+                            tone: ChipTone.warning,
                             icon: PhosphorIconsRegular.lock,
                           )
                         else if (row.value == null)

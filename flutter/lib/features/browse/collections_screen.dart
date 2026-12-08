@@ -27,6 +27,7 @@ import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
@@ -340,24 +341,26 @@ class _Toolbar extends SignalWidget {
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 8),
               children: [
-                NfChoiceChip(
-                  label: 'Library collections',
+                NfChip(
+                  'Library collections',
                   selected: onCollections,
                   onTap: () => tab.value = _Tab.collections,
+                  size: NfChipSize.regular,
                 ),
                 const SizedBox(width: 8),
-                NfChoiceChip(
-                  label: 'My playlists',
+                NfChip(
+                  'My playlists',
                   selected: !onCollections,
                   onTap: () => tab.value = _Tab.playlists,
+                  size: NfChipSize.regular,
                 ),
                 if (onCollections && libraries.length > 1) ...[
                   const SizedBox(width: 8),
-                  NfChoiceChip(
-                    label: chosen?.name ?? 'Library',
-                    selected: false,
-                    leading: const Icon(PhosphorIconsRegular.folderSimple),
+                  NfChip(
+                    chosen?.name ?? 'Library',
+                    icon: PhosphorIconsRegular.folderSimple,
                     onTap: onChooseLibrary,
+                    size: NfChipSize.regular,
                   ),
                 ],
               ],

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/user_data_fields.graphql'
+
+mutation ReportReadingProgress($id: ID!, $locator: String!, $progress: Float!) {
+  reportReadingProgress(target: { kind: WORK, id: $id }, locator: $locator, progress: $progress) { ...UserDataFields }
+}

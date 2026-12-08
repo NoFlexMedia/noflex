@@ -99,6 +99,9 @@ class _Opened {
   /// Its end is reported and its session stopped: nothing more is said of it,
   /// and nothing replaces it.
   bool finished = false;
+
+  /// Where a skip asked for before the file could seek goes once it can.
+  int? heldSkipMs;
 }
 
 /// The controller's life, apart from which stream is open.
@@ -131,7 +134,10 @@ class PlayerController {
     );
     _subscriptions.addAll([
       _engine.stream.position.listen(_onPosition),
-      _engine.stream.duration.listen((_) => _updateDuration()),
+      _engine.stream.duration.listen((_) {
+        _updateDuration();
+        _skipOnceSeekable();
+      }),
       _engine.stream.buffer.listen(_onBuffer),
       _engine.stream.playing.listen(_onPlaying),
       _engine.stream.buffering.listen((value) {
@@ -270,7 +276,8 @@ class PlayerController {
     final found = _service.current.value?.edition?.segments;
     return [
       if (found != null)
-        for (final s in found) Span(s.kind, s.startMs, s.endMs),
+        for (final s in found)
+          Span(s.kind, s.startMs, s.endMs, source: s.source),
     ];
   });
 
@@ -290,11 +297,75 @@ class PlayerController {
   final _autoSkipped = <int>{};
   String? _autoSkippedIn;
 
-  /// Skips the segment on offer, if there's one to skip.
+  /// The marker provider whose segment is on offer to skip, as it named
+  /// itself when it answered, to credit beside the button.
+  late final markerProvider = computed<({String name, String? url})?>(() {
+    final offered = offer.value;
+    if (offered == null ||
+        offered.next ||
+        offered.span.source != GSegmentSource.REMOTE) {
+      return null;
+    }
+    final fetch = _service.current.value?.edition?.segmentFetch;
+    final name = fetch?.providerName ?? fetch?.provider;
+    return name == null ? null : (name: name, url: fetch?.providerUrl);
+  });
+
+  /// What the viewer's skip preferences make of [offer]: skip it now, show
+  /// its button, or neither. A guest follows the host, who skips for them.
+  late final skipNow = computed(
+    () => isGuest.value
+        ? null
+        : skipAction(
+            offer.value,
+            getIt<SessionService>().playbackPrefs.value.skip,
+            skipped: (span) => _autoSkipped.contains(span.startMs),
+          ),
+  );
+
+  /// Skips the segment on offer, if there's one to skip. Before the file can
+  /// seek, the skip waits for it.
   void skipSegment() {
     final span = offer.value;
     if (span == null || span.next) return;
+    if (!_seekable) {
+      _opened?.heldSkipMs = span.span.endMs;
+      return;
+    }
     seekTo(span.span.endMs);
+  }
+
+  /// Whether libmpv has the file loaded, so a seek lands. media_kit reports
+  /// the start (position 0, no length) the moment it's asked to open a file,
+  /// and mpv refuses a seek until the file has loaded: a segment starting at
+  /// 0:00 is on offer before then, and a skip sent that early is lost. The
+  /// length arrives with the file.
+  bool get _seekable => _engine.state.duration > Duration.zero;
+
+  /// Skips what the viewer's preferences skip by themselves, marking it
+  /// skipped only once the seek can land, so seeking back into it plays it.
+  void _autoSkip() {
+    final offered = offer.value;
+    if (offered == null ||
+        offered.next ||
+        !_seekable ||
+        skipNow.value != SkipAction.auto) {
+      return;
+    }
+    if (_autoSkipped.add(offered.span.startMs)) skipSegment();
+  }
+
+  /// The file has loaded: a skip asked for before then lands now, and one
+  /// the preferences make is made.
+  void _skipOnceSeekable() {
+    final opened = _opened;
+    if (opened == null || !_seekable || restarting.value != null) return;
+    if (opened.heldSkipMs case final held?) {
+      opened.heldSkipMs = null;
+      seekTo(held);
+      return;
+    }
+    _autoSkip();
   }
 
   /// The ladder step playing, by the server's name for it.
@@ -570,14 +641,7 @@ class PlayerController {
         _engine.state.playing) {
       _startCountdown();
     }
-    if (offered != null &&
-        !offered.next &&
-        autoSkips(offered.span.kind) &&
-        _service.autoSkip.value &&
-        !isGuest.value &&
-        _autoSkipped.add(offered.span.startMs)) {
-      skipSegment();
-    }
+    _autoSkip();
   }
 
   void _onBuffer(Duration value) {

@@ -37,10 +37,7 @@ HomeShelves _shelvesOf(GHomeData data, ServerRef? server) => HomeShelves(
       WorkSummary.fromCard(
         work,
         seriesTitle: work.seriesTitle,
-        seriesExternalIds: [
-          for (final id in work.seriesExternalIds)
-            ExternalId(id.kind.name, id.value),
-        ],
+        seriesExternalIds: externalIdsOf(work.seriesExternalIds),
         server: server,
       ),
   ],

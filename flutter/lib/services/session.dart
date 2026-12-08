@@ -13,6 +13,7 @@ import 'package:ferry/ferry.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../di.dart';
+import '../features/discover/requests.dart';
 import '../features/downloads/downloads_service.dart';
 import '../features/home/home_service.dart';
 import '../features/onboarding/library_setup.dart';
@@ -20,6 +21,7 @@ import '../features/photos/locked/locked_folder.dart';
 import '../features/photos/photos_service.dart';
 import '../features/player/capabilities.dart';
 import '../features/player/decoder_probe.dart';
+import '../features/reports/reports.dart';
 import '../graphql/__generated__/schema.schema.gql.dart';
 import '../graphql/queries/__generated__/bootstrap.data.gql.dart';
 import '../graphql/queries/__generated__/bootstrap.req.gql.dart';
@@ -40,6 +42,7 @@ import 'graphql.dart';
 import 'indexing_service.dart';
 import 'local_route.dart';
 import 'nav_service.dart';
+import 'provider_credits.dart';
 import 'tokens.dart';
 import 'watch_state.dart';
 
@@ -62,6 +65,10 @@ const _resetPoll = Duration(seconds: 2);
 
 /// Preference key: list libraries in the navigation alongside content types.
 const showLibrariesKey = 'browse.showLibraries';
+
+/// The viewer's arrangement of the navigation, as `navigationPreferences`
+/// holds it; `features/shell/navigation.dart` reads it.
+typedef NavArrangement = ({List<String> order, List<String> hidden});
 
 class SessionService {
   SessionService({
@@ -110,6 +117,7 @@ class SessionService {
   final categories = signal<Map<GContentCategory, int>>(const {});
   final linkedServers = signal<List<GLinkedServerFields>>(const []);
   final playbackPrefs = signal(const PlaybackPrefs());
+  final navigation = signal<NavArrangement>((order: [], hidden: []));
   final showLibraries = signal(false);
 
   /// The viewer's own Photos library, and whether they may start one: Photos
@@ -253,6 +261,10 @@ class SessionService {
         showLibraries.value = _preference(data, showLibrariesKey) == true;
         playbackPrefs.value = PlaybackPrefs.fromFields(
           data.playbackPreferences,
+        );
+        navigation.value = (
+          order: data.navigationPreferences.order.toList(),
+          hidden: data.navigationPreferences.hidden.toList(),
         );
         authError.value = '';
         if (photosAvailable.value && getIt<NavService>().lastOnPhotos) {
@@ -697,6 +709,9 @@ class SessionService {
     graphql.reset();
     watchState.clear();
     getIt.resetLazySingleton<HomeService>();
+    getIt.resetLazySingleton<ProviderCredits>();
+    getIt.resetLazySingleton<RequestsService>();
+    getIt.resetLazySingleton<ReportsService>();
     getIt.resetLazySingleton<IndexingService>();
     getIt.resetLazySingleton<LibrarySetup>();
     getIt.resetLazySingleton<PhotosService>();
@@ -713,6 +728,7 @@ class SessionService {
       photoLibraryId.value = null;
       canCreatePhotos.value = false;
       photosShared.value = false;
+      navigation.value = (order: [], hidden: []);
       device.value = null;
       authError.value = message;
       signingInFor.value = null;

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/work_card.graphql'
+
+# A credited person's tag: who they are as the library keeps it, their library
+# filmography, and the ids providers know them by.
+query PersonTag($id: ID!) {
+  tag(id: $id) {
+    id
+    display
+    person { biography born died birthplace photo { url } externalIds { ...ExternalIdFields } }
+    works(first: 100) { edges { node { ...WorkCard } } }
+  }
+}

@@ -15,15 +15,21 @@ import '../../layout/window.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
 import '../../utils/categories.dart';
-import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/rail.dart';
 import '../../widgets/rollout.dart';
+import '../books/book_shelf.dart';
 import 'work_browser.dart';
 
 class CategoryScreen extends StatefulWidget {
   const CategoryScreen({super.key, required this.category});
   final Category category;
+
+  /// Books and Audiobooks open on the book shelf.
+  static Widget of(Category category) => category.books
+      ? BookShelfScreen(title: category.label, category: category.value)
+      : CategoryScreen(category: category);
 
   @override
   State<CategoryScreen> createState() => _CategoryScreenState();
@@ -86,16 +92,18 @@ class _CategoryScreenState extends State<CategoryScreen> {
                 ),
                 child: Row(
                   children: [
-                    NfChoiceChip(
-                      label: 'For you',
+                    NfChip(
+                      'For you',
                       selected: !all,
                       onTap: () => _showAll.value = false,
+                      size: NfChipSize.regular,
                     ),
                     const SizedBox(width: 8),
-                    NfChoiceChip(
-                      label: 'All',
+                    NfChip(
+                      'All',
                       selected: all,
                       onTap: () => _showAll.value = true,
+                      size: NfChipSize.regular,
                     ),
                   ],
                 ),

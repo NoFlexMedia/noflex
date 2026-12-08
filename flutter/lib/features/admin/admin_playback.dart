@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
+
 import 'package:ferry/ferry.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
@@ -7,18 +9,29 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
+import '../../graphql/queries/__generated__/admin.data.gql.dart';
 import '../../graphql/queries/__generated__/admin_active_streams.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_active_streams_updates.req.gql.dart';
+import '../../graphql/queries/__generated__/refetch_all_segments.req.gql.dart';
+import '../../graphql/queries/__generated__/segment_settings.req.gql.dart';
+import '../../graphql/queries/__generated__/set_segment_settings.req.gql.dart';
+import '../../graphql/queries/fragments/__generated__/segment_settings_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/admin_stream_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/stream_summary_fields.data.gql.dart';
 import '../../graphql/query.dart';
 import '../../services/graphql.dart';
 import '../../services/nav_service.dart';
+import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
+import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
+import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/user_avatar.dart';
+import '../account/account_widgets.dart';
 import '../detail/work_detail_screen.dart';
+import 'admin_controller.dart';
 import 'admin_format.dart';
 import 'admin_widgets.dart';
 
@@ -52,12 +65,12 @@ const _plans = {
   'TRANSCODE': 'Full transcode',
 };
 
-StateTone _planTone(GPlaybackPlanKind plan) =>
+ChipTone _planTone(GPlaybackPlanKind plan) =>
     plan == GPlaybackPlanKind.DIRECT_PLAY
-    ? StateTone.ok
+    ? ChipTone.success
     : plan == GPlaybackPlanKind.REMUX
-    ? StateTone.info
-    : StateTone.accent;
+    ? ChipTone.neutral
+    : ChipTone.progress;
 
 String _video(GStreamSummaryFields summary) {
   final codec = summary.videoCodec;
@@ -83,7 +96,8 @@ String _audio(GStreamSummaryFields summary) {
 }
 
 class PlaybackSection extends StatefulWidget {
-  const PlaybackSection({super.key});
+  const PlaybackSection({super.key, required this.controller});
+  final AdminController controller;
 
   @override
   State<PlaybackSection> createState() => _PlaybackSectionState();
@@ -126,10 +140,10 @@ class _PlaybackSectionState extends State<PlaybackSection> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              StatePill('${list.length} active'),
-              StatePill('$direct direct', tone: StateTone.ok),
-              StatePill('$transcoding transcoding', tone: StateTone.accent),
-              StatePill('$hardware on hardware', tone: StateTone.info),
+              NfChip('${list.length} active'),
+              NfChip('$direct direct', tone: ChipTone.success),
+              NfChip('$transcoding transcoding', tone: ChipTone.progress),
+              NfChip('$hardware on hardware', tone: ChipTone.neutral),
               Text(
                 _streams.polling.value ? 'Refreshes every 3 s' : 'Live',
                 style: NfType.caption,
@@ -155,9 +169,218 @@ class _PlaybackSectionState extends State<PlaybackSection> {
               minWidth: 480,
               children: [for (final stream in list) _StreamCard(stream)],
             ),
+          _MarkerSettings(controller: widget.controller),
         ],
       );
     },
+  );
+}
+
+/// Where intros, recaps and credits come from: marker providers, the
+/// server's own detection, and how often providers are asked again.
+class _MarkerSettings extends StatefulWidget {
+  const _MarkerSettings({required this.controller});
+  final AdminController controller;
+
+  @override
+  State<_MarkerSettings> createState() => _MarkerSettingsState();
+}
+
+class _MarkerSettingsState extends State<_MarkerSettings> {
+  final _loaded = signal(false);
+  final _error = signal<String?>(null);
+  final _remote = signal(true);
+  final _detection = signal(GLocalDetection.FALLBACK);
+  final _found = TextEditingController();
+  final _unknown = TextEditingController();
+  final _saving = signal(false);
+  final _refetching = signal(false);
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _found.dispose();
+    _unknown.dispose();
+    super.dispose();
+  }
+
+  void _show(GSegmentSettingsFields settings) {
+    _found.text = '${settings.refreshFoundDays}';
+    _unknown.text = '${settings.refreshUnknownDays}';
+    batch(() {
+      _remote.value = settings.remote;
+      _detection.value = settings.localDetection;
+      _loaded.value = true;
+    });
+  }
+
+  Future<void> _load() async {
+    _error.value = null;
+    try {
+      final data = await getIt<GraphqlService>().run(
+        GSegmentSettingsReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
+      );
+      if (mounted) _show(data.segmentSettings);
+    } on Exception catch (cause) {
+      if (mounted) _error.value = cause.toString();
+    }
+  }
+
+  static int _days(String text, int fallback) {
+    final value = int.tryParse(text.trim()) ?? fallback;
+    return value < 1 ? 1 : value;
+  }
+
+  Future<void> _save() async {
+    _saving.value = true;
+    final data = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GSetSegmentSettingsReq(
+          (b) => b.vars.input
+            ..remote = _remote.value
+            ..localDetection = _detection.value
+            ..refreshFoundDays = _days(_found.text, 30)
+            ..refreshUnknownDays = _days(_unknown.text, 7),
+        ),
+      ),
+      success: 'Marker settings saved',
+    );
+    if (!mounted) return;
+    _saving.value = false;
+    if (data != null) _show(data.setSegmentSettings);
+  }
+
+  Future<void> _refetchAll() async {
+    _refetching.value = true;
+    final data = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(GRefetchAllSegmentsReq()),
+    );
+    if (!mounted) return;
+    _refetching.value = false;
+    if (data == null) return;
+    final due = data.refetchAllSegments;
+    getIt<ToastService>().show(
+      due > 0
+          ? 'Asking about $due films and episodes again, in the background'
+          : 'Nothing to ask about yet',
+      kind: ToastKind.success,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => AccountPanel(
+    icon: PhosphorIconsRegular.fastForward,
+    title: 'Skip markers',
+    detail: 'Where intros, recaps and credits come from. Providers time them on releases of the same runtime; the server finds them itself by comparing episodes.',
+    child: SignalBuilder(
+      builder: (context) {
+        if (!_loaded.value) {
+          if (_error.value case final error?) {
+            return NfState.error(
+              title: 'Marker settings didn’t load',
+              message: error,
+              retry: () => unawaited(_load()),
+            );
+          }
+          return const NfSkeletonRows(count: 3, height: 34);
+        }
+        final detection = _detection.value;
+        final remote = _remote.value;
+        final providers = [
+          for (final plugin
+              in widget.controller.admin.data.value?.plugins ??
+                  const <GAdminData_plugins>[])
+            if (plugin.hooks.contains(GHookKind.SEGMENTS)) plugin.displayName,
+        ];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AccountToggle(
+              title: 'Ask marker providers',
+              detail: providers.isEmpty
+                  ? 'No marker plugin is loaded, so only the server’s own detection finds them.'
+                  : '${listPhrase(providers, last: 'and')} ${providers.length == 1 ? 'is' : 'are'} asked about every film and episode, and their markers outrank what the server finds.',
+              value: remote,
+              onChanged: (value) => _remote.value = value,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'The server’s own detection',
+              style: nfText(14.5, weight: 550),
+            ),
+            const SizedBox(height: 8),
+            AdminSegments<GLocalDetection>(
+              items: const [
+                (GLocalDetection.ALWAYS, 'Always'),
+                (GLocalDetection.FALLBACK, 'When providers have none'),
+                (GLocalDetection.OFF, 'Off'),
+              ],
+              value: detection,
+              onChanged: (value) => _detection.value = value,
+            ),
+            FieldNote(switch (detection) {
+              GLocalDetection.ALWAYS =>
+                'Runs for everything; a provider’s markers still win.',
+              GLocalDetection.FALLBACK =>
+                'Saves the work where a provider already has markers.',
+              _ => 'Only providers’ markers and ones set by hand.',
+            }),
+            const SizedBox(height: 12),
+            Opacity(
+              opacity: remote ? 1 : 0.5,
+              child: IgnorePointer(
+                ignoring: !remote,
+                child: AdminColumns(
+                  minWidth: 180,
+                  gap: 10,
+                  children: [
+                    NfField(
+                      controller: _found,
+                      label: 'Ask again after, when found',
+                      hint: 'Days',
+                      keyboardType: TextInputType.number,
+                    ),
+                    NfField(
+                      controller: _unknown,
+                      label: 'Ask again after, when unknown',
+                      hint: 'Days',
+                      keyboardType: TextInputType.number,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const FieldNote('In days.'),
+            const SizedBox(height: 14),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                NfButton(
+                  label: 'Ask about everything again',
+                  style: NfButtonStyle.ghost,
+                  busy: _refetching.value,
+                  icon: const Icon(PhosphorIconsRegular.arrowsClockwise),
+                  onPressed: remote ? () => unawaited(_refetchAll()) : null,
+                ),
+                NfButton(
+                  label: 'Save',
+                  style: NfButtonStyle.primary,
+                  busy: _saving.value,
+                  onPressed: () => unawaited(_save()),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    ),
   );
 }
 
@@ -237,17 +460,19 @@ class _StreamCard extends StatelessWidget {
             spacing: 6,
             runSpacing: 6,
             children: [
-              StatePill(
+              NfChip(
                 _plans[decision.plan.name] ?? titleCase(decision.plan.name),
                 tone: _planTone(decision.plan),
               ),
               if (isTranscode)
-                StatePill(
+                NfChip(
                   decision.hardware ? 'Hardware' : 'Software',
-                  tone: decision.hardware ? StateTone.accent : StateTone.none,
+                  tone: decision.hardware
+                      ? ChipTone.progress
+                      : ChipTone.neutral,
                 ),
               if (decision.tonemap)
-                const StatePill('Tonemap', tone: StateTone.warn),
+                const NfChip('Tonemap', tone: ChipTone.warning),
             ],
           ),
           Row(
@@ -291,7 +516,7 @@ class _StreamCard extends StatelessWidget {
                 for (final reason in decision.reasons)
                   Tooltip(
                     message: reason.code.name,
-                    child: TagChip(reason.description),
+                    child: NfChip(reason.description, look: NfChipLook.outline),
                   ),
               ],
             ),
@@ -304,13 +529,13 @@ class _StreamCard extends StatelessWidget {
                 Fact(
                   'Job',
                   job.status,
-                  child: StatePill(
+                  child: NfChip(
                     job.status,
                     tone: job.status == 'running'
-                        ? StateTone.ok
+                        ? ChipTone.success
                         : job.status == 'failed'
-                        ? StateTone.bad
-                        : StateTone.none,
+                        ? ChipTone.danger
+                        : ChipTone.neutral,
                   ),
                 ),
                 Fact(

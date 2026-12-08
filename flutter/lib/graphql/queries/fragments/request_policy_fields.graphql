@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment RequestPolicyFields on RequestPolicy {
+  discover requestMovies requestSeries requestUhd autoApproveMovies autoApproveSeries autoApproveUhd advanced movieQuota seriesQuota quotaDays unlimited autoRequestWatchlist reportProblems
+}

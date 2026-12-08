@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/discover_item_fields.graphql'
+
+query DiscoverPerson($ids: [ExternalIdInput!]!) {
+  discoverPerson(ids: $ids) {
+    person { name role externalIds { ...ExternalIdFields } photoUrl }
+    biography
+    birthday
+    deathday
+    placeOfBirth
+    knownFor
+  }
+  movies: discover(kind: MOVIE, list: PERSON_CREDITS, input: { ids: $ids }) { items { ...DiscoverItemFields } }
+  series: discover(kind: SERIES, list: PERSON_CREDITS, input: { ids: $ids }) { items { ...DiscoverItemFields } }
+}

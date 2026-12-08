@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'work_card.graphql'
+
+# A problem report as its follower or an administrator reads it: what was
+# captured, and its thread.
+fragment ProblemReportFields on ProblemReport {
+  id category status description createdAt updatedAt resolvedAt resolutionNote
+  client device title fileChanged mine following alsoReportedBy
+  work { ...WorkCard seriesId seriesTitle }
+  edition { id name }
+  mediaFile { id path sizeBytes container }
+  playback { positionMs audio subtitles plan reasons { code description } }
+  reportedBy { id name username avatarUrl }
+  thread { at action body author fromAdmin mine }
+}

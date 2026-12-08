@@ -29,6 +29,7 @@ import '../../utils/format.dart';
 import '../../utils/images.dart';
 import '../../widgets/artwork.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/user_avatar.dart';
@@ -57,7 +58,8 @@ IconData libraryKindIcon(GLibraryKind? kind) => switch (kind) {
   GLibraryKind.MOVIES => PhosphorIconsRegular.filmStrip,
   GLibraryKind.SHOWS => PhosphorIconsRegular.television,
   GLibraryKind.MUSIC => PhosphorIconsRegular.musicNotes,
-  GLibraryKind.AUDIOBOOKS => PhosphorIconsRegular.bookOpen,
+  GLibraryKind.AUDIOBOOKS => PhosphorIconsRegular.headphones,
+  GLibraryKind.BOOKS => PhosphorIconsRegular.book,
   GLibraryKind.PHOTOS => PhosphorIconsRegular.image,
   GLibraryKind.MIXED => PhosphorIconsRegular.stack,
   _ => PhosphorIconsRegular.folder,
@@ -852,7 +854,7 @@ class _PlayRowView extends StatelessWidget {
           ),
           if (live) ...[
             const SizedBox(width: 8),
-            const StatePill('Live', tone: StateTone.accent),
+            const NfChip('Live', tone: ChipTone.progress),
           ],
         ],
       ),

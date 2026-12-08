@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 query WatchSyncItems($since: DateTime!) {
   watchSyncItems(since: $since) {
-    externalIds { kind value }
+    externalIds { namespace value }
     season
     episode
     played

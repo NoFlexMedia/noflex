@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/problem_report_fields.graphql'
+
+mutation ReopenProblemReport($id: ID!, $note: String) {
+  reopenProblemReport(id: $id, note: $note) { ...ProblemReportFields }
+}

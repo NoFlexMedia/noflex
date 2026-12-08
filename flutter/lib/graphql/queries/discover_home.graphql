@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/discover_item_fields.graphql'
+
+query DiscoverHome {
+  movies: discover(kind: MOVIE, list: TRENDING_THIS_WEEK) { items { ...DiscoverItemFields } }
+  series: discover(kind: SERIES, list: TRENDING_THIS_WEEK) { items { ...DiscoverItemFields } }
+  popularMovies: discover(kind: MOVIE, list: POPULAR) { items { ...DiscoverItemFields } }
+  popularSeries: discover(kind: SERIES, list: POPULAR) { items { ...DiscoverItemFields } }
+  upcoming: discover(kind: MOVIE, list: UPCOMING) { items { ...DiscoverItemFields } }
+  airing: discover(kind: SERIES, list: NOW_SHOWING) { items { ...DiscoverItemFields } }
+}

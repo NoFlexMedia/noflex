@@ -19,6 +19,7 @@ import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../browse/work_browser.dart';
@@ -105,27 +106,14 @@ class _Clock extends SignalWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(right: 12),
     child: Center(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: NfColors.surface,
-          borderRadius: BorderRadius.circular(NfRadii.pill),
-          border: Border.all(color: NfColors.line),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              PhosphorIconsFill.circle,
-              size: 8,
-              color: NfColors.danger,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              DateFormat.jms().format(controller.clock.value),
-              style: nfText(13, weight: 650, features: NfType.tabular),
-            ),
-          ],
+      child: NfChip(
+        DateFormat.jms().format(controller.clock.value),
+        size: NfChipSize.regular,
+        look: NfChipLook.outline,
+        leading: const Icon(
+          PhosphorIconsFill.circle,
+          size: 8,
+          color: NfColors.danger,
         ),
       ),
     ),
@@ -188,19 +176,20 @@ class _TabRow extends SignalWidget {
               ])
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: NfChoiceChip(
-                    label: label,
+                  child: NfChip(
+                    label,
                     detail: count > 0 ? '$count' : null,
                     selected: tab.value == value,
                     onTap: () => tab.value = value,
+                    size: NfChipSize.regular,
                   ),
                 ),
               if (showGroups)
-                NfChoiceChip(
-                  label: controller.group.value ?? 'All channels',
-                  selected: false,
-                  leading: const Icon(PhosphorIconsRegular.listBullets),
+                NfChip(
+                  controller.group.value ?? 'All channels',
+                  icon: PhosphorIconsRegular.listBullets,
                   onTap: _chooseGroup,
+                  size: NfChipSize.regular,
                 ),
             ],
           ),

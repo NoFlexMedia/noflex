@@ -77,6 +77,24 @@ dependencies:
   photo_manager_image_provider: ^2.2.0
   crypto: ^3.0.8
 
+  # Books: PDFs through pdfrx's PDFium (recorded in packaging/third-party);
+  # EPUBs and comic archives are unpacked and laid out in Dart.
+  pdfrx: ^3.0.0
+  archive: ^4.7.1
+  xml: ^7.1.0
+
+  # Audiobooks in the background, with the lock screen's, the notification's
+  # and the media keys' controls: MPRIS on Linux, SMTC on Windows. The 1.0
+  # betas of audio_service_mpris are the ones on the dbus wakelock_plus needs.
+  audio_service: ^0.18.19
+  audio_service_mpris: ^1.0.0-beta.4
+  audio_service_win: ^0.1.0
+  # The OS's audio focus for a book and a video alike: a call or another
+  # app pauses either, and either pauses other apps' audio.
+  audio_session: ^0.2.4
+  # A phone's shake extends the sleep timer, where the viewer turns it on.
+  sensors_plus: ^7.1.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -24,6 +24,7 @@ import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../account/account_widgets.dart';
@@ -293,10 +294,11 @@ class _LinkSheetState extends State<_LinkSheet> {
                 runSpacing: 6,
                 children: [
                   for (final expiry in _Expiry.values)
-                    NfChoiceChip(
-                      label: expiry.label,
+                    NfChip(
+                      expiry.label,
                       selected: _expiry.value == expiry,
                       onTap: () => _expiry.value = expiry,
+                      size: NfChipSize.regular,
                     ),
                 ],
               ),

@@ -3,7 +3,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme.dart';
-import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_state.dart';
 
 /// A titled block of settings, the web's `.panel` with its `.panel-head`.
@@ -159,11 +159,7 @@ class AccountRow extends StatelessWidget {
                 children: [
                   Text(title, style: nfText(14.5, weight: 600)),
                   if (isCurrent && currentLabel != null)
-                    NfBadge(
-                      currentLabel!,
-                      color: NfColors.accent,
-                      background: NfColors.accentSoft,
-                    ),
+                    NfChip(currentLabel!, tone: ChipTone.progress),
                 ],
               ),
               if (detail != null) ...[

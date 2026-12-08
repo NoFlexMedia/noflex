@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Something a connection lets a route or a request choose, as it describes it.
+fragment AcquisitionOptionFieldFields on AcquisitionOptionField {
+  key
+  label
+  description
+  kind
+  kinds
+  dependsOn
+  choices { value label detail kinds quality4K parent isDefault }
+}

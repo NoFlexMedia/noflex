@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/watchlist_item_fields.graphql'
+
+query Watchlist {
+  watchlist { ...WatchlistItemFields }
+}

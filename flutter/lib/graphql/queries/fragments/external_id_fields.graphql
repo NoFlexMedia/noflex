@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# An id as the app carries it: opaque, compared by both parts.
+fragment ExternalIdFields on ExternalId {
+  namespace
+  value
+}

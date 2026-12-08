@@ -13,6 +13,7 @@ class Category {
     this.label,
     this.icon, {
     this.shelves = false,
+    this.books = false,
     this.workCount = 0,
   });
 
@@ -22,10 +23,19 @@ class Category {
 
   /// Opens on recommendations and new arrivals, with the full grid a tab away.
   final bool shelves;
+
+  /// Opens on the book shelf, by title, series or author.
+  final bool books;
   final int workCount;
 
-  Category withCount(int count) =>
-      Category(value, label, icon, shelves: shelves, workCount: count);
+  Category withCount(int count) => Category(
+    value,
+    label,
+    icon,
+    shelves: shelves,
+    books: books,
+    workCount: count,
+  );
 }
 
 final categories = <Category>[
@@ -49,9 +59,16 @@ final categories = <Category>[
   ),
   Category(GContentCategory.MUSIC, 'Music', PhosphorIconsRegular.musicNotes),
   Category(
+    GContentCategory.BOOKS,
+    'Books',
+    PhosphorIconsRegular.book,
+    books: true,
+  ),
+  Category(
     GContentCategory.AUDIOBOOKS,
     'Audiobooks',
-    PhosphorIconsRegular.bookOpen,
+    PhosphorIconsRegular.headphones,
+    books: true,
   ),
   Category(GContentCategory.PHOTOS, 'Photos', PhosphorIconsRegular.image),
 ];

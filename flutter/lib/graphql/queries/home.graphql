@@ -3,7 +3,7 @@
 
 query Home {
   contentCategories { category workCount }
-  continueWatching(first: 16) { nodes { ...WorkCard seriesTitle seriesExternalIds { kind value } } }
+  continueWatching(first: 16) { nodes { ...WorkCard seriesTitle seriesExternalIds { ...ExternalIdFields } } }
   recentlyAdded(first: 24) { nodes { ...WorkCard overview } }
   recentlyPlayed(first: 16) { nodes { ...WorkCard seriesTitle } }
   recommendations(first: 16) { nodes { ...WorkCard } }

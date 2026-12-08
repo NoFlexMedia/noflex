@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/admin_request_fields.graphql'
+
+mutation UpdateMediaRequest($id: ID!, $changes: MediaRequestChangesInput!, $note: String) {
+  updateMediaRequest(id: $id, changes: $changes, note: $note) {
+    request { ...AdminRequestFields }
+    merged
+  }
+}

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/problem_report_fields.graphql'
+
+query AdminProblemReports($status: ProblemReportStatus, $category: ProblemCategory, $library: ID, $after: String) {
+  problemReports(status: $status, category: $category, libraryId: $library, first: 40, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ...ProblemReportFields }
+  }
+}

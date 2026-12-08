@@ -171,14 +171,18 @@ String safeFileName(String value) => value
     .trim();
 
 /// A readable name, for folders people browse themselves.
-String offlineFileName(WorkSummary work, int partIndex) {
+String offlineFileName(
+  WorkSummary work,
+  int partIndex, {
+  String extension = 'mkv',
+}) {
   final title = safeFileName(
     work.isEpisode && work.seriesTitle != null
         ? '${work.seriesTitle} ${work.subtitle.replaceAll(' · ', '')}'
         : work.title,
   );
   final part = partIndex > 0 ? ' part ${partIndex + 1}' : '';
-  return '$title$part [${work.id.substring(work.id.length - 8)}].mkv';
+  return '$title$part [${work.id.substring(work.id.length - 8)}].$extension';
 }
 
 /// Enqueues the transfer behind an item. Also used headlessly.
@@ -201,6 +205,8 @@ Future<DownloadTask> enqueueTransfer(
     allowPause: true,
     retries: 5,
     displayName: item.work.heading,
+    // The finished notification's title: a book is ready to read, not watch.
+    metaData: '${OfflineUse.of(item.work.kind).ready} offline',
   );
   await FileDownloader().enqueue(task);
   return task;
@@ -259,7 +265,11 @@ OfflineItem itemFor(
   origin: origin,
   status: OfflineStatus.queued,
   sizeBytes: file.sizeBytes,
-  fileName: offlineFileName(file.work, file.partIndex),
+  fileName: offlineFileName(
+    file.work,
+    file.partIndex,
+    extension: file.extension,
+  ),
   addedAt: DateTime.now(),
   directory: directory,
   serverId: file.work.server?.id,
@@ -509,10 +519,7 @@ class DownloadsService {
     FileDownloader().configureNotificationForGroup(
       _mediaGroup,
       running: const TaskNotification('Downloading', '{displayName}'),
-      complete: const TaskNotification(
-        'Ready to watch offline',
-        '{displayName}',
-      ),
+      complete: const TaskNotification('{metaData}', '{displayName}'),
       error: const TaskNotification('Download stopped', '{displayName}'),
       progressBar: true,
     );
@@ -668,23 +675,59 @@ class DownloadsService {
     WorkSummary? seed,
     ServerRef? server,
   }) async {
-    final identity = getIt<DeviceIdentity>();
-    if (server != null) await _registerOn(server);
-    final data = await _graphql.run(
-      GDeviceDownloadReq(
-        (b) => b
-          ..fetchPolicy = FetchPolicy.NetworkOnly
-          ..vars.device = identity.id
-          ..vars.media = version.id,
-      ),
-      server: server,
-    );
-    final answer = data.deviceDownload;
+    final answer = await _deviceDownload(version.id, server: server);
     if (answer == null) return false;
     final file = wantedFromDownload(answer, server: server);
     unawaited(_ensurePermission());
     await _enqueue(file, OfflineOrigin.manual);
     return true;
+  }
+
+  /// How this device keeps [mediaId]: `deviceDownload`'s answer, whose URL
+  /// lasts as long as a transfer may wait for Wi-Fi. Null while the server
+  /// has nothing this device plays.
+  Future<GDownloadFields?> _deviceDownload(
+    String mediaId, {
+    ServerRef? server,
+  }) async {
+    if (server != null) await _registerOn(server);
+    final data = await _graphql.run(
+      GDeviceDownloadReq(
+        (b) => b
+          ..fetchPolicy = FetchPolicy.NetworkOnly
+          ..vars.device = getIt<DeviceIdentity>().id
+          ..vars.media = mediaId,
+      ),
+      server: server,
+    );
+    return data.deviceDownload;
+  }
+
+  /// Keep a book's files on this device, as they're stored on the server:
+  /// an ebook's file, or every part of an audiobook. Each comes from
+  /// `deviceDownload`, as a title's does, never from a file URL that runs
+  /// out in six hours while a transfer waits.
+  Future<void> keepBook(
+    WorkSummary work,
+    List<({String mediaId, int partIndex, String extension})> files,
+  ) async {
+    unawaited(_ensurePermission());
+    for (final file in files) {
+      final answer = await _deviceDownload(file.mediaId, server: work.server);
+      if (answer == null) {
+        throw ApiError('“${work.title}” can’t be downloaded yet.');
+      }
+      await _enqueue(
+        WantedFile(
+          work: work,
+          partIndex: file.partIndex,
+          url: answer.url,
+          sizeBytes: answer.sizeBytes,
+          extension: file.extension,
+        ),
+        OfflineOrigin.manual,
+      );
+    }
   }
 
   Future<void> _registerOn(ServerRef server) async {

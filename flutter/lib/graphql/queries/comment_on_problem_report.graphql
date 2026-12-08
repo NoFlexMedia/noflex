@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/problem_report_fields.graphql'
+
+mutation CommentOnProblemReport($id: ID!, $body: String!) {
+  commentOnProblemReport(id: $id, body: $body) { ...ProblemReportFields }
+}

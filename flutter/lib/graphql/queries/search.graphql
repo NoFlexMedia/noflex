@@ -3,7 +3,7 @@
 
 query Search($text: String!, $mode: SearchMode!, $kinds: [WorkKind!], $after: String) {
   search(text: $text, mode: $mode, kinds: $kinds, first: 48, after: $after) {
-    nodes { id score matchedFields work { ...WorkCard overview seriesTitle seriesExternalIds { kind value } } }
+    nodes { id score matchedFields work { ...WorkCard overview seriesTitle seriesExternalIds { ...ExternalIdFields } } }
     pageInfo { hasNextPage endCursor }
   }
 }

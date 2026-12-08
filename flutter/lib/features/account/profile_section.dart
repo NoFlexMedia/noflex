@@ -8,6 +8,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
+import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../layout/window.dart';
 import '../../services/nav_service.dart';
 import '../../services/session.dart';
@@ -15,13 +16,17 @@ import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../utils/tracks.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
+import '../../widgets/nf_step_selector.dart';
 import '../../widgets/user_avatar.dart';
+import '../books/listening.dart';
 import '../player/decoder_probe.dart';
 import '../player/decoders.dart';
 import '../player/playback_service.dart';
 import '../player/quality.dart';
+import '../player/segments.dart';
 import 'account_controller.dart';
 import 'account_widgets.dart';
 import 'delete_account.dart';
@@ -624,6 +629,8 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
   final _quality = signal(StreamingQuality.auto);
   final _autoplayNext = signal(true);
   final _subtitlesOn = signal(false);
+  final _skip = signal(defaultSkip);
+  final _audiobookSpeed = signal(1.0);
   final _busy = signal(false);
   late final void Function() _stopSeeding;
 
@@ -645,6 +652,8 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
     _audio.text = prefs.audioLanguages.join(', ');
     _subtitleLanguages.text = prefs.subtitleLanguages.join(', ');
     _subtitlesOn.value = prefs.subtitlesOn;
+    _skip.value = prefs.skip;
+    _audiobookSpeed.value = prefs.audiobookSpeed;
   }
 
   @override
@@ -664,6 +673,8 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
         audioLanguages: splitLanguages(_audio.text),
         subtitlesOn: _subtitlesOn.value,
         subtitleLanguages: splitLanguages(_subtitleLanguages.text),
+        skip: _skip.value,
+        audiobookSpeed: _audiobookSpeed.value,
       ),
     );
     if (mounted) _busy.value = false;
@@ -734,6 +745,54 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
         ),
         const SizedBox(height: 4),
         Text('Used when subtitles are on.', style: NfType.caption),
+        const Divider(height: 32),
+        Text('Recaps, intros and credits', style: nfText(14.5, weight: 600)),
+        const SizedBox(height: 2),
+        Text(
+          'Ask shows a button to skip; Skip jumps past it once, so going back '
+          'plays it; Play shows nothing.',
+          style: NfType.caption,
+        ),
+        const SizedBox(height: 6),
+        for (final (kind, label, hint) in _skipRows)
+          SignalBuilder(
+            builder: (context) => _SkipRow(
+              label: label,
+              hint: hint,
+              mode: _skip.value.of(kind),
+              onChanged: (mode) =>
+                  _skip.value = _skip.value.withMode(kind, mode),
+            ),
+          ),
+        const Divider(height: 32),
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Audiobook speed', style: nfText(14.5, weight: 550)),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Where a book starts until you set its own speed in the '
+                    'player.',
+                    style: NfType.caption,
+                  ),
+                ],
+              ),
+            ),
+            SignalBuilder(
+              builder: (context) => NfStepSelector(
+                compact: true,
+                value: _audiobookSpeed.value,
+                stepper: speedStepper,
+                format: speedLabel,
+                onChanged: (speed) => _audiobookSpeed.value = speed,
+                label: 'Audiobook speed',
+              ),
+            ),
+          ],
+        ),
         const SizedBox(height: 14),
         Align(
           alignment: Alignment.centerRight,
@@ -750,6 +809,78 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
       ],
     ),
   );
+}
+
+const _skipRows = [
+  (GSegmentKind.RECAP, 'Recaps', '“Previously on” before an episode.'),
+  (GSegmentKind.INTRO, 'Intros', 'Opening titles and theme songs.'),
+  (
+    GSegmentKind.CREDITS,
+    'Credits',
+    'Credits that run to the end lead to Up next either way.',
+  ),
+  (GSegmentKind.PREVIEW, 'Previews', 'A look at the next episode.'),
+];
+
+const _skipModes = [
+  (GSkipMode.ASK, 'Ask'),
+  (GSkipMode.AUTO, 'Skip'),
+  (GSkipMode.NEVER, 'Play'),
+];
+
+/// One kind of segment and what the player does as it starts.
+class _SkipRow extends StatelessWidget {
+  const _SkipRow({
+    required this.label,
+    required this.hint,
+    required this.mode,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String hint;
+  final GSkipMode mode;
+  final ValueChanged<GSkipMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: nfText(14, weight: 600)),
+        Text(hint, style: NfType.caption),
+      ],
+    );
+    final choices = Wrap(
+      spacing: 6,
+      children: [
+        for (final (value, name) in _skipModes)
+          NfChip(
+            name,
+            selected: value == mode,
+            onTap: () => onChanged(value),
+            size: NfChipSize.regular,
+          ),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: LayoutBuilder(
+        builder: (context, constraints) => constraints.maxWidth < 440
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [words, const SizedBox(height: 8), choices],
+              )
+            : Row(
+                children: [
+                  Expanded(child: words),
+                  const SizedBox(width: 12),
+                  choices,
+                ],
+              ),
+      ),
+    );
+  }
 }
 
 /// The player's own choices, and limits for a title it hasn't seen the ladder of.
@@ -804,12 +935,6 @@ class _ThisDevicePanel extends SignalWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          AccountToggle(
-            title: 'Skip intros and recaps',
-            detail: 'Where the server has found them. Credits always ask.',
-            value: playback.autoSkip.value,
-            onChanged: (value) => unawaited(playback.rememberAutoSkip(value)),
-          ),
           AccountToggle(
             title: 'Blurred background',
             detail:

@@ -44,6 +44,7 @@ tool/make_decoder_probes.sh # regenerates assets/decoder-probes/
 - [`lib/features/cast/AGENTS.md`](lib/features/cast/AGENTS.md): Google Cast sender.
 - [`lib/features/admin/AGENTS.md`](lib/features/admin/AGENTS.md): Administration.
 - [`lib/features/photos/AGENTS.md`](lib/features/photos/AGENTS.md): the viewer's Photos library, its timeline and viewer, uploads and camera-roll backup.
+- [`lib/features/books/AGENTS.md`](lib/features/books/AGENTS.md): book and audiobook pages, the reader, the audiobook player and the shelf.
 
 ## Reactivity: signals only
 
@@ -66,6 +67,7 @@ No router, no named routes.
 - `AppShell` keeps tab roots alive in an `IndexedStack`. Pages go on the content navigator with `NavService.push`, beside the navigation.
 - The full player (`FullWindowRoute`, pushed by `PlaybackService`), sheets and dialogs (`openSheet`) go on the root navigator.
 - Destinations beyond the tabs are places (`NavPlace`): `NavService.open` replaces the current one, `push(page, place:)` pushes one. Everything opened from a place stays in it.
+- **What the sidebar, rail, phone bar and Browse list is `features/shell/navigation.dart`**, a port of the web's `$lib/navigation.svelte.ts`: each viewer's order and hidden set from `navigationPreferences`. Keep its ids, default order and how a saved order is filled in the same as the web's; never list destinations in a widget of their own.
 
 ## Adaptive layout
 
@@ -85,7 +87,15 @@ Ferry, against `lib/graphql/schema.graphql`, a symlink to `backend/crates/noflex
 - Map generated types to `WorkSummary` where they arrive; generated classes differ per operation and can't carry a linked server or sit in the offline manifest.
 - Read play state through `WatchStateService`, inside a reactive scope, not from a card's fetched data.
 - **Follow pushed status with `LiveQuery`, appended lists (logs) with `Tail`** (`graphql/query.dart`). Both poll while the socket is down.
+- Never `run` a request equal to one a `Query` on screen holds (same operation, variables and fetch policy): Ferry takes them as one, and the `run` fails as unreachable. Give it another fetch policy.
 - Linked servers: pass `server:` to `GraphqlService.run` or `clientFor`. Response paths are relative to the server that sent them (`TokenStore.absolute`, `WorkSummary.fromCard(server:)`).
+
+## Discovery and requests
+
+- **`features/discover/requests.dart` is the one home for titles outside the library**, as `$lib/requests.svelte.ts` is the web's: whether Discover shows (`RequestsService.status`), what a status reads as (`statusLabel`), the request sheet (`openRequest`), the watchlist and the unread count. Cards, pages and menus call these; never a sheet, status map or watchlist of their own.
+- A discovered title (`Discovered`) has no id, so the cache never updates its `request`: draw `requestFor(item)`, which prefers what `mediaRequestUpdates` pushed. Lists of requests read themselves again whenever `RequestsService.pushed` changes.
+- Discovery artwork is `/discover/images/…`, signed per image, so it loads without the session's token; `Discovered.art` asks for a backdrop's full size.
+- **A Discover filter is a `DiscoverFilter` in a signal** the grid and the sheet share (`discover_filter.dart`, `filter_sheet.dart`); the provider's ids are named through `DiscoverChoices.of`. A `DiscoverChoice` is keyed by `value`, not `id`, so Ferry never merges a genre and a service that share a number.
 
 ## NoFlex Connect
 
@@ -106,7 +116,7 @@ The design is in [`DESIGN.md`](../DESIGN.md); the app's pieces are named there.
 You → About lists every license in the build: Flutter's registry plus `assets/licenses/manifest.json` (`services/licenses.dart`).
 
 - **`assets/licenses/` is generated** by `cargo xtask third-party sync` from `packaging/third-party/apps.toml`. Change the record, never the assets ([`packaging/AGENTS.md`](../packaging/AGENTS.md)).
-- The record covers what Flutter can't see: each platform's libmpv and what it links, Windows' ANGLE, and Inter. A new Dart package needs nothing.
+- The record covers what Flutter can't see: each platform's libmpv and what it links, Windows' ANGLE, PDFium (pdfrx downloads it as the app builds) and Inter. A new Dart package needs nothing, unless it fetches native code of its own.
 
 ## Test devices
 
@@ -126,6 +136,8 @@ adb exec-out screencap -d <display id> -p > shot.png           # foldables have 
 ## Conventions
 
 - Build UI from `widgets/` and the tokens in `theme.dart`; never hard-code colors or radii.
+- **Draw chips and counts only with `NfChip`, `NfStatusChip` and `NfBadge`** (`widgets/nf_chip.dart`, DESIGN.md's Chips and badges), never a capsule of your own. `test/chips_test.dart` holds their geometry and fails on a chip, badge or capsule built anywhere else; a capsule that isn't a chip (a button, a bubble, a meter) goes in its `pillsAllowed` with why.
+- Request and report statuses read through `utils/status_chip.dart`, a port of `lib/ts/status.ts` held to `lib/status-cases.json`: change both together, and never word or colour a status at its call site.
 - Icons are Phosphor (`package:phosphor_icons`), never Material `Icons.*`. Brand marks come from `package:simple_icons` only through `utils/device_icon.dart`, a port of `lib/ts/device.ts`.
 - Draw SVGs with `jovial_svg`, not `flutter_svg`.
 - Fonts are bundled. Set Inter's weight through `nfText`, as `fontWeight` alone doesn't move a variable font.

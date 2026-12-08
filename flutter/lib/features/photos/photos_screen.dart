@@ -211,14 +211,14 @@ class _Header extends SignalWidget {
           '${countOf(photos.total.value, 'photo or video', 'photos and videos')} · '
           '${used > 0 ? bytes(used) : '0 B'}'
           '${quota != null ? ' of ${bytes(quota)}' : ''}',
-      actions: [if (hasCameraRoll) const _BackupChip()],
+      actions: [if (hasCameraRoll) const _BackupButton()],
     );
   }
 }
 
 /// Where backup stands, and the way to its settings.
-class _BackupChip extends SignalWidget {
-  const _BackupChip();
+class _BackupButton extends SignalWidget {
+  const _BackupButton();
 
   @override
   Widget build(BuildContext context) {

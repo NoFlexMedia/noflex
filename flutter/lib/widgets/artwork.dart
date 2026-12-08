@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -109,11 +110,36 @@ class Artwork extends StatelessWidget {
               final seen? => sizedImage(absolute, imageWidthStep(seen * ratio)),
               null => null,
             };
-            return _NetworkArt(
+            final art = _NetworkArt(
               url: sized,
               preview: preview,
               fit: fit,
               fallback: fallback,
+            );
+            // An audiobook's square cover sits whole over a blurred fill of
+            // itself in a poster's frame, rather than losing its sides.
+            final frame = constraints.maxWidth / constraints.maxHeight;
+            if (work.kind != 'AUDIO_BOOK' ||
+                kind != ArtKind.poster ||
+                fit != BoxFit.cover ||
+                !frame.isFinite ||
+                frame > 0.85) {
+              return art;
+            }
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                  child: Opacity(opacity: 0.7, child: art),
+                ),
+                _NetworkArt(
+                  url: sized,
+                  preview: preview,
+                  fit: BoxFit.contain,
+                  fallback: fallback,
+                ),
+              ],
             );
           },
         ),
@@ -124,7 +150,8 @@ class Artwork extends StatelessWidget {
   static IconData _iconFor(String kind) => switch (kind) {
     'SERIES' || 'SEASON' || 'EPISODE' => PhosphorIconsRegular.television,
     'ALBUM' || 'TRACK' || 'ARTIST' => PhosphorIconsRegular.musicNotes,
-    'AUDIO_BOOK' => PhosphorIconsRegular.bookOpen,
+    'AUDIO_BOOK' => PhosphorIconsRegular.headphones,
+    'BOOK' => PhosphorIconsRegular.book,
     'PHOTO' => PhosphorIconsRegular.image,
     _ => PhosphorIconsRegular.filmStrip,
   };

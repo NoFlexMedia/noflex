@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment AcquisitionRouteFields on AcquisitionRoute {
+  name enabled kinds quality anime languages libraryId users pluginId connectionId searchNow options { key values }
+}

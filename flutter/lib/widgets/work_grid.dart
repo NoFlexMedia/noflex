@@ -19,11 +19,15 @@ class SliverWorkGrid extends StatelessWidget {
     required this.pager,
     this.emptyTitle = 'Nothing here yet',
     this.emptyMessage,
+    this.meta,
   });
 
   final Pager<WorkSummary> pager;
   final String emptyTitle;
   final String? emptyMessage;
+
+  /// The line under a card's title, where it isn't the card's own.
+  final String? Function(WorkSummary work)? meta;
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +45,7 @@ class SliverWorkGrid extends StatelessWidget {
               builder: (context, constraints) {
                 final columns = posterColumns(constraints.crossAxisExtent);
                 return SliverGrid.builder(
-                  gridDelegate: _gridDelegate(
+                  gridDelegate: posterGridDelegate(
                     columns,
                     constraints.crossAxisExtent,
                   ),
@@ -81,7 +85,7 @@ class SliverWorkGrid extends StatelessWidget {
                   builder: (context, constraints) {
                     final columns = posterColumns(constraints.crossAxisExtent);
                     return SliverGrid.builder(
-                      gridDelegate: _gridDelegate(
+                      gridDelegate: posterGridDelegate(
                         columns,
                         constraints.crossAxisExtent,
                       ),
@@ -98,7 +102,10 @@ class SliverWorkGrid extends StatelessWidget {
                         }
                         return RolloutItem(
                           index: index,
-                          child: WorkCard(work: items[index]),
+                          child: WorkCard(
+                            work: items[index],
+                            meta: meta?.call(items[index]),
+                          ),
                         );
                       },
                     );
@@ -125,7 +132,8 @@ class SliverWorkGrid extends StatelessWidget {
   }
 }
 
-SliverGridDelegate _gridDelegate(int columns, double width) {
+/// [columns] poster cards across [width], each with room for its caption.
+SliverGridDelegate posterGridDelegate(int columns, double width) {
   final cell = (width - (columns - 1) * 12) / columns;
   return SliverGridDelegateWithFixedCrossAxisCount(
     crossAxisCount: columns,

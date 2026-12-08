@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# One field of a plugin's settings or connection, with how to draw it.
+fragment PluginSettingFields on PluginSetting {
+  key label description kind required default choices value isSet source
+}

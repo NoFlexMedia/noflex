@@ -23,6 +23,7 @@ import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_press.dart';
 import '../../widgets/nf_state.dart';
@@ -164,27 +165,7 @@ class _AlbumCardState extends State<AlbumCard> {
                           top: 8,
                           child: Tooltip(
                             message: 'New since you last looked',
-                            child: Container(
-                              height: 22,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                              ),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: NfColors.accent,
-                                borderRadius: BorderRadius.circular(
-                                  NfRadii.pill,
-                                ),
-                              ),
-                              child: Text(
-                                fresh,
-                                style: nfText(
-                                  11.5,
-                                  weight: 700,
-                                  color: NfColors.accentInk,
-                                ),
-                              ),
-                            ),
+                            child: fresh,
                           ),
                         ),
                       if (shared)
@@ -239,11 +220,18 @@ class _AlbumCardState extends State<AlbumCard> {
 
 /// New since the viewer last looked: a count, or "New" for one shared with
 /// them they've never opened.
-String? _fresh(act.AlbumSummary album) {
+Widget? _fresh(act.AlbumSummary album) {
   if (album.unread > 0) {
-    return '${album.unread > 99 ? '99+' : album.unread} new';
+    return NfBadge(album.unread, label: '${album.unread} new');
   }
-  return !album.owned && album.neverSeen ? 'New' : null;
+  return !album.owned && album.neverSeen
+      ? const NfChip(
+          'New',
+          solid: true,
+          tone: ChipTone.progress,
+          icon: PhosphorIconsFill.sparkle,
+        )
+      : null;
 }
 
 /// A grid of album cards, more columns as there's more room.
@@ -943,22 +931,8 @@ class _ActivityButton extends StatelessWidget {
         Positioned(
           top: 2,
           right: 2,
-          child: IgnorePointer(
-            child: Container(
-              constraints: const BoxConstraints(minWidth: 18),
-              height: 18,
-              padding: const EdgeInsets.symmetric(horizontal: 5),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: NfColors.accent,
-                borderRadius: BorderRadius.circular(NfRadii.pill),
-              ),
-              child: Text(
-                unseen > 99 ? '99+' : '$unseen',
-                style: nfText(10.5, weight: 700, color: NfColors.accentInk),
-              ),
-            ),
-          ),
+          // The button's label already says how many.
+          child: IgnorePointer(child: ExcludeSemantics(child: NfBadge(unseen))),
         ),
     ],
   );

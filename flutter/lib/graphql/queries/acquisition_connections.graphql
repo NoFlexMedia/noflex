@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/acquisition_connection_fields.graphql'
+
+query AcquisitionConnections($fresh: Boolean!) {
+  acquisitionConnections(fresh: $fresh) { ...AcquisitionConnectionFields }
+}

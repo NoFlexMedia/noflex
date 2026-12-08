@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/admin_request_fields.graphql'
+
+query AdminRequests($statuses: [RequestStatus!]!, $kind: WorkKind, $user: ID, $after: String) {
+  mediaRequests(statuses: $statuses, kind: $kind, userId: $user, first: 40, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ...AdminRequestFields }
+  }
+}

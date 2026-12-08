@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Whom an administrator may request a title for: guests can't have requests.
+query RequestForUsers {
+  users { id name username role }
+}

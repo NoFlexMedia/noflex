@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/request_policy_fields.graphql'
+
+query UserRequestPolicy($user: ID!) {
+  userRequestPolicy(userId: $user) {
+    discover requestMovies requestSeries requestUhd autoApproveMovies autoApproveSeries autoApproveUhd advanced movieQuota seriesQuota quotaDays unlimited autoRequestWatchlist reportProblems
+    effective { ...RequestPolicyFields }
+  }
+  requestSettings { defaults { ...RequestPolicyFields } }
+}

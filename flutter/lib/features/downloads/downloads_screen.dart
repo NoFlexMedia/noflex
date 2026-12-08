@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
+import '../books/books.dart';
 import '../../di.dart';
 import '../../layout/window.dart';
 import '../../services/nav_service.dart';
@@ -41,7 +42,15 @@ class DownloadsScreen extends SignalWidget {
     final smartOn = session.device.value?.smartDownloads ?? false;
     final gutter = context.gutter;
     final active = items.where((item) => !item.isFinished).toList();
-    final finished = items.where((item) => item.isFinished).toList();
+    // An audiobook's later parts play with its first, so its row stands for
+    // all of them.
+    final finished = items
+        .where(
+          (item) =>
+              item.isFinished &&
+              !(item.partIndex > 0 && item.work.kind == 'AUDIO_BOOK'),
+        )
+        .toList();
     return SafeArea(
       child: CustomScrollView(
         slivers: [
@@ -95,10 +104,10 @@ class DownloadsScreen extends SignalWidget {
                 icon: PhosphorIconsRegular.downloadSimple,
                 title: 'Nothing downloaded yet',
                 message: offline
-                    ? 'Titles you download will play here without a connection.'
+                    ? 'What you download is here to watch, read or listen to without a connection.'
                     : smartOn
                     ? 'Smart Downloads will fetch what you’re likely to watch next.'
-                    : 'Open a film or episode and download it, or turn on Smart Downloads to have what you’re likely to watch next ready to go.',
+                    : 'Download a film, an episode or a book from its page, or turn on Smart Downloads to have what you’re likely to watch next ready to go.',
                 actionLabel: offline || smartOn
                     ? null
                     : 'Set up Smart Downloads',
@@ -114,10 +123,13 @@ class DownloadsScreen extends SignalWidget {
               _Heading('In progress', gutter),
               _ItemList(items: active),
             ],
-            if (finished.isNotEmpty) ...[
-              _Heading('Ready to watch', gutter),
-              _ItemList(items: finished),
-            ],
+            // Each kind under its own words: ready to watch, read or listen.
+            for (final use in OfflineUse.values)
+              if (finished.where((item) => OfflineUse.of(item.work.kind) == use)
+                  case final ready when ready.isNotEmpty) ...[
+                _Heading(use.ready, gutter),
+                _ItemList(items: ready.toList()),
+              ],
             const SliverToBoxAdapter(child: SizedBox(height: 32)),
           ],
         ],
@@ -185,6 +197,14 @@ class _ItemRow extends SignalWidget {
         wifiOnly &&
         !network.unmetered.value;
     final status = switch (item.status) {
+      OfflineStatus.complete when isBookKind(item.work.kind) => [
+        bookKindLabel(item.work.kind),
+        bytes(
+          downloads
+              .itemsFor(item.work.id)
+              .fold<int>(0, (sum, part) => sum + part.sizeBytes),
+        ),
+      ].join(' · '),
       OfflineStatus.complete => [
         bytes(item.sizeBytes),
         if (item.origin == OfflineOrigin.smart) 'Smart',
@@ -294,11 +314,18 @@ class _ItemRow extends SignalWidget {
                 title: 'Remove “${item.work.heading}”?',
                 message: item.origin == OfflineOrigin.smart
                     ? 'It may come back if Smart Downloads still thinks you’ll watch it.'
-                    : 'It’ll need downloading again to watch offline.',
+                    : 'It’ll need downloading again to ${OfflineUse.of(item.work.kind).verb} offline.',
                 confirmLabel: 'Remove',
                 danger: true,
               );
-              if (confirmed) await downloads.remove(item);
+              if (!confirmed) return;
+              // An audiobook goes whole, every part with it.
+              final parts = item.work.kind == 'AUDIO_BOOK'
+                  ? downloads.itemsFor(item.work.id)
+                  : [item];
+              for (final part in parts) {
+                await downloads.remove(part);
+              }
             },
           ),
         ],
@@ -571,7 +598,7 @@ class OfflineServerBanner extends StatelessWidget {
           const SizedBox(width: 10),
           Flexible(
             child: Text(
-              'Can’t reach your server. Downloads still play.',
+              'Can’t reach your server. Your downloads still open.',
               style: nfText(13.5),
             ),
           ),

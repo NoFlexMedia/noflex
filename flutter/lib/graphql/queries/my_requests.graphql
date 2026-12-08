@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/request_fields.graphql'
+
+query MyRequests($statuses: [RequestStatus!]!, $after: String) {
+  myRequests(statuses: $statuses, first: 50, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ...RequestFields }
+  }
+}

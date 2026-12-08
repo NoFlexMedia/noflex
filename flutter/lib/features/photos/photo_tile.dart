@@ -13,6 +13,7 @@ import '../../di.dart';
 import '../../services/tokens.dart';
 import '../../theme.dart';
 import '../../utils/images.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_press.dart';
 import 'photo_models.dart';
 import 'thumbhash.dart';
@@ -193,7 +194,7 @@ class PhotoTile extends StatelessWidget {
                   children: [
                     picture,
                     if (item.isVideo)
-                      const _Badge(
+                      const _IconMark(
                         icon: PhosphorIconsFill.play,
                         alignment: Alignment.topRight,
                       )
@@ -201,19 +202,19 @@ class PhotoTile extends StatelessWidget {
                         when burstCount > 1)
                       _BurstCount(burstCount)
                     else if (item case RemotePhoto(hasMotion: true))
-                      const _Badge(
+                      const _IconMark(
                         icon: PhosphorIconsBold.aperture,
                         alignment: Alignment.topRight,
                         label: 'Motion photo',
                       )
                     else if (item case RemotePhoto(isAnimated: true))
-                      const _Badge(
+                      const _IconMark(
                         icon: PhosphorIconsBold.gif,
                         alignment: Alignment.topRight,
                         label: 'Animation',
                       )
                     else if (item case RemotePhoto(isPanorama: true))
-                      const _Badge(
+                      const _IconMark(
                         icon: PhosphorIconsBold.panorama,
                         alignment: Alignment.topRight,
                         label: 'Panorama',
@@ -221,13 +222,13 @@ class PhotoTile extends StatelessWidget {
                     if (owner != null)
                       _OwnerMark(owner!)
                     else if (item case RemotePhoto(favorite: true))
-                      const _Badge(
+                      const _IconMark(
                         icon: PhosphorIconsFill.heart,
                         alignment: Alignment.bottomLeft,
                         color: NfColors.danger,
                       ),
                     if (item is LocalPhoto && markLocal)
-                      const _Badge(
+                      const _IconMark(
                         icon: PhosphorIconsBold.cloudSlash,
                         alignment: Alignment.bottomRight,
                         label: 'Not backed up',
@@ -367,17 +368,7 @@ class _DaysLeft extends StatelessWidget {
     alignment: Alignment.bottomRight,
     child: Padding(
       padding: const EdgeInsets.all(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-        decoration: BoxDecoration(
-          color: const Color(0x8C000000),
-          borderRadius: BorderRadius.circular(NfRadii.pill),
-        ),
-        child: Text(
-          days == 1 ? '1 day' : '$days days',
-          style: nfText(11, weight: 600, color: Colors.white),
-        ),
-      ),
+      child: NfChip(days == 1 ? '1 day' : '$days days', solid: true),
     ),
   );
 }
@@ -394,36 +385,15 @@ class _BurstCount extends StatelessWidget {
       padding: const EdgeInsets.all(6),
       child: Semantics(
         label: 'Burst of $count',
-        child: Container(
-          height: 22,
-          padding: const EdgeInsets.symmetric(horizontal: 7),
-          decoration: BoxDecoration(
-            color: const Color(0x73000000),
-            borderRadius: BorderRadius.circular(NfRadii.pill),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                PhosphorIconsBold.stack,
-                size: 12,
-                color: Colors.white,
-              ),
-              const SizedBox(width: 3),
-              Text(
-                '$count',
-                style: nfText(11, weight: 600, color: Colors.white),
-              ),
-            ],
-          ),
-        ),
+        excludeSemantics: true,
+        child: NfChip('$count', icon: PhosphorIconsRegular.stack, solid: true),
       ),
     ),
   );
 }
 
-class _Badge extends StatelessWidget {
-  const _Badge({
+class _IconMark extends StatelessWidget {
+  const _IconMark({
     required this.icon,
     required this.alignment,
     this.color = Colors.white,

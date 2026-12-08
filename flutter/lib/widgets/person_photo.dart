@@ -11,8 +11,9 @@ import 'user_avatar.dart';
 
 /// A cast or crew member's photo in a circle, over their initials on a colour
 /// of their own so a missing or failed one still tells people apart. Providers'
-/// photos are head-and-shoulders portraits, so the square is cut from the top.
-/// Decorative: whatever's beside it names them.
+/// photos are head-and-shoulders portraits, asked for whole and cut to the
+/// circle a quarter of the way down, where the face is, as the web and the TV
+/// cut them. Decorative: whatever's beside it names them.
 class PersonPhoto extends StatelessWidget {
   const PersonPhoto({
     super.key,
@@ -45,9 +46,7 @@ class PersonPhoto extends StatelessWidget {
     final pixels = imageWidthStep(
       size * MediaQuery.devicePixelRatioOf(context),
     );
-    final sized = absolute == null
-        ? null
-        : sizedImage(absolute, pixels, height: pixels, top: true);
+    final sized = absolute == null ? null : sizedImage(absolute, pixels);
     return ExcludeSemantics(
       child: Container(
         width: size,
@@ -76,8 +75,8 @@ class PersonPhoto extends StatelessWidget {
                 cacheKey: imageCacheKey(sized),
                 errorListener: forgetOnError(imageCacheKey(sized)),
                 fit: BoxFit.cover,
-                // A server that ignores the anchor sends the whole portrait.
-                alignment: Alignment.topCenter,
+                // 25% from the top: a portrait's face, never squashed.
+                alignment: const Alignment(0, -0.5),
                 fadeInDuration: NfMotion.base,
                 placeholder: (_, _) => const SizedBox.shrink(),
                 errorWidget: (_, _, _) => const SizedBox.shrink(),

@@ -8,6 +8,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../di.dart';
+import '../features/books/books.dart';
 import '../features/detail/work_detail_screen.dart';
 import '../features/detail/work_menu.dart';
 import '../features/player/playback_service.dart';
@@ -99,7 +100,10 @@ class _WorkCardState extends State<WorkCard> {
         [
           work.subtitle,
           work.episodeTitle,
-          if (!work.isEpisode) titleCase(work.kind),
+          if (!work.isEpisode)
+            isBookKind(work.kind)
+                ? bookKindLabel(work.kind)
+                : titleCase(work.kind),
           ?work.server?.name,
         ].where((part) => part.isNotEmpty).join(' · ');
     final still = MediaQuery.disableAnimationsOf(context);
@@ -265,7 +269,9 @@ class _WatchOverlay extends SignalWidget {
     final data = getIt<WatchStateService>().of(work);
     final position = data.positionMs ?? 0;
     final length = work.runtimeMs ?? 0;
-    final progress = !data.played && position > 0 && length > 0
+    final progress = work.kind == 'BOOK'
+        ? (data.played ? null : data.bookProgress?.clamp(0.0, 1.0))
+        : !data.played && position > 0 && length > 0
         ? (position / length).clamp(0.0, 1.0)
         : null;
     return Stack(
@@ -405,8 +411,10 @@ class _QuickPlay extends SignalWidget {
                       color: NfColors.text,
                     ),
                   )
-                : const Icon(
-                    PhosphorIconsFill.play,
+                : Icon(
+                    work.kind == 'BOOK'
+                        ? PhosphorIconsFill.bookOpen
+                        : PhosphorIconsFill.play,
                     size: 14,
                     color: NfColors.text,
                   ),

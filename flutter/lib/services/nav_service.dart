@@ -22,6 +22,7 @@ enum ShellTab { home, browse, photos, search, downloads, account }
 /// Destinations the navigation lists beyond its tabs. Everything opened from one
 /// is still in it, so the navigation goes on showing it.
 abstract final class NavPlace {
+  static const discover = 'discover';
   static const collections = 'collections';
   static const liveTv = 'live-tv';
   static const watchRooms = 'watch-rooms';
@@ -253,6 +254,41 @@ class NavService {
     );
   }
 
+  /// A bottom sheet on a phone, a sheet along the right edge once there's
+  /// room: for a panel that works beside the page it changes, as Discover's
+  /// filters do.
+  Future<T?> openSideSheet<T>(WidgetBuilder builder, {double width = 440}) {
+    final context = rootNavigatorKey.currentContext!;
+    if (context.windowClass.isCompact) return openSheet<T>(builder);
+    return rootNavigatorKey.currentState!.push(
+      _SideSheetRoute<T>(
+        still: _still,
+        barrierLabel: MaterialLocalizations.of(context)
+            .modalBarrierDismissLabel,
+        builder: (context) => SafeArea(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: width),
+                child: Material(
+                  color: NfColors.bgRaised,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(NfRadii.xl),
+                    side: const BorderSide(color: NfColors.lineStrong),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: builder(context),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   static bool get _still => WidgetsBinding
       .instance
       .platformDispatcher
@@ -300,6 +336,51 @@ class _DialogRoute<T> extends RawDialogRoute<T> {
       return Opacity(
         opacity: shown,
         child: Transform.scale(scale: from + (1 - from) * shown, child: child),
+      );
+    },
+    child: child,
+  );
+}
+
+/// A sheet that slides in a little from the right as it fades in, as the
+/// web's side sheet does.
+class _SideSheetRoute<T> extends RawDialogRoute<T> {
+  _SideSheetRoute({
+    required WidgetBuilder builder,
+    required bool still,
+    required super.barrierLabel,
+  }) : _still = still,
+       super(
+         pageBuilder: (context, _, _) => builder(context),
+         barrierColor: _scrim,
+         transitionDuration: still ? Duration.zero : NfMotion.sheetIn,
+         transitionBuilder: _transition,
+       );
+
+  final bool _still;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      _still ? Duration.zero : NfMotion.sheetOut;
+
+  static Widget _transition(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => AnimatedBuilder(
+    animation: animation,
+    builder: (context, child) {
+      final leaving = animation.status == AnimationStatus.reverse;
+      final shown = leaving
+          ? const FlippedCurve(NfMotion.easeOut).transform(animation.value)
+          : NfMotion.easeOut.transform(animation.value);
+      return Opacity(
+        opacity: shown,
+        child: Transform.translate(
+          offset: Offset(48 * (1 - shown), 0),
+          child: child,
+        ),
       );
     },
     child: child,

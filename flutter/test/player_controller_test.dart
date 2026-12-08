@@ -16,12 +16,16 @@ import 'package:noflex/features/player/player_controller.dart';
 import 'package:noflex/features/player/player_engine.dart';
 import 'package:noflex/features/player/quality.dart';
 import 'package:noflex/features/player/seek_run.dart';
+import 'package:noflex/features/player/segments.dart';
 import 'package:noflex/features/player/video_surface.dart';
 import 'package:noflex/graphql/__generated__/schema.schema.gql.dart';
 import 'package:noflex/graphql/queries/__generated__/mark_played.req.gql.dart';
+import 'package:noflex/graphql/queries/fragments/__generated__/edition_full.data.gql.dart';
 import 'package:noflex/models/work.dart';
 import 'package:noflex/services/graphql.dart';
+import 'package:noflex/services/session.dart';
 import 'package:noflex/services/watch_state.dart';
+import 'package:noflex/utils/tracks.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 const _minute = 60000;
@@ -87,10 +91,19 @@ class _Engine implements PlayerEngine {
     _completed.add(true);
   }
 
+  /// As media_kit's: it reports the start, with no length, as soon as it's
+  /// asked to open a file, before libmpv has loaded it.
   @override
   Future<void> open(Media media) async {
     opened.add(media);
-    state = state.copyWith(playing: true, completed: false);
+    state = state.copyWith(
+      playing: true,
+      completed: false,
+      position: Duration.zero,
+      duration: Duration.zero,
+    );
+    _position.add(Duration.zero);
+    _duration.add(Duration.zero);
     _playing.add(true);
   }
 
@@ -109,8 +122,12 @@ class _Engine implements PlayerEngine {
   @override
   Future<void> playOrPause() => state.playing ? pause() : play();
 
+  /// libmpv refuses a seek until the file has loaded, which it has once it
+  /// has a length.
   @override
-  Future<void> seek(Duration to) async => seeks.add(to);
+  Future<void> seek(Duration to) async {
+    if (state.duration > Duration.zero) seeks.add(to);
+  }
 
   @override
   Future<void> setVolume(double volume) async {}
@@ -143,8 +160,6 @@ class _Service extends Fake implements PlaybackService {
   final current = signal<ActivePlayback?>(null);
   @override
   final minimized = signal(false);
-  @override
-  final autoSkip = signal(false);
   @override
   final skipStep = signal(10);
   @override
@@ -179,6 +194,13 @@ class _Service extends Fake implements PlaybackService {
 
   @override
   Future<WorkSummary?> nextSibling(WorkSummary work) async => null;
+}
+
+class _Session extends Fake implements SessionService {
+  @override
+  final playbackPrefs = signal(
+    const PlaybackPrefs(skip: SegmentSkip(recap: GSkipMode.AUTO)),
+  );
 }
 
 class _Graphql extends Fake implements GraphqlService {
@@ -220,6 +242,34 @@ ActivePlayback _direct({int resumeMs = 0}) => ActivePlayback(
   subtitle: '',
   work: _work,
   resumeMs: resumeMs,
+  session: const SessionInfo(
+    sessionId: 's1',
+    route: GPlaybackRouteKind.DIRECT,
+    url: 'http://server/s1/master.m3u8',
+  ),
+);
+
+/// An episode that opens on a recap, from 0:00 to 0:30.
+ActivePlayback _recapFirst() => ActivePlayback(
+  title: 'F',
+  subtitle: '',
+  work: _work,
+  edition: GEditionFullData(
+    (b) => b
+      ..id = 'e'
+      ..workId = 'w'
+      ..name = 'Theatrical'
+      ..chaptersSource = GChaptersSource.FILE
+      ..segments.add(
+        GEditionFullData_segments(
+          (s) => s
+            ..kind = GSegmentKind.RECAP
+            ..source = GSegmentSource.MANUAL
+            ..startMs = 0
+            ..endMs = 30000,
+        ),
+      ),
+  ),
   session: const SessionInfo(
     sessionId: 's1',
     route: GPlaybackRouteKind.DIRECT,
@@ -333,6 +383,7 @@ void main() {
     final controller = await play(tester, _linear());
     expect(engine.opened, hasLength(1));
     engine
+      ..lasts(100 * _minute)
       ..buffers(30000)
       ..reaches(1000);
 
@@ -376,6 +427,46 @@ void main() {
     expect(controller.seekRun.value, isNull);
     controller.skipByStep(forward: true);
     expect(controller.seekRun.value, 5);
+    controller.dispose();
+  });
+
+  testWidgets('a recap at 0:00 is skipped once the file can seek', (
+    tester,
+  ) async {
+    getIt.registerSingleton<SessionService>(_Session());
+    final controller = await play(tester, _recapFirst());
+    // Opening reported the start before the file loaded: nothing to seek yet.
+    expect(engine.seeks, isEmpty);
+    expect(controller.skipNow.value, SkipAction.auto);
+
+    // The file has loaded once it has a length.
+    engine.lasts(40 * _minute);
+    expect(engine.seeks, [const Duration(seconds: 30)]);
+    expect(controller.position.value, 30000);
+    engine.reaches(30200);
+    expect(engine.seeks, hasLength(1));
+
+    // Seeking back into it plays it, with the button to skip it again.
+    controller.seekTo(5000);
+    engine.reaches(5000);
+    expect(engine.seeks, hasLength(2));
+    expect(controller.skipNow.value, SkipAction.ask);
+    controller.dispose();
+  });
+
+  testWidgets('a skip pressed before the file loads lands once it does', (
+    tester,
+  ) async {
+    getIt.registerSingleton<SessionService>(
+      _Session()..playbackPrefs.value = const PlaybackPrefs(),
+    );
+    final controller = await play(tester, _recapFirst());
+    expect(controller.skipNow.value, SkipAction.ask);
+    controller.skipSegment();
+    expect(engine.seeks, isEmpty);
+
+    engine.lasts(40 * _minute);
+    expect(engine.seeks, [const Duration(seconds: 30)]);
     controller.dispose();
   });
 

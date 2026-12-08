@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Navigation follows available width, as on the web: a bottom bar on phones, a
-// rail on tablets and unfolded foldables, a sidebar with room to spare. Tab
+// rail on tablets and unfolded foldables, a sidebar with room to spare, each
+// in the viewer's arrangement (`navigation.dart`). Tab
 // roots live in an IndexedStack so they keep their state; pages push onto one
 // content navigator beside the navigation, never over it.
 
@@ -12,82 +13,81 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../layout/window.dart';
 import '../../services/nav_service.dart';
-import '../../services/session.dart';
 import '../../theme.dart';
 import '../../widgets/brand_mark.dart';
 import '../account/account_screen.dart';
+import '../books/audiobook_player.dart';
 import '../connect/remote_bar.dart';
 import '../browse/browse_screen.dart';
+import '../discover/notifications.dart';
 import '../downloads/downloads_screen.dart';
 import '../home/home_screen.dart';
 import '../photos/photos_screen.dart';
 import '../photos/upload_tray.dart';
 import '../player/mini_player.dart';
 import '../search/search_screen.dart';
+import 'navigation.dart';
+import 'navigation_editor.dart';
 import 'sidebar.dart';
 
-typedef _Destination = ({
-  ShellTab tab,
+/// One entry of the rail or the phone bar.
+typedef _Entry = ({
   String label,
   IconData icon,
   IconData active,
+  bool selected,
+  VoidCallback onTap,
 });
 
-const List<_Destination> _destinations = [
-  (
-    tab: ShellTab.home,
-    label: 'Home',
-    icon: PhosphorIconsRegular.house,
-    active: PhosphorIconsFill.house,
-  ),
-  (
-    tab: ShellTab.browse,
-    label: 'Browse',
-    icon: PhosphorIconsRegular.books,
-    active: PhosphorIconsFill.books,
-  ),
-  (
-    tab: ShellTab.photos,
-    label: 'Photos',
-    icon: PhosphorIconsRegular.images,
-    active: PhosphorIconsFill.images,
-  ),
-  (
-    tab: ShellTab.search,
-    label: 'Search',
-    icon: PhosphorIconsRegular.magnifyingGlass,
-    active: PhosphorIconsBold.magnifyingGlass,
-  ),
-  (
-    tab: ShellTab.downloads,
-    label: 'Downloads',
-    icon: PhosphorIconsRegular.downloadSimple,
-    active: PhosphorIconsBold.downloadSimple,
-  ),
-  (
-    tab: ShellTab.account,
-    label: 'You',
-    icon: PhosphorIconsRegular.user,
-    active: PhosphorIconsFill.user,
-  ),
-];
-
-/// Every destination the viewer has, for the rail: Photos only for whoever
-/// has a library or may start one.
-List<_Destination> _available() {
-  final photos = getIt<SessionService>().photosAvailable.value;
+/// The rail's or the phone bar's entries: Home, the viewer's first [slots]
+/// destinations in their order, then Browse, which holds the rest, Downloads
+/// where there's room for it, and You.
+List<_Entry> _entries({required int slots, required bool downloads}) {
+  final nav = getIt<NavService>();
+  final place = nav.place.value;
+  final tab = nav.tab.value;
+  final mine = shown().take(slots + 1).toList();
+  final youHere =
+      (place == null && tab == ShellTab.account) ||
+      place == NavPlace.administration ||
+      (!downloads && place == null && tab == ShellTab.downloads);
+  final downloadsHere = downloads && place == null && tab == ShellTab.downloads;
+  // Anywhere else is under Browse: a place or tab without an entry here.
+  final browseHere =
+      !youHere &&
+      !downloadsHere &&
+      !mine.any((destination) => destination.selected);
   return [
-    for (final destination in _destinations)
-      if (destination.tab != ShellTab.photos || photos) destination,
-  ];
-}
-
-/// A phone's five: Photos takes Downloads' place, which moves under You.
-List<_Destination> _inBar() {
-  final photos = getIt<SessionService>().photosAvailable.value;
-  return [
-    for (final destination in _available())
-      if (!photos || destination.tab != ShellTab.downloads) destination,
+    for (final destination in mine)
+      (
+        label: destination.label,
+        icon: destination.icon,
+        active: destination.activeIcon,
+        selected: destination.selected,
+        onTap: destination.open,
+      ),
+    (
+      label: 'Browse',
+      icon: PhosphorIconsRegular.books,
+      active: PhosphorIconsFill.books,
+      selected: browseHere,
+      onTap: () => nav.selectTab(ShellTab.browse),
+    ),
+    if (downloads)
+      (
+        label: 'Downloads',
+        icon: PhosphorIconsRegular.downloadSimple,
+        active: PhosphorIconsBold.downloadSimple,
+        selected: downloadsHere,
+        onTap: () => nav.selectTab(ShellTab.downloads),
+      ),
+    (
+      label: 'You',
+      icon: PhosphorIconsRegular.user,
+      active: PhosphorIconsFill.user,
+      selected: youHere,
+      onTap: () => nav.selectTab(ShellTab.account),
+    ),
   ];
 }
 
@@ -110,7 +110,7 @@ class AppShell extends SignalWidget {
           // In the bar's column, the content above keeps clear of them.
           ? const Column(
               mainAxisSize: MainAxisSize.min,
-              children: [RemoteBar(), _BottomNav()],
+              children: [AudiobookBar(), RemoteBar(), _BottomNav()],
             )
           : null,
       body: Stack(
@@ -120,9 +120,22 @@ class AppShell extends SignalWidget {
               if (!compact && width < sidebarMinWidth) const _Rail(),
               if (width >= sidebarMinWidth) const Sidebar(),
               Expanded(
-                child: FoldsFromContent(
-                  left: navigationWidth,
-                  child: const ShellContent(tabRoot: _TabStack()),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: FoldsFromContent(
+                        left: navigationWidth,
+                        child: const ShellContent(tabRoot: _TabStack()),
+                      ),
+                    ),
+                    // Beside the navigation, the book's bar takes its own
+                    // room under the content rather than covering it.
+                    if (!compact)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 8),
+                        child: AudiobookBar(),
+                      ),
+                  ],
                 ),
               ),
             ],
@@ -240,13 +253,8 @@ class _BottomNav extends SignalWidget {
 
   @override
   Widget build(BuildContext context) {
-    final nav = getIt<NavService>();
-    final destinations = _inBar();
-    var current = nav.shownTab.value;
     // Downloads is under You here.
-    if (!destinations.any((destination) => destination.tab == current)) {
-      current = ShellTab.account;
-    }
+    final entries = _entries(slots: phoneSlots, downloads: false);
     return Container(
       decoration: const BoxDecoration(
         color: Color(0xF0080A0C),
@@ -257,35 +265,35 @@ class _BottomNav extends SignalWidget {
         height: NfSpacing.bottomNavHeight,
         child: Row(
           children: [
-            for (final destination in destinations)
+            for (final entry in entries)
               Expanded(
                 child: Semantics(
-                  selected: destination.tab == current,
+                  selected: entry.selected,
                   button: true,
-                  label: destination.label,
+                  label: entry.label,
                   excludeSemantics: true,
                   child: InkResponse(
-                    onTap: () => nav.selectTab(destination.tab),
+                    onTap: entry.onTap,
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Icon(
-                          destination.tab == current
-                              ? destination.active
-                              : destination.icon,
+                          entry.selected ? entry.active : entry.icon,
                           size: 22,
-                          color: destination.tab == current
+                          color: entry.selected
                               ? NfColors.accent
                               : NfColors.text3,
                         ),
                         const SizedBox(height: 3),
                         Text(
-                          destination.label,
+                          entry.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: nfText(
                             10.5,
                             weight: 600,
                             letterSpacing: 0,
-                            color: destination.tab == current
+                            color: entry.selected
                                 ? NfColors.accent
                                 : NfColors.text3,
                           ),
@@ -306,36 +314,48 @@ class _Rail extends SignalWidget {
   const _Rail();
 
   @override
-  Widget build(BuildContext context) {
-    final nav = getIt<NavService>();
-    final current = nav.shownTab.value;
-    return Container(
-      width: NfSpacing.railWidth,
-      decoration: const BoxDecoration(
-        color: NfColors.bgRaised,
-        border: Border(right: BorderSide(color: NfColors.line)),
-      ),
-      child: SafeArea(
-        right: false,
-        child: Column(
-          children: [
-            const SizedBox(height: 16),
-            const BrandMark(size: 32),
-            const SizedBox(height: 18),
-            for (final destination in _available())
-              _RailItem(
-                label: destination.label,
-                icon: destination.tab == current
-                    ? destination.active
-                    : destination.icon,
-                selected: destination.tab == current,
-                onTap: () => nav.selectTab(destination.tab),
+  Widget build(BuildContext context) => Container(
+    width: NfSpacing.railWidth,
+    decoration: const BoxDecoration(
+      color: NfColors.bgRaised,
+      border: Border(right: BorderSide(color: NfColors.line)),
+    ),
+    child: SafeArea(
+      right: false,
+      child: Column(
+        children: [
+          const SizedBox(height: 16),
+          const BrandMark(size: 32),
+          const SizedBox(height: 8),
+          const NotificationBell(),
+          const SizedBox(height: 6),
+          // A short window scrolls the entries rather than clipping them.
+          Expanded(
+            child: GestureDetector(
+              onSecondaryTap: openNavigationEditor,
+              onLongPress: openNavigationEditor,
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    for (final entry in _entries(
+                      slots: railSlots,
+                      downloads: true,
+                    ))
+                      _RailItem(
+                        label: entry.label,
+                        icon: entry.selected ? entry.active : entry.icon,
+                        selected: entry.selected,
+                        onTap: entry.onTap,
+                      ),
+                  ],
+                ),
               ),
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _RailItem extends StatelessWidget {

@@ -19,6 +19,7 @@ import '../../services/nav_service.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_state.dart';
 import '../player/playback_service.dart';
 import 'channel_logo.dart';
@@ -199,11 +200,7 @@ class _ProgramSheetState extends State<_ProgramSheet> {
                   const SizedBox(height: 14),
                   Row(
                     children: [
-                      const NfBadge(
-                        'On now',
-                        color: NfColors.danger,
-                        background: NfColors.dangerSoft,
-                      ),
+                      const NfChip('On now', tone: ChipTone.danger),
                       const SizedBox(width: 10),
                       Expanded(
                         child: NfProgressBar(value: program.progress(now)),
@@ -223,7 +220,7 @@ class _ProgramSheetState extends State<_ProgramSheet> {
                     runSpacing: 6,
                     children: [
                       for (final category in program.categories)
-                        NfBadge(category),
+                        NfChip(category),
                     ],
                   ),
                 ],

@@ -30,8 +30,8 @@ class Rail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gutter = context.gutter;
-    final (cardWidth, height) = _cardSize(context, wide: wide);
-    return _RailFrame(
+    final (cardWidth, height) = railCardSize(context, wide: wide);
+    return RailFrame(
       head: NfSectionHead(title, eyebrow: eyebrow, onTap: onHeader),
       height: height,
       list: ListView.separated(
@@ -54,7 +54,7 @@ class Rail extends StatelessWidget {
 
 /// A rail's cards: wider in a wider window, so it shows more of them rather
 /// than bigger ones. Returns the card's width and the row's height.
-(double, double) _cardSize(BuildContext context, {required bool wide}) {
+(double, double) railCardSize(BuildContext context, {required bool wide}) {
   final width = MediaQuery.sizeOf(context).width;
   final cardWidth = wide
       ? (width * 0.72).clamp(240.0, 340.0)
@@ -62,16 +62,24 @@ class Rail extends StatelessWidget {
   return (cardWidth, wide ? cardWidth * 9 / 16 : cardWidth * 3 / 2 + 46);
 }
 
-class _RailFrame extends StatelessWidget {
-  const _RailFrame({
+/// A rail's title above its row of cards, for rails of something else than
+/// library works.
+class RailFrame extends StatelessWidget {
+  const RailFrame({
+    super.key,
     required this.head,
     required this.height,
     required this.list,
+    this.inset = true,
   });
 
   final Widget head;
   final double height;
   final Widget list;
+
+  /// Whether the head brings the window's gutter, rather than sitting in a
+  /// page's.
+  final bool inset;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -80,7 +88,7 @@ class _RailFrame extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: EdgeInsets.symmetric(horizontal: context.gutter),
+          padding: EdgeInsets.symmetric(horizontal: inset ? context.gutter : 0),
           child: head,
         ),
         const SizedBox(height: 6),
@@ -99,8 +107,8 @@ class RailSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gutter = context.gutter;
-    final (cardWidth, height) = _cardSize(context, wide: wide);
-    return _RailFrame(
+    final (cardWidth, height) = railCardSize(context, wide: wide);
+    return RailFrame(
       // A section title's line.
       head: const SizedBox(
         height: 21,

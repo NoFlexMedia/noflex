@@ -37,6 +37,8 @@ enum AdminSection {
   acceleration('Acceleration', PhosphorIconsRegular.cpu),
   resources('Resources', PhosphorIconsRegular.gauge),
   plugins('Plugins', PhosphorIconsRegular.plug),
+  requests('Requests', PhosphorIconsRegular.tray),
+  reports('Reports', PhosphorIconsRegular.flag),
   users('Users', PhosphorIconsRegular.users),
   photos('Photos', PhosphorIconsRegular.images),
   logs('Logs', PhosphorIconsRegular.listDashes),

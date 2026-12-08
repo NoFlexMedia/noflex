@@ -19,6 +19,7 @@ import '../../services/nav_service.dart';
 import '../../services/tokens.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
 import 'admin_widgets.dart';
@@ -259,11 +260,12 @@ class _FolderBrowserState extends State<FolderBrowser> {
                 for (final place in _places.value)
                   Tooltip(
                     message: place.path,
-                    child: NfChoiceChip(
-                      label: place.name,
+                    child: NfChip(
+                      place.name,
                       selected: place.path == current?.path,
-                      leading: const Icon(PhosphorIconsRegular.hardDrives),
+                      icon: PhosphorIconsRegular.hardDrives,
                       onTap: () => unawaited(_go(place.path)),
+                      size: NfChipSize.regular,
                     ),
                   ),
               ],
@@ -480,7 +482,7 @@ class _FolderRow extends StatelessWidget {
             ),
           ),
           if (added) ...[
-            const StatePill('Added', tone: StateTone.accent),
+            const NfChip('Added', tone: ChipTone.progress),
             const SizedBox(width: 6),
           ],
           if (hidden)

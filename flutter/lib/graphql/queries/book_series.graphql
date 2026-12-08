@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/work_card.graphql'
+
+# A series' books, each with its place in it, for ordering them.
+query BookSeries($id: ID!) {
+  tag(id: $id) {
+    id
+    namespace
+    display
+    works(first: 100) {
+      nodes {
+        ...WorkCard
+        credits { personId name role }
+        bookSeries { position series { id } }
+      }
+    }
+  }
+}

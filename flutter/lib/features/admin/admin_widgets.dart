@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// What the administration screens are built from: status pills, meters, charts,
+// What the administration screens are built from: meters, charts,
 // and tables that turn into lists when there's no room for columns.
 
 import 'dart:async';
@@ -12,97 +12,23 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../layout/window.dart';
 import '../../theme.dart';
-import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import 'admin_format.dart';
 
-enum StateTone { none, ok, info, accent, warn, bad }
-
-({Color fg, Color bg}) toneColors(StateTone tone) => switch (tone) {
-  StateTone.none => (fg: NfColors.text2, bg: NfColors.surface2),
-  StateTone.ok => (fg: NfColors.success, bg: NfColors.successSoft),
-  StateTone.info => (fg: NfColors.focus, bg: const Color(0x1FA5DCFF)),
-  StateTone.accent => (fg: NfColors.accent, bg: NfColors.accentSoft),
-  StateTone.warn => (fg: NfColors.warning, bg: const Color(0x1FFFC164)),
-  StateTone.bad => (fg: NfColors.danger, bg: NfColors.dangerSoft),
-};
-
-/// A small labelled status, the web's `.state`.
-class StatePill extends StatelessWidget {
-  const StatePill(
-    this.label, {
-    super.key,
-    this.tone = StateTone.none,
-    this.icon,
-    this.busy = false,
-  });
-
-  final String label;
-  final StateTone tone;
-  final IconData? icon;
-  final bool busy;
+/// A chip's spinner, in its place for an icon while the work it names runs.
+class ChipSpinner extends StatelessWidget {
+  const ChipSpinner({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final colors = toneColors(tone);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(
-        color: colors.bg,
-        borderRadius: BorderRadius.circular(NfRadii.pill),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (busy) ...[
-            SizedBox.square(
-              dimension: 10,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.6,
-                color: colors.fg,
-              ),
-            ),
-            const SizedBox(width: 6),
-          ] else if (icon != null) ...[
-            Icon(icon, size: 12, color: colors.fg),
-            const SizedBox(width: 5),
-          ],
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: nfText(11.5, weight: 600, color: colors.fg),
-            ),
-          ),
-        ],
-      ),
+    final icon = IconTheme.of(context);
+    return SizedBox.square(
+      dimension: (icon.size ?? 12) - 2,
+      child: CircularProgressIndicator(strokeWidth: 1.6, color: icon.color),
     );
   }
-}
-
-/// An outlined tag: a hook, a provider, a capability.
-class TagChip extends StatelessWidget {
-  const TagChip(this.label, {super.key, this.mono = false});
-  final String label;
-  final bool mono;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    decoration: BoxDecoration(
-      color: NfColors.surface,
-      borderRadius: BorderRadius.circular(NfRadii.xs),
-      border: Border.all(color: NfColors.line),
-    ),
-    child: Text(
-      label,
-      style: mono
-          ? NfType.mono.copyWith(fontSize: 11.5)
-          : nfText(12, weight: 500, color: NfColors.text2),
-    ),
-  );
 }
 
 /// Sections stacked with the same space between them.
@@ -447,7 +373,7 @@ class StatTile extends StatelessWidget {
     this.small,
     this.sub,
     this.spark,
-    this.tone = StateTone.none,
+    this.tone = ChipTone.neutral,
     this.onTap,
   });
 
@@ -457,7 +383,7 @@ class StatTile extends StatelessWidget {
   final String? small;
   final String? sub;
   final Widget? spark;
-  final StateTone tone;
+  final ChipTone tone;
   final VoidCallback? onTap;
 
   @override
@@ -467,7 +393,13 @@ class StatTile extends StatelessWidget {
   );
 
   Widget _build(bool narrow) {
-    final color = tone == StateTone.none ? NfColors.text : toneColors(tone).fg;
+    final color = switch (tone) {
+      ChipTone.neutral => NfColors.text,
+      ChipTone.progress => NfColors.accent,
+      ChipTone.success => NfColors.success,
+      ChipTone.warning => NfColors.warning,
+      ChipTone.danger => NfColors.danger,
+    };
     return NfPanel(
       padding: EdgeInsets.all(narrow ? 12 : 14),
       onTap: onTap,
@@ -843,10 +775,11 @@ class AdminSegments<T> extends StatelessWidget {
     runSpacing: 6,
     children: [
       for (final (item, label) in items)
-        NfChoiceChip(
-          label: label,
+        NfChip(
+          label,
           selected: item == value,
           onTap: disabled.contains(item) ? null : () => onChanged(item),
+          size: NfChipSize.regular,
         ),
     ],
   );

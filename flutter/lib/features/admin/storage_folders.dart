@@ -24,6 +24,7 @@ import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_state.dart';
 import 'admin_widgets.dart';
 import 'folder_picker.dart';
@@ -292,11 +293,11 @@ class _LocationCard extends StatelessWidget {
     final about = _about[location.key.name]!;
     final moving = location.pending != location.path;
     final locked = !location.editable;
-    final source = StatePill(
+    final source = NfChip(
       _sourceLabel(location.source),
       tone: location.source == GConfigSource.DEFAULT
-          ? StateTone.none
-          : StateTone.info,
+          ? ChipTone.neutral
+          : ChipTone.progress,
     );
     return NfPanel(
       padding: const EdgeInsets.all(16),

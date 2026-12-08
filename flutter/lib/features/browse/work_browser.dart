@@ -17,7 +17,7 @@ import '../../layout/window.dart';
 import '../../models/work.dart';
 import '../../services/session.dart';
 import '../../theme.dart';
-import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/work_grid.dart';
 
@@ -105,11 +105,11 @@ class _WorkBrowserState extends State<WorkBrowser> {
                   scrollDirection: Axis.horizontal,
                   padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 8),
                   children: [
-                    NfChoiceChip(
-                      label: sortLabels[_sort.value] ?? 'Sort',
-                      selected: false,
-                      leading: const Icon(PhosphorIconsRegular.sortAscending),
+                    NfChip(
+                      sortLabels[_sort.value] ?? 'Sort',
+                      icon: PhosphorIconsRegular.sortAscending,
                       onTap: _chooseSort,
+                      size: NfChipSize.regular,
                     ),
                     const SizedBox(width: 8),
                     for (final (filter, label) in const [
@@ -120,13 +120,14 @@ class _WorkBrowserState extends State<WorkBrowser> {
                     ])
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
-                        child: NfChoiceChip(
-                          label: label,
+                        child: NfChip(
+                          label,
                           selected: _filter.value == filter,
                           onTap: () {
                             _filter.value = filter;
                             unawaited(_pager.refresh());
                           },
+                          size: NfChipSize.regular,
                         ),
                       ),
                   ],

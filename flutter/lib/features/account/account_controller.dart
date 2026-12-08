@@ -94,6 +94,9 @@ enum AccountDeletionOutcome {
 
 enum AccountSection {
   profile('Profile', PhosphorIconsRegular.user),
+  sidebar('Sidebar', PhosphorIconsRegular.sidebarSimple),
+  requests('Requests', PhosphorIconsRegular.tray),
+  reports('Reports', PhosphorIconsRegular.flag),
   photos('Photos', PhosphorIconsRegular.images),
   devices('Devices', PhosphorIconsRegular.devices),
   webhooks('Webhooks', PhosphorIconsRegular.webhooksLogo),
@@ -403,6 +406,9 @@ class AccountController {
           AccountSection.exports:
         query.refetch();
       case AccountSection.profile ||
+          AccountSection.sidebar ||
+          AccountSection.requests ||
+          AccountSection.reports ||
           AccountSection.photos ||
           AccountSection.servers ||
           AccountSection.about:
@@ -585,7 +591,12 @@ class AccountController {
             ..autoplayNext = prefs.autoplayNext
             ..audioLanguages = ListBuilder(prefs.audioLanguages)
             ..subtitles = prefs.subtitlesOn
-            ..subtitleLanguages = ListBuilder(prefs.subtitleLanguages),
+            ..subtitleLanguages = ListBuilder(prefs.subtitleLanguages)
+            ..skip.recap = prefs.skip.recap
+            ..skip.intro = prefs.skip.intro
+            ..skip.credits = prefs.skip.credits
+            ..skip.preview = prefs.skip.preview
+            ..audiobookSpeed = prefs.audiobookSpeed,
         ),
       ),
       success: 'Playback preferences saved',

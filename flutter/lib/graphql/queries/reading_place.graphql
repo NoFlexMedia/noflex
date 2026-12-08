@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/user_data_fields.graphql'
+
+# Where the viewer left a book, read fresh: another device may have moved it.
+query ReadingPlace($id: ID!) {
+  work(id: $id) { id userData { ...UserDataFields } }
+}

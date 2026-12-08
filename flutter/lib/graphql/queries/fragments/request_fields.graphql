@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'external_id_fields.graphql'
+#import 'request_chip_fields.graphql'
+
+# A request as its requester follows it.
+fragment RequestFields on MediaRequest {
+  ...RequestChipFields
+  externalIds { ...ExternalIdFields }
+  episodes { season episode }
+  createdAt
+  decidedAt
+  decisionNote
+  comment
+  posterUrl
+  downloads { title progress sizeBytes remainingBytes etaSeconds message failed season episode }
+  message
+  upstreamState
+  monitored
+  alsoRequestedBy
+  work { id }
+  history { at actor action fromStatus toStatus detail changes { field key label from to } }
+}

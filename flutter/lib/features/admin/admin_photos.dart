@@ -28,6 +28,7 @@ import '../../services/nav_service.dart';
 import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/user_avatar.dart';
@@ -105,12 +106,12 @@ class _PhotosSectionState extends State<PhotosSection> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                StatePill('${size(total)} stored'),
-                StatePill(
+                NfChip('${size(total)} stored'),
+                NfChip(
                   '$libraries ${libraries == 1 ? 'library' : 'libraries'}',
-                  tone: StateTone.ok,
+                  tone: ChipTone.success,
                 ),
-                StatePill('$allowed may keep photos', tone: StateTone.info),
+                NfChip('$allowed may keep photos', tone: ChipTone.neutral),
               ],
             ),
             if (allowed == 0)

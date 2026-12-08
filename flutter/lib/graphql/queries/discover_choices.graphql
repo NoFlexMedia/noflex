@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# What a filter can name: every genre or language, a search's studios or
+# keywords, or the ones a filter's ids name. With logos, each image's tone
+# too, which the server measures on first ask.
+query DiscoverChoices($kind: WorkKind!, $facet: DiscoverFacet!, $query: String, $ids: [String!], $logos: Boolean! = false) {
+  discoverChoices(kind: $kind, facet: $facet, query: $query, ids: $ids) { value name image { url tone @include(if: $logos) } }
+}

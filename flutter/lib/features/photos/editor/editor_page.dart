@@ -25,6 +25,7 @@ import '../../../services/nav_service.dart';
 import '../../../services/toast_service.dart';
 import '../../../theme.dart';
 import '../../../widgets/nf_button.dart';
+import '../../../widgets/nf_chip.dart';
 import '../photo_details.dart';
 import '../photo_tile.dart';
 import 'crop_frame.dart';
@@ -332,16 +333,10 @@ class _EditorPageState extends State<EditorPage> {
                       Positioned(
                         top: 10,
                         left: 10,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0x99000000),
-                            borderRadius: BorderRadius.circular(NfRadii.pill),
-                          ),
-                          child: Text('Original', style: NfType.label),
+                        child: const NfChip(
+                          'Original',
+                          solid: true,
+                          size: NfChipSize.regular,
                         ),
                       ),
                   ],
@@ -591,10 +586,11 @@ class _CropTools extends SignalWidget {
               for (final (label, value) in cropRatios)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: NfChoiceChip(
-                    label: label,
+                  child: NfChip(
+                    label,
                     selected: state.ratio.value == value,
                     onTap: () => state.pickRatio(value),
+                    size: NfChipSize.regular,
                   ),
                 ),
             ],

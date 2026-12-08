@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/discover_item_fields.graphql'
+
+query DiscoverSearch($query: String!) {
+  movies: discover(kind: MOVIE, list: SEARCH, input: { query: $query }) { items { ...DiscoverItemFields } }
+  series: discover(kind: SERIES, list: SEARCH, input: { query: $query }) { items { ...DiscoverItemFields } }
+}

@@ -14,21 +14,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../di.dart';
 import '../../layout/window.dart';
 import '../../services/nav_service.dart';
 import '../../services/pip_service.dart';
+import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../utils/images.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_overlays.dart';
+import '../../widgets/pull_away.dart';
 import '../../widgets/skip_glyph.dart';
 import '../account/account_widgets.dart';
 import 'decoder_probe.dart';
 import 'decoders.dart';
+import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/work_detail.data.gql.dart';
 import '../../models/work.dart';
 import '../../services/watch_state.dart';
@@ -39,12 +44,14 @@ import '../../widgets/rail.dart';
 import '../../widgets/rollout.dart';
 import '../../widgets/work_card.dart';
 import '../detail/work_menu.dart';
+import '../reports/reports.dart';
 import 'now_playing.dart';
 import 'mini_player.dart';
 import 'playback_service.dart';
 import 'player_controller.dart';
 import 'quality.dart';
 import 'seek_run.dart';
+import 'segments.dart';
 import 'stops.dart';
 
 bool get _isDesktop =>
@@ -466,10 +473,11 @@ class _TopBar extends StatelessWidget {
       SignalBuilder(
         builder: (context) => Semantics(
           label: 'Playback info',
-          child: NfChoiceChip(
-            label: player.routeLabel.value,
+          child: NfChip(
+            player.routeLabel.value,
             selected: player.infoOpen.value,
             onTap: player.toggleInfo,
+            size: NfChipSize.regular,
           ),
         ),
       ),
@@ -535,33 +543,40 @@ class _Transport extends SignalWidget {
 }
 
 class _SkipAndNext extends SignalWidget {
-  const _SkipAndNext({
-    required this.player,
-    this.alignment = MainAxisAlignment.end,
-  });
+  const _SkipAndNext({required this.player, this.size = NfButtonSize.medium});
   final PlayerController player;
-  final MainAxisAlignment alignment;
+  final NfButtonSize size;
 
   @override
   Widget build(BuildContext context) {
     final offer = player.offer.value;
-    final skip = offer != null && !offer.next && !player.isGuest.value
+    final skip =
+        offer != null && !offer.next && player.skipNow.value == SkipAction.ask
         ? offer
         : null;
     final next = player.nextUp.value;
     final left = player.countdown.value;
     return Row(
-      mainAxisAlignment: alignment,
+      mainAxisAlignment: MainAxisAlignment.end,
       children: [
         if (skip != null)
           Padding(
             padding: const EdgeInsets.only(left: 8, bottom: 8),
-            child: NfButton(
-              key: ValueKey(skip.span.startMs),
-              label: skip.label,
-              style: NfButtonStyle.glass,
-              icon: const Icon(PhosphorIconsRegular.skipForward),
-              onPressed: player.skipSegment,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (player.markerProvider.value case final provider?)
+                  _MarkerCredit(name: provider.name, url: provider.url),
+                NfButton(
+                  key: ValueKey(skip.span.startMs),
+                  label: skip.label,
+                  size: size,
+                  style: NfButtonStyle.glass,
+                  icon: const Icon(PhosphorIconsRegular.skipForward),
+                  onPressed: player.skipSegment,
+                ),
+              ],
             ),
           ),
         if (left != null && next != null) ...[
@@ -569,6 +584,7 @@ class _SkipAndNext extends SignalWidget {
             padding: const EdgeInsets.only(left: 8, bottom: 8),
             child: NfButton(
               label: 'Cancel',
+              size: size,
               style: NfButtonStyle.ghost,
               onPressed: player.cancelCountdown,
             ),
@@ -577,6 +593,7 @@ class _SkipAndNext extends SignalWidget {
             padding: const EdgeInsets.only(left: 8, bottom: 8),
             child: NfButton(
               label: 'Next in $left',
+              size: size,
               style: NfButtonStyle.light,
               icon: const Icon(PhosphorIconsFill.skipForward),
               onPressed: player.playNext,
@@ -584,6 +601,60 @@ class _SkipAndNext extends SignalWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Whose skip markers these are, under their terms: quiet, over the picture.
+class _MarkerCredit extends StatelessWidget {
+  const _MarkerCredit({required this.name, this.url});
+
+  /// The provider's name and homepage, as it gave them when it answered.
+  final String name;
+  final String? url;
+
+  Future<void> _open(Uri link) async {
+    var opened = false;
+    try {
+      opened = await launchUrl(link, mode: LaunchMode.externalApplication);
+    } on Exception {
+      // Reported below, as for a refusal.
+    }
+    if (!opened) getIt<ToastService>().show('Couldn’t open ${link.host}');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final link = Uri.tryParse(url ?? '');
+    final web =
+        link != null && (link.isScheme('https') || link.isScheme('http'));
+    final style = nfText(11.5, color: const Color(0x8CFFFFFF));
+    final label = Text(
+      name,
+      style: style.copyWith(
+        color: web ? const Color(0xC7FFFFFF) : null,
+        decoration: web ? TextDecoration.underline : null,
+        decorationColor: const Color(0x4DFFFFFF),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6, right: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Markers from ', style: style),
+          if (web)
+            Semantics(
+              link: true,
+              child: GestureDetector(
+                onTap: () => unawaited(_open(link)),
+                child: label,
+              ),
+            )
+          else
+            label,
+        ],
+      ),
     );
   }
 }
@@ -1112,82 +1183,156 @@ Future<void> _chooseAudio(
 }
 
 /// This device's choices for the player, as on the web's settings menu.
-Future<void> _openSettings(
-  PlayerController player,
-) => getIt<NavService>().openSheet<void>(
-  (context) => SignalBuilder(
-    builder: (context) {
-      final service = getIt<PlaybackService>();
-      final current = service.current.value;
-      final qualities =
-          current != null &&
-          !current.live &&
-          !player.isGuest.value &&
-          current.qualities.isNotEmpty;
-      return SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Settings', style: NfType.sectionTitle),
-            const SizedBox(height: 10),
-            AccountToggle(
-              title: 'Keep playing in a mini player',
-              detail: 'Leaving the player shrinks it while you browse',
-              value: service.keepMini.value,
-              onChanged: (value) => unawaited(service.rememberKeepMini(value)),
-            ),
-            AccountToggle(
-              title: 'Blurred background',
-              detail: 'The title’s art around the picture, rather than black',
-              value: service.backdrop.value,
-              onChanged: (value) => unawaited(service.rememberBackdrop(value)),
-            ),
-            if (current != null && !current.live)
-              AccountToggle(
-                title: 'Skip intros and recaps',
-                detail: 'Where the server has found them. Credits always ask.',
-                value: service.autoSkip.value,
-                onChanged: (value) =>
-                    unawaited(service.rememberAutoSkip(value)),
-              ),
-            if (current != null && !current.live && !player.isGuest.value)
-              const _SkipSteps(),
-            if (qualities)
-              InkWell(
-                borderRadius: BorderRadius.circular(NfRadii.s),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  unawaited(_chooseQuality(player, current));
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Quality',
-                          style: nfText(14.5, weight: 550),
-                        ),
-                      ),
-                      Text(_qualityName(current), style: NfType.small),
-                      const SizedBox(width: 6),
-                      const Icon(
-                        PhosphorIconsRegular.caretRight,
-                        size: 16,
-                        color: NfColors.text3,
-                      ),
-                    ],
-                  ),
+Future<void> _openSettings(PlayerController player) =>
+    getIt<NavService>().openSheet<void>(
+      (context) => SignalBuilder(
+        builder: (context) {
+          final service = getIt<PlaybackService>();
+          final current = service.current.value;
+          final qualities =
+              current != null &&
+              !current.live &&
+              !player.isGuest.value &&
+              current.qualities.isNotEmpty;
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Settings', style: NfType.sectionTitle),
+                const SizedBox(height: 10),
+                AccountToggle(
+                  title: 'Keep playing in a mini player',
+                  detail: 'Leaving the player shrinks it while you browse',
+                  value: service.keepMini.value,
+                  onChanged: (value) =>
+                      unawaited(service.rememberKeepMini(value)),
                 ),
-              ),
-          ],
-        ),
-      );
-    },
-  ),
-);
+                AccountToggle(
+                  title: 'Blurred background',
+                  detail:
+                      'The title’s art around the picture, rather than black',
+                  value: service.backdrop.value,
+                  onChanged: (value) =>
+                      unawaited(service.rememberBackdrop(value)),
+                ),
+                if (current != null && !current.live && !player.isGuest.value)
+                  const _SkipSteps(),
+                if (qualities)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(NfRadii.s),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      unawaited(_chooseQuality(player, current));
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Quality',
+                              style: nfText(14.5, weight: 550),
+                            ),
+                          ),
+                          Text(_qualityName(current), style: NfType.small),
+                          const SizedBox(width: 6),
+                          const Icon(
+                            PhosphorIconsRegular.caretRight,
+                            size: 16,
+                            color: NfColors.text3,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (_reportable(current))
+                  InkWell(
+                    borderRadius: BorderRadius.circular(NfRadii.s),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      unawaited(_reportProblem(player, current!));
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Report a problem',
+                              style: nfText(14.5, weight: 550),
+                            ),
+                          ),
+                          const Icon(
+                            PhosphorIconsRegular.caretRight,
+                            size: 16,
+                            color: NfColors.text3,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+
+/// A title from the home server the viewer may report, rather than live TV
+/// or a linked server's.
+bool _reportable(ActivePlayback? current) {
+  final work = current?.work;
+  return work != null &&
+      !current!.live &&
+      work.server == null &&
+      getIt<ReportsService>().allowed.value &&
+      const {'MOVIE', 'EPISODE'}.contains(work.kind);
+}
+
+/// Report a problem with what's playing, with where it's got to, the tracks
+/// chosen and how the server is sending it.
+Future<void> _reportProblem(
+  PlayerController player,
+  ActivePlayback current,
+) async {
+  final work = current.work;
+  if (work == null) return;
+  final streams = current.version?.probe.audio ?? const [];
+  final chosen = player.audioIndex.value;
+  final audio =
+      streams.where((s) => s.index == chosen).firstOrNull ??
+      streams.where((s) => s.isDefault).firstOrNull ??
+      streams.firstOrNull;
+  final subtitle = player.subtitleIndex.value;
+  final decision = current.session?.decision;
+  await getIt<ReportsService>().openReport(
+    ReportTarget(
+      work: work,
+      editionId: current.edition?.id ?? current.version?.editionId,
+      mediaFileId: current.version?.id,
+      positionMs: player.position.value,
+      audio: audio == null
+          ? null
+          : audioTrackName(
+              language: audio.language,
+              title: audio.title,
+              channels: audio.channels,
+              index: audio.index,
+            ),
+      subtitles: subtitle == null
+          ? null
+          : current.subtitleTracks
+                .where((t) => t.index == subtitle)
+                .firstOrNull
+                ?.label,
+      // A file played here as it is has no session to say how.
+      plan: decision?.plan ?? GPlaybackPlanKind.DIRECT_PLAY,
+      reasons: [...?decision?.reasons.map((r) => r.code)],
+    ),
+  );
+}
 
 /// How far skips go, in one row as on the web.
 class _SkipSteps extends SignalWidget {
@@ -1204,10 +1349,11 @@ class _SkipSteps extends SignalWidget {
           for (final seconds in skipSteps)
             Padding(
               padding: const EdgeInsets.only(left: 6),
-              child: NfChoiceChip(
-                label: '$seconds s',
+              child: NfChip(
+                '$seconds s',
                 selected: service.skipStep.value == seconds,
                 onTap: () => unawaited(service.rememberSkipStep(seconds)),
+                size: NfChipSize.regular,
               ),
             ),
         ],
@@ -1449,17 +1595,17 @@ class _Upright extends StatefulWidget {
   State<_Upright> createState() => _UprightState();
 }
 
-/// How far the page is pulled down, or how fast it's thrown, to go to the mini
-/// player when it's let go.
-const _pullAway = 0.22;
-const _flingAway = 900.0;
-
 class _UprightState extends State<_Upright>
     with SingleTickerProviderStateMixin {
   NowPlaying? _now;
 
-  /// How far the picture has pulled the page down, in logical pixels.
+  /// How far the picture has pulled the page down, in logical pixels; less
+  /// than nothing while it's pushed up past the top, where it gives a little.
   late final _pull = AnimationController.unbounded(vsync: this);
+
+  /// How far the finger has gone since the drag began, which [_pull] follows
+  /// one for one downward and rubber-banded upward.
+  double _dragged = 0;
   final _tab = signal<_UprightTab?>(null);
   final _scroll = ScrollController();
   final _barKey = GlobalKey();
@@ -1491,16 +1637,33 @@ class _UprightState extends State<_Upright>
   }
 
   void _pullBy(double dy) {
-    if (_pull.value == 0 && dy > 0) _entry?.opaque = false;
-    _pull.value = max(0, _pull.value + dy);
+    final height = MediaQuery.sizeOf(context).height;
+    // Caught on its way back: the drag carries on from where it is.
+    if (_pull.isAnimating) {
+      _pull.stop();
+      _dragged = max(0, _pull.value);
+    }
+    final before = _dragged;
+    _dragged += dy;
+    if (_pull.value <= 0 && _dragged > 0) _entry?.opaque = false;
+    if (PullAway.crosses(before, _dragged, height)) PullAway.crossed();
+    // Upward there's nowhere to go, so it gives a little and stops.
+    _pull.value = _dragged >= 0
+        ? _dragged
+        : -PullAway.rubberBand(-_dragged, height / 4);
   }
 
   void _letGo(double velocity) {
     final height = MediaQuery.sizeOf(context).height;
     final pulled = _pull.value;
-    if (pulled <= 0) return;
-    if (velocity > _flingAway ||
-        (pulled > height * _pullAway && velocity > -_flingAway)) {
+    _dragged = 0;
+    if (pulled == 0) return;
+    if (pulled > 0 &&
+        PullAway.completes(
+          pulled: pulled,
+          extent: height,
+          velocity: velocity,
+        )) {
       // The route fades out from where it was let go, and the picture flies
       // to the mini player from there.
       unawaited(getIt<PlaybackService>().leave());
@@ -1583,10 +1746,16 @@ class _UprightState extends State<_Upright>
         );
         // Pulled down by its picture, the page follows the finger, and the
         // app shows above it.
+        // Pushed up, the page's own colour fills in under it.
         return AnimatedBuilder(
           animation: _pull,
-          builder: (context, child) =>
-              Transform.translate(offset: Offset(0, _pull.value), child: child),
+          builder: (context, child) => ColoredBox(
+            color: _pull.value < 0 ? NfColors.bg : Colors.transparent,
+            child: Transform.translate(
+              offset: Offset(0, _pull.value),
+              child: child,
+            ),
+          ),
           child: page,
         );
       },
@@ -1610,9 +1779,34 @@ class _UprightPicture extends StatelessWidget {
       _Status(player: player),
       _Flash(player: player),
       _UprightChrome(player: player),
+      _UprightSkip(player: player),
       _Problem(player: player),
     ],
   );
+}
+
+/// Skip and Up next in the upright picture, where the full screen has them:
+/// bottom right, over the picture, risen above the controls' bottom row while
+/// it shows, and still there once the controls hide.
+class _UprightSkip extends SignalWidget {
+  const _UprightSkip({required this.player});
+  final PlayerController player;
+
+  /// The controls' bottom row, with the padding around it.
+  static const _controlsRow = 42.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final lifted = player.chromeVisible.value;
+    final still = MediaQuery.disableAnimationsOf(context);
+    return AnimatedPositioned(
+      duration: still ? Duration.zero : controlsFade,
+      curve: NfMotion.easeOut,
+      right: 8 + MediaQuery.paddingOf(context).right,
+      bottom: lifted ? _controlsRow - 8 : 0,
+      child: _SkipAndNext(player: player, size: NfButtonSize.small),
+    );
+  }
 }
 
 class _UprightChrome extends SignalWidget {
@@ -1659,10 +1853,11 @@ class _UprightChrome extends SignalWidget {
                       const Spacer(),
                       Semantics(
                         label: 'Playback info',
-                        child: NfChoiceChip(
-                          label: player.routeLabel.value,
+                        child: NfChip(
+                          player.routeLabel.value,
                           selected: player.infoOpen.value,
                           onTap: player.toggleInfo,
+                          size: NfChipSize.regular,
                         ),
                       ),
                       if (!_isDesktop) _RotationLock(player: player),
@@ -1827,10 +2022,6 @@ class _UprightDetails extends SignalWidget {
             ),
             sliver: SliverList.list(
               children: [
-                _SkipAndNext(
-                  player: player,
-                  alignment: MainAxisAlignment.start,
-                ),
                 Text(heading, style: nfText(20, weight: 650, height: 1.25)),
                 if (line.isNotEmpty) ...[
                   const SizedBox(height: 4),
@@ -2128,10 +2319,11 @@ class _UprightEpisodes extends SignalWidget {
                 for (final season in seasons)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: NfChoiceChip(
-                      label: season.title,
+                    child: NfChip(
+                      season.title,
                       selected: now?.season.value?.id == season.id,
                       onTap: () => unawaited(now?.chooseSeason(season)),
+                      size: NfChipSize.regular,
                     ),
                   ),
               ],

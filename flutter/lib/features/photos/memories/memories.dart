@@ -27,6 +27,7 @@ import '../../../services/nav_service.dart';
 import '../../../services/toast_service.dart';
 import '../../../theme.dart';
 import '../../../widgets/nf_button.dart';
+import '../../../widgets/nf_chip.dart';
 import '../../../widgets/nf_overlays.dart';
 import '../../../widgets/nf_press.dart';
 import '../photo_models.dart';
@@ -546,23 +547,12 @@ class _MemoryStoryState extends State<MemoryStory>
                               Positioned(
                                 left: 16,
                                 bottom: 16,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 4,
+                                child: NfChip(
+                                  DateFormat.yMMMMd().format(
+                                    takenLocal(RemotePhoto.fromTile(photo)),
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0x73000000),
-                                    borderRadius: BorderRadius.circular(
-                                      NfRadii.pill,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    DateFormat.yMMMMd().format(
-                                      takenLocal(RemotePhoto.fromTile(photo)),
-                                    ),
-                                    style: nfText(13, color: Colors.white),
-                                  ),
+                                  solid: true,
+                                  size: NfChipSize.regular,
                                 ),
                               ),
                             ],

@@ -6,6 +6,7 @@
 // Photos.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:built_collection/built_collection.dart';
 import 'package:ferry/ferry.dart';
@@ -17,6 +18,7 @@ import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/search.req.gql.dart';
 import '../../graphql/query.dart';
+import '../../graphql/queries/__generated__/discover_search.req.gql.dart';
 import '../../layout/window.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
@@ -24,10 +26,12 @@ import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../theme.dart';
 import '../../utils/merge.dart';
-import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/work_grid.dart';
+import '../discover/discover_widgets.dart';
+import '../discover/requests.dart';
 import '../photos/intelligence/search_page.dart';
 
 const _modes = [
@@ -94,12 +98,58 @@ class _SearchScreenState extends State<SearchScreen>
     final text = value.trim();
     if (text.length < 2) {
       unawaited(_photos.run(''));
+      _outside.value = (query: '', items: const [], loading: false);
       return;
     }
     if (getIt<SessionService>().photosAvailable.value) {
       unawaited(_photos.run(text));
     }
-    if (!_inPhotos.value) unawaited(_pager.refresh());
+    if (!_inPhotos.value) {
+      unawaited(_pager.refresh());
+      unawaited(_searchOutside(text));
+    }
+  }
+
+  /// Titles the providers know that the library doesn't, after the
+  /// library's own.
+  final _outside = signal<_Outside>((
+    query: '',
+    items: const [],
+    loading: false,
+  ));
+
+  Future<void> _searchOutside(String text) async {
+    if (!getIt<RequestsService>().enabled.value) return;
+    _outside.value = (
+      query: _outside.value.query,
+      items: _outside.value.items,
+      loading: true,
+    );
+    try {
+      final data = await _graphql.run(
+        GDiscoverSearchReq((b) => b.vars.query = text),
+      );
+      if (_text.value.trim() != text) return;
+      // Interleaved, so neither kind buries the other; what the library has
+      // is above already.
+      final lists = [data.movies.items.toList(), data.series.items.toList()];
+      final longest = lists.map((list) => list.length).fold(0, math.max);
+      final merged = <Discovered>[
+        for (var index = 0; index < longest; index++)
+          for (final list in lists)
+            if (index < list.length && list[index].work == null)
+              Discovered.from(list[index]),
+      ];
+      _outside.value = (
+        query: text,
+        items: merged.take(18).toList(),
+        loading: false,
+      );
+    } on Exception {
+      if (_text.value.trim() == text) {
+        _outside.value = (query: text, items: const [], loading: false);
+      }
+    }
   }
 
   late final Pager<WorkSummary> _pager = Pager(_page);
@@ -157,10 +207,7 @@ class _SearchScreenState extends State<SearchScreen>
             work,
             overview: work.overview,
             seriesTitle: work.seriesTitle,
-            seriesExternalIds: [
-              for (final id in work.seriesExternalIds)
-                ExternalId(id.kind.name, id.value),
-            ],
+            seriesExternalIds: externalIdsOf(work.seriesExternalIds),
           ),
     ];
     final info = data.search.pageInfo;
@@ -187,6 +234,50 @@ class _SearchScreenState extends State<SearchScreen>
     _focus.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  List<Widget> _outsideSlivers(double gutter) {
+    final requests = getIt<RequestsService>();
+    final outside = _outside.value;
+    if (!requests.enabled.value ||
+        (outside.items.isEmpty && !outside.loading)) {
+      return const [];
+    }
+    return [
+      SliverPadding(
+        padding: EdgeInsets.fromLTRB(gutter, 20, gutter, 14),
+        sliver: SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Divider(height: 1),
+              const SizedBox(height: 22),
+              NfSectionHead(
+                'Not in your library',
+                trailing: outside.items.isEmpty
+                    ? null
+                    : Text(
+                        requests.canRequestAny
+                            ? 'Request one, or keep it on your watchlist'
+                            : 'Keep one on your watchlist',
+                        style: NfType.caption,
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      SliverPadding(
+        padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 32),
+        sliver: outside.items.isEmpty
+            ? const SliverPosterSkeletons(rows: 1)
+            : SliverOpacity(
+                // Still the last search's, while the new one is asked.
+                opacity: outside.query == _text.value.trim() ? 1 : 0.5,
+                sliver: SliverDiscoverGrid(items: outside.items),
+              ),
+      ),
+    ];
   }
 
   @override
@@ -244,27 +335,31 @@ class _SearchScreenState extends State<SearchScreen>
                 padding: EdgeInsets.symmetric(horizontal: gutter),
                 children: [
                   if (_inPhotos.value)
-                    _ScopeChip(
-                      onClear: () =>
+                    NfChip(
+                      'Photos',
+                      size: NfChipSize.regular,
+                      icon: PhosphorIconsRegular.images,
+                      selected: true,
+                      onRemove: () =>
                           getIt<NavService>().searchPhotos.value = false,
                     )
                   else ...[
                     if (getIt<SessionService>().photosAvailable.value)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
-                        child: NfChoiceChip(
-                          label: 'Photos',
-                          selected: false,
-                          leading: const Icon(PhosphorIconsRegular.images),
+                        child: NfChip(
+                          'Photos',
+                          icon: PhosphorIconsRegular.images,
                           onTap: () =>
                               getIt<NavService>().searchPhotos.value = true,
+                          size: NfChipSize.regular,
                         ),
                       ),
                     for (final (mode, label) in _modes)
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
-                        child: NfChoiceChip(
-                          label: label,
+                        child: NfChip(
+                          label,
                           selected: _mode.value == mode,
                           onTap: () {
                             _mode.value = mode;
@@ -272,6 +367,7 @@ class _SearchScreenState extends State<SearchScreen>
                               unawaited(_pager.refresh());
                             }
                           },
+                          size: NfChipSize.regular,
                         ),
                       ),
                   ],
@@ -301,10 +397,10 @@ class _SearchScreenState extends State<SearchScreen>
                         runSpacing: 8,
                         children: [
                           for (final example in _examples)
-                            NfChoiceChip(
-                              label: example,
-                              selected: false,
+                            NfChip(
+                              example,
                               onTap: () => _useExample(example),
+                              size: NfChipSize.regular,
                             ),
                         ],
                       ),
@@ -329,6 +425,7 @@ class _SearchScreenState extends State<SearchScreen>
                       emptyMessage:
                           'Try different words, or switch how search matches.',
                     ),
+                    ..._outsideSlivers(gutter),
                   ],
                 );
               },
@@ -340,47 +437,4 @@ class _SearchScreenState extends State<SearchScreen>
   }
 }
 
-/// Search looking in Photos, cleared with its ✕ to search everything.
-class _ScopeChip extends StatelessWidget {
-  const _ScopeChip({required this.onClear});
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    label: 'Searching Photos. Search everything instead',
-    excludeSemantics: true,
-    child: Material(
-      color: NfColors.text,
-      shape: const StadiumBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onClear,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 10, 0),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                PhosphorIconsRegular.images,
-                size: 14,
-                color: Color(0xFF0B0C0F),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                'Photos',
-                style: nfText(13, weight: 600, color: const Color(0xFF0B0C0F)),
-              ),
-              const SizedBox(width: 6),
-              const Icon(
-                PhosphorIconsBold.x,
-                size: 12,
-                color: Color(0xFF0B0C0F),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
+typedef _Outside = ({String query, List<Discovered> items, bool loading});

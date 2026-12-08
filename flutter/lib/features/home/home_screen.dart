@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
+import '../books/books.dart';
 import '../../di.dart';
 import '../../layout/window.dart';
 import '../../models/work.dart';
@@ -23,6 +24,8 @@ import '../../widgets/rollout.dart';
 import '../../widgets/work_card.dart';
 import '../admin/admin_controller.dart';
 import '../admin/admin_screen.dart';
+import '../discover/discover_screen.dart';
+import '../discover/notifications.dart';
 import '../onboarding/library_setup.dart';
 import '../onboarding/onboarding_screen.dart';
 import '../player/playback_service.dart';
@@ -106,12 +109,29 @@ class HomeScreen extends SignalWidget {
     // Marked watched or unwatched here, it's left the server's list too.
     final watch = getIt<WatchStateService>();
     bool finished(WatchData? changed) =>
-        changed != null && (changed.played || (changed.positionMs ?? 0) == 0);
-    final continuing = [
+        changed != null &&
+        (changed.played ||
+            ((changed.positionMs ?? 0) == 0 &&
+                (changed.bookProgress ?? 0) == 0));
+    final started = [
       for (final work in shelves.continueWatching)
         if (!finished(watch.overrideFor(work.id))) work,
     ];
-    return RefreshIndicator(
+    // Books carry on in rails of their own, drawn as covers: a page or a
+    // chapter has no still to show.
+    final continuing = [
+      for (final work in started)
+        if (!isBookKind(work.kind)) work,
+    ];
+    final reading = [
+      for (final work in started)
+        if (isEbookKind(work.kind)) work,
+    ];
+    final listening = [
+      for (final work in started)
+        if (isAudiobookKind(work.kind)) work,
+    ];
+    final shelvesView = RefreshIndicator(
       onRefresh: () async => home.refresh(),
       child: Rollout(
         child: CustomScrollView(
@@ -141,6 +161,15 @@ class HomeScreen extends SignalWidget {
                   wide: true,
                 ),
               ),
+            if (reading.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Rail(title: 'Continue reading', items: reading),
+              ),
+            if (listening.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Rail(title: 'Continue listening', items: listening),
+              ),
+            const SliverToBoxAdapter(child: WatchlistRail()),
             if (shelves.recentlyAdded.isNotEmpty)
               SliverToBoxAdapter(
                 child: Rail(
@@ -167,6 +196,24 @@ class HomeScreen extends SignalWidget {
           ],
         ),
       ),
+    );
+    // A phone has no sidebar or rail to carry the bell.
+    if (!context.windowClass.isCompact) return shelvesView;
+    return Stack(
+      children: [
+        shelvesView,
+        Positioned(
+          top: MediaQuery.paddingOf(context).top + 8,
+          right: 8,
+          child: const DecoratedBox(
+            decoration: BoxDecoration(
+              color: Color(0x8C07080B),
+              shape: BoxShape.circle,
+            ),
+            child: NotificationBell(),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -322,7 +369,7 @@ class _HeroSlide extends StatelessWidget {
     final hasLogo = pickImage(work.images, ArtKind.logo) != null;
     final meta = [
       work.year?.toString(),
-      titleCase(work.kind),
+      isBookKind(work.kind) ? bookKindLabel(work.kind) : titleCase(work.kind),
       runtime(work.runtimeMs),
     ].whereType<String>().where((part) => part.isNotEmpty).join(' · ');
     return Stack(
@@ -437,9 +484,18 @@ class _HeroPlay extends SignalWidget {
     final data = getIt<WatchStateService>().of(work);
     final position = data.positionMs ?? 0;
     final resume = !data.played && position > 60000;
+    final book = isBookKind(work.kind);
     return NfButton(
-      label: resume ? 'Resume' : 'Play',
-      icon: const Icon(PhosphorIconsFill.play),
+      label: book
+          ? bookActionLabel(work, data)
+          : resume
+          ? 'Resume'
+          : 'Play',
+      icon: Icon(
+        isEbookKind(work.kind)
+            ? PhosphorIconsFill.bookOpen
+            : PhosphorIconsFill.play,
+      ),
       style: NfButtonStyle.light,
       size: NfButtonSize.large,
       busy: playback.preparing.value == work.id,

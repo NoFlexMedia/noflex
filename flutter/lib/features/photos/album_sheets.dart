@@ -26,6 +26,7 @@ import '../../services/nav_service.dart';
 import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
@@ -429,10 +430,11 @@ class _MembersSheetState extends State<_MembersSheet> {
                   ])
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
-                      child: NfChoiceChip(
-                        label: _roleLabel(role),
+                      child: NfChip(
+                        _roleLabel(role),
                         selected: _role.value == role,
                         onTap: () => _role.value = role,
+                        size: NfChipSize.regular,
                       ),
                     ),
                   const Spacer(),
@@ -602,10 +604,11 @@ class _AlbumFidelityState extends State<_AlbumFidelity> {
                   (GPhotoFidelity.OPTIMIZED, 'Storage saver'),
                   (GPhotoFidelity.ORIGINAL, 'Original'),
                 ])
-                  NfChoiceChip(
-                    label: label,
+                  NfChip(
+                    label,
                     selected: choice == value,
                     onTap: () => _choice.value = value,
+                    size: NfChipSize.regular,
                   ),
               ],
             ),

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/work_card.graphql'
+
+# What a book's or an audiobook's page draws beyond any title's: its series
+# and place in them, the same book in other formats, and its publisher.
+query BookExtras($id: ID!) {
+  work(id: $id) {
+    id
+    bookSeries { position series { id display } }
+    otherFormats { ...WorkCard }
+    tags(namespaces: ["publisher"]) { id namespace display }
+  }
+}

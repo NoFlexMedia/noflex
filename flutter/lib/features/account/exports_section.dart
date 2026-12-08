@@ -17,6 +17,7 @@ import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../downloads/download_models.dart';
@@ -132,29 +133,38 @@ class _ExportRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (label, color, background) = switch (job.status) {
-      GExportJobStatus.QUEUED => ('Queued', NfColors.text2, NfColors.surface2),
+    final (label, color, background, tone) = switch (job.status) {
+      GExportJobStatus.QUEUED => (
+        'Queued',
+        NfColors.text2,
+        NfColors.surface2,
+        ChipTone.neutral,
+      ),
       GExportJobStatus.RUNNING => (
         'Encoding',
         NfColors.accent,
         NfColors.accentSoft,
+        ChipTone.progress,
       ),
       GExportJobStatus.CANCEL_REQUESTED => (
         'Cancelling',
         NfColors.text2,
         NfColors.surface2,
+        ChipTone.neutral,
       ),
       GExportJobStatus.COMPLETED => (
         'Ready',
         NfColors.success,
         NfColors.successSoft,
+        ChipTone.success,
       ),
       GExportJobStatus.FAILED => (
         'Failed',
         NfColors.danger,
         NfColors.dangerSoft,
+        ChipTone.danger,
       ),
-      _ => ('Cancelled', NfColors.text2, NfColors.surface2),
+      _ => ('Cancelled', NfColors.text2, NfColors.surface2, ChipTone.neutral),
     };
     final failed = job.status == GExportJobStatus.FAILED;
     final completed = job.status == GExportJobStatus.COMPLETED;
@@ -192,7 +202,7 @@ class _ExportRow extends StatelessWidget {
                           : WorkSummary.fromCard(work).heading,
                       style: nfText(14.5, weight: 600),
                     ),
-                    NfBadge(label, color: color, background: background),
+                    NfChip(label, tone: tone),
                   ],
                 ),
                 const SizedBox(height: 3),

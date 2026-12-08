@@ -10,6 +10,7 @@ import 'package:ferry/ferry.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
+import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/media_files.req.gql.dart';
 import '../../graphql/queries/__generated__/server_info.req.gql.dart';
 import '../../graphql/queries/__generated__/work_crumb.req.gql.dart';
@@ -31,6 +32,9 @@ import '../player/decoder_probe.dart';
 import '../player/decoders.dart';
 import '../player/playback_service.dart';
 import 'work_actions.dart';
+import '../discover/requests.dart';
+import '../discover/title_screen.dart';
+import '../../graphql/queries/__generated__/discover_title.req.gql.dart';
 
 class WorkDetailController {
   WorkDetailController({
@@ -206,6 +210,39 @@ class WorkDetailController {
     if (current != null && current.isContainer && !_loadedChildren) {
       _loadedChildren = true;
       unawaited(_loadChildren(current));
+    }
+    if (current != null && !_askedOutside) {
+      _askedOutside = true;
+      unawaited(_loadOutside(current));
+    }
+  }
+
+  var _askedOutside = false;
+
+  /// What the discovery providers know of it: a series' missing seasons, a
+  /// film's collection. Only this server's, and only with Discover on.
+  final outside = signal<DiscoverTitle?>(null);
+
+  Future<void> _loadOutside(WorkSummary work) async {
+    final requests = getIt<RequestsService>();
+    if (server != null ||
+        work.externalIds.isEmpty ||
+        !requests.enabled.value ||
+        (work.kind != 'MOVIE' && work.kind != 'SERIES')) {
+      return;
+    }
+    try {
+      final data = await _graphql.run(
+        GDiscoverTitleReq(
+          (b) => b
+            ..fetchPolicy = FetchPolicy.CacheFirst
+            ..vars.kind = GWorkKind.valueOf(work.kind)
+            ..vars.ids = idInputs(work.externalIds),
+        ),
+      );
+      if (!_disposed) outside.value = data.discoverTitle;
+    } on Exception {
+      // The page is whole without it.
     }
   }
 

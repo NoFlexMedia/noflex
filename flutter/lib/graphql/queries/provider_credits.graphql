@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/provider_attribution_fields.graphql'
+
+# How to credit each provider, for what a page shows from one outside the
+# library and for the player's markers.
+query ProviderCredits {
+  providerAttributions { ...ProviderAttributionFields }
+}

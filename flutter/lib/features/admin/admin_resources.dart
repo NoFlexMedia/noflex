@@ -10,6 +10,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/fragments/__generated__/system_status_fields.data.gql.dart';
 import '../../theme.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_state.dart';
 import '../account/account_widgets.dart';
 import 'admin_controller.dart';
@@ -20,10 +21,14 @@ import 'admin_widgets.dart';
 /// Above normal, background work (plugin tasks, metadata and search
 /// indexing) waits.
 const _levels = {
-  GPressureLevel.NORMAL: ('Normal', StateTone.ok),
-  GPressureLevel.ELEVATED: ('Elevated', StateTone.warn),
-  GPressureLevel.CRITICAL: ('Critical', StateTone.bad),
+  GPressureLevel.NORMAL: ('Normal', ChipTone.success),
+  GPressureLevel.ELEVATED: ('Elevated', ChipTone.warning),
+  GPressureLevel.CRITICAL: ('Critical', ChipTone.danger),
 };
+
+/// A level this build doesn't know reads as its name.
+(String, ChipTone) _level(GPressureLevel level) =>
+    _levels[level] ?? (level.name, ChipTone.neutral);
 
 const _resources = {
   GPressureResource.CPU: 'CPU',
@@ -63,7 +68,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            LiveBadge(live: live),
+            LiveIndicator(live: live),
             const NfSkeletonRows(),
           ],
         );
@@ -92,9 +97,9 @@ class _ResourcesSectionState extends State<ResourcesSection> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              LiveBadge(live: live),
+              LiveIndicator(live: live),
               if (status.pressure.overall == GPressureLevel.NORMAL)
-                const StatePill('Pressure normal', tone: StateTone.ok),
+                const NfChip('Pressure normal', tone: ChipTone.success),
               Text(
                 '${host.hostname} · ${host.osVersion ?? host.osName} · kernel ${host.kernelVersion ?? '?'} · ${host.arch} · host up ${uptime(host.uptimeSeconds)}',
                 style: NfType.caption,
@@ -332,11 +337,11 @@ class _ResourcesSectionState extends State<ResourcesSection> {
                         cellMono(
                           nic.loopback ? '${nic.name} (loopback)' : nic.name,
                         ),
-                        StatePill(
+                        NfChip(
                           nic.state,
                           tone: nic.state == 'up'
-                              ? StateTone.ok
-                              : StateTone.none,
+                              ? ChipTone.success
+                              : ChipTone.neutral,
                         ),
                         cellMono(_addresses(nic.addresses.toList())),
                         cellText(rate(nic.rxBytesPerSec)),
@@ -580,13 +585,13 @@ class _ResourcesSectionState extends State<ResourcesSection> {
       final library = location.kind == GStorageLocationKind.LIBRARY_ROOT;
       return Tooltip(
         message: error,
-        child: StatePill(
+        child: NfChip(
           location.exists
               ? 'Error'
               : library
               ? 'Missing'
               : 'Not created',
-          tone: location.exists || library ? StateTone.bad : StateTone.none,
+          tone: location.exists || library ? ChipTone.danger : ChipTone.neutral,
         ),
       );
     }
@@ -627,7 +632,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
 
 Widget _pressure(GSystemStatusFields_pressure pressure) => AccountPanel(
   icon: PhosphorIconsRegular.gauge,
-  title: 'Pressure ${_levels[pressure.overall]!.$1.toLowerCase()}',
+  title: 'Pressure ${_level(pressure.overall).$1.toLowerCase()}',
   detail:
       "Since ${relative(pressure.since)}. Plugin tasks, metadata and search indexing wait for it to ease; playback, searches and sign-ins don't.",
   child: AdminStack(
@@ -639,9 +644,9 @@ Widget _pressure(GSystemStatusFields_pressure pressure) => AccountPanel(
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            StatePill(
-              '${_resources[reason.resource]} · ${_levels[reason.level]!.$1.toLowerCase()}',
-              tone: _levels[reason.level]!.$2,
+            NfChip(
+              '${_resources[reason.resource]} · ${_level(reason.level).$1.toLowerCase()}',
+              tone: _level(reason.level).$2,
             ),
             Text(reason.detail, style: NfType.small),
           ],

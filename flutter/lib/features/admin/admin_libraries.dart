@@ -23,6 +23,7 @@ import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/provider_logo.dart';
@@ -394,10 +395,10 @@ class _LibraryCard extends StatelessWidget {
       child: AdminStack(
         children: [
           if (running)
-            StatePill(
+            NfChip(
               'Scanning ${started == null ? '' : timecode(now.difference(started).inMilliseconds)}',
-              tone: StateTone.accent,
-              busy: true,
+              tone: ChipTone.progress,
+              leading: const ChipSpinner(),
             )
           else if (state == GScanState.FAILED)
             Notice('Scan failed: ${scan?.error ?? 'Unknown error'}')
@@ -409,15 +410,15 @@ class _LibraryCard extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (state == GScanState.CANCELLED)
-                  StatePill(
+                  NfChip(
                     'Scan cancelled ${relative(finished)}',
-                    tone: StateTone.warn,
+                    tone: ChipTone.warning,
                     icon: PhosphorIconsRegular.stopCircle,
                   )
                 else
-                  StatePill(
+                  NfChip(
                     'Scanned ${relative(finished)}',
-                    tone: StateTone.ok,
+                    tone: ChipTone.success,
                     icon: PhosphorIconsRegular.checkCircle,
                   ),
                 if (scan?.summary != null)
@@ -444,7 +445,11 @@ class _LibraryCard extends StatelessWidget {
                               size: 13,
                               color: NfColors.text3,
                             ),
-                          TagChip(provider, mono: true),
+                          NfChip(
+                            provider,
+                            mono: true,
+                            look: NfChipLook.outline,
+                          ),
                         ],
                       ],
                     ),
@@ -736,6 +741,7 @@ class _LibraryFormState extends State<LibraryForm> {
                     GLibraryKind.SHOWS,
                     GLibraryKind.MUSIC,
                     GLibraryKind.AUDIOBOOKS,
+                    GLibraryKind.BOOKS,
                     GLibraryKind.PHOTOS,
                     GLibraryKind.MIXED,
                   ])
@@ -896,9 +902,8 @@ class _LibraryFormState extends State<LibraryForm> {
                   runSpacing: 6,
                   children: [
                     for (final id in available)
-                      NfChoiceChip(
-                        label: widget.credits[id]?.name ?? id,
-                        selected: false,
+                      NfChip(
+                        widget.credits[id]?.name ?? id,
                         leading: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -913,6 +918,7 @@ class _LibraryFormState extends State<LibraryForm> {
                           ],
                         ),
                         onTap: () => _chosen.value = [...chosen, id],
+                        size: NfChipSize.regular,
                       ),
                   ],
                 ),

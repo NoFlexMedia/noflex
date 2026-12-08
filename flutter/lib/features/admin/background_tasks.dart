@@ -12,6 +12,8 @@ const taskLabels = {
   'MOVIE_ART': 'Film artwork',
   'TRICKPLAY': 'Seek previews',
   'SEGMENTS': 'Intros and credits',
+  'SEGMENT_PROVIDERS': 'Skip markers',
+  'REQUESTS': 'Requests',
   'MEDIA_ANALYSIS': 'Media analysis',
   'PHOTO_IMPORTS': 'Photo imports',
   'PHOTO_PICTURES': 'Photo thumbnails',
@@ -36,6 +38,10 @@ const taskAbout = {
       'Makes a poster and backdrop for films nothing else has art for.',
   'TRICKPLAY': 'Renders the previews shown while seeking.',
   'SEGMENTS': 'Finds intros, recaps and credits so they can be skipped.',
+  'SEGMENT_PROVIDERS': 'Asks marker plugins for intros, recaps and credits.',
+  'REQUESTS':
+      'Hands approved requests to your services and follows them until '
+      'they play here.',
   'MEDIA_ANALYSIS': 'Runs plugins with permission to analyse media.',
   'PHOTO_IMPORTS':
       'Brings Google Takeouts and attached server folders into people’s '
@@ -71,12 +77,16 @@ const stepLabels = {
   'MATCHING_EPISODES': 'Matching episodes',
   'FETCHING_ARTWORK': 'Fetching artwork',
   'FETCHING_RATINGS': 'Fetching ratings',
+  'FILLING_IN_DETAILS': 'Filling in details',
   'EPISODE_THUMBNAILS': 'Making episode thumbnails',
   'MOVIE_ART': 'Making film artwork',
   'TRICKPLAY': 'Rendering seek previews',
   'AUDIO_PRINTS': 'Fingerprinting episode audio',
   'DETECTING_SEGMENTS': 'Comparing episodes',
   'READING_CREDITS': 'Reading credits from the picture',
+  'FETCHING_MARKERS': 'Asking marker providers',
+  'SYNCING_REQUESTS': 'Syncing requests with services',
+  'CHECKING_REQUESTS': 'Checking requests against the library',
   'ANALYSING_MEDIA': 'Analysing media',
   'LISTING_PHOTOS': 'Reading what an import holds',
   'IMPORTING_PHOTOS': 'Importing photos',

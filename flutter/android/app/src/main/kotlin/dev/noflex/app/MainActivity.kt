@@ -20,15 +20,19 @@ import android.util.Rational
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import androidx.lifecycle.Lifecycle
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
-/** Picture-in-picture, which Flutter has no API for. See services/pip_service.dart. */
-class MainActivity : FlutterActivity() {
+/**
+ * Picture-in-picture, which Flutter has no API for. See services/pip_service.dart.
+ * An AudioServiceActivity, so an audiobook's notification and the activity share
+ * one engine (features/books/audiobook_session.dart).
+ */
+class MainActivity : AudioServiceActivity() {
     private var channel: MethodChannel? = null
     private var turn: DeviceTurn? = null
     private var playing = false

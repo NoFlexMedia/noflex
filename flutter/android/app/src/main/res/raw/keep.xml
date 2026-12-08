@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- audio_service looks its notification icons up by name at runtime, so
+     release resource shrinking would strip them and every custom action
+     (rewind, fast-forward) would fail to build. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/audio_service_*" />

@@ -210,15 +210,15 @@ class _ProfileTile extends StatelessWidget {
           const Positioned(
             right: -2,
             bottom: -2,
-            child: _Badge(PhosphorIconsFill.lockSimple),
+            child: _IconMark(PhosphorIconsFill.lockSimple),
           ),
       ],
     ),
   );
 }
 
-class _Badge extends StatelessWidget {
-  const _Badge(this.icon);
+class _IconMark extends StatelessWidget {
+  const _IconMark(this.icon);
   final IconData icon;
 
   @override

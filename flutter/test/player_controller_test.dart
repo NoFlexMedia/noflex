@@ -10,6 +10,7 @@ import 'package:media_kit/media_kit.dart' hide SubtitleTrack;
 import 'package:media_kit/media_kit.dart' as mk show SubtitleTrack;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:noflex/di.dart';
+import 'package:noflex/features/downloads/download_models.dart';
 import 'package:noflex/features/downloads/downloads_service.dart';
 import 'package:noflex/features/player/playback_service.dart';
 import 'package:noflex/features/player/player_controller.dart';
@@ -24,6 +25,7 @@ import 'package:noflex/graphql/queries/fragments/__generated__/edition_full.data
 import 'package:noflex/models/work.dart';
 import 'package:noflex/services/graphql.dart';
 import 'package:noflex/services/session.dart';
+import 'package:noflex/services/tokens.dart';
 import 'package:noflex/services/watch_state.dart';
 import 'package:noflex/utils/tracks.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -205,6 +207,12 @@ class _Session extends Fake implements SessionService {
 
 class _Graphql extends Fake implements GraphqlService {
   final sent = <Object>[];
+  Completer<void>? gate;
+
+  @override
+  final tokens = TokenStore()
+    ..origin.value = 'http://server'
+    ..activeId.value = 'vera';
 
   @override
   Future<TData> run<TData, TVars>(
@@ -213,26 +221,32 @@ class _Graphql extends Fake implements GraphqlService {
     Duration timeout = const Duration(seconds: 30),
   }) async {
     sent.add(request);
+    await gate?.future;
     // Offline: reports wait for the server instead.
     throw Exception('unreachable');
   }
 }
 
 class _Downloads extends Fake implements DownloadsService {
+  final queued = <(String?, String?)>[];
+
   @override
   void recordProgress(
     String workId, {
     required int positionMs,
+    required ActiveProfile profile,
     bool played = false,
+    String? serverId,
   }) {}
 
   @override
   void queueProgress(
     String workId, {
     required int positionMs,
+    required ActiveProfile profile,
     bool played = false,
-    ServerRef? server,
-  }) {}
+    String? serverId,
+  }) => queued.add((profile.userId, serverId));
 }
 
 const _work = WorkSummary(id: 'w', kind: 'MOVIE', libraryId: 'l', title: 'F');
@@ -302,15 +316,17 @@ void main() {
   late _Engine engine;
   late _Service service;
   late _Graphql graphql;
+  late _Downloads downloads;
 
   setUp(() {
     engine = _Engine();
     service = _Service();
     graphql = _Graphql();
+    downloads = _Downloads();
     getIt
       ..registerSingleton<PlaybackService>(service)
       ..registerSingleton<GraphqlService>(graphql)
-      ..registerSingleton<DownloadsService>(_Downloads())
+      ..registerSingleton<DownloadsService>(downloads)
       ..registerSingleton(WatchStateService());
   });
   tearDown(getIt.reset);
@@ -357,6 +373,52 @@ void main() {
       controller.dispose();
     },
   );
+
+  testWidgets('late progress does not queue for the next profile', (
+    tester,
+  ) async {
+    graphql.gate = Completer<void>();
+    final controller = await play(tester, _direct());
+    expect(graphql.sent, hasLength(1));
+
+    graphql.tokens.activeId.value = 'kid';
+    graphql.gate!.complete();
+    engine.pause();
+    await tester.pump();
+
+    expect(graphql.sent, hasLength(1));
+    expect(downloads.queued, isEmpty);
+    controller.dispose();
+  });
+
+  testWidgets('a linked download without credentials never reports to home', (
+    tester,
+  ) async {
+    final controller = await play(
+      tester,
+      ActivePlayback(
+        title: 'F',
+        subtitle: '',
+        work: _work,
+        localPath: '/downloads/f.mkv',
+        offline: OfflineItem(
+          accountId: 'vera',
+          work: _work,
+          partIndex: 0,
+          origin: OfflineOrigin.manual,
+          status: OfflineStatus.complete,
+          sizeBytes: 1,
+          fileName: 'f.mkv',
+          addedAt: DateTime(2026),
+          serverId: 'neighbor',
+        ),
+      ),
+    );
+
+    expect(graphql.sent, isEmpty);
+    expect(downloads.queued, [('vera', 'neighbor')]);
+    controller.dispose();
+  });
 
   testWidgets('a film that ends is marked played and the player closes', (
     tester,

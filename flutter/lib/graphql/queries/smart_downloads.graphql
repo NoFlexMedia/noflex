@@ -1,6 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-#import 'fragments/download_fields.graphql'
-
-query SmartDownloads($device: ID!) {
-  smartDownloads(deviceId: $device) { ...DownloadFields }
-}

@@ -20,7 +20,9 @@ import '../../services/watch_state.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/work_card.dart';
+import '../downloads/download_models.dart';
 import '../downloads/downloads_service.dart';
+import '../downloads/series_download_sheet.dart';
 import '../player/decoder_probe.dart';
 import '../player/decoders.dart';
 import '../player/playback_service.dart';
@@ -38,6 +40,8 @@ enum _Act {
   favorite,
   watchlist,
   download,
+  seriesDownloads,
+  keep,
   playlist,
   collection,
   room,
@@ -56,10 +60,14 @@ Future<void> openWorkMenu(WorkSummary work) async {
   final words = markWords(work.kind);
   final downloads = getIt<DownloadsService>();
   final placing = lookUpPlace(work);
-  final downloadable =
-      playable &&
-      downloads.itemsFor(work.id).isEmpty &&
-      await _downloadsAllowed(work);
+  final canDownloadFile = playable && downloads.itemsFor(work.id).isEmpty;
+  final allowed =
+      (canDownloadFile || isHomeSeries(work)) && await _downloadsAllowed(work);
+  final seriesDownloads = seriesDownloadLabel(work, downloadsAllowed: allowed);
+  final completed = work.isEpisode && work.server == null
+      ? downloads.completedFor(work.id)
+      : null;
+  final canKeep = completed?.origin == OfflineOrigin.subscription;
   final place = await placing;
   final requests = watchable(work) ? getIt<RequestsService>() : null;
   if (requests != null && !requests.watchlistLoaded.peek()) {
@@ -133,11 +141,24 @@ Future<void> openWorkMenu(WorkSummary work) async {
                 : PhosphorIconsRegular.bookmarkSimple,
           ),
         ),
-      if (downloadable)
+      if (canDownloadFile && allowed)
         NfOption(
           _Act.download,
           'Download',
           leading: icon(PhosphorIconsRegular.downloadSimple),
+        ),
+      if (seriesDownloads != null)
+        NfOption(
+          _Act.seriesDownloads,
+          seriesDownloads,
+          detail: 'On this device',
+          leading: icon(PhosphorIconsRegular.downloadSimple),
+        ),
+      if (canKeep)
+        NfOption(
+          _Act.keep,
+          'Keep on this device',
+          leading: icon(PhosphorIconsRegular.pushPin),
         ),
       NfOption(
         _Act.playlist,
@@ -214,6 +235,10 @@ Future<void> openWorkMenu(WorkSummary work) async {
       if (best != null) {
         await downloadVersion(work, best.version, editionId: best.editionId);
       }
+    case _Act.seriesDownloads:
+      await openSeriesDownloadsFor(work);
+    case _Act.keep:
+      await keepSeriesDownload(completed!);
     case _Act.playlist:
       await addToPlaylist(work);
     case _Act.collection:

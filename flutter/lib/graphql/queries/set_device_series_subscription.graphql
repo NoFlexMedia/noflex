@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+mutation SetDeviceSeriesSubscription($deviceId: ID!, $seriesId: ID!, $episodeCount: Int!, $paused: Boolean!) {
+  setDeviceSeriesSubscription(deviceId: $deviceId, seriesId: $seriesId, episodeCount: $episodeCount, paused: $paused) {
+    seriesId
+    episodeCount
+    paused
+    series { id title }
+  }
+}

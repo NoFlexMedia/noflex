@@ -292,6 +292,51 @@ pub(crate) async fn list(
     Ok(Page { items, next_cursor })
 }
 
+/// Sample recent requests before looking at their histories, so the work of
+/// finding a fulfillment doesn't grow with the viewer's lifetime requests.
+pub(crate) async fn recently_fulfilled_movies(
+    conn: &Connection,
+    user: UserId,
+    since: OffsetDateTime,
+    now: OffsetDateTime,
+    limit: u32,
+) -> StorageResult<Vec<WorkId>> {
+    let mut rows = conn
+        .query(
+            "SELECT r.work_id FROM ( \
+                 SELECT id FROM media_requests INDEXED BY media_requests_user \
+                 WHERE requested_by = ?1 ORDER BY id DESC LIMIT 64 \
+             ) recent \
+             CROSS JOIN media_requests r ON r.id = recent.id \
+             CROSS JOIN media_request_events created ON created.request_id = r.id AND created.seq = 1 \
+             CROSS JOIN media_request_events fulfilled ON fulfilled.request_id = r.id \
+                 AND fulfilled.seq = (SELECT e.seq FROM media_request_events e \
+                     WHERE e.request_id = r.id AND e.action = 'available' AND e.actor IS NULL \
+                         AND e.from_status <> 'available' AND e.to_status = 'available' \
+                     ORDER BY e.seq LIMIT 1) \
+             WHERE r.made_by IS NULL AND r.origin = 'noflex' \
+                 AND r.kind = 'movie' AND r.status = 'available' AND r.work_id IS NOT NULL \
+                 AND created.action = 'created' AND created.actor = ?1 \
+                 AND fulfilled.at BETWEEN ?2 AND ?3 \
+                 AND NOT EXISTS (SELECT 1 FROM media_request_watchers w WHERE w.request_id = r.id) \
+             ORDER BY fulfilled.at DESC, r.id DESC LIMIT ?4",
+            vec![
+                blob(user.into_uuid()),
+                Value::Text(dt_to_text(since)?),
+                Value::Text(dt_to_text(now)?),
+                Value::Integer(i64::from(limit)),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut works = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let id = row.get_value(0).map_err(map_turso)?;
+        works.push(WorkId::from_uuid(blob_to_uuid(col_blob(&id)?)?));
+    }
+    Ok(works)
+}
+
 /// Every row id carrying `id` in `table`'s `(namespace, value)` index,
 /// selecting `column`. Each id is looked up alone, as an `OR` of pairs reads
 /// the whole index.

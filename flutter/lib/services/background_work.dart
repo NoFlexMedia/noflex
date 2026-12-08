@@ -36,8 +36,9 @@ void backgroundDispatcher() {
             () => runPhotoBackupOnce().timeout(const Duration(minutes: 5)),
             Platform.isIOS ? _rescheduleBackup : null,
           );
-        default:
-          await runSmartSyncOnce().timeout(const Duration(minutes: 5));
+        case smartSyncTask:
+          // Only the foreground isolate owns the downloads manifest.
+          break;
       }
     } catch (error) {
       debugPrint('background $task: $error');

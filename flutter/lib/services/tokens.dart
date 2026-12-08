@@ -139,6 +139,14 @@ const _lockMutation =
 const _unlockMutation =
     'mutation Unlock(\$token: String!, \$pin: String!) { unlockSession(refreshToken: \$token, pin: \$pin) { token refreshToken } }';
 
+/// One activation of a profile on an origin. Token rotation doesn't change it.
+class ActiveProfile {
+  ActiveProfile._(this.userId, this.origin);
+
+  final String? userId;
+  final String? origin;
+}
+
 class TokenStore {
   TokenStore({FlutterSecureStorage? storage, http.Client? client})
     : _storage = storage ?? _defaultStorage,
@@ -161,7 +169,15 @@ class TokenStore {
   /// Whose session requests carry. Null on the way in, with nobody chosen.
   final activeId = signal<String?>(null);
 
+  final _activation = signal(0);
+  late final _profile = computed(() {
+    _activation.value;
+    return ActiveProfile._(activeId.value, origin.value);
+  });
+  ActiveProfile get profile => _profile.peek();
+
   Future<void>? _refreshing;
+  ActiveProfile? _refreshingProfile;
 
   /// Told once when the server ends the active session, with whose it was.
   /// By then nobody is active, and they're in [accounts] still, needing to
@@ -202,25 +218,36 @@ class TokenStore {
     await reloadTokens();
   }
 
-  /// The headless sync may have rotated the tokens since they were read.
-  Future<void> reloadTokens() async {
+  /// Returns the profile after reading headless changes, or null if the
+  /// local profile changed while storage was being read.
+  Future<ActiveProfile?> reloadTokens() => _reloadTokens(profile);
+
+  Future<ActiveProfile?> _reloadTokens(
+    ActiveProfile expected, {
+    bool forRefresh = false,
+  }) async {
     try {
       final stored = await _storage.read(key: _sessionKey);
+      if (profile != expected) return null;
       final json = stored == null
           ? const <String, dynamic>{}
           : jsonDecode(stored) as Map<String, dynamic>;
+      final loadedId = json['active'] as String?;
+      if (forRefresh && loadedId != expected.userId) return null;
       final loaded = [
         for (final account in json['accounts'] as List? ?? const [])
           StoredAccount.fromJson((account as Map).cast<String, dynamic>()),
       ];
       batch(() {
         accounts.value = loaded;
-        activeId.value = json['active'] as String?;
+        activeId.value = loadedId;
       });
     } catch (error) {
       // A Linux session without a keyring: stay signed in for this run only.
       debugPrint('secure storage unavailable: $error');
+      if (profile != expected) return null;
     }
+    return profile;
   }
 
   Future<void> setOrigin(String? value) async {
@@ -235,10 +262,15 @@ class TokenStore {
 
   // Accounts and who's active go in one value, so the other isolate never reads
   // one without the other.
-  Future<void> _set(List<StoredAccount> next, String? active) async {
+  Future<void> _set(
+    List<StoredAccount> next,
+    String? active, {
+    bool activate = false,
+  }) async {
     batch(() {
       accounts.value = next;
       activeId.value = active;
+      if (activate) _activation.value++;
     });
     try {
       await _storage.write(
@@ -262,11 +294,15 @@ class TokenStore {
   /// already here keeps their place: the new session replaces the old.
   Future<void> signIn(StoredAccount account) {
     final known = this.account(account.userId) != null;
-    return _set([
-      for (final other in accounts.value)
-        other.userId == account.userId ? account : other,
-      if (!known) account,
-    ], account.userId);
+    return _set(
+      [
+        for (final other in accounts.value)
+          other.userId == account.userId ? account : other,
+        if (!known) account,
+      ],
+      account.userId,
+      activate: true,
+    );
   }
 
   /// The active session's tokens, after the server rotated them.
@@ -299,7 +335,9 @@ class TokenStore {
   }
 
   Future<void> activate(String userId) async {
-    if (account(userId) != null) await _set(accounts.value, userId);
+    if (account(userId) != null) {
+      await _set(accounts.value, userId, activate: true);
+    }
   }
 
   /// Nobody's session is in use, as on "Who's watching?".
@@ -337,29 +375,46 @@ class TokenStore {
     if (staleAccess != null && access != null && staleAccess != access) {
       return Future.value();
     }
-    return _refreshing ??= _doRefresh().whenComplete(() => _refreshing = null);
+    final expected = profile;
+    final refreshing = _refreshing;
+    if (refreshing != null) {
+      if (_refreshingProfile == expected) return refreshing;
+      return refreshing.catchError((Object _) {}).then((_) {
+        if (profile != expected) throw const SessionExpired();
+        return refresh(staleAccess);
+      });
+    }
+    _refreshingProfile = expected;
+    return _refreshing = _doRefresh(expected, staleAccess).whenComplete(() {
+      _refreshing = null;
+      _refreshingProfile = null;
+    });
   }
 
-  Future<void> _doRefresh() async {
-    // Another isolate holds its own copy of the session and may have rotated it.
-    await reloadTokens();
-    final userId = activeId.value;
-    final token = active?.refresh;
-    if (token == null) return _expire(userId, const SessionExpired());
+  Future<void> _doRefresh(ActiveProfile expected, String? staleAccess) async {
+    // The other isolate may have rotated these tokens, but a late storage read
+    // must not bring back a profile we've already left.
+    if (await _reloadTokens(expected, forRefresh: true) == null ||
+        profile != expected) {
+      throw const SessionExpired();
+    }
+    final userId = expected.userId;
+    final current = active;
+    if (current == null) return _expire(userId, const SessionExpired());
+    if (staleAccess != null && current.access != staleAccess) return;
+    final token = current.refresh;
     try {
       final tokens = await _redeem(_refreshMutation, 'refreshSession', {
         'token': token,
       });
       // Whoever was active when this was asked, which may no longer be so.
-      final current = account(userId);
-      if (current?.refresh == token) {
-        await _replace(
-          current!.copyWith(access: tokens.$1, refresh: tokens.$2),
-        );
+      final latest = account(userId);
+      if (origin.value == expected.origin && latest?.refresh == token) {
+        await _replace(latest!.copyWith(access: tokens.$1, refresh: tokens.$2));
       }
     } on ApiError catch (error) {
       // A sign-in that finished mid-refresh owns the session now.
-      if (account(userId)?.refresh != token) return;
+      if (profile != expected || account(userId)?.refresh != token) return;
       if (error.codes.contains('SESSION_LOCKED')) {
         if (activeId.value == userId) onLocked?.call();
         throw const SessionExpired(locked: true);
@@ -374,8 +429,10 @@ class TokenStore {
   Future<void> _expire(String? userId, SessionExpired error) async {
     final wasActive = activeId.value == userId;
     final ended = account(userId);
-    if (ended != null) await end(ended.userId);
-    if (wasActive) onExpired?.call(error, ended);
+    final ending = ended == null ? null : end(ended.userId);
+    final after = profile;
+    await ending;
+    if (wasActive && profile == after) onExpired?.call(error, ended);
     throw error;
   }
 

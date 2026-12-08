@@ -31,6 +31,7 @@ import '../../services/watch_state.dart';
 import '../../widgets/nf_overlays.dart';
 import '../books/books.dart';
 import '../downloads/downloads_service.dart';
+import '../downloads/series_download_sheet.dart';
 import '../player/decoders.dart';
 import '../player/playback_service.dart';
 import '../reports/reports.dart';
@@ -365,6 +366,37 @@ Future<void> addToPlaylist(WorkSummary work) async {
       server: work.server,
     ),
     success: 'Added to playlist',
+  );
+}
+
+bool isHomeSeries(WorkSummary work) =>
+    work.kind == 'SERIES' && work.server == null;
+
+String? seriesDownloadLabel(
+  WorkSummary work, {
+  required bool downloadsAllowed,
+}) {
+  if (!isHomeSeries(work)) return null;
+  final following = getIt<DownloadsService>().seriesSubscriptions.value.any(
+    (series) => series.seriesId == work.id,
+  );
+  if (!following &&
+      (!downloadsAllowed || getIt<SessionService>().device.value == null)) {
+    return null;
+  }
+  return following ? 'Manage series downloads' : 'Auto-download episodes';
+}
+
+Future<void> openSeriesDownloadsFor(WorkSummary work) async {
+  if (!isHomeSeries(work)) return;
+  final series = getIt<DownloadsService>().seriesSubscriptions.value
+      .where((series) => series.seriesId == work.id)
+      .firstOrNull;
+  await openSeriesDownloadSheet(
+    seriesId: work.id,
+    title: work.title,
+    episodeCount: series?.episodeCount,
+    paused: series?.paused ?? false,
   );
 }
 

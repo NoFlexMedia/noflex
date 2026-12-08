@@ -1,10 +1,10 @@
 # Downloads
 
-`features/downloads/` keeps titles on the device: transfers, the offline manifest, smart downloads and the headless sync.
+`features/downloads/` keeps titles on the device: transfers, the offline manifest, and automatic downloads.
 
 - `background_downloader` owns transfers natively (URLSession, WorkManager or UIDT, isolates on desktop). `DownloadsService` keeps a JSON manifest (`OfflineStore`) and mirrors updates into signals.
-- `smart_planner.dart` decides what to fetch and evict. The server ranks and enforces the budget (`smartDownloads`); the client enforces Wi-Fi.
-- Only what the server put here (`OfflineOrigin.smart`) is evicted. What the viewer chose stays until they remove it.
+- `smart_planner.dart` compares `automaticDownloadPlan` with the whole-work inventory and device budget. Predictive downloads and series subscriptions share it; the client enforces Wi-Fi.
+- Only automatic copies can be evicted. What the viewer chose or pinned stays until they remove it.
 - **Word a download by what it's for through `OfflineUse`** (`download_models.dart`): ready to watch, read or listen, never "watch" for a book. The finished notification's title is each task's `metaData`, set from it in `enqueueTransfer`.
 - Offline copies (`ExportJob`) are stream copies kept on the server that made it, so You → Offline copies asks every connected server. Smart transcode marks prepare a title on the server; neither is a download.
 
@@ -26,5 +26,5 @@ iOS gives no guarantees about when an app runs, so nothing depends on Dart runni
 
 - Everything wanted is enqueued at once as URLSession background tasks, which the system finishes with the app suspended or terminated. Force-quitting cancels them.
 - Download URLs carry 7-day tokens to match `Config.resourceTimeout`, as a task's timer includes waiting for Wi-Fi.
-- New titles are found by `BGAppRefreshTask` through workmanager (`background_sync.dart`; its identifier is in `Info.plist` and `AppDelegate.swift`, and `services/background_work.dart` dispatches it), which runs when iOS sees fit. The app also reconciles on launch, on regaining a network, after playback, and every 30 minutes while open.
-- **The headless sync stands down while the app is on screen**, and the app reloads the manifest and tokens on resume: two refreshes of one token look like replay to the server, which revokes the session.
+- **`DownloadsService` is the sole writer of the media manifest.** A Dart file lock is process-wide, not isolate-wide; it cannot serialize a headless writer. Cancel the old media job by its unique name on Android and iOS; already-dispatched callbacks do nothing. Photos backup is separate.
+- Queued native transfers keep running while suspended. Refresh the automatic plan, admit new downloads, and discover cleanup only while the app is open: on launch and resume, on network return, after playback, and every 30 minutes.

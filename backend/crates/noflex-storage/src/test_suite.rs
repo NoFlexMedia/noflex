@@ -10,6 +10,7 @@ use noflex_core::{
 };
 use time::OffsetDateTime;
 
+mod device_series_subscriptions;
 mod discover_titles;
 mod photo_edits;
 
@@ -116,6 +117,7 @@ where
     episodes_after_lists_regular_episodes_in_order(store).await;
     media_path_span_reaches_every_level(store).await;
     devices_belong_to_their_user(store).await;
+    device_series_subscriptions::run(store).await;
     smart_transcode_marks_queue_by_scope(store).await;
     downloaded_subtitles_follow_their_media_file(store).await;
     optimized_versions_queue_by_priority(store).await;
@@ -221,6 +223,7 @@ where
     segment_fetches_keep_remote_segments_through_failures(store).await;
     integration_settings_round_trip(store).await;
     media_requests_round_trip_and_dedupe(store).await;
+    fulfilled_movie_candidates_use_the_original_request_and_availability(store).await;
     notifications_and_watchlist_belong_to_their_user(store).await;
     discover_titles::run(store).await;
     problem_reports::run(store).await;
@@ -15326,6 +15329,186 @@ async fn media_requests_round_trip_and_dedupe<S: Storage + ?Sized>(store: &S) {
         rest.items
             .iter()
             .all(|r| first.items.iter().all(|f| f.id != r.id))
+    );
+}
+
+async fn fulfilled_movie_candidates_use_the_original_request_and_availability<
+    S: Storage + ?Sized,
+>(
+    store: &S,
+) {
+    use crate::requests::{RequestEvent, RequestOrigin, RequestStatus};
+
+    let viewer = make_user("fulfilled-viewer", false);
+    let other = make_user("fulfilled-other", true);
+    store.upsert_user(&viewer).await.unwrap();
+    store.upsert_user(&other).await.unwrap();
+    let library = test_library("Fulfilled films");
+    store.upsert_library(&library).await.unwrap();
+    let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(20_000);
+    let since = now - time::Duration::days(14);
+    let yesterday = now - time::Duration::days(1);
+    let mut recent = Vec::new();
+    let mut boundary = None;
+    for (case, at) in [
+        ("boundary", since),
+        ("recent", yesterday),
+        ("tie", yesterday),
+        ("duplicate", since - time::Duration::nanoseconds(1)),
+        ("future", now + time::Duration::seconds(1)),
+        ("no transition", now),
+        ("no identity", now),
+        ("not available", now),
+        ("series", now),
+        ("watchlist", now),
+        ("upstream", now),
+        ("on behalf", now),
+        ("transferred", now),
+        ("watcher", now),
+        ("edited", yesterday),
+        ("other viewer", now),
+    ] {
+        let work = make_work(library.id, case, now);
+        store.upsert_work(&work).await.unwrap();
+        let owner = if case == "other viewer" {
+            other.id
+        } else {
+            viewer.id
+        };
+        let actor = if matches!(case, "on behalf" | "transferred") {
+            other.id
+        } else {
+            owner
+        };
+        let mut r = make_request(owner, case);
+        r.kind = if case == "series" {
+            WorkKind::Series
+        } else {
+            WorkKind::Movie
+        };
+        r.seasons.clear();
+        r.created_at = since - time::Duration::days(20);
+        r.updated_at = now;
+        r.status = if case == "not available" {
+            RequestStatus::Importing
+        } else {
+            RequestStatus::Available
+        };
+        r.work_id = (case != "no identity").then_some(work.id);
+        r.made_by = (case == "on behalf").then_some(other.id);
+        r.origin = match case {
+            "watchlist" => RequestOrigin::Watchlist,
+            "upstream" => RequestOrigin::Upstream,
+            _ => RequestOrigin::Noflex,
+        };
+        store.upsert_media_request(&r).await.unwrap();
+        let event = |action: &str, actor, at, from_status, to_status| RequestEvent {
+            request_id: r.id,
+            at,
+            actor,
+            action: action.into(),
+            from_status,
+            to_status,
+            detail: None,
+            changes: vec![],
+        };
+        store
+            .append_request_event(&event(
+                "created",
+                Some(actor),
+                r.created_at,
+                None,
+                Some(RequestStatus::Pending),
+            ))
+            .await
+            .unwrap();
+        store
+            .append_request_event(&event(
+                "approved",
+                Some(other.id),
+                r.created_at,
+                Some(RequestStatus::Pending),
+                Some(RequestStatus::Approved),
+            ))
+            .await
+            .unwrap();
+        if case != "no transition" {
+            store
+                .append_request_event(&event(
+                    "available",
+                    None,
+                    at,
+                    Some(RequestStatus::Importing),
+                    Some(RequestStatus::Available),
+                ))
+                .await
+                .unwrap();
+        }
+        match case {
+            "boundary" => boundary = Some(work.id),
+            "recent" | "tie" => recent.push((r.id.into_uuid(), work.id)),
+            "watcher" => {
+                store.add_request_watcher(r.id, other.id).await.unwrap();
+            }
+            "edited" => {
+                store
+                    .append_request_event(&event(
+                        "edited",
+                        Some(other.id),
+                        now,
+                        Some(RequestStatus::Available),
+                        Some(RequestStatus::Available),
+                    ))
+                    .await
+                    .unwrap();
+                recent.push((r.id.into_uuid(), work.id));
+            }
+            "duplicate" => {
+                store
+                    .append_request_event(&event(
+                        "available",
+                        None,
+                        now,
+                        Some(RequestStatus::Importing),
+                        Some(RequestStatus::Available),
+                    ))
+                    .await
+                    .unwrap();
+            }
+            _ => {}
+        }
+    }
+    recent.sort_unstable_by_key(|(id, _)| std::cmp::Reverse(*id));
+    let mut expected = recent.into_iter().map(|(_, work)| work).collect::<Vec<_>>();
+    expected.push(boundary.expect("boundary work"));
+    assert_eq!(
+        store
+            .recently_fulfilled_movie_requests(viewer.id, since, now, 8)
+            .await
+            .unwrap(),
+        expected
+    );
+    assert_eq!(
+        store
+            .recently_fulfilled_movie_requests(viewer.id, since, now, 1)
+            .await
+            .unwrap(),
+        expected[..1]
+    );
+
+    for i in 0..64 {
+        store
+            .upsert_media_request(&make_request(viewer.id, &format!("newer/{i}")))
+            .await
+            .unwrap();
+    }
+    assert!(
+        store
+            .recently_fulfilled_movie_requests(viewer.id, since, now, 8)
+            .await
+            .unwrap()
+            .is_empty(),
+        "older request histories are not read even if the newest sample contains no movies"
     );
 }
 

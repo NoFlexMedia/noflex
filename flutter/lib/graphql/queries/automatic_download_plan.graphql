@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/download_fields.graphql'
+
+query AutomaticDownloadPlan($deviceId: ID!, $held: [HeldDownloadInput!]!) {
+  automaticDownloadPlan(deviceId: $deviceId, held: $held) {
+    downloadsAllowed
+    predictiveEnabled
+    wifiOnly
+    budgetBytes
+    asOf
+    candidates {
+      workId
+      subscriptionSeriesId
+      files { ...DownloadFields }
+    }
+    held { workId playedAt unsubscribed }
+  }
+}

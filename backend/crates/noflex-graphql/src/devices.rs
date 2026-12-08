@@ -22,7 +22,7 @@ use crate::{
     access,
     error::gql_err,
     playback_session::{PlaybackSessionService, SubtitleDelivery},
-    smart::{LikelyOptions, likely_watched, playable_sources},
+    smart::{LikelyOptions, playable_sources, watch_predictions},
     users::authed_principal,
 };
 
@@ -98,8 +98,7 @@ async fn check_directory(directory: &str) -> async_graphql::Result<()> {
         async_graphql::Error::new("The server can't write to that folder")
     })
 }
-/// Bounds the work of one request: titles past this are never the next thing
-/// a budget would reach.
+/// Bounds how many titles a poll checks, even without a byte limit.
 const SMART_DOWNLOAD_CANDIDATES: LikelyOptions = LikelyOptions {
     lookahead_episodes: 3,
     recommendations: 10,
@@ -303,28 +302,13 @@ async fn smart_downloads(
     };
     let capabilities = serde_json::from_value::<ClientCapabilities>(device.capabilities.0)
         .map_err(|_| async_graphql::Error::new("device capabilities are unreadable"))?;
-    let namespace = ctx
-        .data::<Arc<PluginRegistry>>()
-        .ok()
-        .and_then(|registry| registry.embedder_claim())
-        .map(|claim| claim.namespace);
-    let user = RequestUser {
-        user_id: principal.user_id,
-        is_admin: principal.is_admin,
-    };
-    let likely = likely_watched(
-        storage.as_ref(),
-        namespace.as_deref(),
-        user,
-        SMART_DOWNLOAD_CANDIDATES,
-        OffsetDateTime::now_utc(),
-    )
-    .await
-    .map_err(gql_err)?;
+    let likely = predicted_downloads(ctx, storage.as_ref(), principal).await?;
 
     let mut remaining = device.download_budget_bytes.unwrap_or(u64::MAX);
     let mut out = Vec::new();
     'works: for work in likely {
+        let mut parts = Vec::new();
+        let mut work_remaining = remaining;
         for media in playable_sources(storage.as_ref(), &work)
             .await
             .map_err(gql_err)?
@@ -339,13 +323,13 @@ async fn smart_downloads(
                 .await
                 .map_err(gql_err)?
             else {
-                continue;
+                continue 'works;
             };
-            if file.size_bytes > remaining {
-                break 'works;
-            }
-            remaining -= file.size_bytes;
-            out.push(SmartDownload {
+            let Some(after_part) = work_remaining.checked_sub(file.size_bytes) else {
+                continue 'works;
+            };
+            work_remaining = after_part;
+            parts.push(SmartDownload {
                 work: work.clone(),
                 part_index: media.part_index,
                 url: file.url,
@@ -354,8 +338,42 @@ async fn smart_downloads(
                 subtitles: file.subtitles,
             });
         }
+        remaining = work_remaining;
+        out.extend(parts);
     }
     Ok(out)
+}
+
+/// Predictive download order, including the turn for a recently fulfilled request.
+pub(crate) async fn predicted_downloads(
+    ctx: &Context<'_>,
+    storage: &dyn Storage,
+    principal: noflex_auth::Principal,
+) -> async_graphql::Result<Vec<Work>> {
+    let namespace = ctx
+        .data::<Arc<PluginRegistry>>()
+        .ok()
+        .and_then(|registry| registry.embedder_claim())
+        .map(|claim| claim.namespace);
+    let user = RequestUser {
+        user_id: principal.user_id,
+        is_admin: principal.is_admin,
+    };
+    let (mut likely, assist) = watch_predictions(
+        storage,
+        namespace.as_deref(),
+        user,
+        SMART_DOWNLOAD_CANDIDATES,
+        OffsetDateTime::now_utc(),
+        true,
+    )
+    .await
+    .map_err(gql_err)?;
+    if let Some(assist) = assist {
+        likely.retain(|work| work.id != assist.work.id);
+        likely.insert(assist.position, assist.work);
+    }
+    Ok(likely)
 }
 
 async fn device_download(
@@ -425,6 +443,7 @@ pub(crate) async fn require_downloads_allowed(
     )
 }
 
+/// A device of `user`; an absent or foreign device yields the same error.
 pub(crate) async fn owned_device(
     storage: &Arc<dyn Storage>,
     user: noflex_core::UserId,
@@ -605,8 +624,9 @@ impl DevicesMutation {
     }
 
     /// Whether this server offers its media for keeping on a device, through
-    /// `deviceDownload`, `smartDownloads` and export jobs. Streaming is unaffected,
-    /// and copies already on a device stay there. Administrator only.
+    /// `deviceDownload`, `smartDownloads`, `automaticDownloadPlan` and export
+    /// jobs. Streaming is unaffected, and copies already on a device stay there.
+    /// Administrator only.
     async fn set_downloads_allowed(
         &self,
         ctx: &Context<'_>,

@@ -82,12 +82,15 @@ class SessionService {
         unawaited(_afterLeaving(_endedMessage(account?.name, error)));
     // Locked from elsewhere, or a PIN set since this device last asked.
     tokens.onLocked = () {
-      final userId = tokens.activeId.value;
+      final profile = tokens.profile;
+      final userId = profile.userId;
       if (userId == null) return;
       unawaited(
-        tokens
-            .describe(userId, hasPin: true)
-            .then((_) => _showProfiles(message: 'Enter your PIN to carry on.')),
+        tokens.describe(userId, hasPin: true).then((_) async {
+          if (tokens.profile == profile) {
+            await _showProfiles(message: 'Enter your PIN to carry on.');
+          }
+        }),
       );
     };
   }

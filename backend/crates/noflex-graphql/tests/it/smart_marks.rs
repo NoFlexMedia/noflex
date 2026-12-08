@@ -11,7 +11,10 @@ use noflex_core::{
     DeviceId, EditionId, LibraryId, MediaFileId, MetadataStatus, OptimizedVersionId, PlayTarget,
     UserId, WorkId, WorkKind,
 };
-use noflex_graphql::{SchemaContext, build_schema, smart::marked_works};
+use noflex_graphql::{
+    SchemaContext, build_schema,
+    smart::{MarkedWorks, marked_works},
+};
 use noflex_storage::{
     RequestUser, Storage,
     domain::{
@@ -303,7 +306,12 @@ async fn a_marked_series_moves_on_as_its_watched_and_a_season_stays_in_itself() 
         seasons.push(season);
     }
     let viewer = fixture.viewer.id;
-    let ids = |works: Vec<Work>| works.into_iter().map(|work| work.id).collect::<Vec<_>>();
+    let ids = |selection| {
+        let MarkedWorks::Pending(works) = selection else {
+            panic!("expected works to prepare, got {selection:?}");
+        };
+        works.into_iter().map(|work| work.id).collect::<Vec<_>>()
+    };
 
     let marked_at = now - Duration::hours(1);
     let next = marked_works(storage, viewer, &series, marked_at, 1)
@@ -341,6 +349,15 @@ async fn a_marked_series_moves_on_as_its_watched_and_a_season_stays_in_itself() 
         .expect("season");
     assert_eq!(ids(second_season), [episodes[3].id]);
 
+    let empty = work(fixture.library, WorkKind::Series, "No episodes", now);
+    storage.upsert_work(&empty).await.expect("empty series");
+    assert!(matches!(
+        marked_works(storage, viewer, &empty, marked_at, 1)
+            .await
+            .expect("empty series"),
+        MarkedWorks::Complete
+    ));
+
     // Nothing left to prepare, which is what ends a mark.
     for episode in &episodes {
         storage
@@ -348,12 +365,12 @@ async fn a_marked_series_moves_on_as_its_watched_and_a_season_stays_in_itself() 
             .await
             .expect("played");
     }
-    assert!(
+    assert!(matches!(
         marked_works(storage, viewer, &series, marked_at, 1)
             .await
-            .expect("next")
-            .is_empty()
-    );
+            .expect("next"),
+        MarkedWorks::Complete
+    ));
 }
 
 #[tokio::test]

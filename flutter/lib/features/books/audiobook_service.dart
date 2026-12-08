@@ -67,6 +67,8 @@ class Audiobook {
     required this.sources,
     this.authors = const [],
     this.narrators = const [],
+    this.offlineServerId,
+    this.profile,
   });
 
   final WorkSummary work;
@@ -79,6 +81,8 @@ class Audiobook {
   final List<String> sources;
   final List<BookPerson> authors;
   final List<BookPerson> narrators;
+  final String? offlineServerId;
+  final ActiveProfile? profile;
 
   int get totalMs => parts.isEmpty
       ? work.runtimeMs ?? 0
@@ -93,6 +97,8 @@ class Audiobook {
     sources: sources,
     authors: authors,
     narrators: narrators,
+    offlineServerId: offlineServerId,
+    profile: profile,
   );
 }
 
@@ -128,6 +134,7 @@ class AudiobookService {
   final _subscriptions = <StreamSubscription<Object?>>[];
   StreamSubscription<Object?>? _chapterFeed;
   String? _account;
+  ActiveProfile? _bookProfile;
   late final void Function() _stopWatchingAccount;
 
   final book = signal<Audiobook?>(null);
@@ -191,8 +198,10 @@ class AudiobookService {
     int? positionMs,
     bool fromStart = false,
   }) async {
+    final profile = getIt<TokenStore>().profile;
     final current = book.value;
     if (current != null &&
+        _bookProfile == profile &&
         current.work.id == work.id &&
         (editionId == null || editionId == current.editionId)) {
       if (positionMs != null) await seekTo(positionMs);
@@ -203,8 +212,10 @@ class AudiobookService {
     preparing.value = work.id;
     try {
       final remembered = _speedFor(work);
-      final loaded = await _load(work, editionId: editionId);
-      speed.value = await remembered;
+      final loaded = await _load(work, profile, editionId: editionId);
+      final savedSpeed = await remembered;
+      if (getIt<TokenStore>().profile != profile) return;
+      speed.value = savedSpeed;
       final watch = getIt<WatchStateService>().of(work);
       final saved = watch.played ? 0 : watch.positionMs ?? 0;
       final start = fromStart ? 0 : positionMs ?? saved;
@@ -241,8 +252,14 @@ class AudiobookService {
     }
   }
 
-  Future<Audiobook> _load(WorkSummary work, {String? editionId}) async {
+  Future<Audiobook> _load(
+    WorkSummary work,
+    ActiveProfile profile, {
+    String? editionId,
+  }) async {
     // On this device, it plays with no server at all.
+    final downloads = getIt<DownloadsService>();
+    final item = downloads.completedFor(work.id);
     final offline = await offlineBook(work.id);
     if (offline != null && offline.parts.isNotEmpty) {
       final paths = await offlinePaths(work.id, parts: offline.parts.length);
@@ -257,7 +274,11 @@ class AudiobookService {
             ),
         ]);
         return Audiobook(
-          work: work,
+          work: item == null
+              ? work
+              : work.withServer(downloads.workOf(item).server),
+          offlineServerId: item?.serverId,
+          profile: profile,
           editionId: editionId ?? '',
           editionName: '',
           parts: parts,
@@ -266,6 +287,7 @@ class AudiobookService {
         );
       }
     }
+    if (getIt<TokenStore>().profile != profile) throw const SessionExpired();
     final detail = await _graphql.run(
       GWorkDetailReq(
         (b) => b
@@ -303,6 +325,7 @@ class AudiobookService {
       work: work.updatedBy(
         detail.work == null ? null : WorkSummary.fromCard(detail.work!),
       ),
+      profile: profile,
       editionId: edition.id,
       editionName: edition.name,
       parts: parts,
@@ -318,7 +341,12 @@ class AudiobookService {
 
   @visibleForTesting
   Future<void> startBook(Audiobook loaded, int startMs) async {
+    final tokens = getIt<TokenStore>();
+    final profile = loaded.profile ?? tokens.profile;
+    if (tokens.profile != profile) return;
     await _stopEngine(report: true);
+    if (tokens.profile != profile) return;
+    _bookProfile = profile;
     final engine = _engineFactory();
     _engine = engine;
     final total = loaded.totalMs;
@@ -464,6 +492,8 @@ class AudiobookService {
       sources: current.sources,
       authors: current.authors,
       narrators: current.narrators,
+      offlineServerId: current.offlineServerId,
+      profile: current.profile,
     );
   }
 
@@ -563,27 +593,45 @@ class AudiobookService {
   /// This book's speed, here at once and, once a run of steps settles, on
   /// every device the viewer uses.
   Future<void> setSpeed(double value) async {
+    final current = book.peek();
+    final profile = _bookProfile;
     final next = clampSpeed(value);
     speed.value = next;
     await _engine?.setRate(next);
-    final work = book.peek()?.work;
-    if (work == null) return;
+    if (current == null ||
+        profile == null ||
+        profile.userId == null ||
+        getIt<TokenStore>().profile != profile) {
+      return;
+    }
     _speedSave?.cancel();
     _speedSave = Timer(
       const Duration(milliseconds: 600),
-      () => unawaited(_saveSpeed(work, next)),
+      () => unawaited(_saveSpeed(current, profile, next)),
     );
   }
 
-  Future<void> _saveSpeed(WorkSummary work, double value) async {
+  Future<void> _saveSpeed(
+    Audiobook current,
+    ActiveProfile profile,
+    double value,
+  ) async {
+    if (getIt<TokenStore>().profile != profile) return;
+    final work = current.work;
+    final server = work.server;
+    if (current.offlineServerId != null &&
+        current.offlineServerId != server?.id) {
+      return;
+    }
     try {
       await _graphql.run(
         GSetPlaybackSpeedReq(
-          (b) => b.vars
-            ..id = work.id
-            ..speed = value,
+          (b) => b
+            ..context = profileRequest(profile)
+            ..vars.id = work.id
+            ..vars.speed = value,
         ),
-        server: work.server,
+        server: server,
       );
     } on Exception {
       // Offline, the speed holds for this listen.
@@ -749,7 +797,15 @@ class AudiobookService {
 
   Future<void> _reportNow(GPlaybackState state) async {
     final current = book.value;
-    if (current == null) return;
+    final profile = _bookProfile;
+    final tokens = getIt<TokenStore>();
+    if (current == null ||
+        profile == null ||
+        profile.userId == null ||
+        tokens.profile != profile) {
+      return;
+    }
+    final serverId = current.offlineServerId ?? current.work.server?.id;
     final at = position.value;
     if (state == GPlaybackState.PLAYING && at == _lastReported) return;
     _lastReported = at;
@@ -757,20 +813,26 @@ class AudiobookService {
     final work = current.work;
     watch.set(work.id, watch.of(work).copyWith(positionMs: at));
     try {
+      if (serverId != null && work.server == null) {
+        throw const ServerUnreachable();
+      }
       await _graphql.run(
         GReportProgressReq(
-          (b) => b.vars
-            ..id = work.id
-            ..position = at
-            ..state = state,
+          (b) => b
+            ..context = profileRequest(profile)
+            ..vars.id = work.id
+            ..vars.position = at
+            ..vars.state = state,
         ),
         server: work.server,
       );
     } on ServerUnreachable {
+      if (tokens.profile != profile) return;
       getIt<DownloadsService>().queueProgress(
         work.id,
         positionMs: at,
-        server: work.server,
+        profile: profile,
+        serverId: serverId,
       );
     } on Exception {
       // The next report carries the place.

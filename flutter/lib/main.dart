@@ -52,7 +52,7 @@ Future<void> main() async {
   getIt<PhotoBackupService>().start();
   startShareIntake();
   unawaited(getIt<SessionService>().start());
-  unawaited(scheduleSmartSync());
+  unawaited(cancelLegacySmartSync());
   // Measured while the user browses, so the first play doesn't wait on it.
   unawaited(getIt<DecoderProbeService>().ready());
 }

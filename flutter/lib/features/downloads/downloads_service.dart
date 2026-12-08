@@ -3,7 +3,7 @@
 // Offline titles. background_downloader owns the transfers, natively: URLSession
 // background tasks on iOS and macOS, WorkManager on Android, so they carry on with
 // the app suspended or gone. This keeps the manifest of what's held, mirrors
-// transfer updates into signals, and reconciles with the server's smart list.
+// transfer updates into signals, and reconciles with the server's automatic plan.
 //
 // Downloads belong to an account. Each person signed in on the device has a
 // manifest and a folder of their own, and this holds the active one's: the
@@ -29,13 +29,17 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
+import '../../graphql/queries/__generated__/automatic_download_plan.req.gql.dart';
 import '../../graphql/queries/__generated__/create_export_job.req.gql.dart';
 import '../../graphql/queries/__generated__/device_download.req.gql.dart';
+import '../../graphql/queries/__generated__/device_series_subscriptions.req.gql.dart';
 import '../../graphql/queries/__generated__/mark_played.req.gql.dart';
 import '../../graphql/queries/__generated__/register_device.req.gql.dart';
+import '../../graphql/queries/__generated__/remove_device_series_subscription.req.gql.dart';
 import '../../graphql/queries/__generated__/report_progress.req.gql.dart';
-import '../../graphql/queries/__generated__/smart_downloads.req.gql.dart';
+import '../../graphql/queries/__generated__/set_device_series_subscription.req.gql.dart';
 import '../../graphql/queries/__generated__/update_device.req.gql.dart';
+import '../../graphql/queries/fragments/__generated__/device_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/download_fields.data.gql.dart';
 import '../../models/work.dart';
 import '../../services/device_identity.dart';
@@ -44,9 +48,11 @@ import '../../services/network_service.dart';
 import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
+import '../books/audiobook_service.dart';
 import '../player/capabilities.dart';
 import '../player/decoder_probe.dart';
 import '../player/decoders.dart';
+import '../player/playback_service.dart';
 import 'download_models.dart';
 import 'smart_planner.dart';
 
@@ -55,8 +61,9 @@ const _extrasGroup = 'noflex.extras';
 const _storageDir = 'offline';
 const _targetKey = 'noflex.downloadDirectory';
 const _manifestName = 'manifest.json';
+const _evictionSuffix = '.noflex-eviction';
 
-/// Stamped while the app is on screen, so the headless sync knows to stay out.
+/// Stamped while the app is on screen for the separate headless Photos backup.
 const foregroundStampKey = 'noflex.foregroundAt';
 
 /// Where [accountId]'s downloads live, under the app's own storage.
@@ -74,14 +81,14 @@ String? chosenDirectory(String? target, StoredAccount account) => target == null
         ),
       );
 
-/// One account's offline manifest on disk, shared by the app and the headless
-/// sync. With no account it holds nothing and saves nowhere.
+/// One account's offline manifest on disk. With no account it saves nowhere.
 class OfflineStore {
   OfflineStore(this.accountId);
 
   final String? accountId;
   List<OfflineItem> items = const [];
   List<PendingReport> reports = const [];
+  List<OfflineItem> _evicted = const [];
 
   /// Transfers stopped when their profile was locked, to start again when
   /// it's opened.
@@ -126,6 +133,20 @@ class OfflineStore {
           PendingReport.fromJson((report as Map).cast<String, dynamic>()),
       ];
       held = [...(json['held'] as List? ?? const []).cast<String>()];
+      _evicted = [
+        for (final row in json['evicted'] as List? ?? const [])
+          OfflineItem.fromJson((row as Map).cast<String, dynamic>()),
+      ];
+      final support = file.parent.parent.parent.path;
+      final committed = {
+        for (final row in _evicted) ..._offlinePaths(row, support),
+      };
+      for (final row in items) {
+        for (final path in _offlinePaths(row, support)) {
+          if (!committed.contains(path)) _restoreEviction(path);
+        }
+      }
+      _cleanEvicted(support);
     } catch (error) {
       debugPrint('offline manifest unreadable: $error');
     }
@@ -138,18 +159,88 @@ class OfflineStore {
   Future<void> save() =>
       _lastSave = _lastSave.catchError((Object _) {}).then((_) => _write());
 
+  String _contents() => jsonEncode({
+    'items': [for (final item in items) item.toJson()],
+    'reports': [for (final report in reports) report.toJson()],
+    'held': held,
+    if (_evicted.isNotEmpty)
+      'evicted': [for (final row in _evicted) row.toJson()],
+  });
+
   Future<void> _write() async {
     if (accountId == null || _deleted) return;
     final file = await _file();
     final temp = File('${file.path}.tmp');
-    await temp.writeAsString(
-      jsonEncode({
-        'items': [for (final item in items) item.toJson()],
-        'reports': [for (final report in reports) report.toJson()],
-        'held': held,
-      }),
-    );
+    await temp.writeAsString(_contents());
     await temp.rename(file.path);
+  }
+
+  Future<bool> _commitEviction(
+    String support,
+    List<OfflineItem> parts,
+    bool Function() isCurrent,
+    void Function() committed,
+  ) {
+    final next = _lastSave.catchError((Object _) {}).then((_) {
+      if (_deleted || !isCurrent() || !parts.every(items.contains)) {
+        return false;
+      }
+      final paths = {for (final part in parts) ..._offlinePaths(part, support)};
+      final staged = <String>[];
+      final previous = items;
+      final oldEvicted = _evicted;
+      try {
+        for (final path in paths) {
+          final backup = '$path$_evictionSuffix';
+          if (_pathExists(backup) || Directory(path).existsSync()) {
+            throw FileSystemException('Cannot stage offline copy', path);
+          }
+          if (!_pathExists(path)) continue;
+          File(path).renameSync(backup);
+          staged.add(path);
+        }
+        final removed = parts.map((row) => row.taskId).toSet();
+        items = [
+          for (final row in previous)
+            if (!removed.contains(row.taskId)) row,
+        ];
+        _evicted = [...oldEvicted, ...parts];
+        // The old manifest restores staged files; the renamed manifest discards
+        // them. Do not yield between the ownership check and that decision.
+        final file = p.join(
+          support,
+          offlineDirectory(accountId!),
+          _manifestName,
+        );
+        File('$file.tmp')
+          ..writeAsStringSync(_contents())
+          ..renameSync(file);
+      } on FileSystemException catch (error) {
+        items = previous;
+        _evicted = oldEvicted;
+        for (final path in staged.reversed) {
+          _restoreEviction(path);
+        }
+        debugPrint('offline cleanup: $error');
+        return false;
+      }
+      _cleanEvicted(support);
+      committed();
+      return true;
+    });
+    _lastSave = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return next;
+  }
+
+  void _cleanEvicted(String support) {
+    _evicted = [
+      for (final row in _evicted)
+        if (_offlinePaths(
+          row,
+          support,
+        ).map(_discardEviction).toList().contains(false))
+          row,
+    ];
   }
 
   bool _deleted = false;
@@ -185,11 +276,19 @@ String offlineFileName(
   return '$title$part [${work.id.substring(work.id.length - 8)}].$extension';
 }
 
-/// Enqueues the transfer behind an item. Also used headlessly.
-Future<DownloadTask> enqueueTransfer(
+typedef EnqueueDownloadTask = Future<bool> Function(DownloadTask task);
+
+Future<bool> _nativeEnqueue(DownloadTask task) =>
+    FileDownloader().enqueue(task);
+
+const downloadStartError = 'Couldn’t start the download. Try again.';
+
+/// Whether the native downloader accepted the primary transfer.
+Future<bool> enqueueTransfer(
   OfflineItem item,
   String url, {
   required bool wifiOnly,
+  EnqueueDownloadTask enqueue = _nativeEnqueue,
 }) async {
   final task = DownloadTask(
     taskId: item.taskId,
@@ -208,14 +307,20 @@ Future<DownloadTask> enqueueTransfer(
     // The finished notification's title: a book is ready to read, not watch.
     metaData: '${OfflineUse.of(item.work.kind).ready} offline',
   );
-  await FileDownloader().enqueue(task);
-  return task;
+  try {
+    return await enqueue(task);
+  } on Exception catch (error) {
+    debugPrint('start download: ${error.runtimeType}');
+    return false;
+  }
 }
 
 Future<void> enqueueExtras(
   OfflineItem item,
   WantedFile file, {
   required String Function(String) absolute,
+  EnqueueDownloadTask enqueue = _nativeEnqueue,
+  bool Function()? isCurrent,
 }) async {
   final poster = item.posterFile;
   final posterUrl =
@@ -236,20 +341,27 @@ Future<void> enqueueExtras(
         updates: Updates.none,
         retries: 3,
       ),
-    for (final subtitle in file.subtitles)
-      DownloadTask(
-        taskId: '${item.taskId}-sub-${subtitle.index}',
-        group: _extrasGroup,
-        url: absolute(subtitle.url),
-        filename: '${item.key}-${subtitle.index}.vtt',
-        directory: offlineDirectory(item.accountId),
-        baseDirectory: BaseDirectory.applicationSupport,
-        updates: Updates.none,
-        retries: 3,
-      ),
+    for (final saved in item.subtitles)
+      if (file.subtitles.where((s) => s.index == saved.index).firstOrNull
+          case final subtitle?)
+        DownloadTask(
+          taskId: '${item.taskId}-sub-${subtitle.index}',
+          group: _extrasGroup,
+          url: absolute(subtitle.url),
+          filename: saved.fileName,
+          directory: offlineDirectory(item.accountId),
+          baseDirectory: BaseDirectory.applicationSupport,
+          updates: Updates.none,
+          retries: 3,
+        ),
   ];
   for (final task in tasks) {
-    await FileDownloader().enqueue(task);
+    if (isCurrent?.call() == false) return;
+    try {
+      await enqueue(task);
+    } on Exception catch (error) {
+      debugPrint('start download extra: ${error.runtimeType}');
+    }
   }
 }
 
@@ -258,11 +370,14 @@ OfflineItem itemFor(
   OfflineOrigin origin, {
   required String accountId,
   String? directory,
+  String? mediaId,
+  String? subscriptionSeriesId,
 }) => OfflineItem(
   accountId: accountId,
   work: file.work,
   partIndex: file.partIndex,
   origin: origin,
+  subscriptionSeriesId: subscriptionSeriesId,
   status: OfflineStatus.queued,
   sizeBytes: file.sizeBytes,
   fileName: offlineFileName(
@@ -273,6 +388,7 @@ OfflineItem itemFor(
   addedAt: DateTime.now(),
   directory: directory,
   serverId: file.work.server?.id,
+  mediaId: mediaId,
   optimized: file.optimized,
   // What's been watched so far, so an offline resume starts in the right place.
   positionMs: file.work.userData?.positionMs ?? 0,
@@ -291,7 +407,11 @@ OfflineItem itemFor(
   ],
 );
 
-WantedFile wantedFromDownload(GDownloadFields download, {ServerRef? server}) {
+WantedFile wantedFromDownload(
+  GDownloadFields download, {
+  ServerRef? server,
+  String extension = 'mkv',
+}) {
   final work = download.work;
   return WantedFile(
     work: WorkSummary.fromCard(
@@ -303,6 +423,7 @@ WantedFile wantedFromDownload(GDownloadFields download, {ServerRef? server}) {
     partIndex: download.partIndex,
     url: download.url,
     sizeBytes: download.sizeBytes,
+    extension: extension,
     optimized: download.optimized,
     subtitles: [
       for (final subtitle in download.subtitles)
@@ -324,36 +445,110 @@ Future<String?> mediaPathOf(OfflineItem item) async {
   return p.join(base.path, offlineDirectory(item.accountId), item.fileName);
 }
 
+Iterable<String> _offlinePaths(OfflineItem item, String support) sync* {
+  final root = p.join(support, offlineDirectory(item.accountId));
+  yield p.join(item.directory ?? root, item.fileName);
+  if (item.posterFile case final poster?) yield p.join(root, poster);
+  for (final subtitle in item.subtitles) {
+    yield p.join(root, subtitle.fileName);
+  }
+}
+
 Future<void> deleteOfflineFiles(OfflineItem item) async {
   final base = await getApplicationSupportDirectory();
-  final paths = [
-    await mediaPathOf(item),
-    if (item.posterFile != null)
-      p.join(base.path, offlineDirectory(item.accountId), item.posterFile!),
-    for (final subtitle in item.subtitles)
-      p.join(base.path, offlineDirectory(item.accountId), subtitle.fileName),
-  ];
-  for (final path in paths) {
+  for (final path in _offlinePaths(item, base.path)) {
     try {
-      if (path != null) await File(path).delete();
+      await File(path).delete();
     } on FileSystemException {
       // Already gone.
     }
   }
 }
 
+bool _pathExists(String path) =>
+    FileSystemEntity.typeSync(path, followLinks: false) !=
+    FileSystemEntityType.notFound;
+
+void _restoreEviction(String path) {
+  final staged = '$path$_evictionSuffix';
+  try {
+    if (_pathExists(staged) && !_pathExists(path)) {
+      File(staged).renameSync(path);
+    }
+  } on FileSystemException catch (error) {
+    debugPrint('restore offline copy: $error');
+  }
+}
+
+bool _discardEviction(String path) {
+  final staged = '$path$_evictionSuffix';
+  try {
+    if (_pathExists(staged)) File(staged).deleteSync();
+    return true;
+  } on FileSystemException catch (error) {
+    debugPrint('discard offline staging file: $error');
+    return false;
+  }
+}
+
+class DownloadSeriesSubscription {
+  const DownloadSeriesSubscription({
+    required this.seriesId,
+    required this.title,
+    required this.episodeCount,
+    required this.paused,
+  });
+
+  final String seriesId;
+  final String title;
+  final int episodeCount;
+  final bool paused;
+}
+
+typedef _DeviceScope = (OfflineStore, ActiveProfile, GDeviceFields);
+
+class _CapacitySubmission {
+  final accepted = <OfflineItem>[];
+  final extras = <Future<void> Function()>[];
+}
+
 class DownloadsService {
+  DownloadsService({EnqueueDownloadTask enqueue = _nativeEnqueue})
+    : _enqueueTask = enqueue;
+
+  final EnqueueDownloadTask _enqueueTask;
+  final _starting = <String, ({String accountId, Future<bool> result})>{};
+  final _capacityPending = <String, Future<void>>{};
+  final _removing = <(OfflineStore, String), Future<void>>{};
   var _store = OfflineStore(null);
+  String? _storeOrigin;
+  int _accountChange = 0;
+  OfflineStore? _retiring;
+  ActiveProfile? _locking;
   StreamSubscription<TaskUpdate>? _updates;
   Timer? _periodic;
   Timer? _saveDebounce;
   Timer? _stamp;
   AppLifecycleListener? _lifecycle;
   void Function()? _stopWatching;
+  bool _foreground = true;
+  int _lifecycleChange = 0;
   bool _reconciling = false;
+  bool _reconcileAgain = false;
+  int _automaticIntent = 0;
+  int _automaticEdits = 0;
+  int _subscriptionsRead = 0;
+  Future<void> _subscriptionsWrite = Future.value();
+  (ActiveProfile, String)? _subscriptionsOwner;
+  int _heldOffset = 0;
+  final _progressDuringPlan = <String>{};
+  final _flushing = <(String, String)>{};
   String _supportPath = '';
 
   final items = signal<List<OfflineItem>>(const []);
+  final seriesSubscriptions = signal<List<DownloadSeriesSubscription>>(
+    const [],
+  );
 
   /// The folder new downloads go to; null is the app's own storage.
   final targetDirectory = signal<String?>(null);
@@ -377,19 +572,34 @@ class DownloadsService {
     await _configure();
     _updates = FileDownloader().updates.listen(_onUpdate);
     await FileDownloader().start();
-    // Reconcile once the device has registered, on getting back on a network,
-    // and now and then while the app is open.
+    final network = getIt<NetworkService>();
     _stopWatching = effect(() {
       final device = _session.device.value;
-      final online = getIt<NetworkService>().online.value;
-      final unmetered = getIt<NetworkService>().unmetered.value;
-      if (device != null && online) {
-        untracked(() {
-          if (unmetered || !device.downloadsWifiOnly) unawaited(reconcile());
-        });
-      }
+      final phase = _session.phase.value;
+      final userId = _session.tokens.activeId.value;
+      _session.tokens.origin.value;
+      final online = network.online.value;
+      network.changes.value;
+      untracked(() {
+        if (_subscriptionsOwner case (final profile, final id)) {
+          if (_session.tokens.profile != profile ||
+              device?.id != id ||
+              phase != AppPhase.app) {
+            _clearSeriesSubscriptions();
+          }
+        }
+        if (userId != null &&
+            device != null &&
+            online &&
+            phase == AppPhase.app) {
+          if (_subscriptionsOwner == null) {
+            unawaited(_refreshSeriesOnOpen());
+          }
+          unawaited(reconcile());
+        }
+      });
     });
-    _lifecycle = AppLifecycleListener(onResume: _onResume, onPause: _onPause);
+    _lifecycle = AppLifecycleListener(onResume: _onResume, onHide: _onPause);
     await _startForegroundWork();
   }
 
@@ -397,15 +607,33 @@ class DownloadsService {
   /// says so as someone is chosen or leaves. Transfers of whoever was here carry
   /// on in the downloader, and their manifest catches up when they're back.
   Future<void> useAccount(String? accountId) async {
-    if (accountId == _store.accountId) return;
+    final profile = _graphql.tokens.profile;
+    final change = ++_accountChange;
+    if (accountId == _store.accountId && profile.origin == _storeOrigin) return;
+    _automaticIntent++;
+    _heldOffset = 0;
+    _clearSeriesSubscriptions();
+    bool current() =>
+        change == _accountChange && _graphql.tokens.profile == profile;
+    if (accountId != null) {
+      await _capacityPending[accountId];
+      await _finishStarting(accountId);
+      await Future.wait([
+        for (final entry in _removing.entries)
+          if (entry.key.$1.accountId == accountId) entry.value,
+      ]);
+    }
+    if (!current()) return;
     _saveDebounce?.cancel();
     await _store.save();
     final store = OfflineStore(accountId);
     await store.load();
+    if (!current()) return;
     _store = store;
+    _storeOrigin = profile.origin;
     items.value = store.items;
-    await _release();
-    await _syncWithDownloader();
+    await _release(store, profile);
+    await _syncWithDownloader(store);
   }
 
   /// Stop the active account's transfers before its session is locked. Their
@@ -413,14 +641,20 @@ class DownloadsService {
   /// they pick up from [_release] with the same URLs, which the PIN makes good
   /// again. What the viewer paused themselves is left paused.
   Future<void> hold() async {
+    final store = _store;
+    final profile = _graphql.tokens.profile;
+    _locking = profile;
+    _automaticIntent++;
     final held = <String>[];
-    for (final item in _store.items) {
+    for (final item in store.items) {
+      if (!_ownsReports(store, profile)) break;
       if (item.isFinished ||
           item.status == OfflineStatus.failed ||
           item.status == OfflineStatus.paused) {
         continue;
       }
       final task = await FileDownloader().taskForId(item.taskId);
+      if (!_ownsReports(store, profile)) break;
       if (task is! DownloadTask) continue;
       // Only a running transfer can pause; one still queued is taken out, and
       // goes back in from its record.
@@ -430,31 +664,31 @@ class DownloadsService {
       held.add(item.taskId);
     }
     if (held.isEmpty) return;
-    _store.held = held;
-    _saveDebounce?.cancel();
-    await _store.save();
+    store.held = held;
+    if (identical(store, _store)) _saveDebounce?.cancel();
+    await store.save();
   }
 
-  Future<void> _release() async {
-    final held = _store.held;
-    if (held.isEmpty) return;
-    _store.held = const [];
-    for (final taskId in held) {
+  Future<void> _release(OfflineStore store, ActiveProfile profile) async {
+    for (final taskId in store.held) {
       final record = await FileDownloader().database.recordForId(taskId);
+      if (!_ownsReports(store, profile)) break;
       final task = record?.task;
-      if (task is! DownloadTask) continue;
-      if (record!.status == TaskStatus.paused) {
-        await FileDownloader().resume(task);
-      } else {
-        await FileDownloader().enqueue(task);
+      if (task is DownloadTask) {
+        if (record!.status == TaskStatus.paused) {
+          await FileDownloader().resume(task);
+        } else {
+          await FileDownloader().enqueue(task);
+        }
       }
+      store.held = store.held.where((id) => id != taskId).toList();
+      await store.save();
     }
-    _saveNow();
   }
 
-  /// The headless sync stands down for what's marked here, and this stops when
-  /// the app leaves the screen, so it never has both copies working at once.
+  /// Photos backup shares a session, not the media manifest.
   Future<void> _startForegroundWork() async {
+    final change = _lifecycleChange;
     _periodic?.cancel();
     _stamp?.cancel();
     _periodic = Timer.periodic(
@@ -462,6 +696,7 @@ class DownloadsService {
       (_) => unawaited(reconcile()),
     );
     await _markForeground();
+    if (change != _lifecycleChange) return;
     _stamp = Timer.periodic(
       const Duration(minutes: 1),
       (_) => unawaited(_markForeground()),
@@ -469,23 +704,37 @@ class DownloadsService {
   }
 
   void _onPause() {
+    _foreground = false;
+    _lifecycleChange++;
+    _automaticIntent++;
     _periodic?.cancel();
     _stamp?.cancel();
     _saveNow();
     unawaited(_clearForeground());
   }
 
-  /// The headless sync may have changed the manifest and rotated the session
-  /// while this isolate was frozen, and transfers carried on without it.
   Future<void> _onResume() async {
-    await _startForegroundWork();
-    await getIt<TokenStore>().reloadTokens();
-    // The session it rotated may also be one it found ended.
-    if (await _session.lostWhileAway()) return;
-    await _store.load();
-    items.value = _store.items;
-    await _syncWithDownloader();
-    await reconcile();
+    final change = ++_lifecycleChange;
+    final tokens = _graphql.tokens;
+    final before = tokens.profile;
+    _foreground = false;
+    try {
+      await _startForegroundWork();
+      if (tokens.profile == before && change == _lifecycleChange) {
+        await tokens.reloadTokens();
+        if (change == _lifecycleChange) await _session.lostWhileAway();
+      }
+      // Only the downloader records, not the manifest, change while suspended.
+      if (change == _lifecycleChange) await _syncWithDownloader(_store);
+    } on Exception catch (error) {
+      debugPrint('downloads resume: $error');
+    } finally {
+      if (change == _lifecycleChange) {
+        _foreground = true;
+        unawaited(_refreshSeriesOnOpen());
+        unawaited(reconcile());
+      }
+    }
   }
 
   static Future<void> _clearForeground() async {
@@ -526,14 +775,16 @@ class DownloadsService {
   }
 
   /// Transfers carry on without the app, so the manifest can be behind.
-  Future<void> _syncWithDownloader() async {
+  Future<void> _syncWithDownloader(OfflineStore store) async {
+    if (!identical(store, _store) || store.items.isEmpty) return;
     final records = await FileDownloader().database.allRecords(
       group: _mediaGroup,
     );
+    if (!identical(store, _store)) return;
     final byId = {for (final record in records) record.taskId: record};
     var changed = false;
     final next = [
-      for (final item in _store.items)
+      for (final item in store.items)
         () {
           final record = byId[item.taskId];
           if (record == null || item.isFinished) return item;
@@ -550,6 +801,7 @@ class DownloadsService {
     ];
     if (changed) _setItems(next);
     for (final item in next) {
+      if (!identical(store, _store)) return;
       if (item.isFinished) await _recordSize(item.taskId);
     }
   }
@@ -557,12 +809,23 @@ class DownloadsService {
   /// An export's size isn't known until it's here, and what's kept on the
   /// device is counted from these.
   Future<void> _recordSize(String taskId) async {
-    final item = _store.items.where((i) => i.taskId == taskId).firstOrNull;
+    final store = _store;
+    final item = store.items.where((i) => i.taskId == taskId).firstOrNull;
     if (item == null || item.sizeBytes > 0) return;
     final path = await localPathOf(item);
     if (path == null) return;
-    final size = await File(path).length();
-    _update(taskId, (item) => item.copyWith(sizeBytes: size));
+    try {
+      final size = await File(path).length();
+      if (identical(store, _store)) {
+        _update(
+          taskId,
+          (row) =>
+              row.addedAt == item.addedAt ? row.copyWith(sizeBytes: size) : row,
+        );
+      }
+    } on FileSystemException {
+      // The copy can be removed before its size is recorded.
+    }
   }
 
   static OfflineStatus _statusFrom(TaskStatus status) => switch (status) {
@@ -618,9 +881,10 @@ class DownloadsService {
     ]);
   }
 
-  void _setItems(List<OfflineItem> next) {
+  void _setItems(List<OfflineItem> next, {bool saveLater = true}) {
     _store.items = next;
     items.value = next;
+    if (!saveLater) return;
     _saveDebounce?.cancel();
     _saveDebounce = Timer(const Duration(seconds: 2), _saveNow);
   }
@@ -668,18 +932,27 @@ class DownloadsService {
   }
 
   /// Keep one version of a title on this device. Returns false when the server
-  /// has nothing this device can play yet; an export can stand in. [server] is
-  /// the linked server the title is on, which needs to know this device too.
+  /// has nothing this device can play yet; an export can stand in. Throws if
+  /// the transfer cannot start locally. [server] is the linked source.
   Future<bool> download(
     MediaVersion version, {
     WorkSummary? seed,
     ServerRef? server,
   }) async {
-    final answer = await _deviceDownload(version.id, server: server);
+    final store = _store;
+    final profile = _graphql.tokens.profile;
+    bool current() => _ownsReports(store, profile) && _sourceCurrent(server);
+    final answer = await _deviceDownload(
+      version.id,
+      profile,
+      current,
+      server: server,
+    );
+    if (!current()) throw const SessionExpired();
     if (answer == null) return false;
     final file = wantedFromDownload(answer, server: server);
     unawaited(_ensurePermission());
-    await _enqueue(file, OfflineOrigin.manual);
+    await _enqueueManual(file, version.id);
     return true;
   }
 
@@ -687,15 +960,21 @@ class DownloadsService {
   /// lasts as long as a transfer may wait for Wi-Fi. Null while the server
   /// has nothing this device plays.
   Future<GDownloadFields?> _deviceDownload(
-    String mediaId, {
+    String mediaId,
+    ActiveProfile profile,
+    bool Function() current, {
     ServerRef? server,
   }) async {
-    if (server != null) await _registerOn(server);
+    if (!current()) throw const SessionExpired();
+    final device = _session.identity.id;
+    if (server != null) await _registerOn(server, profile, device, current);
+    if (!current()) throw const SessionExpired();
     final data = await _graphql.run(
       GDeviceDownloadReq(
         (b) => b
+          ..context = profileRequest(profile, isCurrent: current)
           ..fetchPolicy = FetchPolicy.NetworkOnly
-          ..vars.device = getIt<DeviceIdentity>().id
+          ..vars.device = device
           ..vars.media = mediaId,
       ),
       server: server,
@@ -711,13 +990,26 @@ class DownloadsService {
     WorkSummary work,
     List<({String mediaId, int partIndex, String extension})> files,
   ) async {
+    final store = _store;
+    final profile = _graphql.tokens.profile;
     unawaited(_ensurePermission());
+    var unready = false;
+    var refused = false;
+    bool current() =>
+        _ownsReports(store, profile) && _sourceCurrent(work.server);
     for (final file in files) {
-      final answer = await _deviceDownload(file.mediaId, server: work.server);
+      final answer = await _deviceDownload(
+        file.mediaId,
+        profile,
+        current,
+        server: work.server,
+      );
+      if (!current()) throw const SessionExpired();
       if (answer == null) {
-        throw ApiError('“${work.title}” can’t be downloaded yet.');
+        unready = true;
+        continue;
       }
-      await _enqueue(
+      final accepted = await _enqueue(
         WantedFile(
           work: work,
           partIndex: file.partIndex,
@@ -726,30 +1018,55 @@ class DownloadsService {
           extension: file.extension,
         ),
         OfflineOrigin.manual,
+        mediaId: file.mediaId,
+      );
+      if (!accepted) refused = true;
+    }
+    if (refused) throw ApiError(downloadStartError);
+    if (unready) {
+      throw ApiError(
+        'Some files for “${work.title}” aren’t ready to download.',
       );
     }
   }
 
-  Future<void> _registerOn(ServerRef server) async {
-    final identity = getIt<DeviceIdentity>();
-    final profile = await getIt<DecoderProbeService>().ready();
+  Future<void> _registerOn(
+    ServerRef server,
+    ActiveProfile profile,
+    String device,
+    bool Function() current,
+  ) async {
+    final decoders = await getIt<DecoderProbeService>().ready();
+    if (!current()) throw const SessionExpired();
     await _graphql.run(
-      GRegisterDeviceReq(
-        (b) => b.vars
-          ..id = identity.id
-          ..name = identity.name
-          ..capabilities.replace(buildCapabilities(profile)),
-      ),
+      GRegisterDeviceReq((b) {
+        b.context = profileRequest(profile, isCurrent: current);
+        b.vars
+          ..id = device
+          ..name = getIt<DeviceIdentity>().name
+          ..capabilities.replace(buildCapabilities(decoders));
+      }),
       server: server,
     );
   }
 
-  ServerRef? _linked(String? id) => id == null
-      ? null
-      : getIt<SessionService>().connectedServers
-            .peek()
-            .where((server) => server.id == id)
-            .firstOrNull;
+  ServerRef? _linked(String? id) {
+    if (id == null) return null;
+    final session = _session;
+    final viewer = session.viewer.peek();
+    return viewer == null || viewer.id != session.tokens.profile.userId
+        ? null
+        : session.connectedServers
+              .peek()
+              .where((server) => server.id == id)
+              .firstOrNull;
+  }
+
+  bool _sourceCurrent(ServerRef? server) {
+    if (server == null) return true;
+    final linked = _linked(server.id);
+    return linked?.origin == server.origin && linked?.apiKey == server.apiKey;
+  }
 
   /// [item]'s work, with its linked server if the session has that server.
   WorkSummary workOf(OfflineItem item) => item.serverId == null
@@ -757,74 +1074,273 @@ class DownloadsService {
       : item.work.withServer(_linked(item.serverId));
 
   Future<void> _ensurePermission() async {
-    final permissions = FileDownloader().permissions;
-    final status = await permissions.status(PermissionType.notifications);
-    if (status != PermissionStatus.granted) {
-      await permissions.request(PermissionType.notifications);
+    try {
+      final permissions = FileDownloader().permissions;
+      final status = await permissions.status(PermissionType.notifications);
+      if (status != PermissionStatus.granted) {
+        await permissions.request(PermissionType.notifications);
+      }
+    } on Exception catch (error) {
+      debugPrint('download notifications: $error');
     }
   }
 
-  Future<void> _enqueue(WantedFile file, OfflineOrigin origin) async {
-    final tokens = getIt<TokenStore>();
-    final account = tokens.account(_store.accountId);
-    if (account == null) return;
-    final existing = _store.items
+  Future<void> _enqueueManual(WantedFile file, String mediaId) async {
+    if (!await _enqueue(file, OfflineOrigin.manual, mediaId: mediaId)) {
+      throw ApiError(downloadStartError);
+    }
+  }
+
+  Future<bool> _enqueue(
+    WantedFile file,
+    OfflineOrigin origin, {
+    String? mediaId,
+    String? subscriptionSeriesId,
+    bool? wifiOnly,
+    bool Function()? isCurrent,
+    _CapacitySubmission? submission,
+  }) async {
+    final tokens = _graphql.tokens;
+    final store = _store;
+    final profile = tokens.profile;
+    bool current() =>
+        _ownsReports(store, profile) &&
+        !_isRetiring(store) &&
+        _locking != profile &&
+        _sourceCurrent(file.work.server) &&
+        (isCurrent?.call() ?? true);
+    final account = tokens.account(store.accountId);
+    if (account == null || !current()) throw const SessionExpired();
+    if (_removing.containsKey((store, '${account.userId}-${file.key}'))) {
+      return false;
+    }
+    final existing = store.items
         .where((item) => item.key == file.key)
         .firstOrNull;
-    if (existing != null && existing.status != OfflineStatus.failed) {
-      // Asking to keep what the server fetched makes it the viewer's to keep.
-      if (origin == OfflineOrigin.manual &&
-          existing.origin == OfflineOrigin.smart) {
-        _update(existing.taskId, (item) => item.copyWith(origin: origin));
+    if (existing != null) {
+      final pending = _starting[existing.taskId]?.result;
+      if (pending != null || existing.status != OfflineStatus.failed) {
+        // Asking to keep what the server fetched makes it the viewer's to keep.
+        if (origin == OfflineOrigin.manual &&
+            existing.origin != OfflineOrigin.manual &&
+            existing.serverId == file.work.server?.id) {
+          _update(
+            existing.taskId,
+            (item) => item.copyWith(origin: origin, mediaId: mediaId),
+          );
+          await store.save();
+        }
+        final accepted = pending == null || await pending;
+        if (!current()) throw const SessionExpired();
+        return accepted;
       }
-      return;
+      // A plan may predate an explicit attempt for the same title.
+      if (origin != OfflineOrigin.manual &&
+          (existing.origin == OfflineOrigin.manual ||
+              existing.serverId != null)) {
+        return false;
+      }
     }
-    final item = itemFor(
-      file,
-      origin,
-      accountId: account.userId,
-      directory: chosenDirectory(targetDirectory.value, account),
+    final item =
+        existing != null &&
+            existing.serverId == file.work.server?.id &&
+            (origin != OfflineOrigin.manual ||
+                (mediaId != null && existing.mediaId == mediaId))
+        ? existing.copyWith(
+            origin: origin,
+            subscriptionSeriesId: subscriptionSeriesId,
+            status: OfflineStatus.queued,
+            sizeBytes: file.sizeBytes,
+            progress: 0,
+            optimized: file.optimized,
+            clearError: true,
+          )
+        : itemFor(
+            file,
+            origin,
+            accountId: account.userId,
+            directory: chosenDirectory(targetDirectory.value, account),
+            mediaId: mediaId,
+            subscriptionSeriesId: subscriptionSeriesId,
+          );
+    final serverOrigin = file.work.server?.origin ?? profile.origin;
+    String absolute(String url) =>
+        url.startsWith('/') ? '$serverOrigin$url' : url;
+    final start = Completer<bool>();
+    _starting[item.taskId] = (accountId: account.userId, result: start.future);
+    start.complete(
+      _startPrimary(
+        store,
+        item,
+        absolute(file.url),
+        wifiOnly ?? _wifiOnly,
+        onAccepted: submission == null
+            ? null
+            : () => submission.accepted.add(item),
+      ),
     );
+    final bool accepted;
+    try {
+      accepted = await start.future;
+    } finally {
+      _starting.remove(item.taskId);
+    }
+    if (!_ownsReports(store, profile)) throw const SessionExpired();
+    if (accepted) {
+      Future<void> extras() => enqueueExtras(
+        item,
+        file,
+        absolute: absolute,
+        enqueue: _enqueueTask,
+        isCurrent: () =>
+            _ownsReports(store, profile) &&
+            !_isRetiring(store) &&
+            _sourceCurrent(file.work.server) &&
+            (origin == OfflineOrigin.manual || _foreground) &&
+            !_removing.containsKey((store, item.taskId)) &&
+            store.items.any((row) => row.taskId == item.taskId),
+      );
+      if (submission == null) {
+        await extras();
+      } else {
+        submission.extras.add(extras);
+      }
+    }
+    return accepted;
+  }
+
+  Future<bool> _startPrimary(
+    OfflineStore store,
+    OfflineItem item,
+    String url,
+    bool wifiOnly, {
+    void Function()? onAccepted,
+  }) async {
+    // Native updates can arrive before enqueue returns, so expose the row to
+    // the listener now but save the result before attempting any extras.
     _setItems([
-      for (final other in _store.items)
+      for (final other in store.items)
         if (other.key != item.key) other,
       item,
-    ]);
-    final server = file.work.server;
-    String absolute(String url) => server != null && url.startsWith('/')
-        ? '${server.origin}$url'
-        : tokens.absolute(url);
-    await enqueueTransfer(item, absolute(file.url), wifiOnly: _wifiOnly);
-    await enqueueExtras(item, file, absolute: absolute);
+    ], saveLater: false);
+    final accepted = await enqueueTransfer(
+      item,
+      url,
+      wifiOnly: wifiOnly,
+      enqueue: _enqueueTask,
+    );
+    if (accepted) {
+      onAccepted?.call();
+    } else {
+      store.items = [
+        for (final row in store.items)
+          if (row.taskId == item.taskId)
+            row.copyWith(
+              status: OfflineStatus.failed,
+              error: downloadStartError,
+            )
+          else
+            row,
+      ];
+      if (identical(store, _store)) items.value = store.items;
+    }
+    await store.save();
+    return accepted;
   }
+
+  // Reopening a manifest must not race the submit still writing to it.
+  Future<void> _finishStarting(String? accountId) => Future.wait([
+    for (final start in _starting.values)
+      if (start.accountId == accountId) _settle(start.result),
+  ]);
+
+  Future<void> _settle(Future<bool> start) async {
+    try {
+      await start;
+    } on Exception {
+      // The caller that started it handles the failure.
+    }
+  }
+
+  bool _isRetiring(OfflineStore store) => identical(store, _retiring);
 
   /// Stop a transfer and delete what's on disk.
   Future<void> remove(OfflineItem item) async {
+    final store = _store;
+    if (!_ownsReports(store, _graphql.tokens.profile)) return;
+    await _removeItem(store, item);
+  }
+
+  Future<void> _removeItem(OfflineStore store, OfflineItem item) async {
+    if (item.accountId != store.accountId) return;
+    _automaticIntent++;
+    _reconcileAgain = false;
+    final key = (store, item.taskId);
+    final pending = _removing[key];
+    if (pending != null) return pending;
+    final row = store.items
+        .where(
+          (row) =>
+              row.taskId == item.taskId &&
+              row.addedAt == item.addedAt &&
+              row.serverId == item.serverId,
+        )
+        .firstOrNull;
+    if (row == null) return;
+    final removing = _remove(store, row);
+    _removing[key] = removing;
+    try {
+      await removing;
+    } finally {
+      _removing.remove(key);
+    }
+  }
+
+  Future<void> _remove(OfflineStore store, OfflineItem item) async {
+    final starting = _starting[item.taskId]?.result;
+    if (starting != null) await _settle(starting);
     await FileDownloader().cancelTaskWithId(item.taskId);
     await deleteOfflineFiles(item);
     await FileDownloader().database.deleteRecordWithId(item.taskId);
-    _setItems([
-      for (final other in _store.items)
+    store.items = [
+      for (final other in store.items)
         if (other.key != item.key) other,
-    ]);
-    _saveNow();
+    ];
+    if (identical(store, _store)) items.value = store.items;
+    await store.save();
   }
 
   /// Everything of the active account's, as they sign out.
   Future<void> removeAll() async {
     final store = _store;
-    for (final item in [...store.items]) {
-      await remove(item);
+    _retiring = store;
+    _automaticIntent++;
+    _clearSeriesSubscriptions();
+    try {
+      for (final item in [...store.items]) {
+        await _removeItem(store, item);
+      }
+      await Future.wait([
+        for (final entry in _removing.entries)
+          if (identical(entry.key.$1, store)) entry.value,
+      ]);
+      if (identical(store, _store)) {
+        _saveDebounce?.cancel();
+        _store = OfflineStore(null);
+        _storeOrigin = null;
+        items.value = const [];
+      }
+      await store.delete();
+    } finally {
+      if (_isRetiring(store)) _retiring = null;
     }
-    _saveDebounce?.cancel();
-    _store = OfflineStore(null);
-    items.value = const [];
-    await store.delete();
   }
 
   /// Someone's who isn't necessarily active, as they're taken off the device.
   Future<void> removeAccount(String accountId) async {
     if (accountId == _store.accountId) return removeAll();
+    await _capacityPending[accountId];
+    await _finishStarting(accountId);
     final store = OfflineStore(accountId);
     await store.load();
     for (final item in store.items) {
@@ -856,74 +1372,643 @@ class DownloadsService {
 
   /// Ask again for a failed title; the old URL may be what went wrong.
   Future<void> retry(OfflineItem item, MediaVersion? version) async {
-    final identity = getIt<DeviceIdentity>();
-    await deleteOfflineFiles(item);
-    if (version != null) {
-      await download(version);
+    final store = _store;
+    final profile = _graphql.tokens.profile;
+    if (!_ownsReports(store, profile) || item.accountId != store.accountId) {
       return;
     }
-    // A smart title comes back with the next reconcile.
-    _setItems([
-      for (final other in _store.items)
-        if (other.key != item.key) other,
+    if (item.origin == OfflineOrigin.manual || version != null) {
+      bool stillFailed() =>
+          item.status == OfflineStatus.failed &&
+          store.items.any((row) => identical(row, item)) &&
+          !_removing.containsKey((store, item.taskId));
+      if (!stillFailed()) return;
+      final mediaId = version?.id ?? item.mediaId;
+      if (mediaId == null) {
+        throw ApiError(
+          'Remove this failed download, then start it again from its original source.',
+        );
+      }
+      final server = _linked(item.serverId);
+      if (item.serverId != null && server == null) {
+        throw const ServerUnreachable();
+      }
+      bool current() => _ownsReports(store, profile) && _sourceCurrent(server);
+      final answer = await _deviceDownload(
+        mediaId,
+        profile,
+        current,
+        server: server,
+      );
+      if (!current()) throw const SessionExpired();
+      if (!stillFailed()) return;
+      if (answer == null ||
+          answer.work.id != item.work.id ||
+          answer.partIndex != item.partIndex) {
+        throw ApiError('“${item.work.title}” can’t be downloaded yet.');
+      }
+      await _enqueueManual(
+        wantedFromDownload(
+          answer,
+          server: server,
+          extension: p.extension(item.fileName).replaceFirst('.', ''),
+        ),
+        mediaId,
+      );
+      return;
+    }
+    await reconcile();
+  }
+
+  _DeviceScope? _activeDevice() {
+    final device = _session.device.peek();
+    if (device == null) return null;
+    final scope = (_store, _graphql.tokens.profile, device);
+    return _ownsDevice(scope) ? scope : null;
+  }
+
+  bool _ownsDevice(_DeviceScope scope) {
+    final (store, profile, device) = scope;
+    return _foreground &&
+        !_isRetiring(store) &&
+        _locking != profile &&
+        _session.phase.peek() == AppPhase.app &&
+        _graphql.tokens.hasSession &&
+        _ownsReports(store, profile) &&
+        identical(_session.device.peek(), device) &&
+        _session.identity.id == device.id;
+  }
+
+  _DeviceScope _requireDevice() =>
+      _activeDevice() ??
+      (throw ApiError('This device isn’t registered for downloads.'));
+
+  void _clearSeriesSubscriptions() {
+    _subscriptionsRead++;
+    _subscriptionsOwner = null;
+    seriesSubscriptions.value = const [];
+  }
+
+  void _setSeriesSubscriptions(
+    _DeviceScope scope,
+    List<DownloadSeriesSubscription> subscriptions,
+  ) {
+    _subscriptionsOwner = (scope.$2, scope.$3.id);
+    seriesSubscriptions.value = List.unmodifiable(subscriptions);
+  }
+
+  Future<void> _refreshSeriesOnOpen() async {
+    if (_activeDevice() == null || !getIt<NetworkService>().online.peek()) {
+      return;
+    }
+    try {
+      await refreshSeriesSubscriptions();
+    } on Exception catch (error) {
+      debugPrint('series downloads: $error');
+    }
+  }
+
+  Future<void> refreshSeriesSubscriptions() async {
+    final scope = _requireDevice();
+    final read = ++_subscriptionsRead;
+    bool current() => _ownsDevice(scope) && read == _subscriptionsRead;
+    final data = await _graphql.run(
+      GDeviceSeriesSubscriptionsReq(
+        (b) => b
+          ..context = profileRequest(scope.$2, isCurrent: current)
+          ..fetchPolicy = FetchPolicy.NetworkOnly
+          ..vars.deviceId = scope.$3.id,
+      ),
+    );
+    if (!current()) return;
+    _setSeriesSubscriptions(scope, [
+      for (final row in data.deviceSeriesSubscriptions)
+        DownloadSeriesSubscription(
+          seriesId: row.seriesId,
+          title: row.series.title,
+          episodeCount: row.episodeCount,
+          paused: row.paused,
+        ),
     ]);
-    if (identity.id.isNotEmpty) await reconcile();
+  }
+
+  Future<void> saveSeriesSubscription(
+    String seriesId, {
+    required int episodeCount,
+    bool paused = false,
+  }) => _editSeriesSubscriptions((scope, current) async {
+    final data = await _graphql.run(
+      GSetDeviceSeriesSubscriptionReq(
+        (b) => b
+          ..context = profileRequest(scope.$2, isCurrent: current)
+          ..vars.deviceId = scope.$3.id
+          ..vars.seriesId = seriesId
+          ..vars.episodeCount = episodeCount
+          ..vars.paused = paused,
+      ),
+    );
+    if (!current()) throw const SessionExpired();
+    if (!paused) unawaited(_ensurePermission());
+    final row = data.setDeviceSeriesSubscription;
+    final saved = DownloadSeriesSubscription(
+      seriesId: row.seriesId,
+      title: row.series.title,
+      episodeCount: row.episodeCount,
+      paused: row.paused,
+    );
+    _subscriptionsRead++;
+    final existing = seriesSubscriptions.peek();
+    _setSeriesSubscriptions(scope, [
+      for (final sub in existing) sub.seriesId == row.seriesId ? saved : sub,
+      if (!existing.any((sub) => sub.seriesId == row.seriesId)) saved,
+    ]);
+  });
+
+  Future<void> removeSeriesSubscription(String seriesId) =>
+      _editSeriesSubscriptions((scope, current) async {
+        final data = await _graphql.run(
+          GRemoveDeviceSeriesSubscriptionReq(
+            (b) => b
+              ..context = profileRequest(scope.$2, isCurrent: current)
+              ..vars.deviceId = scope.$3.id
+              ..vars.seriesId = seriesId,
+          ),
+        );
+        if (!current()) throw const SessionExpired();
+        if (!data.removeDeviceSeriesSubscription) {
+          throw ApiError('This series subscription is no longer available.');
+        }
+        _subscriptionsRead++;
+        _setSeriesSubscriptions(scope, [
+          for (final sub in seriesSubscriptions.peek())
+            if (sub.seriesId != seriesId) sub,
+        ]);
+      });
+
+  Future<void> _editSeriesSubscriptions(
+    Future<void> Function(_DeviceScope, bool Function()) edit,
+  ) async {
+    final scope = _requireDevice();
+    bool current() => _ownsDevice(scope);
+    // Invalidate before sending: an earlier reply may arrive while this waits.
+    _automaticIntent++;
+    _automaticEdits++;
+    final pending = _subscriptionsWrite.then((_) async {
+      if (!current()) throw const SessionExpired();
+      await edit(scope, current);
+    });
+    _subscriptionsWrite = pending.catchError((Object _) {});
+    try {
+      await pending;
+    } finally {
+      _automaticEdits--;
+      unawaited(reconcile());
+    }
+  }
+
+  /// Make all existing parts of this copy manual without touching its files.
+  Future<void> keepDownload(OfflineItem item) async {
+    final store = _store;
+    final profile = _graphql.tokens.profile;
+    final phase = _session.phase.peek();
+    if (!_foreground ||
+        _isRetiring(store) ||
+        _locking == profile ||
+        (phase != AppPhase.app && phase != AppPhase.offline) ||
+        !_ownsReports(store, profile) ||
+        item.accountId != store.accountId) {
+      throw const SessionExpired();
+    }
+    bool sameCopy(OfflineItem row) =>
+        row.work.id == item.work.id && row.serverId == item.serverId;
+    if (!store.items.any(
+          (row) =>
+              sameCopy(row) &&
+              row.taskId == item.taskId &&
+              row.addedAt == item.addedAt,
+        ) ||
+        store.items.any(
+          (row) => sameCopy(row) && _removing.containsKey((store, row.taskId)),
+        )) {
+      throw ApiError('This download is no longer available to keep.');
+    }
+    _automaticIntent++;
+    _setItems([
+      for (final row in store.items)
+        if (sameCopy(row) && row.origin != OfflineOrigin.manual)
+          row.copyWith(origin: OfflineOrigin.manual)
+        else
+          row,
+    ], saveLater: false);
+    await store.save();
   }
 
   /// Compare with what the server wants here, then fetch and evict.
   Future<void> reconcile() async {
-    if (_reconciling || _session.phase.value != AppPhase.app) return;
-    final device = _session.device.value;
-    if (device == null) return;
-    final store = _store;
+    final scope = _activeDevice();
+    if (scope == null || _automaticEdits != 0) return;
+    final network = getIt<NetworkService>();
+    if (!network.online.peek()) return;
+    if (_reconciling) {
+      _reconcileAgain = true;
+      return;
+    }
+    final (store, profile, device) = scope;
+    final intent = _automaticIntent;
+    final connection = network.changes.peek();
+    bool current() =>
+        _ownsDevice(scope) &&
+        _automaticIntent == intent &&
+        network.online.peek() &&
+        network.changes.peek() == connection;
     _reconciling = true;
+    _progressDuringPlan
+      ..clear()
+      ..addAll(_playingWorkIds())
+      ..addAll(
+        store.reports.where((r) => r.serverId == null).map((r) => r.workId),
+      );
     try {
       await flushReports();
-      if (!device.smartDownloads) {
-        await _apply(
-          planSmartDownloads(
-            enabled: false,
-            wanted: const [],
-            items: _store.items,
-          ),
-        );
-        return;
-      }
+      if (!current()) return;
+      final held = _heldForPlan(store);
       final data = await _graphql.run(
-        GSmartDownloadsReq(
+        GAutomaticDownloadPlanReq(
           (b) => b
+            ..context = profileRequest(profile, isCurrent: current)
             ..fetchPolicy = FetchPolicy.NetworkOnly
-            ..vars.device = device.id,
+            ..vars.deviceId = device.id
+            ..vars.held.addAll([
+              for (final MapEntry(key: workId, value: seriesId) in held.entries)
+                GHeldDownloadInput(
+                  (b) => b
+                    ..workId = workId
+                    ..subscriptionSeriesId = seriesId,
+                ),
+            ]),
         ),
       );
-      // Someone else is active by now, and the answer was for whoever asked.
-      if (!identical(store, _store)) return;
-      final plan = planSmartDownloads(
-        enabled: true,
-        wanted: [
-          for (final download in data.smartDownloads)
-            wantedFromDownload(download),
+      if (!current()) return;
+      final remote = data.automaticDownloadPlan;
+      if (!remote.downloadsAllowed) return;
+      final snapshot = AutomaticSnapshot(
+        downloadsAllowed: remote.downloadsAllowed,
+        predictiveEnabled: remote.predictiveEnabled,
+        wifiOnly: remote.wifiOnly,
+        budgetBytes: remote.budgetBytes,
+        candidates: [
+          for (final candidate in remote.candidates)
+            AutomaticCandidate(
+              workId: candidate.workId,
+              subscriptionSeriesId: candidate.subscriptionSeriesId,
+              files: [
+                for (final file in candidate.files) wantedFromDownload(file),
+              ],
+            ),
         ],
-        items: _store.items,
+        held: [
+          for (final state in remote.held)
+            if (held.containsKey(state.workId))
+              AutomaticHeldState(
+                workId: state.workId,
+                playedAt: state.playedAt,
+                unsubscribed: state.unsubscribed,
+              ),
+        ],
       );
-      await _apply(plan);
+      await _applyAutomatic(store, snapshot, remote.asOf, current);
     } on Exception catch (error) {
-      // Next time; downloads aren't worth interrupting anyone over.
-      debugPrint('smart downloads: $error');
+      // A refused or unsupported plan is not evidence for removing anything.
+      debugPrint('automatic downloads: $error');
     } finally {
+      _progressDuringPlan.clear();
       _reconciling = false;
+      if (_reconcileAgain) {
+        _reconcileAgain = false;
+        unawaited(reconcile());
+      }
     }
   }
 
-  Future<void> _apply(SmartPlan plan) async {
-    final store = _store;
-    for (final item in plan.evict) {
-      if (!identical(store, _store)) return;
-      await remove(item);
+  Map<String, String?> _heldForPlan(OfflineStore store) {
+    final held = <String, String?>{};
+    for (final item in store.items) {
+      if (item.serverId != null) continue;
+      held.putIfAbsent(item.work.id, () => null);
+      if (item.origin == OfflineOrigin.subscription) {
+        held[item.work.id] ??= item.subscriptionSeriesId;
+      }
     }
-    for (final file in plan.fetch) {
-      if (!identical(store, _store)) return;
-      await _enqueue(file, OfflineOrigin.smart);
+    // Ask for one bounded batch per poll. Unreported IDs have no cleanup signal.
+    const limit = 512;
+    if (held.length <= limit) return held;
+    final entries = held.entries.toList();
+    final offset = _heldOffset % entries.length;
+    _heldOffset = (offset + limit) % entries.length;
+    return Map.fromEntries([
+      for (var i = 0; i < limit; i++) entries[(offset + i) % entries.length],
+    ]);
+  }
+
+  Set<String> _playingWorkIds() {
+    final video = getIt.isRegistered<PlaybackService>()
+        ? getIt<PlaybackService>()
+        : null;
+    final audio =
+        getIt.isRegistered<AudiobookService>() &&
+            getIt.checkLazySingletonInstanceExists<AudiobookService>()
+        ? getIt<AudiobookService>()
+        : null;
+    return {
+      ?video?.current.peek()?.work?.id,
+      ?video?.preparing.peek(),
+      ?audio?.book.peek()?.work.id,
+      ?audio?.preparing.peek(),
+    };
+  }
+
+  Set<String> _protectedWorks(OfflineStore store) => {
+    ..._progressDuringPlan,
+    ..._playingWorkIds(),
+    for (final report in store.reports)
+      if (report.serverId == null) report.workId,
+    for (final item in store.items)
+      if (_removing.containsKey((store, item.taskId))) item.work.id,
+  };
+
+  Future<void> _applyAutomatic(
+    OfflineStore store,
+    AutomaticSnapshot snapshot,
+    DateTime asOf,
+    bool Function() current,
+  ) async {
+    final support = _supportPath.isNotEmpty
+        ? _supportPath
+        : (await getApplicationSupportDirectory()).path;
+    if (!current()) return;
+    final attempted = <String>{};
+    AutomaticPlan plan() => planAutomaticDownloads(
+      snapshot: snapshot,
+      items: store.items,
+      now: asOf,
+      protectedWorkIds: {...attempted, ..._protectedWorks(store)},
+    );
+    final evidence = {for (final state in snapshot.held) state.workId: state};
+    bool cleanup(String workId) {
+      final state = evidence[workId];
+      final playedAt = state?.playedAt;
+      return state?.unsubscribed == true ||
+          (playedAt != null &&
+              asOf.difference(playedAt) >= const Duration(hours: 24));
+    }
+
+    List<OfflineItem> settledParts(String workId) {
+      if (_protectedWorks(store).contains(workId)) return const [];
+      final parts = store.items
+          .where((row) => row.serverId == null && row.work.id == workId)
+          .toList();
+      // Let native transfers settle rather than cancelling something the viewer
+      // might pin or open while cancellation is in flight.
+      return parts.any(
+            (row) =>
+                row.origin == OfflineOrigin.manual ||
+                _starting.containsKey(row.taskId) ||
+                (!row.isFinished && row.status != OfflineStatus.failed),
+          )
+          ? const []
+          : parts;
+    }
+
+    final cleanupIds = {
+      for (final row in plan().evictions)
+        if (cleanup(row.work.id)) row.work.id,
+    };
+    for (final workId in cleanupIds) {
+      if (!current()) return;
+      attempted.add(workId);
+      final parts = settledParts(workId);
+      if (parts.isNotEmpty) {
+        await _evictSettled(
+          store,
+          parts,
+          support,
+          () => current() && !_protectedWorks(store).contains(workId),
+        );
+      }
+    }
+    if (!current()) return;
+    final promotions = {for (final row in plan().promotions) row.taskId: row};
+    if (promotions.isNotEmpty) {
+      _setItems([
+        for (final row in store.items)
+          if (promotions[row.taskId] case final promoted?)
+            row.copyWith(
+              origin: promoted.origin,
+              subscriptionSeriesId: promoted.subscriptionSeriesId,
+            )
+          else
+            row,
+      ]);
+    }
+    final network = getIt<NetworkService>();
+    bool mayStart() =>
+        current() && (!snapshot.wifiOnly || network.unmetered.peek());
+    final budget = snapshot.budgetBytes;
+    final proposed = {
+      for (final candidate in snapshot.candidates) candidate.workId: candidate,
+    };
+    int reserved() => store.items
+        .where(
+          (row) =>
+              row.serverId == null &&
+              row.origin != OfflineOrigin.manual &&
+              row.status != OfflineStatus.failed,
+        )
+        .fold(0, (bytes, row) => bytes + row.sizeBytes);
+    for (final offer in plan().additions) {
+      if (!mayStart()) return;
+      final next = plan();
+      final group = next.additions
+          .where((group) => group.workId == offer.workId)
+          .firstOrNull;
+      attempted.add(offer.workId);
+      if (group == null) continue;
+      final victims = <OfflineItem>[];
+      final needed = group.files.fold(
+        0,
+        (bytes, file) => bytes + file.sizeBytes,
+      );
+      if (budget != null && reserved() + needed > budget) {
+        var shortfall = reserved() + needed - budget;
+        for (final workId in next.evictions.map((row) => row.work.id).toSet()) {
+          final state = evidence[workId];
+          if (workId == group.workId ||
+              state == null ||
+              state.playedAt != null ||
+              state.unsubscribed ||
+              proposed[workId]?.subscriptionSeriesId != null ||
+              (proposed[group.workId]?.subscriptionSeriesId == null &&
+                  proposed.containsKey(workId))) {
+            continue;
+          }
+          final parts = settledParts(workId);
+          if (parts.isEmpty ||
+              !parts.every(
+                (row) =>
+                    row.origin == OfflineOrigin.smart &&
+                    row.isFinished &&
+                    !row.played &&
+                    row.positionMs == 0,
+              )) {
+            continue;
+          }
+          victims.addAll(parts);
+          shortfall -= parts.fold(0, (bytes, row) => bytes + row.sizeBytes);
+          if (shortfall <= 0) break;
+        }
+        if (shortfall > 0) continue;
+      }
+      if (!mayStart()) return;
+      final seriesId = group.subscriptionSeriesId;
+      final submission = victims.isEmpty ? null : _CapacitySubmission();
+      final done = submission == null ? null : Completer<void>();
+      if (done != null) _capacityPending[store.accountId!] = done.future;
+      var committed = false;
+      try {
+        final accepted = await Future.wait([
+          for (final file in group.files)
+            _enqueue(
+              file,
+              seriesId == null
+                  ? OfflineOrigin.smart
+                  : OfflineOrigin.subscription,
+              subscriptionSeriesId: seriesId,
+              wifiOnly: snapshot.wifiOnly,
+              isCurrent: mayStart,
+              submission: submission,
+            ),
+        ]);
+        if (submission == null) continue;
+        if (!accepted.every((result) => result) || !mayStart()) continue;
+        if (reserved() > budget!) {
+          final workIds = victims.map((row) => row.work.id).toSet();
+          final bytes = victims.fold(0, (sum, row) => sum + row.sizeBytes);
+          final removed = await _evictSettled(
+            store,
+            victims,
+            support,
+            () =>
+                mayStart() &&
+                reserved() > budget &&
+                reserved() - bytes <= budget &&
+                !workIds.any(_protectedWorks(store).contains),
+          );
+          if (!removed && (!mayStart() || reserved() > budget)) continue;
+          if (removed) attempted.addAll(workIds);
+        }
+        committed = true;
+        await Future.wait(submission.extras.map((start) => start()));
+      } finally {
+        try {
+          if (!committed && submission != null) {
+            await _rollbackCapacity(store, submission.accepted);
+          }
+        } finally {
+          if (done != null) {
+            _capacityPending.remove(store.accountId);
+            done.complete();
+          }
+        }
+      }
+    }
+  }
+
+  Future<bool> _evictSettled(
+    OfflineStore store,
+    List<OfflineItem> parts,
+    String support,
+    bool Function() isCurrent,
+  ) async {
+    final done = Completer<void>();
+    final removed = await store._commitEviction(support, parts, isCurrent, () {
+      for (final row in parts) {
+        _removing[(store, row.taskId)] = done.future;
+      }
+      items.value = store.items;
+    });
+    if (!removed) return false;
+    try {
+      for (final row in parts) {
+        try {
+          await FileDownloader().database.deleteRecordWithId(row.taskId);
+        } on Exception catch (error) {
+          debugPrint('offline transfer record: $error');
+        }
+      }
+    } finally {
+      for (final row in parts) {
+        _removing.remove((store, row.taskId));
+      }
+      done.complete();
+    }
+    return true;
+  }
+
+  Future<void> _rollbackCapacity(
+    OfflineStore store,
+    List<OfflineItem> accepted,
+  ) async {
+    final done = Completer<void>();
+    final owned = <String>{};
+    for (final item in accepted) {
+      final key = (store, item.taskId);
+      if (_removing.containsKey(key) ||
+          !store.items.any(
+            (row) =>
+                row.taskId == item.taskId &&
+                row.addedAt == item.addedAt &&
+                row.origin == item.origin &&
+                row.serverId == item.serverId,
+          )) {
+        continue;
+      }
+      owned.add(item.taskId);
+      _removing[key] = done.future;
+    }
+    if (owned.isEmpty) return;
+    try {
+      final retired = <String>{};
+      for (final id in owned) {
+        try {
+          final downloader = FileDownloader();
+          if (!await downloader.cancelTaskWithId(id) &&
+              await downloader.taskForId(id) != null) {
+            continue;
+          }
+          retired.add(id);
+          await downloader.database.deleteRecordWithId(id);
+        } on Exception catch (error) {
+          debugPrint('cancel replacement download: $error');
+        }
+      }
+      store.items = [
+        for (final row in store.items)
+          if (retired.contains(row.taskId))
+            row.copyWith(
+              status: OfflineStatus.failed,
+              progress: 0,
+              error: downloadStartError,
+            )
+          else
+            row,
+      ];
+      if (identical(store, _store)) items.value = store.items;
+      await store.save();
+    } finally {
+      for (final id in owned) {
+        _removing.remove((store, id));
+      }
+      done.complete();
     }
   }
 
@@ -932,12 +2017,18 @@ class DownloadsService {
   void recordProgress(
     String workId, {
     required int positionMs,
+    required ActiveProfile profile,
     bool played = false,
+    String? serverId,
   }) {
-    if (!_store.items.any((item) => item.work.id == workId)) return;
+    if (!_ownsReports(_store, profile)) return;
+    bool matches(OfflineItem item) =>
+        item.work.id == workId && item.serverId == serverId;
+    if (!_store.items.any(matches)) return;
+    if (_reconciling && serverId == null) _progressDuringPlan.add(workId);
     _setItems([
       for (final item in _store.items)
-        item.work.id == workId
+        matches(item)
             ? item.copyWith(
                 positionMs: positionMs,
                 played: played || item.played,
@@ -946,63 +2037,103 @@ class DownloadsService {
     ]);
   }
 
+  bool _ownsReports(OfflineStore store, ActiveProfile profile) =>
+      identical(store, _store) &&
+      profile.userId != null &&
+      profile.userId == store.accountId &&
+      profile.origin == _storeOrigin &&
+      _graphql.tokens.profile == profile;
+
   /// The server was away; tell it later. Only the latest position matters.
   void queueProgress(
     String workId, {
     required int positionMs,
+    required ActiveProfile profile,
     bool played = false,
-    ServerRef? server,
+    String? serverId,
   }) {
+    if (!_ownsReports(_store, profile)) return;
+    if (_reconciling && serverId == null) _progressDuringPlan.add(workId);
+    final next = PendingReport(
+      workId: workId,
+      positionMs: positionMs,
+      played: played,
+      serverId: serverId,
+    );
     _store.reports = [
       for (final report in _store.reports)
-        if (report.workId != workId) report,
-      PendingReport(
-        workId: workId,
-        positionMs: positionMs,
-        played: played,
-        serverId: server?.id,
-      ),
+        if (report.target != next.target) report,
+      next,
     ];
     _saveDebounce?.cancel();
     _saveDebounce = Timer(const Duration(seconds: 2), _saveNow);
   }
 
   Future<void> flushReports() async {
-    final pending = _store.reports;
+    final store = _store;
+    final pending = store.reports;
     if (pending.isEmpty) return;
-    final remaining = <PendingReport>[];
-    for (final report in pending) {
-      final server = _linked(report.serverId);
-      // Its server isn't back yet, as far as this session knows.
-      if (report.serverId != null && server == null) {
-        remaining.add(report);
-        continue;
-      }
-      try {
-        if (report.played) {
-          await _graphql.run(
-            GMarkPlayedReq((b) => b.vars.id = report.workId),
-            server: server,
-          );
-        } else {
-          await _graphql.run(
-            GReportProgressReq(
-              (b) => b.vars
-                ..id = report.workId
-                ..position = report.positionMs
-                ..state = GPlaybackState.STOPPED,
-            ),
-            server: server,
-          );
+    final profile = _graphql.tokens.profile;
+    final origin = profile.origin;
+    final userId = profile.userId;
+    if (origin == null || userId == null) return;
+    final owner = (origin, userId);
+    bool current() => _ownsReports(store, profile);
+    if (!current() || !_flushing.add(owner)) return;
+    try {
+      for (final report in pending) {
+        if (!current()) return;
+        bool queued() => store.reports.any((entry) => identical(entry, report));
+        if (!queued()) continue;
+        final server = _linked(report.serverId);
+        // Its server isn't back yet, as far as this profile knows.
+        if (report.serverId != null && server == null) continue;
+        bool stillLinked() => identical(server, _linked(report.serverId));
+        final context = profileRequest(
+          profile,
+          isCurrent: () => current() && stillLinked() && queued(),
+        );
+        try {
+          if (report.played) {
+            await _graphql.run(
+              GMarkPlayedReq(
+                (b) => b
+                  ..context = context
+                  ..vars.id = report.workId,
+              ),
+              server: server,
+            );
+          } else {
+            await _graphql.run(
+              GReportProgressReq(
+                (b) => b
+                  ..context = context
+                  ..vars.id = report.workId
+                  ..vars.position = report.positionMs
+                  ..vars.state = GPlaybackState.STOPPED,
+              ),
+              server: server,
+            );
+          }
+        } on ApiError catch (error) {
+          // authorize_target uses this exact refusal for missing/invisible works.
+          if (error.codes.isNotEmpty || error.message != 'target not found') {
+            continue;
+          }
+        } on Exception {
+          continue;
         }
-      } on ServerUnreachable {
-        remaining.add(report);
-      } on Exception {
-        // Refused: the title is gone or no longer theirs, so stop asking.
+        if (!current()) return;
+        if (!stillLinked() || !queued()) continue;
+        store.reports = [
+          for (final entry in store.reports)
+            if (!identical(entry, report)) entry,
+        ];
+        _saveNow();
       }
+    } finally {
+      _flushing.remove(owner);
     }
-    _store.reports = remaining;
-    _saveNow();
   }
 
   // ---- settings ---------------------------------------------------------
@@ -1027,33 +2158,42 @@ class DownloadsService {
     int? maxBitrateBps,
     bool clearBitrate = false,
   }) async {
-    final identity = getIt<DeviceIdentity>();
-    // Asked now, with the viewer here, as a reconcile may run with nobody looking.
-    if (smartDownloads == true) unawaited(_ensurePermission());
-    final result = await getIt<ToastService>().attempt(
-      () => _graphql.run(
-        GUpdateDeviceReq(
-          (b) => b.vars
-            ..id = identity.id
-            ..smartDownloads = smartDownloads
-            ..downloadsWifiOnly = wifiOnly
-            ..downloadBudgetBytes = budgetBytes
-            ..clearDownloadBudget = clearBudget ? true : null
-            ..smartTranscode = smartTranscode
-            ..maxBitrateBps = maxBitrateBps
-            ..clearMaxBitrate = clearBitrate ? true : null,
+    final scope = _activeDevice();
+    if (scope == null) return;
+    bool current() => _ownsDevice(scope);
+    _automaticIntent++;
+    _automaticEdits++;
+    try {
+      // Asked now, rather than from an unattended reconcile.
+      if (smartDownloads == true) unawaited(_ensurePermission());
+      final result = await getIt<ToastService>().attempt(
+        () => _graphql.run(
+          GUpdateDeviceReq((b) {
+            b.context = profileRequest(scope.$2, isCurrent: current);
+            b.vars
+              ..id = scope.$3.id
+              ..smartDownloads = smartDownloads
+              ..downloadsWifiOnly = wifiOnly
+              ..downloadBudgetBytes = budgetBytes
+              ..clearDownloadBudget = clearBudget ? true : null
+              ..smartTranscode = smartTranscode
+              ..maxBitrateBps = maxBitrateBps
+              ..clearMaxBitrate = clearBitrate ? true : null;
+          }),
         ),
-      ),
-    );
-    if (result == null) return;
-    _session.device.value = result.updateDevice;
-    if (wifiOnly != null) {
-      await FileDownloader().requireWiFi(
-        wifiOnly ? RequireWiFi.forAllTasks : RequireWiFi.forNoTasks,
-        rescheduleRunningTasks: true,
       );
+      if (result == null || !current()) return;
+      _session.device.value = result.updateDevice;
+      if (wifiOnly != null) {
+        await FileDownloader().requireWiFi(
+          wifiOnly ? RequireWiFi.forAllTasks : RequireWiFi.forNoTasks,
+          rescheduleRunningTasks: true,
+        );
+      }
+    } finally {
+      _automaticEdits--;
+      unawaited(reconcile());
     }
-    unawaited(reconcile());
   }
 
   /// A copy packaged on the server, for a title with nothing ready for this
@@ -1083,11 +2223,18 @@ class DownloadsService {
     required String jobId,
     required WorkSummary work,
   }) async {
-    final tokens = getIt<TokenStore>();
-    final account = tokens.account(_store.accountId);
-    if (account == null) return;
+    final tokens = _graphql.tokens;
+    final store = _store;
+    final profile = tokens.profile;
+    final account = tokens.account(store.accountId);
     final server = work.server;
+    bool current() =>
+        _ownsReports(store, profile) &&
+        !_isRetiring(store) &&
+        _sourceCurrent(server);
+    if (account == null || !current()) return;
     if (server == null) await tokens.refresh();
+    if (!current()) throw const SessionExpired();
     unawaited(_ensurePermission());
     final item = itemFor(
       WantedFile(work: work, partIndex: 0, url: '', sizeBytes: 0),
@@ -1095,8 +2242,9 @@ class DownloadsService {
       accountId: account.userId,
       directory: chosenDirectory(targetDirectory.value, account),
     );
+    if (_removing.containsKey((store, item.taskId))) return;
     _setItems([
-      for (final other in _store.items)
+      for (final other in store.items)
         if (other.key != item.key) other,
       item,
     ]);

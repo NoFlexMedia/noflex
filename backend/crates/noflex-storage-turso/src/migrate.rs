@@ -12,8 +12,13 @@ use crate::error::map_turso;
 /// `(filename, sql)` pairs in lexical order. 0001 is the schema squashed
 /// before the first release; add new migrations after it — never edit a
 /// migration that has shipped.
-pub(crate) const MIGRATIONS: &[(&str, &str)] =
-    &[("0001_init.sql", include_str!("../migrations/0001_init.sql"))];
+pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
+    ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
+    (
+        "0002_device_series_subscriptions.sql",
+        include_str!("../migrations/0002_device_series_subscriptions.sql"),
+    ),
+];
 
 const META_KEY_PREFIX: &str = "migration:";
 
@@ -87,4 +92,68 @@ async fn record_applied(conn: &Connection, name: &str) -> StorageResult<()> {
     .await
     .map_err(map_turso)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use noflex_core::DeviceId;
+    use noflex_storage::Storage;
+    use tempfile::TempDir;
+
+    use super::{MIGRATIONS, record_applied};
+    use crate::TursoStore;
+
+    #[tokio::test]
+    async fn series_subscriptions_migration_keeps_device_preferences() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("upgrade.db");
+        let device = DeviceId::from_uuid(uuid::Uuid::from_u128(2));
+        let before = {
+            let store = TursoStore::open(&path).await.expect("open v1");
+            let conn = store.writers.acquire().await.expect("writer");
+            let (name, sql) = MIGRATIONS[0];
+            conn.execute_batch(sql).await.expect("v1 schema");
+            record_applied(&conn, name).await.expect("record v1");
+            conn.execute_batch(
+                "INSERT INTO users (id, username, password_hash, is_admin, created_at) \
+                 VALUES (X'00000000000000000000000000000001', 'viewer', '', 0, '2026-01-01T00:00:00Z'); \
+                 INSERT INTO devices (id, user_id, name, client, capabilities_json, \
+                     smart_transcode, max_bitrate_bps, smart_downloads, download_budget_bytes, \
+                     downloads_wifi_only, created_at, last_seen_at) VALUES ( \
+                     X'00000000000000000000000000000002', X'00000000000000000000000000000001', \
+                     'Phone', 'App', '{\"max_height\":1080}', 1, 8000000, 1, 100000000, 0, \
+                     '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z')",
+            )
+            .await
+            .expect("v1 device");
+            drop(conn);
+            assert_eq!(store.health().await.expect("v1 health").schema_version, 1);
+            store
+                .get_device(device)
+                .await
+                .expect("read v1")
+                .expect("v1 device")
+        };
+
+        let store = TursoStore::open(&path).await.expect("reopen v1");
+        store.migrate().await.expect("migrate to v2");
+        store.migrate().await.expect("repeat migration");
+        assert_eq!(store.health().await.expect("v2 health").schema_version, 2);
+        let after = store
+            .get_device(device)
+            .await
+            .expect("read v2")
+            .expect("v2 device");
+        assert_eq!(
+            serde_json::to_value(after).expect("v2 preferences"),
+            serde_json::to_value(before).expect("v1 preferences"),
+        );
+        assert!(
+            store
+                .device_series_subscriptions(device)
+                .await
+                .expect("list subscriptions")
+                .is_empty()
+        );
+    }
 }

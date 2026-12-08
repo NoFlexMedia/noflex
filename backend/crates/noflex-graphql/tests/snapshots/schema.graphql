@@ -726,6 +726,31 @@ input AudioCodecSupport {
 	maxChannels: Int
 }
 
+type AutomaticDownloadCandidate {
+	workId: ID!
+	subscriptionSeriesId: ID
+	"""
+	All parts or none. An empty list doesn't retract this candidate.
+	"""
+	files: [SmartDownload!]!
+}
+
+type AutomaticDownloadPlan {
+	downloadsAllowed: Boolean!
+	predictiveEnabled: Boolean!
+	wifiOnly: Boolean!
+	budgetBytes: Int
+	"""
+	Server time for comparing `held.playedAt`, even when downloads are off.
+	"""
+	asOf: DateTime!
+	candidates: [AutomaticDownloadCandidate!]!
+	"""
+	Checked copies only. A missing entry never authorizes replacement or removal.
+	"""
+	held: [HeldDownloadStatus!]!
+}
+
 """
 A sweep's run in progress.
 """
@@ -2622,6 +2647,23 @@ type ExternalIdentity {
 	linkedAt: DateTime!
 }
 
+input HeldDownloadInput {
+	workId: ID!
+	subscriptionSeriesId: ID
+}
+
+type HeldDownloadStatus {
+	workId: ID!
+	"""
+	Completion time, only while the held work is still marked played.
+	"""
+	playedAt: DateTime
+	"""
+	The verified subscription that supplied this copy no longer exists.
+	"""
+	unsubscribed: Boolean!
+}
+
 """
 One row of a per-user play history page. `target_kind`
 and `target_id` together identify the Edition or Work the play
@@ -4145,8 +4187,9 @@ type Mutation {
 	updateSmartTranscoding(directory: String, maxStorageGb: Int, maxVersionGb: Int): SmartTranscoding!
 	"""
 	Whether this server offers its media for keeping on a device, through
-	`deviceDownload`, `smartDownloads` and export jobs. Streaming is unaffected,
-	and copies already on a device stay there. Administrator only.
+	`deviceDownload`, `smartDownloads`, `automaticDownloadPlan` and export
+	jobs. Streaming is unaffected, and copies already on a device stay there.
+	Administrator only.
 	"""
 	setDownloadsAllowed(allowed: Boolean!): Boolean!
 	"""
@@ -4159,6 +4202,14 @@ type Mutation {
 	no such device.
 	"""
 	removeDevice(id: ID!): Device
+	"""
+	Keep the next 1 to 20 unwatched episodes of a series on the caller's device.
+	"""
+	setDeviceSeriesSubscription(deviceId: ID!, seriesId: ID!, episodeCount: Int!, paused: Boolean = false): SeriesDownloadSubscription!
+	"""
+	Stop keeping upcoming episodes of a series on the caller's device.
+	"""
+	removeDeviceSeriesSubscription(deviceId: ID!, seriesId: ID!): Boolean!
 	"""
 	Say the caller's going to watch `workId`, so the server prepares it next:
 	for `deviceId` alone if given, whatever its smart transcoding setting, or
@@ -8776,6 +8827,14 @@ type Query {
 	"""
 	deviceDownload(deviceId: ID!, mediaFileId: ID!): SmartDownload
 	"""
+	The caller's visible series subscriptions on this device, including paused ones.
+	"""
+	deviceSeriesSubscriptions(deviceId: ID!): [SeriesDownloadSubscription!]!
+	"""
+	Desired works and positive cleanup signals for up to 512 held works on this device.
+	"""
+	automaticDownloadPlan(deviceId: ID!, held: [HeldDownloadInput!]!): AutomaticDownloadPlan!
+	"""
 	The caller's marks, the next to be prepared first; only `workId`'s if
 	given. Titles they can no longer see are left out.
 	"""
@@ -10288,6 +10347,13 @@ enum SegmentSource {
 	The picture: credits rolling over black.
 	"""
 	VIDEO
+}
+
+type SeriesDownloadSubscription {
+	seriesId: ID!
+	episodeCount: Int!
+	paused: Boolean!
+	series: Work!
 }
 
 """

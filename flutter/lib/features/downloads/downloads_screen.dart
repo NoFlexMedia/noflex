@@ -15,6 +15,7 @@ import '../../layout/window.dart';
 import '../../services/nav_service.dart';
 import '../../services/network_service.dart';
 import '../../services/session.dart';
+import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/artwork.dart';
@@ -26,6 +27,7 @@ import '../player/playback_service.dart';
 import 'download_models.dart';
 import 'downloads_service.dart';
 import 'leave_account.dart';
+import 'series_download_sheet.dart';
 
 class DownloadsScreen extends SignalWidget {
   const DownloadsScreen({super.key, this.offline = false});
@@ -39,7 +41,23 @@ class DownloadsScreen extends SignalWidget {
     final items = [...downloads.items.value]
       ..sort((a, b) => b.addedAt.compareTo(a.addedAt));
     final session = getIt<SessionService>();
-    final smartOn = session.device.value?.smartDownloads ?? false;
+    final recommendationsOn = session.device.value?.smartDownloads ?? false;
+    final usedBytes = downloads.usedBytes.value;
+    final followed = offline
+        ? const <DownloadSeriesSubscription>[]
+        : downloads.seriesSubscriptions.value;
+    final seriesItems = <String, List<OfflineItem>>{};
+    if (followed.isNotEmpty) {
+      for (final item in items) {
+        final seriesId = item.subscriptionSeriesId;
+        // The first part is the one that opens when you play the episode.
+        if (item.origin == OfflineOrigin.subscription &&
+            item.partIndex == 0 &&
+            seriesId != null) {
+          (seriesItems[seriesId] ??= []).add(item);
+        }
+      }
+    }
     final gutter = context.gutter;
     final active = items.where((item) => !item.isFinished).toList();
     // An audiobook's later parts play with its first, so its row stands for
@@ -84,20 +102,56 @@ class DownloadsScreen extends SignalWidget {
               ),
             ),
           ),
-          SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: gutter),
-            sliver: SliverToBoxAdapter(
-              child: Text(
-                [
-                  if (downloads.usedBytes.value > 0)
-                    '${bytes(downloads.usedBytes.value)} on this device',
-                  if (smartOn) 'Smart Downloads on',
-                ].join(' · '),
-                style: NfType.small,
+          if (usedBytes > 0 || recommendationsOn)
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: gutter),
+              sliver: SliverToBoxAdapter(
+                child: Text(
+                  [
+                    if (usedBytes > 0) '${bytes(usedBytes)} on this device',
+                    if (recommendationsOn) 'Recommendations on',
+                  ].join(' · '),
+                  style: NfType.small,
+                ),
               ),
             ),
-          ),
-          if (items.isEmpty)
+          if (followed.isNotEmpty) ...[
+            _Heading('Followed series', gutter),
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: gutter),
+              sliver: SliverConstrainedCrossAxis(
+                maxExtent: 640,
+                sliver: SliverList.separated(
+                  itemCount: followed.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final series = followed[index];
+                    return _SettingRow(
+                      title: series.title,
+                      detail: [
+                        '${nextUnwatchedEpisodes(series.episodeCount)}${series.paused ? ' · Paused' : ''}',
+                        _seriesFileStatus(
+                          seriesItems[series.seriesId] ?? const [],
+                        ),
+                      ].join('\n'),
+                      trailing: const Icon(
+                        PhosphorIconsRegular.caretRight,
+                        size: 16,
+                        color: NfColors.text3,
+                      ),
+                      onTap: () => openSeriesDownloadSheet(
+                        seriesId: series.seriesId,
+                        title: series.title,
+                        episodeCount: series.episodeCount,
+                        paused: series.paused,
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+          if (items.isEmpty && followed.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
               child: NfState(
@@ -105,13 +159,11 @@ class DownloadsScreen extends SignalWidget {
                 title: 'Nothing downloaded yet',
                 message: offline
                     ? 'What you download is here to watch, read or listen to without a connection.'
-                    : smartOn
-                    ? 'Smart Downloads will fetch what you’re likely to watch next.'
-                    : 'Download a film, an episode or a book from its page, or turn on Smart Downloads to have what you’re likely to watch next ready to go.',
-                actionLabel: offline || smartOn
-                    ? null
-                    : 'Set up Smart Downloads',
-                onAction: offline || smartOn
+                    : recommendationsOn
+                    ? 'Recommendations appear here when queued. You can also choose a series to auto-download from its page.'
+                    : 'Download a title from its page, or set a series to auto-download its next unwatched episodes.',
+                actionLabel: offline ? null : 'Download settings',
+                onAction: offline
                     ? null
                     : () => getIt<NavService>().push(
                         const DownloadSettingsScreen(),
@@ -121,14 +173,14 @@ class DownloadsScreen extends SignalWidget {
           else ...[
             if (active.isNotEmpty) ...[
               _Heading('In progress', gutter),
-              _ItemList(items: active),
+              _ItemList(items: active, allowKeep: !offline),
             ],
             // Each kind under its own words: ready to watch, read or listen.
             for (final use in OfflineUse.values)
               if (finished.where((item) => OfflineUse.of(item.work.kind) == use)
                   case final ready when ready.isNotEmpty) ...[
                 _Heading(use.ready, gutter),
-                _ItemList(items: ready.toList()),
+                _ItemList(items: ready.toList(), allowKeep: !offline),
               ],
             const SliverToBoxAdapter(child: SizedBox(height: 32)),
           ],
@@ -136,6 +188,25 @@ class DownloadsScreen extends SignalWidget {
       ),
     );
   }
+}
+
+String _seriesFileStatus(List<OfflineItem> items) {
+  if (items.isEmpty) return 'No automatic episodes queued or downloaded';
+  final counts = <OfflineStatus, int>{};
+  for (final item in items) {
+    counts.update(item.status, (count) => count + 1, ifAbsent: () => 1);
+  }
+  return [
+    for (final (status, label) in const [
+      (OfflineStatus.complete, 'ready'),
+      (OfflineStatus.downloading, 'downloading'),
+      (OfflineStatus.queued, 'queued'),
+      (OfflineStatus.paused, 'paused transfer'),
+      (OfflineStatus.failed, 'failed'),
+    ])
+      if (counts[status] case final count?)
+        '$count $label${status == OfflineStatus.paused && count > 1 ? 's' : ''}',
+  ].join(' · ');
 }
 
 class _Heading extends StatelessWidget {
@@ -154,8 +225,9 @@ const _itemTitleSize = 14.5;
 
 /// One column on a phone, two once there's room, split on a fold if there is one.
 class _ItemList extends StatelessWidget {
-  const _ItemList({required this.items});
+  const _ItemList({required this.items, required this.allowKeep});
   final List<OfflineItem> items;
+  final bool allowKeep;
 
   @override
   Widget build(BuildContext context) => SliverPadding(
@@ -174,7 +246,8 @@ class _ItemList extends StatelessWidget {
             mainAxisExtent: 104 * textScale.clamp(1.0, double.infinity),
           ),
           itemCount: items.length,
-          itemBuilder: (context, index) => _ItemRow(item: items[index]),
+          itemBuilder: (context, index) =>
+              _ItemRow(item: items[index], allowKeep: allowKeep),
         );
       },
     ),
@@ -182,8 +255,9 @@ class _ItemList extends StatelessWidget {
 }
 
 class _ItemRow extends SignalWidget {
-  const _ItemRow({required this.item});
+  const _ItemRow({required this.item, required this.allowKeep});
   final OfflineItem item;
+  final bool allowKeep;
 
   @override
   Widget build(BuildContext context) {
@@ -207,7 +281,8 @@ class _ItemRow extends SignalWidget {
       ].join(' · '),
       OfflineStatus.complete => [
         bytes(item.sizeBytes),
-        if (item.origin == OfflineOrigin.smart) 'Smart',
+        if (item.origin == OfflineOrigin.smart) 'Recommended',
+        if (item.origin == OfflineOrigin.subscription) 'Series download',
         if (item.played)
           'Watched'
         else if (item.positionMs > 0)
@@ -301,33 +376,48 @@ class _ItemRow extends SignalWidget {
               icon: PhosphorIconsRegular.arrowClockwise,
               label: 'Try again',
               size: 40,
-              onPressed: () => downloads.retry(item, null),
+              onPressed: () => getIt<ToastService>().attempt(
+                () => downloads.retry(item, null),
+              ),
             ),
-          NfIconButton(
-            icon: PhosphorIconsRegular.trash,
-            label: 'Remove download',
-            size: 40,
-            iconSize: 18,
-            color: NfColors.text3,
-            onPressed: () async {
-              final confirmed = await confirmAction(
-                title: 'Remove “${item.work.heading}”?',
-                message: item.origin == OfflineOrigin.smart
-                    ? 'It may come back if Smart Downloads still thinks you’ll watch it.'
-                    : 'It’ll need downloading again to ${OfflineUse.of(item.work.kind).verb} offline.',
-                confirmLabel: 'Remove',
-                danger: true,
-              );
-              if (!confirmed) return;
-              // An audiobook goes whole, every part with it.
-              final parts = item.work.kind == 'AUDIO_BOOK'
-                  ? downloads.itemsFor(item.work.id)
-                  : [item];
-              for (final part in parts) {
-                await downloads.remove(part);
-              }
-            },
-          ),
+          if (allowKeep &&
+              item.origin == OfflineOrigin.subscription &&
+              item.isFinished)
+            NfIconButton(
+              icon: PhosphorIconsBold.dotsThree,
+              label: 'Automatic download options',
+              onPressed: () => openSeriesDownloadItemMenu(item),
+            )
+          else
+            NfIconButton(
+              icon: PhosphorIconsRegular.trash,
+              label: 'Remove download',
+              size: 40,
+              iconSize: 18,
+              color: NfColors.text3,
+              onPressed: () async {
+                if (item.origin == OfflineOrigin.subscription) {
+                  await confirmRemoveSeriesDownload(item);
+                  return;
+                }
+                final confirmed = await confirmAction(
+                  title: 'Remove “${item.work.heading}”?',
+                  message: item.origin == OfflineOrigin.smart
+                      ? 'It may download again if it’s still recommended for you.'
+                      : 'It’ll need downloading again to ${OfflineUse.of(item.work.kind).verb} offline.',
+                  confirmLabel: 'Remove',
+                  danger: true,
+                );
+                if (!confirmed) return;
+                // An audiobook goes whole, every part with it.
+                final parts = item.work.kind == 'AUDIO_BOOK'
+                    ? downloads.itemsFor(item.work.id)
+                    : [item];
+                for (final part in parts) {
+                  await downloads.remove(part);
+                }
+              },
+            ),
         ],
       ),
     );
@@ -456,8 +546,8 @@ class DownloadSettingsScreen extends SignalWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _SettingRow(
-                          title: 'Smart Downloads',
-                          detail: 'Keep the next episodes of what you’re watching and what you’re likely to watch next on this device, and remove what you’ve finished.',
+                          title: 'Download recommendations',
+                          detail: 'Automatically download what you’re likely to watch next. Followed series download independently of this setting.',
                           trailing: Switch(
                             value: device.smartDownloads,
                             onChanged: (value) =>
@@ -474,8 +564,9 @@ class DownloadSettingsScreen extends SignalWidget {
                           ),
                         ),
                         _SettingRow(
-                          title: 'Space for Smart Downloads',
-                          detail: budget == null ? 'No limit' : bytes(budget),
+                          title: 'Space for automatic downloads',
+                          detail:
+                              '${budget == null ? 'No limit' : bytes(budget)}\nFollowed series get space before recommendations. Manual downloads and episodes you keep don’t count toward this limit.',
                           trailing: const Icon(
                             PhosphorIconsRegular.caretRight,
                             size: 16,
@@ -484,7 +575,7 @@ class DownloadSettingsScreen extends SignalWidget {
                           onTap: () async {
                             const noLimit = -1;
                             final choice = await pickOption<int>(
-                              title: 'Space for Smart Downloads',
+                              title: 'Space for automatic downloads',
                               selected: budget ?? noLimit,
                               options: [
                                 for (final (value, label) in _budgets)
@@ -551,9 +642,7 @@ class DownloadSettingsScreen extends SignalWidget {
                         ),
                         const SizedBox(height: 16),
                         Text(
-                          Platform.isIOS
-                              ? 'iOS finishes downloads in the background, but decides for itself when NoFlex may check for new ones, so Smart Downloads catches up most reliably after you’ve opened the app.'
-                              : 'Downloads keep going in the background once started.',
+                          'NoFlex checks for new episodes and removes eligible automatic copies while the app is running. Queued transfers can continue in the background.',
                           style: NfType.caption,
                         ),
                       ],

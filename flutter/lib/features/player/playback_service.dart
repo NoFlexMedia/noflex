@@ -613,6 +613,7 @@ class PlaybackService {
     }
     if (preparing.value != null) return false;
     preparing.value = work.id;
+    final profile = _graphql.tokens.profile;
     try {
       // A chosen device plays it, resuming from the viewer's place unless told otherwise.
       if (room == null && getIt<ConnectService>().target.peek() != null) {
@@ -642,8 +643,7 @@ class PlaybackService {
         positionMs: positionMs,
         room: room,
       );
-      await _show(next);
-      return true;
+      return await _show(next, profile: profile);
     } on SessionExpired {
       return false;
     } on Exception catch (error) {
@@ -845,7 +845,10 @@ class PlaybackService {
     int? positionMs,
   }) async {
     final downloads = getIt<DownloadsService>();
+    final profile = _graphql.tokens.profile;
+    if (profile.userId != item.accountId) return false;
     final path = await downloads.localPathOf(item);
+    if (profile != _graphql.tokens.profile) return false;
     if (path == null || !File(path).existsSync()) {
       _toasts.show(
         'That download is missing from this device.',
@@ -855,9 +858,11 @@ class PlaybackService {
     }
     final resume =
         positionMs ?? (fromStart || item.played ? 0 : item.positionMs);
-    await _show(
+    final work = downloads.workOf(item);
+    return _show(
       ActivePlayback(
-        work: item.work,
+        work: work,
+        server: work.server,
         title: item.work.title,
         subtitle: item.work.subtitle,
         localPath: path,
@@ -876,8 +881,8 @@ class PlaybackService {
             ),
         ],
       ),
+      profile: profile,
     );
-    return true;
   }
 
   /// Play the photo video [workId] of the viewer's Photos, or one shared
@@ -926,9 +931,16 @@ class PlaybackService {
     required String url,
     required String title,
     bool sealed = false,
-  }) => _show(
-    ActivePlayback(title: title, subtitle: '', localPath: url, sealed: sealed),
-  );
+  }) async {
+    await _show(
+      ActivePlayback(
+        title: title,
+        subtitle: '',
+        localPath: url,
+        sealed: sealed,
+      ),
+    );
+  }
 
   /// Stop what's playing, full window or mini, when it's from the Locked
   /// Folder: locking it mustn't leave its video playing from the buffer.
@@ -1004,25 +1016,30 @@ class PlaybackService {
     }
   }
 
-  Future<void> _show(ActivePlayback next) async {
+  Future<bool> _show(ActivePlayback next, {ActiveProfile? profile}) async {
+    bool currentProfile() =>
+        profile == null || profile == _graphql.tokens.profile;
     if (_ending case final ending?) await ending;
     // A video starting pauses the book.
     if (getIt.isRegistered<AudiobookService>()) {
       await getIt<AudiobookService>().pause();
     }
+    if (!currentProfile()) return false;
     final playing = player.value;
     if (playing == null) {
       current.value = next;
       player.value = PlayerController();
       _watchShell();
       _pushFull(theater: true);
-      return;
+      return true;
     }
     // Another title in place of one still playing ends that one first, as moving
     // on to the next episode does.
     await playing.handOver();
+    if (!currentProfile()) return false;
     current.value = next;
     expand();
+    return true;
   }
 
   /// The mini player lives in the shell, so playback can't outlast it there.

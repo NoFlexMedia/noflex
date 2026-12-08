@@ -36,6 +36,7 @@ import '../books/books.dart';
 import '../downloads/download_models.dart';
 import '../connect/connect_picker.dart';
 import '../downloads/downloads_service.dart';
+import '../downloads/series_download_sheet.dart';
 import '../player/decoder_probe.dart';
 import '../player/decoders.dart';
 import '../player/playback_service.dart';
@@ -713,6 +714,10 @@ class _Actions extends SignalWidget {
     final playback = getIt<PlaybackService>();
     final watch = getIt<WatchStateService>().of(work);
     final up = controller.upNext.value;
+    final seriesDownloads = seriesDownloadLabel(
+      work,
+      downloadsAllowed: controller.downloadsAllowed.value,
+    );
     final isContainer = work.isContainer;
     final resumeMs = !watch.played ? watch.positionMs ?? 0 : 0;
     final length = controller.edition.value?.runtimeMs ?? work.runtimeMs ?? 0;
@@ -764,6 +769,14 @@ class _Actions extends SignalWidget {
                   ),
                 ),
             ],
+          ),
+        if (seriesDownloads != null)
+          NfButton(
+            label: seriesDownloads,
+            icon: const Icon(PhosphorIconsRegular.downloadSimple),
+            style: NfButtonStyle.glass,
+            size: NfButtonSize.large,
+            onPressed: () => openSeriesDownloadsFor(work),
           ),
         if (!isContainer && resumeMs > 30000)
           NfIconButton.glass(
@@ -843,6 +856,13 @@ class _DownloadButton extends SignalWidget {
         icon: PhosphorIconsRegular.downloadSimple,
         label: 'Download',
         onPressed: controller.version.value == null ? null : _start,
+      );
+    }
+    if (item.isFinished && item.origin == OfflineOrigin.subscription) {
+      return NfIconButton.glass(
+        icon: PhosphorIconsRegular.downloadSimple,
+        label: 'Automatic download options',
+        onPressed: () => openSeriesDownloadItemMenu(item),
       );
     }
     if (item.isFinished) {

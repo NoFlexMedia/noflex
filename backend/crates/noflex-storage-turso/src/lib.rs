@@ -17,12 +17,12 @@ use noflex_core::{
 use noflex_storage::{
     domain::{
         AccountPurge, ActivityKind, ApiKey, AudioPrints, Chapter, ChaptersSource, Collection,
-        DeviceCode, Edition, EditionBook, EpgProgram, EpisodeAudioPrints, ExportJob,
-        ExportJobStatus, ExternalIdentity, Image, ImageSource, ImageTarget, Library, LiveTvChannel,
-        LiveTvSource, MediaFile, MediaRemoval, Playlist, PluginCollectionSync, PluginDataRemoval,
-        PluginKvApply, PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage, PluginOverrideRow,
-        PluginSettingWrite, PluginTaskPayload, PluginTaskState, ProviderTag, Recording,
-        RecordingSchedule, RecordingStatus, RefreshTokenLookup, ScanEvent, SegmentFetch,
+        DeviceCode, DeviceSeriesSubscription, Edition, EditionBook, EpgProgram, EpisodeAudioPrints,
+        ExportJob, ExportJobStatus, ExternalIdentity, Image, ImageSource, ImageTarget, Library,
+        LiveTvChannel, LiveTvSource, MediaFile, MediaRemoval, Playlist, PluginCollectionSync,
+        PluginDataRemoval, PluginKvApply, PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage,
+        PluginOverrideRow, PluginSettingWrite, PluginTaskPayload, PluginTaskState, ProviderTag,
+        Recording, RecordingSchedule, RecordingStatus, RefreshTokenLookup, ScanEvent, SegmentFetch,
         ServerReset, Session, SourceTag, Tag, TagAssignment, TagMetadataMerge, TagSummary,
         TrickplayAsset, User, UserData, UserPluginSecret, UserPreference, UserRestrictions,
         UserStateEntry, UserStateImport, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState,
@@ -596,6 +596,16 @@ impl Storage for TursoStore {
     ) -> StorageResult<Page<MediaRequest>> {
         let (_schema, conn) = self.reader().await?;
         repo::requests::list(&conn, filter).await
+    }
+    async fn recently_fulfilled_movie_requests(
+        &self,
+        user: UserId,
+        since: OffsetDateTime,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> StorageResult<Vec<WorkId>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::recently_fulfilled_movies(&conn, user, since, now, limit).await
     }
     async fn open_media_requests(
         &self,
@@ -2321,12 +2331,38 @@ impl Storage for TursoStore {
     }
     async fn devices_wanting_versions(&self) -> StorageResult<Vec<noflex_storage::domain::Device>> {
         let (_schema, conn) = self.reader().await?;
-        repo::devices::smart_transcode(&conn).await
+        repo::devices::wanting_versions(&conn).await
     }
     async fn delete_device(&self, user: UserId, id: noflex_core::DeviceId) -> StorageResult<bool> {
-        transact!(self, Lane::Concurrent, |conn| repo::devices::delete(
+        transact!(self, Lane::Serial, |conn| repo::devices::delete(
             conn, user, id
         ))
+    }
+    async fn device_series_subscriptions(
+        &self,
+        device: noflex_core::DeviceId,
+    ) -> StorageResult<Vec<DeviceSeriesSubscription>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::devices::subscriptions(&conn, device).await
+    }
+    async fn set_device_series_subscription(
+        &self,
+        owner: UserId,
+        subscription: &DeviceSeriesSubscription,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::devices::set_subscription(conn, owner, subscription)
+        })
+    }
+    async fn remove_device_series_subscription(
+        &self,
+        owner: UserId,
+        device: noflex_core::DeviceId,
+        series: WorkId,
+    ) -> StorageResult<bool> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::devices::remove_subscription(conn, owner, device, series)
+        })
     }
     async fn enqueue_optimized_version(
         &self,

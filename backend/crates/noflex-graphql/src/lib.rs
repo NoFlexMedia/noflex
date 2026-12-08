@@ -52,6 +52,7 @@ pub use photos::shared_photo_token_target;
 mod access;
 pub mod admin_status;
 mod auth;
+mod automatic_downloads;
 mod browse;
 mod collections;
 mod connect;
@@ -134,6 +135,7 @@ pub struct Query(
     playback::PlaybackQuery,
     browse::BrowseQuery,
     devices::DevicesQuery,
+    automatic_downloads::AutomaticDownloadsQuery,
     smart_marks::SmartMarksQuery,
     multi_server::MultiServerQuery,
     users::UsersQuery,
@@ -184,6 +186,7 @@ pub struct Mutation(
     CoreMutation,
     playback::PlaybackMutation,
     devices::DevicesMutation,
+    automatic_downloads::AutomaticDownloadsMutation,
     smart_marks::SmartMarksMutation,
     embedding::EmbeddingMutation,
     inference::InferenceMutation,

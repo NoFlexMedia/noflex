@@ -27,9 +27,9 @@ enum OfflineUse {
 
 enum OfflineStatus { queued, downloading, paused, complete, failed }
 
-/// Who decided this title should be on the device. Only smart ones are the
-/// server's to take back; what the viewer chose stays until they remove it.
-enum OfflineOrigin { smart, manual }
+/// Who decided this title should be on the device. Manual copies stay until
+/// the viewer removes them.
+enum OfflineOrigin { smart, manual, subscription }
 
 class OfflineSubtitle {
   const OfflineSubtitle({
@@ -82,6 +82,8 @@ class OfflineItem {
     required this.addedAt,
     this.directory,
     this.serverId,
+    this.subscriptionSeriesId,
+    this.mediaId,
     this.progress = 0,
     this.optimized = false,
     this.subtitles = const [],
@@ -102,6 +104,8 @@ class OfflineItem {
     addedAt: DateTime.parse(json['addedAt'] as String),
     directory: json['directory'] as String?,
     serverId: json['serverId'] as String?,
+    subscriptionSeriesId: json['subscriptionSeriesId'] as String?,
+    mediaId: json['mediaId'] as String?,
     progress: (json['progress'] as num?)?.toDouble() ?? 0,
     optimized: json['optimized'] as bool? ?? false,
     subtitles: [
@@ -131,6 +135,12 @@ class OfflineItem {
 
   /// The linked server it came from; null for the home server.
   final String? serverId;
+
+  /// The series responsible for a subscription copy, including while paused.
+  final String? subscriptionSeriesId;
+
+  /// The selected source, so a manual retry can ask for a fresh URL.
+  final String? mediaId;
   final double progress;
   final bool optimized;
   final List<OfflineSubtitle> subtitles;
@@ -149,9 +159,12 @@ class OfflineItem {
 
   OfflineItem copyWith({
     OfflineOrigin? origin,
+    String? subscriptionSeriesId,
+    String? mediaId,
     OfflineStatus? status,
     int? sizeBytes,
     double? progress,
+    bool? optimized,
     int? positionMs,
     bool? played,
     String? error,
@@ -169,8 +182,12 @@ class OfflineItem {
     addedAt: addedAt,
     directory: directory,
     serverId: serverId,
+    subscriptionSeriesId: origin != null && origin != OfflineOrigin.subscription
+        ? null
+        : subscriptionSeriesId ?? this.subscriptionSeriesId,
+    mediaId: mediaId ?? this.mediaId,
     progress: progress ?? this.progress,
-    optimized: optimized,
+    optimized: optimized ?? this.optimized,
     subtitles: subtitles ?? this.subtitles,
     posterFile: posterFile ?? this.posterFile,
     positionMs: positionMs ?? this.positionMs,
@@ -189,6 +206,9 @@ class OfflineItem {
     'addedAt': addedAt.toIso8601String(),
     'directory': directory,
     'serverId': serverId,
+    if (subscriptionSeriesId != null)
+      'subscriptionSeriesId': subscriptionSeriesId,
+    'mediaId': mediaId,
     'progress': progress,
     'optimized': optimized,
     'subtitles': [for (final subtitle in subtitles) subtitle.toJson()],
@@ -219,6 +239,8 @@ class PendingReport {
   final int positionMs;
   final bool played;
   final String? serverId;
+
+  (String?, String) get target => (serverId, workId);
 
   Map<String, dynamic> toJson() => {
     'workId': workId,

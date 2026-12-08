@@ -9,10 +9,13 @@ use async_graphql::{Request, Response};
 use futures::StreamExt;
 use noflex_auth::Principal;
 use noflex_core::{
-    EditionId, ImageKind, LibraryId, MediaFileId, TagId, TagTarget, UserId, WatchRoomId, WorkId,
-    WorkKind,
+    EditionId, ImageKind, LibraryId, MediaFileId, PlayTarget, TagId, TagTarget, UserId,
+    WatchRoomId, WorkId, WorkKind,
 };
-use noflex_graphql::{NoflexSchema, SchemaContext, WatchRoomBus, build_schema};
+use noflex_graphql::{
+    NoflexSchema, SchemaContext, WatchRoomBus, build_schema,
+    smart::{LikelyOptions, MarkedWorks, likely_watched, marked_works},
+};
 use noflex_storage::{
     RequestUser, Storage,
     domain::{
@@ -830,6 +833,180 @@ async fn e6_parental_policy_and_playback_authorization_are_uniform() {
             .execute(fixture::request(mutation, fixture.user))
             .await;
         assert_error(&response, "forbidden reportProgress", "target not found");
+    }
+}
+
+#[tokio::test]
+async fn smart_predictions_and_marks_respect_an_episodes_own_rating() {
+    let fixture = fixture::restrictions().await;
+    let store = fixture.store.as_ref();
+    let user = RequestUser {
+        user_id: fixture.user.user_id,
+        is_admin: false,
+    };
+    let mut series = fixture::work(fixture.library.id, "Show");
+    series.kind = WorkKind::Series;
+    store.upsert_work(&series).await.expect("series");
+    store
+        .assign_tag(
+            fixture.allowed_rating.id,
+            TagTarget::Work(series.id),
+            1.0,
+            "acceptance-test",
+        )
+        .await
+        .expect("series rating");
+    let mut season = fixture::work(fixture.library.id, "Season 1");
+    season.kind = WorkKind::Season;
+    season.parent_id = Some(series.id);
+    season.index_number = Some(1);
+    store.upsert_work(&season).await.expect("season");
+
+    let mut episodes = Vec::new();
+    for number in 1..=4 {
+        let mut episode = fixture::work(fixture.library.id, &format!("Episode {number}"));
+        episode.kind = WorkKind::Episode;
+        episode.parent_id = Some(season.id);
+        episode.parent_index = Some(1);
+        episode.index_number = Some(number);
+        store.upsert_work(&episode).await.expect("episode");
+        episodes.push(episode);
+    }
+    let ids = |works: Vec<Work>| works.into_iter().map(|work| work.id).collect::<Vec<_>>();
+    let now = OffsetDateTime::now_utc();
+    let recommend = || {
+        likely_watched(
+            store,
+            None,
+            user,
+            LikelyOptions {
+                lookahead_episodes: 0,
+                recommendations: 10,
+            },
+            now,
+        )
+    };
+    let before = ids(recommend().await.expect("recommendations"));
+    assert!(before.contains(&episodes[0].id));
+
+    let blocked = fixture::parental_tag("nc-17", "NC-17");
+    store.upsert_tag(&blocked).await.expect("blocked rating");
+    for episode in [&episodes[0], &episodes[2]] {
+        store
+            .assign_tag(
+                blocked.id,
+                TagTarget::Work(episode.id),
+                1.0,
+                "acceptance-test",
+            )
+            .await
+            .expect("episode rating");
+    }
+    let expected = before
+        .into_iter()
+        .filter(|id| *id != episodes[0].id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids(recommend().await.expect("recommendations")), expected);
+
+    store
+        .apply_watch_state(
+            user.user_id,
+            PlayTarget::Work(episodes[1].id),
+            false,
+            Some(1000),
+            now,
+        )
+        .await
+        .expect("continue watching");
+    let continuing = likely_watched(
+        store,
+        None,
+        user,
+        LikelyOptions {
+            lookahead_episodes: 2,
+            recommendations: 0,
+        },
+        now,
+    )
+    .await
+    .expect("lookahead");
+    assert_eq!(ids(continuing), [episodes[1].id, episodes[3].id]);
+
+    for work in [&series, &season] {
+        let selection = marked_works(store, user.user_id, work, now, 1)
+            .await
+            .expect("mark");
+        let MarkedWorks::Pending(marked) = selection else {
+            panic!("expected works to prepare, got {selection:?}");
+        };
+        assert_eq!(ids(marked), [episodes[1].id, episodes[3].id]);
+    }
+    assert!(matches!(
+        marked_works(store, user.user_id, &episodes[0], now, 0)
+            .await
+            .expect("direct mark"),
+        MarkedWorks::Blocked
+    ));
+
+    let watched_at = now + time::Duration::seconds(1);
+    for episode in &episodes[1..] {
+        store
+            .apply_watch_state(
+                user.user_id,
+                PlayTarget::Work(episode.id),
+                true,
+                None,
+                watched_at,
+            )
+            .await
+            .expect("watched since the mark");
+    }
+    for work in [&series, &season] {
+        assert!(matches!(
+            marked_works(store, user.user_id, work, now, 1)
+                .await
+                .expect("blocked mark"),
+            MarkedWorks::Blocked
+        ));
+    }
+
+    let mut policy = store
+        .get_user_restrictions(user.user_id)
+        .await
+        .expect("restriction policy")
+        .expect("restriction policy exists");
+    policy.allowed_parental_rating_ids.push(blocked.id);
+    store.set_user_restrictions(&policy).await.expect("grant");
+    for work in [&series, &season] {
+        let selection = marked_works(store, user.user_id, work, now, 1)
+            .await
+            .expect("mark after grant");
+        let MarkedWorks::Pending(marked) = selection else {
+            panic!("expected works to prepare, got {selection:?}");
+        };
+        assert_eq!(ids(marked), [episodes[0].id]);
+    }
+    store
+        .apply_watch_state(
+            user.user_id,
+            PlayTarget::Work(episodes[0].id),
+            true,
+            None,
+            watched_at,
+        )
+        .await
+        .expect("watched the last episode");
+    policy
+        .allowed_parental_rating_ids
+        .retain(|id| *id != blocked.id);
+    store.set_user_restrictions(&policy).await.expect("revoke");
+    for work in [&series, &season] {
+        assert!(matches!(
+            marked_works(store, user.user_id, work, now, 1)
+                .await
+                .expect("completed mark"),
+            MarkedWorks::Complete
+        ));
     }
 }
 

@@ -71,7 +71,7 @@ class GraphqlService {
   Client clientFor(ServerRef? server) {
     if (server == null) return client;
     return (_linked[(server.id, server.origin, server.apiKey)] ??=
-            _Transport.linked(server, _httpClient))
+            _Transport.linked(tokens, server, _httpClient))
         .client;
   }
 
@@ -240,19 +240,22 @@ class _Transport {
     void Function(bool open)? onSocket,
   }) => _Transport._(
     origin,
-    _HomeAuthLink(tokens),
+    _HomeAuthLink(tokens, origin),
     httpClient,
     () => tokens.accessToken ?? '',
     onSocket: onSocket,
   );
 
-  factory _Transport.linked(ServerRef server, http.Client httpClient) =>
-      _Transport._(
-        server.origin,
-        _BearerLink(server.apiKey),
-        httpClient,
-        () => server.apiKey,
-      );
+  factory _Transport.linked(
+    TokenStore tokens,
+    ServerRef server,
+    http.Client httpClient,
+  ) => _Transport._(
+    server.origin,
+    _BearerLink(tokens, server.apiKey),
+    httpClient,
+    () => server.apiKey,
+  );
 
   final String origin;
   late final Client client;
@@ -308,28 +311,60 @@ class _RefusalLink extends Link {
       });
 }
 
+/// Bind a queued operation to its profile before Ferry takes it up. [isCurrent]
+/// can also check the local state that produced the operation.
+Context profileRequest(ActiveProfile profile, {bool Function()? isCurrent}) =>
+    const Context().withEntry(_ProfileRequest(profile, isCurrent));
+
+class _ProfileRequest extends ContextEntry {
+  const _ProfileRequest(this.profile, this.isCurrent);
+  final ActiveProfile profile;
+  final bool Function()? isCurrent;
+
+  void check(TokenStore tokens) {
+    if (tokens.profile != profile || isCurrent?.call() == false) {
+      throw const SessionExpired();
+    }
+  }
+
+  @override
+  List<Object?> get fieldsForEquality => [profile, isCurrent];
+}
+
 class _BearerLink extends Link {
-  _BearerLink(this.token);
+  _BearerLink(this.tokens, this.token);
+  final TokenStore tokens;
   final String token;
   @override
-  Stream<Response> request(Request request, [NextLink? forward]) =>
-      forward!(_withBearer(request, token));
+  Stream<Response> request(Request request, [NextLink? forward]) async* {
+    request.context.entry<_ProfileRequest>()?.check(tokens);
+    yield* forward!(_withBearer(request, token));
+  }
 }
 
 /// Bearer header, plus one refresh and retry when the server rejects it.
 class _HomeAuthLink extends Link {
-  _HomeAuthLink(this.tokens);
+  _HomeAuthLink(this.tokens, this.origin);
   final TokenStore tokens;
+  final String origin;
 
   @override
-  Stream<Response> request(Request request, [NextLink? forward]) =>
-      _send(request, forward!, mayRefresh: true);
+  Stream<Response> request(Request request, [NextLink? forward]) => _send(
+    request,
+    forward!,
+    request.context.entry<_ProfileRequest>() ??
+        _ProfileRequest(tokens.profile, null),
+    mayRefresh: true,
+  );
 
   Stream<Response> _send(
     Request request,
-    NextLink forward, {
+    NextLink forward,
+    _ProfileRequest binding, {
     required bool mayRefresh,
   }) async* {
+    binding.check(tokens);
+    if (binding.profile.origin != origin) throw const SessionExpired();
     final sent = tokens.accessToken;
     try {
       await for (final response in forward(_withBearer(request, sent))) {
@@ -337,8 +372,9 @@ class _HomeAuthLink extends Link {
             response.errors?.any((e) => _authError.hasMatch(e.message)) ??
             false;
         if (refused && mayRefresh && tokens.hasSession) {
+          binding.check(tokens);
           await tokens.refresh(sent);
-          yield* _send(request, forward, mayRefresh: false);
+          yield* _send(request, forward, binding, mayRefresh: false);
           return;
         }
         yield response;
@@ -346,8 +382,9 @@ class _HomeAuthLink extends Link {
     } on HttpLinkServerException catch (error) {
       final status = error.response.statusCode;
       if (mayRefresh && tokens.hasSession && (status == 401 || status == 403)) {
+        binding.check(tokens);
         await tokens.refresh(sent);
-        yield* _send(request, forward, mayRefresh: false);
+        yield* _send(request, forward, binding, mayRefresh: false);
         return;
       }
       rethrow;

@@ -57,7 +57,7 @@ tool/make_decoder_probes.sh # regenerates assets/decoder-probes/
 
 ## Dependency injection
 
-Read services with `getIt<T>()` from `di.dart`, never Provider or `InheritedWidget`. `features/downloads/background_sync.dart` is the exception: it runs in its own isolate, with no `getIt`.
+Read services with `getIt<T>()` from `di.dart`, never Provider or `InheritedWidget`. Headless Photos backup runs in its own isolate, with no `getIt`.
 
 ## Navigation
 

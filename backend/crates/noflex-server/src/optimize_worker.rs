@@ -12,10 +12,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use noflex_core::{MediaFileId, OptimizedVersionId, UserId};
+use noflex_core::{MediaFileId, OptimizedVersionId, PixelFormat, UserId};
 use noflex_graphql::{
     PlaybackSessionService,
-    smart::{LikelyOptions, likely_watched, marked_works, playable_sources},
+    smart::{
+        LikelyOptions, MarkedWorks, marked_works, playable_sources, subscribed_episodes,
+        watch_predictions,
+    },
 };
 use noflex_plugin_host::{PluginRegistry, PressureHandle, pressure::Resource};
 use noflex_storage::{
@@ -26,8 +29,9 @@ use noflex_storage::{
     },
 };
 use noflex_transcoder::{
-    ClientCapabilities, DecideOptions, HwBackend, TonemapOptions, VideoPlan,
-    optimize::{DeviceTarget, OptimizeTarget, build_optimize_argv, plan_versions},
+    AudioPlan, ClientCapabilities, DecideOptions, HlsSegmentContainer, HwBackend, PlaybackRoute,
+    TonemapOptions, VideoPlan, decide,
+    optimize::{DeviceTarget, OptimizeTarget, build_optimize_argv, plan_versions, version_plays},
     package::finalize,
     probe::ProbeReport,
 };
@@ -52,9 +56,10 @@ const JOB_POLL: Duration = Duration::from_secs(2);
 const MAX_PAUSE: Duration = Duration::from_secs(30 * 60);
 const MAX_ATTEMPTS: u32 = 3;
 const MIB: u64 = 1024 * 1024;
-/// Where marked titles start in the queue: ahead of every guess, whose priorities
-/// count up from 0, and in the order they were marked.
+// Each tier counts up in its own range; predictions start at zero.
 const MARKED_PRIORITY: i32 = i32::MIN / 2;
+const SUBSCRIBED_PRIORITY: i32 = MARKED_PRIORITY / 2;
+const REQUEST_ASSIST_PRIORITY: i32 = i32::MAX;
 /// How long a finished copy stays once nothing wants it and nobody's played it.
 /// Predictions shift as people watch, so anything shorter would remake the same
 /// titles, and a day is longer than a viewer stays in the middle of one.
@@ -178,15 +183,23 @@ impl OptimizeWorker {
         })
     }
 
-    /// Bring the queue in line with what viewers have marked and are likely to
-    /// watch: queue what's missing, drop waiting jobs nobody wants now, remove
-    /// versions of files that have changed, sweep up copies left unwanted, and
-    /// evict over quota. Touches no running job. Returns the versions wanted.
+    /// Queue missing versions for marks, subscribed downloads and predictions;
+    /// prune stale or unwanted versions and evict over quota. Touches no running
+    /// job. Returns the versions wanted.
     pub async fn plan(&self) -> anyhow::Result<Keep> {
         let limits = self.limits().await?;
         // Before queuing: a stale row would block its replacement's key.
         self.remove_stale().await?;
         let devices = self.storage.devices_wanting_versions().await?;
+        let downloads_allowed = !devices.is_empty()
+            && self
+                .storage
+                .downloads_allowed()
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "smart transcoding: can't read download policy");
+                    false
+                });
         let now = OffsetDateTime::now_utc();
         let namespace = self
             .plugins
@@ -201,20 +214,36 @@ impl OptimizeWorker {
         // The same title for two users is one plan across all their devices.
         let mut wanted: HashMap<MediaFileId, Want> = HashMap::new();
         let mut targets_by_user: HashMap<UserId, Vec<DeviceTarget>> = HashMap::new();
+        let opts = self.decide_options();
         for (user, devices) in by_user {
             let Some(account) = self.storage.get_user(user).await? else {
                 continue;
             };
             let policy_limit = self.policy_limit(&account).await?;
-            let targets = devices
-                .iter()
-                .filter_map(|device| device_target(device, policy_limit))
-                .collect::<Vec<_>>();
+            let mut targets = Vec::new();
+            let mut download_targets = Vec::new();
+            for device in &devices {
+                let Some(target) = device_target(device, policy_limit) else {
+                    continue;
+                };
+                if downloads_allowed {
+                    if device.smart_downloads {
+                        download_targets.push(target.clone());
+                    }
+                    self.plan_subscriptions(device, &target, &opts, &limits, &mut wanted)
+                        .await?;
+                }
+                // A subscription alone doesn't opt the device into guesses
+                // or change the scope of an account-wide mark.
+                if device.smart_transcode || device.smart_downloads {
+                    targets.push(target);
+                }
+            }
             if targets.is_empty() {
                 continue;
             }
             targets_by_user.insert(user, targets.clone());
-            let likely = likely_watched(
+            let (likely, assist) = watch_predictions(
                 self.storage.as_ref(),
                 namespace.as_deref(),
                 RequestUser {
@@ -226,6 +255,7 @@ impl OptimizeWorker {
                     recommendations: self.config.recommendations,
                 },
                 now,
+                !download_targets.is_empty(),
             )
             .await?;
             for (priority, work) in likely.iter().enumerate() {
@@ -236,37 +266,98 @@ impl OptimizeWorker {
                         .add(priority as i32, &targets);
                 }
             }
+            if let Some(assist) = assist {
+                for media in playable_sources(self.storage.as_ref(), &assist.work).await? {
+                    let want = wanted.entry(media.id).or_insert_with(|| Want::new(media));
+                    Want::extend_targets(&mut want.request_targets, &download_targets);
+                }
+            }
         }
 
-        let opts = self.decide_options();
         let marks = self
             .plan_marks(&targets_by_user, &opts, &mut wanted)
             .await?;
 
-        let mut keep: Keep = HashSet::new();
+        let marked_sources: HashSet<_> = marks.iter().flat_map(|(_, ids)| ids).copied().collect();
+        let mut marked_versions = Keep::new();
+        let mut subscribed_versions = Keep::new();
+        let mut predicted_versions = Keep::new();
+        let mut keep = Keep::new();
         let mut prepared: HashSet<MediaFileId> = HashSet::new();
-        for want in wanted.values() {
+        for want in wanted.into_values() {
             let Ok(probe) = ProbeReport::deserialize(&want.media.probe.0) else {
                 continue;
             };
-            for target in plan_versions(&probe, &want.targets, &opts, &self.ladder) {
-                let estimate = target
-                    .estimated_bitrate_bps(&probe)
-                    .saturating_mul(probe.duration_ms.unwrap_or(0))
-                    / 8000;
-                if limits.version_cap_bytes.is_some_and(|cap| estimate > cap) {
+            let fits = |target: &OptimizeTarget| {
+                limits.version_cap_bytes.is_none_or(|cap| {
+                    estimated_size(target, &probe, probe.duration_ms.unwrap_or(0)) <= cap
+                })
+            };
+            let mut versions = plan_versions(&probe, &want.targets, &opts, &self.ladder)
+                .into_iter()
+                .filter(fits)
+                .map(|target| (want.priority, target))
+                .collect::<Vec<_>>();
+            if !versions.is_empty() {
+                prepared.insert(want.media.id);
+            }
+            // The existing protection for marked sources mustn't let another
+            // device's subscription-only version evict guesses.
+            let protect = |(_, target): &(i32, OptimizeTarget)| (want.media.id, target.key());
+            let marked = marked_sources.contains(&want.media.id);
+            if marked {
+                marked_versions.extend(versions.iter().map(protect));
+            }
+            // Let subscriptions promote only the exact variants they need,
+            // without changing the versions planned for other devices.
+            for (sub_priority, subscribed) in want.subscribed {
+                let key = subscribed.key();
+                if let Some((priority, shared)) =
+                    versions.iter_mut().find(|(_, target)| target.key() == key)
+                {
+                    *priority = (*priority).min(sub_priority);
+                    for device in subscribed.devices {
+                        if !shared.devices.contains(&device) {
+                            shared.devices.push(device);
+                        }
+                    }
+                } else {
+                    versions.push((sub_priority, subscribed));
+                }
+            }
+            // An assist must not change the variant or priority already wanted
+            // by a prediction or mark for the same source.
+            let mut request_targets = want.request_targets;
+            request_targets.retain(|request| !want.targets.iter().any(|t| t.id == request.id));
+            versions.extend(
+                plan_versions(&probe, &request_targets, &opts, &self.ladder)
+                    .into_iter()
+                    .filter(fits)
+                    .map(|target| {
+                        if marked {
+                            marked_versions.insert((want.media.id, target.key()));
+                        }
+                        (REQUEST_ASSIST_PRIORITY, target)
+                    }),
+            );
+            for (priority, target) in versions {
+                let key = target.key();
+                if !keep.insert((want.media.id, key.clone())) {
                     continue;
                 }
-                let key = target.key();
-                keep.insert((want.media.id, key.clone()));
-                prepared.insert(want.media.id);
+                // Ready rows retain their old priority; reclaim by this plan.
+                if (SUBSCRIBED_PRIORITY..0).contains(&priority) {
+                    subscribed_versions.insert((want.media.id, key.clone()));
+                } else if (0..REQUEST_ASSIST_PRIORITY).contains(&priority) {
+                    predicted_versions.insert((want.media.id, key.clone()));
+                }
                 self.storage
                     .enqueue_optimized_version(&OptimizedVersion {
                         id: OptimizedVersionId::new(),
                         media_file_id: want.media.id,
                         variant_key: key,
                         status: OptimizedVersionStatus::Queued,
-                        priority: want.priority,
+                        priority,
                         plan: serde_json::to_value(&target)?,
                         source_size: want.media.size_bytes,
                         source_mtime: want.media.mtime,
@@ -286,9 +377,7 @@ impl OptimizeWorker {
             }
         }
 
-        let mut marked_media: HashSet<MediaFileId> = HashSet::new();
         for (mark, needed) in &marks {
-            marked_media.extend(needed.iter().copied());
             let reached = needed
                 .iter()
                 .copied()
@@ -303,8 +392,104 @@ impl OptimizeWorker {
                 .record_smart_transcode_plan(mark, outcome, &reached)
                 .await?;
         }
-        self.prune(&keep, &marked_media, &limits).await?;
+        self.prune(
+            &keep,
+            &marked_versions,
+            &subscribed_versions,
+            &predicted_versions,
+            &limits,
+        )
+        .await?;
         Ok(keep)
+    }
+
+    /// Reserve space per device and whole episode, even for parts that need no encode.
+    async fn plan_subscriptions(
+        &self,
+        device: &Device,
+        target: &DeviceTarget,
+        opts: &DecideOptions,
+        limits: &Limits,
+        wanted: &mut HashMap<MediaFileId, Want>,
+    ) -> anyhow::Result<()> {
+        let mut remaining = device.download_budget_bytes.unwrap_or(u64::MAX);
+        if remaining == 0 {
+            return Ok(());
+        }
+        let mut target = target.clone();
+        target
+            .capabilities
+            .hls
+            .retain(|profile| profile.segment_container == HlsSegmentContainer::Fmp4);
+        'episodes: for (position, episode) in subscribed_episodes(self.storage.as_ref(), device)
+            .await?
+            .into_iter()
+            .enumerate()
+        {
+            let mut episode_remaining = remaining;
+            let mut parts = Vec::new();
+            for media in playable_sources(self.storage.as_ref(), &episode.work).await? {
+                let Some((bytes, version)) =
+                    self.subscription_part(&media, &target, opts, limits.version_cap_bytes)
+                else {
+                    continue 'episodes;
+                };
+                let Some(after) = episode_remaining.checked_sub(bytes) else {
+                    continue 'episodes;
+                };
+                episode_remaining = after;
+                if let Some(version) = version {
+                    parts.push((media, version));
+                }
+            }
+            remaining = episode_remaining;
+            let priority = ranked_priority(SUBSCRIBED_PRIORITY, position, -1);
+            for (media, version) in parts {
+                wanted
+                    .entry(media.id)
+                    .or_insert_with(|| Want::new(media))
+                    .subscribed
+                    .push((priority, version));
+            }
+            if remaining == 0 {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn subscription_part(
+        &self,
+        media: &MediaFile,
+        target: &DeviceTarget,
+        opts: &DecideOptions,
+        cap: Option<u64>,
+    ) -> Option<(u64, Option<OptimizeTarget>)> {
+        let probe = ProbeReport::deserialize(&media.probe.0).ok()?;
+        match decide(&probe, &target.capabilities, opts).route {
+            PlaybackRoute::Direct => return Some((media.size_bytes, None)),
+            // Live playback can fall back to MPEG-TS when no declared profile
+            // works, but a packaged download must play on this device.
+            PlaybackRoute::Transcoding { plan, .. }
+                if plan.segment_container != HlsSegmentContainer::Fmp4 =>
+            {
+                return None;
+            }
+            PlaybackRoute::Transcoding { .. } => {}
+        }
+        let version = plan_versions(&probe, std::slice::from_ref(target), opts, &self.ladder)
+            .into_iter()
+            .next()?;
+        let duration = probe.duration_ms.filter(|&ms| ms > 0)?;
+        let mut bytes = estimated_size(&version, &probe, duration);
+        if matches!(version.video, VideoPlan::Copy { .. }) {
+            bytes = bytes.max(media.size_bytes);
+        }
+        if bytes == 0 || cap.is_some_and(|cap| bytes > cap) {
+            return None;
+        }
+        planned_version_plays(probe, &version, &target.capabilities)
+            .then_some((bytes, Some(version)))
     }
 
     async fn policy_limit(&self, account: &User) -> anyhow::Result<Option<u64>> {
@@ -377,18 +562,28 @@ impl OptimizeWorker {
                     }
                 },
             };
-            let works = marked_works(
+            let works = match marked_works(
                 self.storage.as_ref(),
                 mark.user_id,
                 &work,
                 mark.created_at,
                 self.config.lookahead_episodes,
             )
-            .await?;
-            if works.is_empty() {
-                remove(&mark).await?;
-                continue;
-            }
+            .await?
+            {
+                MarkedWorks::Complete => {
+                    remove(&mark).await?;
+                    continue;
+                }
+                MarkedWorks::Blocked => {
+                    // Keep the mark waiting without any stale targets from an earlier plan.
+                    self.storage
+                        .record_smart_transcode_plan(&mark, SmartTranscodeOutcome::Planned, &[])
+                        .await?;
+                    continue;
+                }
+                MarkedWorks::Pending(works) => works,
+            };
             if targets.is_empty() {
                 self.storage
                     .record_smart_transcode_plan(&mark, SmartTranscodeOutcome::NoDevices, &[])
@@ -407,10 +602,10 @@ impl OptimizeWorker {
                     if needs_one {
                         needed.push(id);
                     }
-                    wanted
-                        .entry(id)
-                        .or_insert_with(|| Want::new(media))
-                        .add(MARKED_PRIORITY.saturating_add(position as i32), &targets);
+                    wanted.entry(id).or_insert_with(|| Want::new(media)).add(
+                        ranked_priority(MARKED_PRIORITY, position, SUBSCRIBED_PRIORITY - 1),
+                        &targets,
+                    );
                 }
             }
             planned.push((mark, needed));
@@ -448,24 +643,28 @@ impl OptimizeWorker {
     }
 
     /// Remove what nobody wants, whether or not there's room: a job at once, and
-    /// a finished copy after [`SWEEP_AFTER`]. Then make room. Versions of `marked`
-    /// files are never evicted while wanted. A marked job waiting on space can evict what's
-    /// only a guess, which a later plan queues again behind it.
+    /// a finished copy after [`SWEEP_AFTER`]. Then make room. Marked versions are
+    /// never evicted while wanted. A mark can displace unmarked copies; a
+    /// subscription only displaces predictions that haven't been played lately.
     async fn prune(
         &self,
         keep: &Keep,
-        marked: &HashSet<MediaFileId>,
+        marked: &Keep,
+        subscribed: &Keep,
+        predicted: &Keep,
         limits: &Limits,
     ) -> anyhow::Result<()> {
         let mut known = HashSet::new();
         let mut evictable = Vec::new();
         let mut guesses = Vec::new();
         let mut marked_waiting = false;
+        let mut subscribed_waiting = false;
         let mut used = 0_u64;
         let now = OffsetDateTime::now_utc();
         for version in self.storage.list_optimized_versions().await? {
-            let wanted = keep.contains(&(version.media_file_id, version.variant_key.clone()));
-            let is_marked = wanted && marked.contains(&version.media_file_id);
+            let key = (version.media_file_id, version.variant_key.clone());
+            let wanted = keep.contains(&key);
+            let is_marked = marked.contains(&key);
             // A failed version remembers not to retry only while it's still
             // wanted; dropping it lets a later plan try again.
             let unwanted_job = matches!(
@@ -493,7 +692,10 @@ impl OptimizeWorker {
                 }
             }
             known.insert(version.id);
-            marked_waiting |= is_marked && version.status == OptimizedVersionStatus::Queued;
+            if version.status == OptimizedVersionStatus::Queued {
+                marked_waiting |= is_marked;
+                subscribed_waiting |= subscribed.contains(&key);
+            }
             if version.status == OptimizedVersionStatus::Ready {
                 used += version.size_bytes.unwrap_or(0);
                 if !wanted {
@@ -504,9 +706,10 @@ impl OptimizeWorker {
             }
         }
 
-        evictable.sort_by_key(|version| version.last_used_at.or(version.finished_at));
+        let oldest = |version: &OptimizedVersion| version.last_used_at.or(version.finished_at);
+        evictable.sort_by_key(oldest);
         if marked_waiting {
-            guesses.sort_by_key(|version| version.last_used_at.or(version.finished_at));
+            guesses.sort_by_key(oldest);
             evictable.append(&mut guesses);
         }
         for version in evictable {
@@ -518,6 +721,31 @@ impl OptimizeWorker {
             used = used.saturating_sub(version.size_bytes.unwrap_or(0));
             known.remove(&version.id);
             self.remove(&version).await?;
+        }
+        if !marked_waiting
+            && subscribed_waiting
+            && limits.quota_bytes > 0
+            && used >= limits.quota_bytes
+        {
+            guesses.retain(|version| {
+                predicted.contains(&(version.media_file_id, version.variant_key.clone()))
+                    && version
+                        .last_used_at
+                        .is_none_or(|at| now - at >= SWEEP_AFTER)
+                    && version.size_bytes.unwrap_or(0) > 0
+            });
+            // Don't displace a playable copy for an encode that must wait anyway.
+            if !guesses.is_empty() && self.playback_idle().await {
+                guesses.sort_by_key(oldest);
+                for version in guesses {
+                    used = used.saturating_sub(version.size_bytes.unwrap_or(0));
+                    known.remove(&version.id);
+                    self.remove(&version).await?;
+                    if used < limits.quota_bytes {
+                        break;
+                    }
+                }
+            }
         }
         self.remove_orphan_files(&known, &limits.dir).await
     }
@@ -848,11 +1076,69 @@ fn raw_path(dir: &Path, id: OptimizedVersionId) -> PathBuf {
     dir.join(format!("{id}.raw.mp4"))
 }
 
+fn ranked_priority(first: i32, position: usize, last: i32) -> i32 {
+    first
+        .saturating_add(i32::try_from(position).unwrap_or(i32::MAX))
+        .min(last)
+}
+
+fn estimated_size(target: &OptimizeTarget, probe: &ProbeReport, duration_ms: u64) -> u64 {
+    target
+        .estimated_bitrate_bps(probe)
+        .saturating_mul(duration_ms)
+        / 8000
+}
+
+/// Check the packaged codecs, which can differ from the live plan (notably its
+/// choice of audio encoder). The actual output bitrate isn't known until the encode.
+fn planned_version_plays(
+    mut probe: ProbeReport,
+    target: &OptimizeTarget,
+    capabilities: &ClientCapabilities,
+) -> bool {
+    probe.container = Some("mov".into());
+    probe.format_bit_rate = None;
+    if let Some(video) = &mut probe.video {
+        match target.video {
+            VideoPlan::Encode {
+                codec,
+                width,
+                height,
+                profile,
+                ..
+            } => {
+                video.codec = codec;
+                video.width = width;
+                video.height = height;
+                video.profile = Some(profile);
+                video.level = None;
+                video.bit_depth = Some(8);
+                video.pixel_format = Some(PixelFormat::Yuv420p);
+                video.transfer = None;
+                video.dovi_profile = None;
+            }
+            VideoPlan::Copy { range, .. } if !range.dovi_over_hls() => video.dovi_profile = None,
+            _ => {}
+        }
+    }
+    for audio in &target.audio {
+        if let AudioPlan::Encode { codec, channels } = audio.plan
+            && let Some(track) = probe.audio.get_mut(audio.stream)
+        {
+            track.codec = codec.as_str().into();
+            track.channels = channels;
+        }
+    }
+    version_plays(&probe, capabilities)
+}
+
 /// A source and the devices that want it.
 struct Want {
     media: MediaFile,
     priority: i32,
     targets: Vec<DeviceTarget>,
+    subscribed: Vec<(i32, OptimizeTarget)>,
+    request_targets: Vec<DeviceTarget>,
 }
 
 impl Want {
@@ -861,6 +1147,8 @@ impl Want {
             media,
             priority: i32::MAX,
             targets: Vec::new(),
+            subscribed: Vec::new(),
+            request_targets: Vec::new(),
         }
     }
 
@@ -868,9 +1156,13 @@ impl Want {
     /// mark can both name a device.
     fn add(&mut self, priority: i32, targets: &[DeviceTarget]) {
         self.priority = self.priority.min(priority);
+        Self::extend_targets(&mut self.targets, targets);
+    }
+
+    fn extend_targets(known: &mut Vec<DeviceTarget>, targets: &[DeviceTarget]) {
         for target in targets {
-            if !self.targets.iter().any(|known| known.id == target.id) {
-                self.targets.push(target.clone());
+            if !known.iter().any(|existing| existing.id == target.id) {
+                known.push(target.clone());
             }
         }
     }

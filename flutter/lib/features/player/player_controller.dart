@@ -31,6 +31,7 @@ import '../../models/work.dart';
 import '../../services/graphql.dart';
 import '../../services/session.dart';
 import '../../services/toast_service.dart';
+import '../../services/tokens.dart';
 import '../../services/watch_state.dart';
 import '../downloads/downloads_service.dart';
 import 'decoder_probe.dart';
@@ -82,9 +83,13 @@ class PlaybackStats {
 /// about the last stream carries over, and an [PlayerController._open] that's
 /// been overtaken sees it's no longer the one open.
 class _Opened {
-  _Opened(this.playback);
+  _Opened(this.playback, this.profile);
 
   final ActivePlayback playback;
+  final ActiveProfile profile;
+
+  String? get serverId =>
+      playback.offline?.serverId ?? playback.work?.server?.id;
 
   /// The stream's playlist covers the whole title, so every seek is native.
   bool wholeTitle = false;
@@ -450,7 +455,10 @@ class PlayerController {
   bool _stale(_Opened opened) => _disposed || !identical(_opened, opened);
 
   Future<void> _open(ActivePlayback next) async {
-    final opened = _opened = _Opened(next);
+    final opened = _opened = _Opened(
+      next,
+      _opened?.profile ?? _graphql.tokens.profile,
+    );
     // One sync per room, kept across restarts so its sequence numbers carry on.
     if (next.room?.id != _room?.room.id) {
       _room?.dispose();
@@ -690,10 +698,27 @@ class PlayerController {
     }
   }
 
+  bool _ownsProgress(_Opened opened) {
+    final profile = opened.profile;
+    final offline = opened.playback.offline;
+    return profile.userId != null &&
+        profile == _graphql.tokens.profile &&
+        (offline == null || offline.accountId == profile.userId);
+  }
+
   Future<void> _report(GPlaybackState state) async {
-    final current = _current;
+    final opened = _opened;
+    final current = opened?.playback;
     final work = current?.work;
-    if (work == null || current!.live || restarting.value != null) return;
+    if (opened == null ||
+        work == null ||
+        current!.live ||
+        restarting.value != null ||
+        !_ownsProgress(opened)) {
+      return;
+    }
+    final profile = opened.profile;
+    final serverId = opened.serverId;
     final positionMs = _sourceTime < 0 ? 0 : _sourceTime;
     final watch = getIt<WatchStateService>();
     final previous =
@@ -701,18 +726,28 @@ class PlayerController {
     watch.set(work.id, previous.copyWith(positionMs: positionMs));
     final downloads = getIt<DownloadsService>();
     if (current.offline != null) {
-      downloads.recordProgress(work.id, positionMs: positionMs);
+      downloads.recordProgress(
+        work.id,
+        positionMs: positionMs,
+        profile: profile,
+        serverId: serverId,
+      );
     }
     try {
+      if (serverId != null && work.server == null) {
+        throw const ServerUnreachable();
+      }
       final data = await _graphql.run(
         GReportProgressReq(
-          (b) => b.vars
-            ..id = work.id
-            ..position = positionMs
-            ..state = state,
+          (b) => b
+            ..context = profileRequest(profile)
+            ..vars.id = work.id
+            ..vars.position = positionMs
+            ..vars.state = state,
         ),
         server: work.server,
       );
+      if (!_ownsProgress(opened)) return;
       final answer = data.reportProgress;
       watch.set(
         work.id,
@@ -724,10 +759,12 @@ class PlayerController {
       );
     } on Exception {
       // Carried to the server once it's back; see DownloadsService.
+      if (!_ownsProgress(opened)) return;
       downloads.queueProgress(
         work.id,
         positionMs: positionMs,
-        server: work.server,
+        profile: profile,
+        serverId: serverId,
       );
     }
   }
@@ -780,8 +817,9 @@ class PlayerController {
   }
 
   Future<void> _onEnded() async {
-    final current = _current;
-    if (current == null || _opened?.finished != false) return;
+    final opened = _opened;
+    if (opened == null || opened.finished) return;
+    final current = opened.playback;
     // libmpv reports a stream it lost the same way, so a server or network going
     // away mid-film would otherwise mark it watched and close the player.
     if (!current.live &&
@@ -797,7 +835,9 @@ class PlayerController {
       if (await _service.playNextPart()) return;
     }
     final work = current.work;
-    if (work != null && !current.live) {
+    if (work != null && !current.live && _ownsProgress(opened)) {
+      final profile = opened.profile;
+      final serverId = opened.serverId;
       // The server infers completion from progress, but only with a known runtime.
       final watch = getIt<WatchStateService>();
       final previous =
@@ -807,19 +847,31 @@ class PlayerController {
         work.id,
         positionMs: 0,
         played: true,
+        profile: profile,
+        serverId: serverId,
       );
       try {
+        if (serverId != null && work.server == null) {
+          throw const ServerUnreachable();
+        }
         await _graphql.run(
-          GMarkPlayedReq((b) => b.vars.id = work.id),
+          GMarkPlayedReq(
+            (b) => b
+              ..context = profileRequest(profile)
+              ..vars.id = work.id,
+          ),
           server: work.server,
         );
       } on Exception {
-        getIt<DownloadsService>().queueProgress(
-          work.id,
-          positionMs: 0,
-          played: true,
-          server: work.server,
-        );
+        if (_ownsProgress(opened)) {
+          getIt<DownloadsService>().queueProgress(
+            work.id,
+            positionMs: 0,
+            played: true,
+            profile: profile,
+            serverId: serverId,
+          );
+        }
       }
     }
     if (nextUp.value != null && _autoplayNext) {

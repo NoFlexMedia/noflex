@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use noflex_core::{DeviceId, UserId};
+use noflex_core::{DeviceId, UserId, WorkId};
 use noflex_storage::{
-    domain::Device,
+    domain::{Device, DeviceSeriesSubscription},
     error::{StorageError, StorageResult},
 };
 use turso::{Connection, Value};
@@ -18,6 +18,8 @@ use crate::{
 const COLUMNS: &str = "id, user_id, name, capabilities_json, smart_transcode, max_bitrate_bps, \
     allowed_video_codecs_json, smart_downloads, download_budget_bytes, downloads_wifi_only, \
     created_at, last_seen_at, client";
+
+const MAX_SERIES_PER_DEVICE: i64 = 20;
 
 // The WHERE keeps one user from taking over another's device id: the row
 // stays as it was, and the caller sees no rows returned.
@@ -118,13 +120,120 @@ pub(crate) async fn for_user(conn: &Connection, user: UserId) -> StorageResult<V
     .await
 }
 
-pub(crate) async fn smart_transcode(conn: &Connection) -> StorageResult<Vec<Device>> {
+/// Includes subscription-only devices without changing their smart settings.
+pub(crate) async fn wanting_versions(conn: &Connection) -> StorageResult<Vec<Device>> {
     select(
         conn,
-        "WHERE smart_transcode = 1 OR smart_downloads = 1",
+        "WHERE smart_transcode = 1 OR smart_downloads = 1 OR EXISTS ( \
+             SELECT 1 FROM device_series_subscriptions s WHERE s.device_id = devices.id AND s.paused = 0 \
+         )",
         vec![],
     )
     .await
+}
+
+/// Includes paused subscriptions; the caller applies user visibility when needed.
+pub(crate) async fn subscriptions(
+    conn: &Connection,
+    device: DeviceId,
+) -> StorageResult<Vec<DeviceSeriesSubscription>> {
+    let mut rows = conn
+        .query(
+            "SELECT series_id, episode_count, paused FROM device_series_subscriptions \
+             WHERE device_id = ?1 ORDER BY series_id",
+            vec![Value::Blob(uuid_to_blob(device.into_uuid()))],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let get = |index| row.get_value(index).map_err(map_turso);
+        out.push(DeviceSeriesSubscription {
+            device_id: device,
+            series_id: WorkId::from_uuid(blob_to_uuid(col_blob(&get(0)?)?)?),
+            episode_count: col_int(&get(1)?)? as u32,
+            paused: col_int(&get(2)?)? != 0,
+        });
+    }
+    Ok(out)
+}
+
+/// Must run in a serial transaction: eligibility and the cap depend on other rows.
+pub(crate) async fn set_subscription(
+    conn: &Connection,
+    owner: UserId,
+    subscription: &DeviceSeriesSubscription,
+) -> StorageResult<()> {
+    let device = Value::Blob(uuid_to_blob(subscription.device_id.into_uuid()));
+    let series = Value::Blob(uuid_to_blob(subscription.series_id.into_uuid()));
+    let others = {
+        let mut rows = conn
+            .query(
+                "SELECT (SELECT COUNT(*) FROM device_series_subscriptions \
+                         WHERE device_id = ?1 AND series_id != ?2) \
+                 FROM devices WHERE id = ?1 AND user_id = ?3 \
+                   AND EXISTS (SELECT 1 FROM works WHERE id = ?2 AND kind = 'series')",
+                vec![
+                    device.clone(),
+                    series.clone(),
+                    Value::Blob(uuid_to_blob(owner.into_uuid())),
+                ],
+            )
+            .await
+            .map_err(map_turso)?;
+        let row = rows
+            .next()
+            .await
+            .map_err(map_turso)?
+            .ok_or(StorageError::NotFound)?;
+        col_int(&row.get_value(0).map_err(map_turso)?)?
+    };
+    if !(1..=20).contains(&subscription.episode_count) {
+        return Err(StorageError::InvalidInput(
+            "episode count must be 1 to 20".into(),
+        ));
+    }
+    if others >= MAX_SERIES_PER_DEVICE {
+        return Err(StorageError::InvalidInput(
+            "a device can subscribe to at most 20 series".into(),
+        ));
+    }
+    conn.execute(
+        "INSERT INTO device_series_subscriptions (device_id, series_id, episode_count, paused) \
+         VALUES (?1, ?2, ?3, ?4) ON CONFLICT(device_id, series_id) DO UPDATE SET \
+             episode_count = excluded.episode_count, paused = excluded.paused",
+        vec![
+            device,
+            series,
+            Value::Integer(i64::from(subscription.episode_count)),
+            Value::Integer(subscription.paused.into()),
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
+/// Removes only subscriptions on a device that belongs to `owner`.
+pub(crate) async fn remove_subscription(
+    conn: &Connection,
+    owner: UserId,
+    device: DeviceId,
+    series: WorkId,
+) -> StorageResult<bool> {
+    let removed = conn
+        .execute(
+            "DELETE FROM device_series_subscriptions WHERE device_id = ?1 AND series_id = ?2 \
+             AND EXISTS (SELECT 1 FROM devices WHERE id = ?1 AND user_id = ?3)",
+            vec![
+                Value::Blob(uuid_to_blob(device.into_uuid())),
+                Value::Blob(uuid_to_blob(series.into_uuid())),
+                Value::Blob(uuid_to_blob(owner.into_uuid())),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    Ok(removed > 0)
 }
 
 pub(crate) async fn delete(conn: &Connection, user: UserId, id: DeviceId) -> StorageResult<bool> {

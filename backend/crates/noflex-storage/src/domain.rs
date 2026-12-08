@@ -1293,6 +1293,17 @@ pub struct Device {
     pub last_seen_at: OffsetDateTime,
 }
 
+/// A series a device keeps upcoming episodes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+pub struct DeviceSeriesSubscription {
+    pub device_id: DeviceId,
+    pub series_id: WorkId,
+    /// How many upcoming episodes to keep, from 1 to 20.
+    pub episode_count: u32,
+    /// A paused subscription keeps its settings but does not request episodes.
+    pub paused: bool,
+}
+
 /// Where an [`OptimizedVersion`] is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 pub enum OptimizedVersionStatus {

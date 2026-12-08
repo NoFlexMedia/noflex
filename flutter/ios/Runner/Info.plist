@@ -4,7 +4,6 @@
 	<dict>
 		<key>BGTaskSchedulerPermittedIdentifiers</key>
 		<array>
-			<string>dev.noflex.app.smartDownloads</string>
 			<string>dev.noflex.app.photoBackup</string>
 		</array>
 		<key>CADisableMinimumFrameDurationOnPhone</key>

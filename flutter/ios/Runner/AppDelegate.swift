@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import BackgroundTasks
 import Flutter
 import UIKit
 import workmanager_apple
@@ -9,12 +10,8 @@ import workmanager_apple
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    // Must match the Info.plist identifier and scheduleSmartSync. iOS treats the
-    // hour as a floor and runs it when it sees fit.
-    WorkmanagerPlugin.registerPeriodicTask(
-      withIdentifier: "dev.noflex.app.smartDownloads",
-      earliestBeginInSeconds: NSNumber(value: 60 * 60)
-    )
+    // A previous install may still have a request from the old manifest writer.
+    BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: "dev.noflex.app.smartDownloads")
     // Camera-roll backup; must match the Info.plist identifier and
     // schedulePhotoBackup, which asks again after each run.
     WorkmanagerPlugin.registerBGProcessingTask(withIdentifier: "dev.noflex.app.photoBackup")

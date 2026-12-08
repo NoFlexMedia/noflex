@@ -5,14 +5,18 @@
 // whichever holds it.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:ferry/ferry.dart' show OperationRequest;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/di.dart';
 import 'package:noflex/features/books/audiobook_engine.dart';
 import 'package:noflex/features/books/audiobook_service.dart';
 import 'package:noflex/features/books/books.dart';
+import 'package:noflex/features/downloads/downloads_service.dart';
+import 'package:noflex/graphql/queries/__generated__/set_playback_speed.req.gql.dart';
 import 'package:noflex/models/work.dart';
 import 'package:noflex/services/graphql.dart';
 import 'package:noflex/services/playback_focus.dart';
@@ -65,6 +69,7 @@ class _Side {
 class _BookAudio implements BookAudio {
   final _playing = StreamController<bool>.broadcast(sync: true);
   var isPlaying = false;
+  double rate = 1;
 
   void _set(bool now) {
     isPlaying = now;
@@ -89,7 +94,7 @@ class _BookAudio implements BookAudio {
   Future<void> seek(Duration to) async {}
 
   @override
-  Future<void> setRate(double rate) async {}
+  Future<void> setRate(double value) async => rate = value;
 
   @override
   Future<void> setVolume(double volume) async {}
@@ -120,12 +125,34 @@ class _BookAudio implements BookAudio {
 }
 
 class _Graphql extends Fake implements GraphqlService {
+  var sent = 0;
+  final speedServers = <String?>[];
+  Completer<void>? gate;
+
   @override
   Future<TData> run<TData, TVars>(
     OperationRequest<TData, TVars> request, {
     ServerRef? server,
     Duration timeout = const Duration(seconds: 30),
-  }) async => throw Exception('offline');
+  }) async {
+    sent++;
+    if (request is GSetPlaybackSpeedReq) speedServers.add(server?.id);
+    await gate?.future;
+    throw const ServerUnreachable();
+  }
+}
+
+class _Downloads extends Fake implements DownloadsService {
+  final queued = <(String?, String?)>[];
+
+  @override
+  void queueProgress(
+    String workId, {
+    required int positionMs,
+    required ActiveProfile profile,
+    bool played = false,
+    String? serverId,
+  }) => queued.add((profile.userId, serverId));
 }
 
 const _work = WorkSummary(
@@ -215,12 +242,31 @@ void main() {
   group('the audiobook service', () {
     late _BookAudio audio;
     late AudiobookService books;
+    late _Graphql graphql;
+    late _Downloads downloads;
+    late TokenStore tokens;
+
+    setUpAll(() async {
+      final dir = await Directory.systemTemp.createTemp('noflex-audio');
+      const channel = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (_) async => dir.path);
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(channel, null);
+        await dir.delete(recursive: true);
+      });
+    });
 
     setUp(() {
       audio = _BookAudio();
+      graphql = _Graphql();
+      downloads = _Downloads();
+      tokens = TokenStore();
       getIt
-        ..registerSingleton(TokenStore())
-        ..registerSingleton<GraphqlService>(_Graphql())
+        ..registerSingleton(tokens)
+        ..registerSingleton<GraphqlService>(graphql)
+        ..registerSingleton<DownloadsService>(downloads)
         ..registerSingleton(WatchStateService())
         ..registerSingleton(ToastService())
         ..registerSingleton(focus);
@@ -230,6 +276,96 @@ void main() {
       await books.dispose();
       await getIt.reset();
     });
+
+    test(
+      'the final report for an old profile does not queue on switch',
+      () async {
+        tokens.activeId.value = 'vera';
+        await books.startBook(
+          const Audiobook(
+            work: _work,
+            editionId: '',
+            editionName: '',
+            parts: [
+              BookPart(id: 'p', index: 0, durationMs: 60000, offsetMs: 0),
+            ],
+            chapters: [],
+            sources: ['file:///book.m4b'],
+          ),
+          0,
+        );
+        graphql.gate = Completer<void>();
+        await books.pause();
+        expect(graphql.sent, 1);
+
+        tokens.activeId.value = 'kid';
+        graphql.gate!.complete();
+        await pumpEventQueue();
+
+        expect(graphql.sent, 1);
+        expect(downloads.queued, isEmpty);
+      },
+    );
+
+    test('an unavailable linked book queues progress and keeps speed changes local', () async {
+      tokens.activeId.value = 'vera';
+      await books.startBook(
+        const Audiobook(
+          work: _work,
+          editionId: '',
+          editionName: '',
+          parts: [BookPart(id: 'p', index: 0, durationMs: 60000, offsetMs: 0)],
+          chapters: [],
+          sources: ['file:///book.m4b'],
+          offlineServerId: 'neighbor',
+        ),
+        0,
+      );
+      await books.pause();
+
+      expect(graphql.sent, 0);
+      expect(downloads.queued, [('vera', 'neighbor')]);
+      await books.setSpeed(1.5);
+      expect((books.speed.value, audio.rate), (1.5, 1.5));
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(graphql.speedServers, isEmpty);
+    });
+
+    test(
+      'debounced speed writes use the linked server only for the same profile',
+      () async {
+        tokens.activeId.value = 'vera';
+        await books.startBook(
+          Audiobook(
+            work: _work.withServer(
+              const ServerRef(
+                id: 'neighbor',
+                name: 'Neighbor',
+                origin: 'http://neighbor',
+                apiKey: 'key',
+              ),
+            ),
+            editionId: '',
+            editionName: '',
+            parts: const [
+              BookPart(id: 'p', index: 0, durationMs: 60000, offsetMs: 0),
+            ],
+            chapters: const [],
+            sources: const ['file:///book.m4b'],
+            offlineServerId: 'neighbor',
+          ),
+          0,
+        );
+        await books.setSpeed(1.5);
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        expect(graphql.speedServers, ['neighbor']);
+
+        await books.setSpeed(2);
+        tokens.activeId.value = 'kid';
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        expect(graphql.speedServers, ['neighbor']);
+      },
+    );
 
     test('a book and a video never play at once', () async {
       final video = _Side(focus, PlaybackKind.video)..play();

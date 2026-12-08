@@ -18,20 +18,20 @@ use tokio::io::AsyncWrite;
 use crate::{
     domain::{
         AccountPurge, ActivityEntry, ActivityKind, ApiKey, AudioPrints, BookGroup, ChaptersSource,
-        Collection, ContentCategoryCount, Device, DeviceCode, DownloadedSubtitle, Edition,
-        EditionBook, EmbeddingEndpoint, EmbeddingModel, EpgProgram, EpisodeAudioPrints,
-        ExportFormat, ExportJob, ExportJobStatus, ExternalIdentity, HistoryPage, Image,
-        ImageSource, ImageTarget, InferenceDevice, Invite, Library, LinkedServer, LiveTvChannel,
-        LiveTvSource, LocalEmbeddingModel, MediaFile, OptimizedVersion, OptimizedVersionStats,
-        OptimizedVersionStatus, PlaySession, Playlist, PluginCollectionSync, PluginDataRemoval,
-        PluginKvApply, PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage, PluginOverrideRow,
-        PluginSettingWrite, PluginTaskPayload, PluginTaskState, PluginWebhook, ProviderTag,
-        Recording, RecordingSchedule, RecordingStatus, RefreshTokenLookup, ScanEvent, SegmentFetch,
-        ServerReset, Session, SmartTranscodeMark, SmartTranscodeOutcome, SmartTranscodingSettings,
-        SourceTag, Tag, TagAssignment, TagMetadataMerge, TagSummary, TrickplayAsset, User,
-        UserData, UserPluginSecret, UserPreference, UserRestrictions, UserStateEntry,
-        UserStateImport, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, WatchedWork, Work,
-        WorkFeatures,
+        Collection, ContentCategoryCount, Device, DeviceCode, DeviceSeriesSubscription,
+        DownloadedSubtitle, Edition, EditionBook, EmbeddingEndpoint, EmbeddingModel, EpgProgram,
+        EpisodeAudioPrints, ExportFormat, ExportJob, ExportJobStatus, ExternalIdentity,
+        HistoryPage, Image, ImageSource, ImageTarget, InferenceDevice, Invite, Library,
+        LinkedServer, LiveTvChannel, LiveTvSource, LocalEmbeddingModel, MediaFile,
+        OptimizedVersion, OptimizedVersionStats, OptimizedVersionStatus, PlaySession, Playlist,
+        PluginCollectionSync, PluginDataRemoval, PluginKvApply, PluginKvEntry, PluginKvOp,
+        PluginKvScope, PluginKvUsage, PluginOverrideRow, PluginSettingWrite, PluginTaskPayload,
+        PluginTaskState, PluginWebhook, ProviderTag, Recording, RecordingSchedule, RecordingStatus,
+        RefreshTokenLookup, ScanEvent, SegmentFetch, ServerReset, Session, SmartTranscodeMark,
+        SmartTranscodeOutcome, SmartTranscodingSettings, SourceTag, Tag, TagAssignment,
+        TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData, UserPluginSecret,
+        UserPreference, UserRestrictions, UserStateEntry, UserStateImport, VideoScan, WatchRoom,
+        WatchRoomMember, WatchRoomState, WatchedWork, Work, WorkFeatures,
     },
     error::StorageResult,
     photo_edits::{EditRender, PhotoEdit, PhotoEditRecipe},
@@ -334,6 +334,17 @@ pub trait Storage:
         &self,
         filter: &RequestFilter,
     ) -> StorageResult<Page<MediaRequest>>;
+    /// Up to `limit` local movie IDs from a bounded sample of `user`'s newest
+    /// requests. Only their own unshared requests still available and first
+    /// fulfilled in `[since, now]` count. Newest fulfillment first, breaking
+    /// ties by descending request ID. The caller checks access and playability.
+    async fn recently_fulfilled_movie_requests(
+        &self,
+        user: UserId,
+        since: OffsetDateTime,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> StorageResult<Vec<WorkId>>;
     /// Every request of `kind` that isn't final and carries any of `ids`:
     /// the open requests for that title. Empty `ids` find none.
     async fn open_media_requests(
@@ -1665,10 +1676,35 @@ pub trait Storage:
     async fn upsert_device(&self, device: &Device) -> StorageResult<()>;
     async fn get_device(&self, id: DeviceId) -> StorageResult<Option<Device>>;
     async fn devices_for_user(&self, user: UserId) -> StorageResult<Vec<Device>>;
-    /// Devices with smart transcoding or smart downloads on, across users.
+    /// Devices with smart transcoding, smart downloads, or at least one unpaused
+    /// series subscription, across users.
     async fn devices_wanting_versions(&self) -> StorageResult<Vec<Device>>;
     /// Whether `user` had such a device to remove.
     async fn delete_device(&self, user: UserId, id: DeviceId) -> StorageResult<bool>;
+    /// All subscriptions for a device, including paused ones. Callers exposing
+    /// these to a user must check device ownership and ordinary work visibility.
+    async fn device_series_subscriptions(
+        &self,
+        device: DeviceId,
+    ) -> StorageResult<Vec<DeviceSeriesSubscription>>;
+    /// Set the subscription for a series on a device the owner registered.
+    /// An absent or foreign device, or a target that is not an existing series,
+    /// is [`StorageError::NotFound`][crate::error::StorageError::NotFound].
+    /// Exceeding 20 subscriptions (including paused ones) or setting an episode
+    /// count outside 1 through 20 is [`StorageError::InvalidInput`][crate::error::StorageError::InvalidInput].
+    async fn set_device_series_subscription(
+        &self,
+        owner: UserId,
+        subscription: &DeviceSeriesSubscription,
+    ) -> StorageResult<()>;
+    /// Remove a subscription, returning false if it is absent or the device
+    /// does not belong to the owner.
+    async fn remove_device_series_subscription(
+        &self,
+        owner: UserId,
+        device: DeviceId,
+        series: WorkId,
+    ) -> StorageResult<bool>;
 
     /// Queue a version, or re-prioritize one that's still waiting. A version
     /// of the same media file and key in any other state is left alone, except

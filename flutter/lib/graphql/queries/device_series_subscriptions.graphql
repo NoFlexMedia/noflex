@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+query DeviceSeriesSubscriptions($deviceId: ID!) {
+  deviceSeriesSubscriptions(deviceId: $deviceId) {
+    seriesId
+    episodeCount
+    paused
+    series { id title }
+  }
+}

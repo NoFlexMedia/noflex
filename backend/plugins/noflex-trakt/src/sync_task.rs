@@ -14,7 +14,7 @@ use crate::{
         log,
         noflex::plugin::{
             host_library, host_log, host_net, host_secrets, host_user_state,
-            types::{ExternalId, ExternalIdKind, PluginError, WorkKind},
+            types::{ExternalId, PluginError, WorkKind},
         },
         refresh_access_token,
     },
@@ -268,13 +268,8 @@ async fn export(sync: &mut SyncCursor, session: &mut Session) -> Result<(), Plug
 fn id_pairs(ids: &[ExternalId]) -> Vec<(IdKind, String)> {
     ids.iter()
         .filter_map(|id| {
-            let kind = match id.kind {
-                ExternalIdKind::Tmdb => IdKind::Tmdb,
-                ExternalIdKind::Tvdb => IdKind::Tvdb,
-                ExternalIdKind::Imdb => IdKind::Imdb,
-                _ => return None,
-            };
-            Some((kind, id.value.clone()))
+            let kind = IdKind::from_namespace(&id.namespace);
+            (kind != IdKind::Other).then(|| (kind, id.value.clone()))
         })
         .collect()
 }
@@ -282,13 +277,10 @@ fn id_pairs(ids: &[ExternalId]) -> Vec<(IdKind, String)> {
 fn wit_ids(ids: Vec<(IdKind, String)>) -> Vec<ExternalId> {
     ids.into_iter()
         .filter_map(|(kind, value)| {
-            let kind = match kind {
-                IdKind::Tmdb => ExternalIdKind::Tmdb,
-                IdKind::Tvdb => ExternalIdKind::Tvdb,
-                IdKind::Imdb => ExternalIdKind::Imdb,
-                IdKind::Other => return None,
-            };
-            Some(ExternalId { kind, value })
+            Some(ExternalId {
+                namespace: kind.namespace()?.into(),
+                value,
+            })
         })
         .collect()
 }

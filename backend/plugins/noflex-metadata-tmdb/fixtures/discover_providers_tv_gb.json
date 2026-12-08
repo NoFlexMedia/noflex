@@ -1,0 +1,64 @@
+{
+  "results": [
+    {
+      "display_priorities": {
+        "GB": 7,
+        "US": 13
+      },
+      "display_priority": 3,
+      "logo_path": "/qdEGArH3lKfFnAtYXMkSYk5wxuG.png",
+      "provider_name": "Apple TV Store",
+      "provider_id": 2
+    },
+    {
+      "display_priorities": {
+        "GB": 6,
+        "US": 11
+      },
+      "display_priority": 11,
+      "logo_path": "/dMMp97ZdEkokwbdjqeM12Xk0acu.png",
+      "provider_name": "JustWatch TV Free",
+      "provider_id": 2285
+    },
+    {
+      "display_priorities": {
+        "GB": 5,
+        "US": 9
+      },
+      "display_priority": 37,
+      "logo_path": "/5eZ872CghnHFLB1j8grszbrx0dx.png",
+      "provider_name": "Disney Plus",
+      "provider_id": 337
+    },
+    {
+      "display_priorities": {
+        "GB": 4,
+        "US": 8
+      },
+      "display_priority": 2,
+      "logo_path": "/v9SnyvYt0U3KGgBH3Sbh3z4yODe.png",
+      "provider_name": "Apple TV",
+      "provider_id": 350
+    },
+    {
+      "display_priorities": {
+        "GB": 3,
+        "US": 7
+      },
+      "display_priority": 7,
+      "logo_path": "/gMZdpavHmxFNnLpMHwVxfqeux2g.png",
+      "provider_name": "Amazon Prime Video",
+      "provider_id": 9
+    },
+    {
+      "display_priorities": {
+        "GB": 1,
+        "US": 3
+      },
+      "display_priority": 1,
+      "logo_path": "/rK1KljqmbvO9HQa1PBFLILWah72.png",
+      "provider_name": "Netflix",
+      "provider_id": 8
+    }
+  ]
+}

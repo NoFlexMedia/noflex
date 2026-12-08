@@ -84,6 +84,104 @@ pub enum Event {
         updated: u64,
         removed: u64,
     },
+    RequestChanged(Box<RequestChange>),
+    ReportChanged(Box<ReportChange>),
+}
+
+/// A `request-changed` event, with its enums as the strings the WIT names
+/// them by (`partly-available`, `partially_available` for a status, as
+/// the GraphQL API spells it in lower case).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RequestChange {
+    pub request: String,
+    pub action: String,
+    /// `movie` or `series`.
+    pub kind: String,
+    pub title: String,
+    pub year: Option<i32>,
+    /// `(namespace, value)`: `("tmdb", "movie/603")`.
+    pub external_ids: Vec<(String, String)>,
+    pub quality_4k: bool,
+    pub seasons: Vec<u32>,
+    pub status: String,
+    pub actor: Option<String>,
+    pub requester: Option<String>,
+    pub note: Option<String>,
+    pub detail: Option<String>,
+}
+
+impl RequestChange {
+    /// One line for a chat or a push notification, so a receiver that only
+    /// shows text (ntfy, Gotify) reads it as is.
+    pub fn message(&self) -> String {
+        let what = match self.year {
+            Some(year) => format!("{} ({year})", self.title),
+            None => self.title.clone(),
+        };
+        let what = if self.quality_4k {
+            format!("{what} in 4K")
+        } else {
+            what
+        };
+        let line = match self.action.as_str() {
+            "created" => format!("{what} was requested"),
+            "joined" => format!("Someone else asked for {what} too"),
+            "approved" => format!("{what} was approved"),
+            "rejected" => format!("{what} wasn't approved"),
+            "edited" => format!("The request for {what} was changed"),
+            "partly-available" => format!("Some of {what} is ready to watch"),
+            "available" => format!("{what} is ready to watch"),
+            "failed" => format!("{what} couldn't be found"),
+            "cancelled" => format!("The request for {what} was withdrawn"),
+            "retried" => format!("{what} is being looked for again"),
+            _ => format!("{what}: {}", self.status.replace('_', " ")),
+        };
+        match self.detail.as_deref().or(self.note.as_deref()) {
+            Some(more) if !more.is_empty() => format!("{line}: {more}"),
+            _ => line,
+        }
+    }
+}
+
+/// A `report-changed` event, with its enums as the strings the WIT names
+/// them by. Ids are NoFlex's own.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ReportChange {
+    pub report: String,
+    /// `created`, `joined`, `commented`, `resolved` or `reopened`.
+    pub action: String,
+    /// `video`, `audio`, `subtitles`, `playback`, `metadata` or `other`.
+    pub category: String,
+    pub work: String,
+    pub edition: Option<String>,
+    pub media_file: Option<String>,
+    pub title: String,
+    pub actor: Option<String>,
+    pub reporter: Option<String>,
+}
+
+impl ReportChange {
+    /// One line for a chat or a push notification, as
+    /// [`RequestChange::message`] is.
+    pub fn message(&self) -> String {
+        let problem = match self.category.as_str() {
+            "video" => "the picture",
+            "audio" => "the sound",
+            "subtitles" => "the subtitles",
+            "playback" => "playing it",
+            "metadata" => "its title or details",
+            _ => "it",
+        };
+        let what = &self.title;
+        match self.action.as_str() {
+            "created" => format!("A problem with {problem} was reported on {what}"),
+            "joined" => format!("Someone else sees the problem with {problem} on {what}"),
+            "commented" => format!("New comment on the problem with {problem} on {what}"),
+            "resolved" => format!("The problem with {problem} on {what} was resolved"),
+            "reopened" => format!("The problem with {problem} on {what} was reopened"),
+            other => format!("{what}: report {other}"),
+        }
+    }
 }
 
 impl Event {
@@ -98,6 +196,8 @@ impl Event {
             Event::PlaybackStarted { .. } => "playback-started",
             Event::PlaybackStopped { .. } => "playback-stopped",
             Event::ScanCompleted { .. } => "scan-completed",
+            Event::RequestChanged(_) => "request-changed",
+            Event::ReportChanged(_) => "report-changed",
         }
     }
 
@@ -159,6 +259,36 @@ impl Event {
                 "updated": updated,
                 "removed": removed,
             }),
+            Event::RequestChanged(r) => json!({
+                "request": r.request,
+                "action": r.action,
+                "kind": r.kind,
+                "title": r.title,
+                "year": r.year,
+                "external_ids": r.external_ids.iter()
+                    .map(|(kind, value)| json!({ "kind": kind, "value": value }))
+                    .collect::<Vec<_>>(),
+                "quality": if r.quality_4k { "4k" } else { "standard" },
+                "seasons": r.seasons,
+                "status": r.status,
+                "actor": r.actor,
+                "requester": r.requester,
+                "note": r.note,
+                "detail": r.detail,
+                "message": r.message(),
+            }),
+            Event::ReportChanged(r) => json!({
+                "report": r.report,
+                "action": r.action,
+                "category": r.category,
+                "work": r.work,
+                "edition": r.edition,
+                "media_file": r.media_file,
+                "title": r.title,
+                "actor": r.actor,
+                "reporter": r.reporter,
+                "message": r.message(),
+            }),
         };
         json!({ "event": self.kind_str(), "data": data }).to_string()
     }
@@ -205,6 +335,79 @@ mod tests {
                 removed: 1,
             }),
             json!({"event":"scan-completed", "data":{"library":"library-id", "added":3, "updated":2, "removed":1}})
+        );
+    }
+
+    #[test]
+    fn request_changed_body_reads_as_a_line_too() {
+        let change = RequestChange {
+            request: "r-1".into(),
+            action: "edited".into(),
+            kind: "movie".into(),
+            title: "The Matrix".into(),
+            year: Some(1999),
+            external_ids: vec![("tmdb".into(), "movie/603".into())],
+            quality_4k: true,
+            seasons: vec![],
+            status: "pending".into(),
+            actor: Some("u-admin".into()),
+            requester: Some("u-1".into()),
+            note: Some("Better in 4K".into()),
+            detail: Some("Quality: Standard → 4K".into()),
+        };
+        let v = body_json(&Event::RequestChanged(Box::new(change.clone())));
+        assert_eq!(v["event"], "request-changed");
+        assert_eq!(v["data"]["quality"], "4k");
+        assert_eq!(v["data"]["requester"], "u-1");
+        assert_eq!(v["data"]["actor"], "u-admin");
+        assert_eq!(
+            v["data"]["external_ids"],
+            json!([{"kind": "tmdb", "value": "movie/603"}])
+        );
+        assert_eq!(
+            v["data"]["message"],
+            "The request for The Matrix (1999) in 4K was changed: Quality: Standard → 4K"
+        );
+        let available = RequestChange {
+            action: "available".into(),
+            quality_4k: false,
+            detail: None,
+            note: None,
+            ..change
+        };
+        assert_eq!(available.message(), "The Matrix (1999) is ready to watch");
+    }
+
+    #[test]
+    fn report_changed_body_reads_as_a_line_too() {
+        let change = ReportChange {
+            report: "p-1".into(),
+            action: "created".into(),
+            category: "audio".into(),
+            work: "w-1".into(),
+            edition: Some("e-1".into()),
+            media_file: Some("f-1".into()),
+            title: "Caminandes · S1E2 · Gran Dillama".into(),
+            actor: Some("u-1".into()),
+            reporter: Some("u-1".into()),
+        };
+        let v = body_json(&Event::ReportChanged(Box::new(change.clone())));
+        assert_eq!(v["event"], "report-changed");
+        assert_eq!(v["data"]["media_file"], "f-1");
+        assert_eq!(v["data"]["reporter"], "u-1");
+        assert_eq!(
+            v["data"]["message"],
+            "A problem with the sound was reported on Caminandes · S1E2 · Gran Dillama"
+        );
+        let resolved = ReportChange {
+            action: "resolved".into(),
+            category: "metadata".into(),
+            title: "Sintel (2010)".into(),
+            ..change
+        };
+        assert_eq!(
+            resolved.message(),
+            "The problem with its title or details on Sintel (2010) was resolved"
         );
     }
 

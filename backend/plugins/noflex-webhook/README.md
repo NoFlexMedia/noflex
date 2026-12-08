@@ -46,6 +46,12 @@ Every POST carries `content-type: application/json` and a flat body:
 | `progress-at-stop` | `{"user", "work", "title", "position_ms"}` |
 | `playback-started` | `{"user", "work", "title", "media_file"}`  |
 | `playback-stopped` | `{"user", "work", "title", "media_file"}`  |
+| `request-changed`  | `{"request", "action", "kind", "title", "year", "external_ids", "quality", "seasons", "status", "actor", "requester", "note", "detail", "message"}` |
+| `report-changed`   | `{"report", "action", "category", "work", "edition", "media_file", "title", "actor", "reporter", "message"}` |
+
+`request-changed` comes once per step of a viewer's request: `action` is `created`, `joined`, `approved`, `rejected`, `edited`, `status-changed`, `partly-available`, `available`, `failed`, `cancelled` or `retried`, and `message` says it in a line ("The Matrix (1999) is ready to watch") for receivers that only show text. A request is its requester's, so it's forwarded only for the users you grant the plugin `request-changed` for in Administration → Plugins → Access, as the other events about a user are.
+
+`report-changed` comes when a viewer reports a problem with a title or an episode, when someone else seeing it joins the report, when anyone comments, and when an administrator resolves or reopens it. `category` is `video`, `audio`, `subtitles`, `playback` (it won't play), `metadata` (the wrong title or details) or `other`; `work`, `edition` and `media_file` are NoFlex's own ids, and `message` says it in a line ("A problem with the sound was reported on Sintel (2010)"). A report is its reporter's, so it's forwarded only for the users you grant the plugin `report-changed` for.
 
 ## Delivery
 

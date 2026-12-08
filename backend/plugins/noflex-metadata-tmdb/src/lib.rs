@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// TMDb metadata + image provider — first-party WASM plugin.
+// TMDb metadata, image and discovery provider — first-party WASM plugin.
 //
 // All egress goes through `host-net` to the manifest's two hosts: the v3
 // API for search/details/image listings and the image CDN for bytes. The
@@ -17,13 +17,21 @@
 //
 // Credited people carry `person/{id}` ids, which `image::fetch` answers
 // with their photo: from the credit's own profile path when a recent
-// fetch saw one, else from the person's photo listing.
+// fetch saw one, else from the person's photo listing. `fetch_person`
+// answers them, or an IMDb `nm…` id, with the person's biography and dates.
+//
+// Discovery browses TMDb's lists, its `/discover` filters, a title's
+// details and a person for viewers, keeping list pages an hour, a filter's
+// choices a day and the rest six hours, and coalescing identical
+// concurrent requests. Its images are handles (`discover`) that
+// `image::fetch_candidate` serves, so clients never reach TMDb.
 
 mod api;
+mod discover;
 
 #[cfg(target_arch = "wasm32")]
 mod guest {
-    // The canonical `metadata-image-plugin` world plus WASI 0.3's
+    // The canonical `catalog-plugin` world plus WASI 0.3's
     // monotonic clock, whose async `wait-until` lets the pacer sleep
     // without blocking the instance's other calls.
     wit_bindgen::generate!({
@@ -31,7 +39,7 @@ mod guest {
             package noflex:tmdb;
 
             world tmdb {
-                include noflex:plugin/metadata-image-plugin@0.1.0;
+                include noflex:plugin/catalog-plugin@0.1.0;
                 import wasi:clocks/monotonic-clock@0.3.0;
             }
         "#,
@@ -47,20 +55,20 @@ mod guest {
     static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
         *include_bytes!("manifest.toml");
 
-    use std::time::Duration;
+    use std::{collections::HashSet, future::Future, time::Duration};
 
-    use exports::noflex::plugin::{background, image, metadata};
+    use exports::noflex::plugin::{background, discovery, image, metadata};
     use noflex::plugin::{
         host_net, host_secrets,
         types::{
-            ExternalId, ExternalIdKind, ImageKind, MetadataImage, MetadataPerson, PluginError,
-            Rating,
+            ExternalId, ImageKind, MetadataImage, MetadataPerson, PluginError, Rating, WorkKind,
         },
     };
     use noflex_plugin_sdk::{Shared, cache::TtlCache, matching, pace::Pacer};
 
-    use crate::api::{
-        self, ArtKind, CandidateHandle, FindSource, IdKind, Images, SearchKind, TmdbId,
+    use crate::{
+        api::{self, ArtKind, CandidateHandle, FindSource, IdKind, Images, SearchKind, TmdbId},
+        discover::{self, Art, Choice, Kind, List, Lookup, Window},
     };
 
     const TIMEOUT_MS: u32 = 15_000;
@@ -86,6 +94,37 @@ mod guest {
     /// the host's photo requests that follow need no listing request.
     static PROFILES: Shared<TtlCache<u64, String>> =
         Shared::new(|| TtlCache::new(1024, Duration::from_secs(3600)));
+
+    /// Lists change through the day; an hour keeps a household's browsing
+    /// to a request per page.
+    const LIST_TTL: Duration = Duration::from_secs(3600);
+    /// A title's details, a season or a person rarely change within a day.
+    const DETAILS_TTL: Duration = Duration::from_secs(6 * 3600);
+    static PAGES: Shared<TtlCache<String, discover::Page>> =
+        Shared::new(|| TtlCache::new(128, LIST_TTL));
+    /// A person's credits of one kind, which TMDb answers whole.
+    static CREDITS: Shared<TtlCache<String, Vec<discover::Item>>> =
+        Shared::new(|| TtlCache::new(16, LIST_TTL));
+    static DETAILS: Shared<TtlCache<String, discover::Details>> =
+        Shared::new(|| TtlCache::new(64, DETAILS_TTL));
+    static COLLECTIONS: Shared<TtlCache<String, discover::Collection>> =
+        Shared::new(|| TtlCache::new(32, DETAILS_TTL));
+    static SEASONS: Shared<TtlCache<String, discover::Season>> =
+        Shared::new(|| TtlCache::new(64, DETAILS_TTL));
+    static PEOPLE: Shared<TtlCache<String, discover::PersonDetails>> =
+        Shared::new(|| TtlCache::new(64, DETAILS_TTL));
+    /// Genres, services, languages and regions change a few times a year;
+    /// a company's or keyword's name hardly ever.
+    const CHOICES_TTL: Duration = Duration::from_secs(24 * 3600);
+    static CHOICES: Shared<TtlCache<String, Vec<Choice>>> =
+        Shared::new(|| TtlCache::new(64, CHOICES_TTL));
+    /// One company, keyword or network a shared filter named, by URL.
+    static NAMES: Shared<TtlCache<String, Option<Choice>>> =
+        Shared::new(|| TtlCache::new(256, CHOICES_TTL));
+    /// Discovery requests some call is making now, by URL.
+    static IN_FLIGHT: Shared<HashSet<String>> = Shared::new(HashSet::new);
+    /// How often a call waiting on another's identical request checks back.
+    const POLL_NS: u64 = 50_000_000;
 
     fn now() -> u64 {
         wasi::clocks::monotonic_clock::now()
@@ -200,36 +239,36 @@ mod guest {
         }
     }
 
+    const TMDB: &str = "tmdb";
+    const IMDB: &str = "imdb";
+    const TVDB: &str = "tvdb";
+
+    fn tmdb_id(value: String) -> ExternalId {
+        ExternalId {
+            namespace: TMDB.into(),
+            value,
+        }
+    }
+
     /// The TMDb record behind `id`: TMDb ids parse directly, IMDb and TVDB
-    /// ids resolve through `/find`.
+    /// ids resolve through `/find`. Any other namespace is `not-found`, so
+    /// the host moves on to the next provider.
     async fn resolve(id: &ExternalId) -> Result<TmdbId, PluginError> {
-        let (source, value) = match id.kind {
-            ExternalIdKind::Tmdb => {
+        let (source, value) = match id.namespace.as_str() {
+            TMDB => {
                 return TmdbId::parse(&id.value).map_err(PluginError::BadInput);
             }
-            ExternalIdKind::Imdb => (FindSource::Imdb, id.value.as_str()),
-            ExternalIdKind::Tvdb => (
+            IMDB => (FindSource::Imdb, id.value.as_str()),
+            TVDB => (
                 FindSource::Tvdb,
                 api::tvdb_record_number(&id.value).ok_or(PluginError::NotFound)?,
             ),
-            _ => {
-                return Err(PluginError::BadInput(
-                    "tmdb: unsupported external id kind".into(),
-                ));
-            }
+            _ => return Err(PluginError::NotFound),
         };
         let body = get_api(api::find_url(source, value)).await?;
         api::parse_find(&body, source == FindSource::Tvdb)
             .map_err(PluginError::Internal)?
             .ok_or(PluginError::NotFound)
-    }
-
-    fn id_kind(kind: IdKind) -> ExternalIdKind {
-        match kind {
-            IdKind::Tmdb => ExternalIdKind::Tmdb,
-            IdKind::Imdb => ExternalIdKind::Imdb,
-            IdKind::Tvdb => ExternalIdKind::Tvdb,
-        }
     }
 
     fn wit_kind(kind: ArtKind) -> ImageKind {
@@ -303,7 +342,7 @@ mod guest {
                 .ids
                 .into_iter()
                 .map(|(kind, value)| ExternalId {
-                    kind: id_kind(kind),
+                    namespace: kind.namespace().into(),
                     value,
                 })
                 .collect(),
@@ -326,12 +365,14 @@ mod guest {
                     character: p.character,
                     external_ids: p
                         .id
-                        .map(|id| ExternalId {
-                            kind: ExternalIdKind::Tmdb,
-                            value: format!("person/{id}"),
-                        })
+                        .map(|id| tmdb_id(format!("person/{id}")))
                         .into_iter()
                         .collect(),
+                    // Credits carry none of these; `fetch_person` does.
+                    biography: None,
+                    born: None,
+                    died: None,
+                    birthplace: None,
                 })
                 .collect(),
             images: payload
@@ -360,7 +401,317 @@ mod guest {
             origin_countries: payload.origin_countries,
             keywords: payload.keywords,
             budget_usd: payload.budget_usd,
+            book: None,
         }
+    }
+
+    /// Takes a URL out of [`IN_FLIGHT`] however its call ends, a cancelled
+    /// one included.
+    struct Flight(String);
+
+    impl Drop for Flight {
+        fn drop(&mut self) {
+            IN_FLIGHT.with(|set| set.remove(&self.0));
+        }
+    }
+
+    /// `key`'s value from `cache`, or from `fetch` once however many calls
+    /// ask at the same time: the rest wait for the first and read what it
+    /// cached. A failure isn't cached, so a waiter then tries itself.
+    async fn coalesced<T: Clone>(
+        key: String,
+        cache: &'static Shared<TtlCache<String, T>>,
+        fetch: impl Future<Output = Result<T, PluginError>>,
+    ) -> Result<T, PluginError> {
+        let _flight = loop {
+            if let Some(value) = cache.with(|c| c.get(&key)) {
+                return Ok(value);
+            }
+            if IN_FLIGHT.with(|set| set.insert(key.clone())) {
+                break Flight(key.clone());
+            }
+            wasi::clocks::monotonic_clock::wait_for(POLL_NS).await;
+        };
+        let value = fetch.await?;
+        cache.with(|c| c.put(key, value.clone()));
+        Ok(value)
+    }
+
+    fn discover_kind(kind: WorkKind) -> Result<Kind, PluginError> {
+        match kind {
+            WorkKind::Movie => Ok(Kind::Movie),
+            WorkKind::Series => Ok(Kind::Series),
+            _ => Err(PluginError::BadInput(
+                "tmdb: discovery lists only films and series".into(),
+            )),
+        }
+    }
+
+    /// The TMDb number of the `kind` title `id` names, resolving IMDb and
+    /// TVDB ids through `/find`.
+    async fn title_id(kind: Kind, id: &ExternalId) -> Result<u64, PluginError> {
+        match (kind, resolve(id).await?) {
+            (Kind::Movie, TmdbId::Movie(n)) | (Kind::Series, TmdbId::Series(n)) => Ok(n),
+            _ => Err(PluginError::BadInput(format!(
+                "tmdb: {} doesn't name a {}",
+                id.value,
+                if kind == Kind::Movie {
+                    "film"
+                } else {
+                    "series"
+                }
+            ))),
+        }
+    }
+
+    fn tmdb_number(
+        id: &ExternalId,
+        parse: fn(&str) -> Option<u64>,
+        what: &str,
+    ) -> Result<u64, PluginError> {
+        (id.namespace == TMDB)
+            .then(|| parse(&id.value))
+            .flatten()
+            .ok_or_else(|| PluginError::BadInput(format!("tmdb: not a TMDb {what} id")))
+    }
+
+    async fn collection(
+        id: u64,
+        language: Option<&str>,
+    ) -> Result<discover::Collection, PluginError> {
+        let url = discover::collection_url(id, language);
+        coalesced(url.clone(), &COLLECTIONS, async {
+            let body = get_api(url).await?;
+            discover::parse_collection(&body).map_err(PluginError::Internal)
+        })
+        .await
+    }
+
+    fn wit_ids(ids: Vec<(IdKind, String)>) -> Vec<ExternalId> {
+        ids.into_iter()
+            .map(|(kind, value)| ExternalId {
+                namespace: kind.namespace().into(),
+                value,
+            })
+            .collect()
+    }
+
+    fn wit_item(item: discover::Item) -> discovery::DiscoverItem {
+        discovery::DiscoverItem {
+            kind: if item.series {
+                WorkKind::Series
+            } else {
+                WorkKind::Movie
+            },
+            external_ids: wit_ids(item.ids),
+            title: item.title,
+            original_title: item.original_title,
+            year: item.year,
+            release_date: item.release_date,
+            overview: item.overview,
+            poster: item.poster,
+            backdrop: item.backdrop,
+            popularity: item.popularity,
+            rating: item.rating,
+            genres: item.genres,
+            original_language: item.original_language,
+            credit: item.credit,
+        }
+    }
+
+    fn wit_page(page: discover::Page) -> discovery::DiscoverPage {
+        discovery::DiscoverPage {
+            items: page.items.into_iter().map(wit_item).collect(),
+            page: page.page,
+            total_pages: page.total_pages,
+            total_results: page.total_results,
+        }
+    }
+
+    fn wit_choice(choice: Choice) -> discovery::Choice {
+        discovery::Choice {
+            id: choice.id,
+            name: choice.name,
+            image: choice.image,
+        }
+    }
+
+    fn wit_filter(f: discovery::TitleFilter) -> discover::Filter {
+        discover::Filter {
+            genres: f.genres,
+            all_genres: f.genre_match == discovery::MatchMode::All,
+            studios: f.studios,
+            networks: f.networks,
+            keywords: f.keywords,
+            services: f.streaming_services,
+            released_from: f.released_from,
+            released_to: f.released_to,
+            min_rating: f.min_rating,
+            min_votes: f.min_votes,
+            min_runtime: f.min_runtime,
+            max_runtime: f.max_runtime,
+            original_language: f.original_language,
+            sort: match f.sort {
+                discovery::SortKey::Popularity => discover::Sort::Popularity,
+                discovery::SortKey::Rating => discover::Sort::Rating,
+                discovery::SortKey::ReleaseDate => discover::Sort::ReleaseDate,
+                discovery::SortKey::Title => discover::Sort::Title,
+            },
+            ascending: f.ascending,
+        }
+    }
+
+    /// A list TMDb answers whole, from the cache or `url`.
+    async fn choice_list(
+        url: String,
+        parse: impl FnOnce(&[u8]) -> Result<Vec<Choice>, String>,
+    ) -> Result<Vec<Choice>, PluginError> {
+        coalesced(url.clone(), &CHOICES, async {
+            let body = get_api(url).await?;
+            parse(&body).map_err(PluginError::Internal)
+        })
+        .await
+    }
+
+    /// One page of `list`, from the cache or a request.
+    async fn page_of(
+        kind: Kind,
+        list: &List,
+        page: u32,
+        language: Option<&str>,
+        region: Option<&str>,
+    ) -> Result<discover::Page, PluginError> {
+        let Some(url) = discover::list_url(kind, list, page, language, region) else {
+            return Ok(discover::Page::default());
+        };
+        let upcoming = *list == List::Upcoming;
+        coalesced(url.clone(), &PAGES, async {
+            let body = get_api(url).await?;
+            discover::parse_page(kind, &body, upcoming).map_err(PluginError::Internal)
+        })
+        .await
+    }
+
+    /// A kind's genres, each with a backdrop from a popular title in it: the
+    /// most popular titles cover most genres in two requests, and a genre
+    /// they miss asks for its own.
+    async fn genres(kind: Kind, language: Option<&str>) -> Result<Vec<Choice>, PluginError> {
+        let names = discover::genres_url(kind, language);
+        let key = format!("{names}#art");
+        coalesced(key, &CHOICES, async {
+            let mut genres = choice_list(names, discover::parse_genres).await?;
+            let popular = List::Filtered(Box::default());
+            let mut titles = Vec::new();
+            for page in 1..=2 {
+                titles.extend(page_of(kind, &popular, page, None, None).await?.items);
+            }
+            for genre in discover::genre_backdrops(&mut genres, &titles) {
+                // Art is a nicety: a genre without it still browses.
+                let url = discover::genre_titles_url(kind, genre);
+                let Ok(page) = coalesced(url.clone(), &PAGES, async {
+                    let body = get_api(url).await?;
+                    discover::parse_page(kind, &body, false).map_err(PluginError::Internal)
+                })
+                .await
+                else {
+                    continue;
+                };
+                discover::genre_backdrops(&mut genres, &page.items);
+            }
+            Ok(genres)
+        })
+        .await
+    }
+
+    /// The companies, keywords or networks `ids` name, in their order;
+    /// ids TMDb doesn't know are left out.
+    async fn named(what: Lookup, ids: Vec<String>) -> Result<Vec<Choice>, PluginError> {
+        let curated = match what {
+            Lookup::Network => discover::curated(discover::NETWORKS),
+            Lookup::Company => discover::curated(discover::STUDIOS),
+            Lookup::Keyword => Vec::new(),
+        };
+        let mut out = Vec::new();
+        for id in ids {
+            if let Some(known) = curated.iter().find(|c| c.id == id) {
+                out.push(known.clone());
+                continue;
+            }
+            let Some(url) = discover::named_url(what, &id) else {
+                continue;
+            };
+            let found = coalesced(url.clone(), &NAMES, async {
+                match get_api(url).await {
+                    Ok(body) => discover::parse_named(&body).map_err(PluginError::Internal),
+                    Err(PluginError::NotFound) => Ok(None),
+                    Err(e) => Err(e),
+                }
+            })
+            .await?;
+            out.extend(found);
+        }
+        Ok(out)
+    }
+
+    fn wit_person(person: discover::Person) -> discovery::DiscoverPerson {
+        discovery::DiscoverPerson {
+            name: person.name,
+            role: person.role,
+            external_ids: person
+                .id
+                .map(|id| tmdb_id(format!("person/{id}")))
+                .into_iter()
+                .collect(),
+            photo: person.photo,
+        }
+    }
+
+    fn wit_season(season: discover::Season) -> discovery::DiscoverSeason {
+        discovery::DiscoverSeason {
+            number: season.number,
+            title: season.title,
+            air_date: season.air_date,
+            episode_count: season.episode_count,
+            aired_count: season.aired_count,
+            poster: season.poster,
+            overview: season.overview,
+            episodes: season
+                .episodes
+                .into_iter()
+                .map(|e| discovery::DiscoverEpisode {
+                    season: e.season,
+                    episode: e.episode,
+                    title: e.title,
+                    air_date: e.air_date,
+                    runtime_ms: e.runtime_ms,
+                    overview: e.overview,
+                    still: e.still,
+                    external_ids: wit_ids(e.ids),
+                })
+                .collect(),
+        }
+    }
+
+    fn wit_collection(collection: discover::Collection) -> discovery::DiscoverCollection {
+        discovery::DiscoverCollection {
+            id: tmdb_id(format!("collection/{}", collection.id)),
+            name: collection.name,
+            overview: collection.overview,
+            poster: collection.poster,
+            backdrop: collection.backdrop,
+            parts: collection.parts.into_iter().map(wit_item).collect(),
+        }
+    }
+
+    /// Discovery's people are likely the next photos the host asks for.
+    fn remember_people<'a>(people: impl IntoIterator<Item = &'a discover::Person>) {
+        PROFILES.with(|cache| {
+            for person in people {
+                if let (Some(id), Some(path)) = (person.id, &person.profile) {
+                    cache.put(id, path.clone());
+                }
+            }
+        });
     }
 
     fn listing_key(id: TmdbId, language: Option<&str>) -> String {
@@ -434,7 +785,7 @@ mod guest {
                     };
                     return Ok(vec![metadata::MetadataMatch {
                         external_id: ExternalId {
-                            kind: ExternalIdKind::Tmdb,
+                            namespace: "tmdb".into(),
                             value: id.path(),
                         },
                         title,
@@ -475,10 +826,7 @@ mod guest {
             Ok(matches
                 .into_iter()
                 .map(|m| metadata::MetadataMatch {
-                    external_id: ExternalId {
-                        kind: ExternalIdKind::Tmdb,
-                        value: m.id.path(),
-                    },
+                    external_id: tmdb_id(m.id.path()),
                     title: m.title,
                     year: m.year,
                     confidence: m.confidence,
@@ -513,6 +861,45 @@ mod guest {
             children.iter().for_each(remember_profiles);
             Ok(children.into_iter().map(to_wit).collect())
         }
+
+        async fn fetch_person(
+            id: metadata::ExternalId,
+        ) -> Result<MetadataPerson, metadata::PluginError> {
+            let number = match id.namespace.as_str() {
+                TMDB => api::person_id(&id.value).ok_or(PluginError::NotFound)?,
+                IMDB if id.value.trim().starts_with("nm") => {
+                    let body = get_api(api::find_url(FindSource::Imdb, &id.value)).await?;
+                    api::parse_find_person(&body)
+                        .map_err(PluginError::Internal)?
+                        .ok_or(PluginError::NotFound)?
+                }
+                _ => return Err(PluginError::NotFound),
+            };
+            // Discovery's person page asks for the same record, so the two
+            // share a cache entry.
+            let url = discover::person_url(number, None);
+            let details = coalesced(url.clone(), &PEOPLE, async {
+                let body = get_api(url).await?;
+                discover::parse_person(&body).map_err(PluginError::Internal)
+            })
+            .await?;
+            remember_people([&details.person]);
+            let mut external_ids = vec![tmdb_id(format!("person/{number}"))];
+            external_ids.extend(details.imdb.map(|imdb| ExternalId {
+                namespace: IMDB.into(),
+                value: imdb,
+            }));
+            Ok(MetadataPerson {
+                name: details.person.name,
+                role: None,
+                character: None,
+                external_ids,
+                biography: details.biography,
+                born: details.birthday,
+                died: details.deathday,
+                birthplace: details.place_of_birth,
+            })
+        }
     }
 
     impl image::Guest for Tmdb {
@@ -521,7 +908,7 @@ mod guest {
             kind: image::ImageKind,
             language: Option<String>,
         ) -> Result<(image::ImageMeta, wit_bindgen::StreamReader<u8>), image::PluginError> {
-            if id.kind == ExternalIdKind::Tmdb
+            if id.namespace == TMDB
                 && let Some(person) = api::person_id(&id.value)
             {
                 if kind != ImageKind::Primary {
@@ -602,23 +989,236 @@ mod guest {
             handle: String,
             preview: bool,
         ) -> Result<(image::ImageMeta, wit_bindgen::StreamReader<u8>), image::PluginError> {
-            let handle = CandidateHandle::decode(&handle).map_err(PluginError::BadInput)?;
-            let url = handle.url(preview);
+            // An artwork candidate's handle is JSON; discovery's is `kind:/path`.
+            let (url, kind, language, size) = if handle.starts_with('{') {
+                let handle = CandidateHandle::decode(&handle).map_err(PluginError::BadInput)?;
+                (
+                    handle.url(preview),
+                    wit_kind(handle.kind),
+                    handle.language,
+                    (handle.width, handle.height),
+                )
+            } else {
+                let handle = discover::Handle::decode(&handle).map_err(PluginError::BadInput)?;
+                let kind = match handle.art {
+                    Art::Poster | Art::Photo => ImageKind::Primary,
+                    Art::Backdrop => ImageKind::Backdrop,
+                    Art::Still => ImageKind::Thumb,
+                    Art::Logo | Art::Icon => ImageKind::Logo,
+                };
+                (handle.url(preview), kind, None, (None, None))
+            };
             let (bytes, content_type) = download(url.clone()).await?;
             // A preview's size is the CDN's to choose; only the original's is known.
-            let (width, height) = if preview {
-                (None, None)
-            } else {
-                (handle.width, handle.height)
-            };
+            let (width, height) = if preview { (None, None) } else { size };
             let meta = image::ImageMeta {
-                kind: wit_kind(handle.kind),
-                language: handle.language,
+                kind,
+                language,
                 mime: api::image_mime(content_type.as_deref(), &url),
                 width,
                 height,
             };
             Ok((meta, stream_of(bytes)))
+        }
+    }
+
+    impl discovery::Guest for Tmdb {
+        fn supports(kind: WorkKind) -> bool {
+            matches!(kind, WorkKind::Movie | WorkKind::Series)
+        }
+
+        async fn browse(
+            kind: WorkKind,
+            request: discovery::BrowseRequest,
+            page: u32,
+            language: Option<String>,
+            region: Option<String>,
+        ) -> Result<discovery::DiscoverPage, PluginError> {
+            use discovery::BrowseRequest as B;
+            let kind = discover_kind(kind)?;
+            let language = discover::language(language.as_deref());
+            let language = language.as_deref();
+            let region = discover::region(region.as_deref());
+            let list = match request {
+                B::Trending(discovery::TrendWindow::Day) => List::Trending(Window::Day),
+                B::Trending(discovery::TrendWindow::Week) => List::Trending(Window::Week),
+                B::Popular => List::Popular,
+                B::Upcoming => List::Upcoming,
+                B::NowShowing => List::NowShowing,
+                B::TopRated => List::TopRated,
+                B::Recommended(id) => List::Recommended(title_id(kind, &id).await?),
+                B::Similar(id) => List::Similar(title_id(kind, &id).await?),
+                B::Search(text) => List::Search(text),
+                B::Filtered(filter) => List::Filtered(Box::new(wit_filter(filter))),
+                B::PersonCredits(id) => {
+                    let person = tmdb_number(&id, api::person_id, "person")?;
+                    let url = discover::person_credits_url(person, language);
+                    let key = format!("{url}#{kind:?}");
+                    let items = coalesced(key, &CREDITS, async {
+                        let body = get_api(url).await?;
+                        discover::parse_person_credits(kind, &body).map_err(PluginError::Internal)
+                    })
+                    .await?;
+                    return Ok(wit_page(discover::paginate(&items, page)));
+                }
+                B::Collection(id) => {
+                    if kind != Kind::Movie {
+                        return Err(PluginError::BadInput("tmdb: collections hold films".into()));
+                    }
+                    let id = tmdb_number(&id, discover::collection_id, "collection")?;
+                    let parts = collection(id, language).await?.parts;
+                    return Ok(wit_page(discover::paginate(&parts, page)));
+                }
+            };
+            let page = page_of(kind, &list, page, language, region.as_deref()).await?;
+            Ok(wit_page(discover::Page {
+                page: page.page.max(1),
+                ..page
+            }))
+        }
+
+        async fn choices(
+            kind: WorkKind,
+            facet: discovery::Facet,
+            query: discovery::ChoiceQuery,
+            language: Option<String>,
+            region: Option<String>,
+        ) -> Result<Vec<discovery::Choice>, PluginError> {
+            use discovery::{ChoiceQuery as Q, Facet as F};
+            let kind = discover_kind(kind)?;
+            let language = discover::language(language.as_deref());
+            let language = language.as_deref();
+            let region = discover::region(region.as_deref()).unwrap_or_else(|| "US".into());
+            // Facets TMDb lists whole are narrowed here; the rest it
+            // searches or looks up one by one.
+            let whole = match facet {
+                F::Genre => Some(genres(kind, language).await?),
+                F::Language => {
+                    Some(choice_list(discover::languages_url(), discover::parse_languages).await?)
+                }
+                F::Region => Some(
+                    choice_list(discover::regions_url(language), discover::parse_regions).await?,
+                ),
+                F::StreamingService => {
+                    let url = discover::services_url(kind, &region, language);
+                    Some(choice_list(url, |body| discover::parse_services(body, &region)).await?)
+                }
+                F::Studio | F::Network | F::Keyword => None,
+            };
+            let choices = match (whole, facet, query) {
+                (Some(all), _, Q::Featured) => all,
+                (Some(all), _, Q::Search(text)) => discover::matching(all, &text),
+                (Some(all), _, Q::Ids(ids)) => {
+                    all.into_iter().filter(|c| ids.contains(&c.id)).collect()
+                }
+                (None, F::Studio, Q::Featured) => discover::curated(discover::STUDIOS),
+                (None, F::Network, Q::Featured) => discover::curated(discover::NETWORKS),
+                (None, F::Network, Q::Search(text)) => {
+                    discover::matching(discover::curated(discover::NETWORKS), &text)
+                }
+                (None, F::Studio | F::Keyword, Q::Search(text)) => {
+                    let what = if facet == F::Studio {
+                        Lookup::Company
+                    } else {
+                        Lookup::Keyword
+                    };
+                    match discover::search_names_url(what, &text) {
+                        Some(url) => choice_list(url, discover::parse_named_search).await?,
+                        None => Vec::new(),
+                    }
+                }
+                (None, F::Studio, Q::Ids(ids)) => named(Lookup::Company, ids).await?,
+                (None, F::Network, Q::Ids(ids)) => named(Lookup::Network, ids).await?,
+                (None, F::Keyword, Q::Ids(ids)) => named(Lookup::Keyword, ids).await?,
+                (None, _, _) => Vec::new(),
+            };
+            Ok(choices.into_iter().map(wit_choice).collect())
+        }
+
+        async fn details(
+            kind: WorkKind,
+            id: ExternalId,
+            language: Option<String>,
+        ) -> Result<discovery::DiscoverDetails, PluginError> {
+            let kind = discover_kind(kind)?;
+            let language = discover::language(language.as_deref());
+            let language = language.as_deref();
+            let number = title_id(kind, &id).await?;
+            let url = discover::details_url(kind, number, language);
+            let mut details = coalesced(url.clone(), &DETAILS, async {
+                let body = get_api(url).await?;
+                discover::parse_details(kind, &body).map_err(PluginError::Internal)
+            })
+            .await?;
+            // The parts are the collection's own request; without them the
+            // details still name it.
+            if let Some(named) = &details.collection
+                && let Ok(whole) = collection(named.id, language).await
+            {
+                details.collection = Some(whole);
+            }
+            remember_people(details.cast.iter().chain(&details.crew));
+            Ok(discovery::DiscoverDetails {
+                item: wit_item(details.item),
+                tagline: details.tagline,
+                runtime_ms: details.runtime_ms,
+                status: details.status,
+                certification: details.certification,
+                studios: details.studios,
+                cast: details.cast.into_iter().map(wit_person).collect(),
+                crew: details.crew.into_iter().map(wit_person).collect(),
+                seasons: details.seasons.into_iter().map(wit_season).collect(),
+                collection: details.collection.map(wit_collection),
+                next_air_date: details.next_air_date,
+                anime: details.anime,
+                trailer_url: details.trailer_url,
+            })
+        }
+
+        async fn season(
+            series: ExternalId,
+            number: u32,
+            language: Option<String>,
+        ) -> Result<discovery::DiscoverSeason, PluginError> {
+            let language = discover::language(language.as_deref());
+            let id = title_id(Kind::Series, &series).await?;
+            let url = discover::season_url(id, number, language.as_deref());
+            let season = coalesced(url.clone(), &SEASONS, async {
+                let body = get_api(url).await?;
+                discover::parse_season(id, &body).map_err(PluginError::Internal)
+            })
+            .await?;
+            Ok(wit_season(season))
+        }
+
+        async fn person(
+            id: ExternalId,
+            language: Option<String>,
+        ) -> Result<discovery::DiscoverPersonDetails, PluginError> {
+            let language = discover::language(language.as_deref());
+            let number = tmdb_number(&id, api::person_id, "person")?;
+            let url = discover::person_url(number, language.as_deref());
+            let details = coalesced(url.clone(), &PEOPLE, async {
+                let body = get_api(url).await?;
+                discover::parse_person(&body).map_err(PluginError::Internal)
+            })
+            .await?;
+            remember_people([&details.person]);
+            let mut person = wit_person(details.person);
+            if let Some(imdb) = details.imdb {
+                person.external_ids.push(ExternalId {
+                    namespace: IMDB.into(),
+                    value: imdb,
+                });
+            }
+            Ok(discovery::DiscoverPersonDetails {
+                person,
+                biography: details.biography,
+                birthday: details.birthday,
+                deathday: details.deathday,
+                place_of_birth: details.place_of_birth,
+                known_for: details.known_for,
+            })
         }
     }
 

@@ -23,3 +23,20 @@ label = "Rate episodes"
 description = "Look episodes up too, one lookup each, from their next refresh on."
 kind = "boolean"
 default = false
+
+[[rating_sources]]
+source = "imdb"
+label = "IMDb"
+rank = 10
+
+# Critics' aggregates, shown beside the community rating, never in it.
+[[rating_sources]]
+source = "rotten-tomatoes"
+label = "Rotten Tomatoes"
+community = false
+format = "percent"
+
+[[rating_sources]]
+source = "metacritic"
+label = "Metacritic"
+community = false

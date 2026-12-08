@@ -10,7 +10,10 @@ use std::sync::OnceLock;
 use exports::noflex::plugin::{background, event_consumer};
 use noflex::plugin::{
     host_config, host_log, host_net, host_secrets,
-    types::{EventEnvelope, EventPayload, PluginError},
+    types::{
+        EventEnvelope, EventPayload, PluginError, ReportAction, ReportCategory,
+        RequestAction, RequestStatus, WorkKind,
+    },
 };
 
 use crate::payload::{self, Config};
@@ -102,8 +105,99 @@ fn webhook_event(event: EventPayload) -> Option<payload::Event> {
             updated: e.updated,
             removed: e.removed,
         },
+        EventPayload::RequestChanged(e) => E::RequestChanged(Box::new(payload::RequestChange {
+            request: e.request,
+            action: request_action(e.action).into(),
+            kind: match e.kind {
+                WorkKind::Series => "series",
+                _ => "movie",
+            }
+            .into(),
+            title: e.title,
+            year: e.year,
+            external_ids: e
+                .external_ids
+                .into_iter()
+                .map(|id| (id.namespace, id.value))
+                .collect(),
+            quality_4k: e.quality_4k,
+            seasons: e.seasons,
+            status: request_status(e.status).into(),
+            actor: e.actor,
+            requester: e.requester,
+            note: e.note,
+            detail: e.detail,
+        })),
+        EventPayload::ReportChanged(e) => E::ReportChanged(Box::new(payload::ReportChange {
+            report: e.report,
+            action: report_action(e.action).into(),
+            category: report_category(e.category).into(),
+            work: e.work,
+            edition: e.edition,
+            media_file: e.media_file,
+            title: e.title,
+            actor: e.actor,
+            reporter: e.reporter,
+        })),
         _ => return None,
     })
+}
+
+fn report_action(action: ReportAction) -> &'static str {
+    match action {
+        ReportAction::Created => "created",
+        ReportAction::Joined => "joined",
+        ReportAction::Commented => "commented",
+        ReportAction::Resolved => "resolved",
+        ReportAction::Reopened => "reopened",
+    }
+}
+
+fn report_category(category: ReportCategory) -> &'static str {
+    match category {
+        ReportCategory::Video => "video",
+        ReportCategory::Audio => "audio",
+        ReportCategory::Subtitles => "subtitles",
+        ReportCategory::Playback => "playback",
+        ReportCategory::Metadata => "metadata",
+        ReportCategory::Other => "other",
+    }
+}
+
+fn request_action(action: RequestAction) -> &'static str {
+    use RequestAction as A;
+    match action {
+        A::Created => "created",
+        A::Joined => "joined",
+        A::Approved => "approved",
+        A::Rejected => "rejected",
+        A::Edited => "edited",
+        A::StatusChanged => "status-changed",
+        A::PartlyAvailable => "partly-available",
+        A::Available => "available",
+        A::Failed => "failed",
+        A::Cancelled => "cancelled",
+        A::Retried => "retried",
+    }
+}
+
+fn request_status(status: RequestStatus) -> &'static str {
+    use RequestStatus as S;
+    match status {
+        S::Pending => "pending",
+        S::Approved => "approved",
+        S::Rejected => "rejected",
+        S::Submitted => "submitted",
+        S::Searching => "searching",
+        S::AwaitingRelease => "awaiting_release",
+        S::Queued => "queued",
+        S::Downloading => "downloading",
+        S::Importing => "importing",
+        S::PartiallyAvailable => "partially_available",
+        S::Available => "available",
+        S::Failed => "failed",
+        S::Cancelled => "cancelled",
+    }
 }
 
 impl event_consumer::Guest for Webhook {

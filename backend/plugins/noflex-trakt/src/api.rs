@@ -238,6 +238,30 @@ pub enum IdKind {
     Other,
 }
 
+impl IdKind {
+    /// The kind of an id in `namespace`; [`IdKind::Other`] for one Trakt
+    /// doesn't look up by.
+    pub fn from_namespace(namespace: &str) -> Self {
+        match namespace {
+            "tmdb" => Self::Tmdb,
+            "tvdb" => Self::Tvdb,
+            "imdb" => Self::Imdb,
+            _ => Self::Other,
+        }
+    }
+
+    /// The `external-id` namespace of the kind; `None` for
+    /// [`IdKind::Other`].
+    pub fn namespace(self) -> Option<&'static str> {
+        match self {
+            Self::Tmdb => Some("tmdb"),
+            Self::Tvdb => Some("tvdb"),
+            Self::Imdb => Some("imdb"),
+            Self::Other => None,
+        }
+    }
+}
+
 /// Progress percent in [0, 100]. Position-derived when both position
 /// and runtime are known, as for a pause, a resume (a `started` with a
 /// position) and progress-at-stop; otherwise `stopped` counts as fully

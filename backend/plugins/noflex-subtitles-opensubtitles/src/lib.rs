@@ -52,7 +52,7 @@ mod guest {
     };
     use noflex::plugin::{
         host_net, host_secrets,
-        types::{ExternalIdKind, PluginError, WorkKind},
+        types::{PluginError, WorkKind},
     };
     use noflex_plugin_sdk::{Shared, pace::Pacer};
 
@@ -188,10 +188,10 @@ mod guest {
         Ok(Some(session))
     }
 
-    fn id_kind(kind: ExternalIdKind) -> IdKind {
-        match kind {
-            ExternalIdKind::Imdb => IdKind::Imdb,
-            ExternalIdKind::Tmdb => IdKind::Tmdb,
+    fn id_kind(namespace: &str) -> IdKind {
+        match namespace {
+            "imdb" => IdKind::Imdb,
+            "tmdb" => IdKind::Tmdb,
             _ => IdKind::Other,
         }
     }
@@ -230,12 +230,12 @@ mod guest {
                 ids: query
                     .external_ids
                     .iter()
-                    .map(|id| (id_kind(id.kind), id.value.as_str()))
+                    .map(|id| (id_kind(&id.namespace), id.value.as_str()))
                     .collect(),
                 series_ids: query
                     .series_external_ids
                     .iter()
-                    .map(|id| (id_kind(id.kind), id.value.as_str()))
+                    .map(|id| (id_kind(&id.namespace), id.value.as_str()))
                     .collect(),
                 season: query.season,
                 number: query.episode,

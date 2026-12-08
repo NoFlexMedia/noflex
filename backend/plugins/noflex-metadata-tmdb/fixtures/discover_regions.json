@@ -1,0 +1,24 @@
+{
+  "results": [
+    {
+      "iso_3166_1": "DE",
+      "english_name": "Germany",
+      "native_name": "Germany"
+    },
+    {
+      "iso_3166_1": "GB",
+      "english_name": "United Kingdom",
+      "native_name": "United Kingdom"
+    },
+    {
+      "iso_3166_1": "JP",
+      "english_name": "Japan",
+      "native_name": "Japan"
+    },
+    {
+      "iso_3166_1": "US",
+      "english_name": "United States",
+      "native_name": "United States"
+    }
+  ]
+}

@@ -41,3 +41,23 @@ key = "pin"
 label = "Subscriber PIN"
 description = "Only needed with a user-supported key."
 kind = "secret"
+
+# Values are `movie/{id}`, `series/{id}`, `people/{id}`, and the
+# `series/{id}/season/{n}[/episode/{m}]` forms this plugin derives, which
+# count by number and so have no page of their own. TheTVDB's dereferrer
+# redirects the record forms to their slugged pages.
+[[id_namespaces]]
+namespace = "tvdb"
+label = "TheTVDB"
+
+[id_namespaces.links]
+movie = "https://thetvdb.com/dereferrer/{value}"
+series = "https://thetvdb.com/dereferrer/{value}"
+person = "https://thetvdb.com/dereferrer/{value}"
+
+# Reported by no first-party plugin today; declared so a TheTVDB score
+# keeps its place in the community order.
+[[rating_sources]]
+source = "tvdb"
+label = "TheTVDB"
+rank = 30

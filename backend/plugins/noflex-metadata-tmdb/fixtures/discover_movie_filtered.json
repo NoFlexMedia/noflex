@@ -1,0 +1,87 @@
+{
+  "page": 1,
+  "total_pages": 4,
+  "total_results": 63,
+  "results": [
+    {
+      "adult": false,
+      "backdrop_path": "/4NxnrRmI7goXMsRASwSegf50MC8.jpg",
+      "genre_ids": [
+        878,
+        28,
+        12
+      ],
+      "id": 1003596,
+      "title": "Avengers: Doomsday",
+      "original_language": "en",
+      "original_title": "Avengers: Doomsday",
+      "popularity": 314.5889,
+      "poster_path": "/jzPwsojjFStf5lR5Nm07w2hH56G.jpg",
+      "release_date": "2026-12-16",
+      "softcore": false,
+      "video": false,
+      "vote_average": 0.0,
+      "vote_count": 0
+    },
+    {
+      "adult": false,
+      "backdrop_path": "/r08LxMJCbf1SiJIWeyH9aJmdqwC.jpg",
+      "genre_ids": [
+        878,
+        28,
+        12
+      ],
+      "id": 969681,
+      "title": "Spider-Man: Brand New Day",
+      "original_language": "en",
+      "original_title": "Spider-Man: Brand New Day",
+      "popularity": 237.8799,
+      "poster_path": "/bjiS5ipwxb9JFy3XRRN4OAilSeX.jpg",
+      "release_date": "2026-07-29",
+      "softcore": false,
+      "video": false,
+      "vote_average": 8.434,
+      "vote_count": 7418
+    },
+    {
+      "adult": false,
+      "backdrop_path": "/cKvDv2LpwVEqbdXWoQl4XgGN6le.jpg",
+      "genre_ids": [
+        28,
+        878,
+        12
+      ],
+      "id": 1726,
+      "title": "Iron Man",
+      "original_language": "en",
+      "original_title": "Iron Man",
+      "popularity": 52.9965,
+      "poster_path": "/78lPtwv72eTNqFW9COBYI0dWDJa.jpg",
+      "release_date": "2008-04-30",
+      "softcore": false,
+      "video": false,
+      "vote_average": 7.669,
+      "vote_count": 29411
+    },
+    {
+      "adult": false,
+      "backdrop_path": "/9BBTo63ANSmhC4e6r62OJFuK2GL.jpg",
+      "genre_ids": [
+        878,
+        28,
+        12
+      ],
+      "id": 24428,
+      "title": "The Avengers",
+      "original_language": "en",
+      "original_title": "The Avengers",
+      "popularity": 50.6308,
+      "poster_path": "/RYMX2wcKCBAr24UyPD7xwmjaTn.jpg",
+      "release_date": "2012-04-25",
+      "softcore": false,
+      "video": false,
+      "vote_average": 8.087,
+      "vote_count": 40593
+    }
+  ]
+}

@@ -4,7 +4,7 @@
 // structs out) so it is testable off-target against fixtures written from the
 // published OpenAPI document; the guest module maps these onto the WIT types.
 //
-// External-id convention for `ExternalIdKind::Tvdb` values, mirroring how a
+// External-id convention for the `tvdb` namespace's values, mirroring how a
 // work is reached rather than TVDB's own season and episode numbers, so a
 // child's id follows from its series and numbers without a request:
 //   movie    `movie/{id}`

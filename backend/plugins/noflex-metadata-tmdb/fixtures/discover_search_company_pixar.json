@@ -1,0 +1,25 @@
+{
+  "page": 1,
+  "results": [
+    {
+      "id": 3,
+      "logo_path": "/1TjvGVDMYsj6JBxOAkUHpPEwLf7.png",
+      "name": "Pixar",
+      "origin_country": "US"
+    },
+    {
+      "id": 219390,
+      "logo_path": "/itmHJLbJcjEYcTo3FtIxXPdqsyn.png",
+      "name": "Pixar Canada",
+      "origin_country": "CA"
+    },
+    {
+      "id": 41768,
+      "logo_path": "/nZodxvfkjT16oaynQO3QQlFHFtV.png",
+      "name": "Pixcom",
+      "origin_country": "CA"
+    }
+  ],
+  "total_pages": 1,
+  "total_results": 3
+}

@@ -1,0 +1,74 @@
+{
+ "page": 1,
+ "results": [
+  {
+   "adult": false,
+   "backdrop_path": "/4NxnrRmI7goXMsRASwSegf50MC8.jpg",
+   "genre_ids": [
+    878,
+    28,
+    12
+   ],
+   "id": 1003596,
+   "title": "Avengers: Doomsday",
+   "original_language": "en",
+   "original_title": "Avengers: Doomsday",
+   "overview": "Beloved heroes from three distinct universes are set on a deadly collision course and face an existential threat unlike anything they've ever encountered.",
+   "popularity": 314.5889,
+   "poster_path": "/jzPwsojjFStf5lR5Nm07w2hH56G.jpg",
+   "release_date": "2026-12-16",
+   "softcore": false,
+   "video": false,
+   "vote_average": 0.0,
+   "vote_count": 0,
+   "media_type": "movie"
+  },
+  {
+   "adult": false,
+   "backdrop_path": "/f1TVhqJJdxMvUsUDuKHS0ekgYkk.jpg",
+   "genre_ids": [
+    27,
+    53,
+    878
+   ],
+   "id": 1400940,
+   "title": "Clayface",
+   "original_language": "en",
+   "original_title": "Clayface",
+   "overview": "Matt Hagen's meteoric rise from Gotham street kid to Hollywood leading man is tragically cut short when a local crime boss's actions leave him horribly disfigured. Abandoned by his team and with nothing left, Matt seeks out a cutting edge treatment that miraculously returns him to his former self… but also unexpectedly affects his grip on reality, spiraling him down a destructive path of all-consuming revenge.",
+   "popularity": 236.1507,
+   "poster_path": "/9l1NuFjel2j89hiuiJbsxfblqjy.jpg",
+   "release_date": "2026-10-19",
+   "softcore": false,
+   "video": false,
+   "vote_average": 7.612,
+   "vote_count": 748,
+   "media_type": "movie"
+  },
+  {
+   "adult": false,
+   "backdrop_path": "/zSF3Rp1n4NRwI0tn91WXBJQxnXa.jpg",
+   "genre_ids": [
+    10751,
+    35,
+    28,
+    14
+   ],
+   "id": 1137888,
+   "title": "The Man with the Bag",
+   "original_language": "en",
+   "original_title": "The Man with the Bag",
+   "overview": "When Santa's iconic red bag is stolen by a rogue elf with a grudge, Christmas is suddenly at risk. With his biggest night of the year fast-approaching, Santa recruits a thief from his 'Naughty List' who quickly assembles a crew of criminally skilled misfits - with a little help from elves and reindeer - to pull off the most unexpected heist of their lives.",
+   "popularity": 212.1767,
+   "poster_path": "/s5nq2q5tB9N0nUYsZE9LR1BuQw6.jpg",
+   "release_date": "2026-12-02",
+   "softcore": false,
+   "video": false,
+   "vote_average": 6.554,
+   "vote_count": 230,
+   "media_type": "movie"
+  }
+ ],
+ "total_pages": 500,
+ "total_results": 10000
+}

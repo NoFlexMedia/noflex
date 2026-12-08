@@ -48,9 +48,7 @@ mod guest {
     use exports::noflex::plugin::{background, image, metadata};
     use noflex::plugin::{
         host_net, host_secrets,
-        types::{
-            ExternalId, ExternalIdKind, ImageKind, MetadataImage, MetadataPerson, PluginError,
-        },
+        types::{ExternalId, ImageKind, MetadataImage, MetadataPerson, PluginError},
     };
     use noflex_plugin_sdk::{Shared, cache::TtlCache, matching, pace::Pacer};
 
@@ -261,20 +259,24 @@ mod guest {
         }
     }
 
+    const TVDB: &str = "tvdb";
+
+    fn tvdb_id(value: String) -> ExternalId {
+        ExternalId {
+            namespace: TVDB.into(),
+            value,
+        }
+    }
+
     /// The TVDB record behind `id`: TVDB ids parse directly, IMDb and TMDb
-    /// ids resolve through remote-id search.
+    /// ids resolve through remote-id search. Any other namespace is
+    /// `not-found`, so the host moves on to the next provider.
     async fn resolve(id: &ExternalId) -> Result<TvdbId, PluginError> {
-        let remote = match id.kind {
-            ExternalIdKind::Tvdb => return TvdbId::parse(&id.value).map_err(PluginError::BadInput),
-            ExternalIdKind::Imdb => id.value.as_str(),
-            ExternalIdKind::Tmdb => {
-                api::tmdb_record_number(&id.value).ok_or(PluginError::NotFound)?
-            }
-            _ => {
-                return Err(PluginError::BadInput(
-                    "tvdb: unsupported external id kind".into(),
-                ));
-            }
+        let remote = match id.namespace.as_str() {
+            TVDB => return TvdbId::parse(&id.value).map_err(PluginError::BadInput),
+            "imdb" => id.value.as_str(),
+            "tmdb" => api::tmdb_record_number(&id.value).ok_or(PluginError::NotFound)?,
+            _ => return Err(PluginError::NotFound),
         };
         let body = get_api(api::remote_id_url(remote)).await?;
         api::parse_remote_id(&body)
@@ -378,11 +380,11 @@ mod guest {
         }
     }
 
-    fn id_kind(kind: IdKind) -> ExternalIdKind {
+    fn namespace(kind: IdKind) -> &'static str {
         match kind {
-            IdKind::Tvdb => ExternalIdKind::Tvdb,
-            IdKind::Imdb => ExternalIdKind::Imdb,
-            IdKind::Tmdb => ExternalIdKind::Tmdb,
+            IdKind::Tvdb => TVDB,
+            IdKind::Imdb => "imdb",
+            IdKind::Tmdb => "tmdb",
         }
     }
 
@@ -411,7 +413,7 @@ mod guest {
                 .ids
                 .into_iter()
                 .map(|(kind, value)| ExternalId {
-                    kind: id_kind(kind),
+                    namespace: namespace(kind).into(),
                     value,
                 })
                 .collect(),
@@ -434,12 +436,14 @@ mod guest {
                     character: p.character,
                     external_ids: p
                         .id
-                        .map(|id| ExternalId {
-                            kind: ExternalIdKind::Tvdb,
-                            value: format!("people/{id}"),
-                        })
+                        .map(|id| tvdb_id(format!("people/{id}")))
                         .into_iter()
                         .collect(),
+                    // Credits carry none of these.
+                    biography: None,
+                    born: None,
+                    died: None,
+                    birthplace: None,
                 })
                 .collect(),
             images: payload
@@ -459,6 +463,7 @@ mod guest {
             origin_countries: payload.origin_countries,
             keywords: Vec::new(),
             budget_usd: payload.budget_usd,
+            book: None,
         }
     }
 
@@ -528,7 +533,7 @@ mod guest {
                     };
                     return Ok(vec![metadata::MetadataMatch {
                         external_id: ExternalId {
-                            kind: ExternalIdKind::Tvdb,
+                            namespace: "tvdb".into(),
                             value: id.path(),
                         },
                         title,
@@ -552,10 +557,7 @@ mod guest {
             Ok(matches
                 .into_iter()
                 .map(|m| metadata::MetadataMatch {
-                    external_id: ExternalId {
-                        kind: ExternalIdKind::Tvdb,
-                        value: m.id.path(),
-                    },
+                    external_id: tvdb_id(m.id.path()),
                     title: m.title,
                     year: m.year,
                     confidence: m.confidence,
@@ -593,6 +595,15 @@ mod guest {
             children.iter().for_each(remember_photos);
             Ok(children.into_iter().map(to_wit).collect())
         }
+
+        // The base people record holds only a photo; a biography would take
+        // the extended record, which this plugin doesn't request. `not-found`
+        // sends the host on to the next provider.
+        async fn fetch_person(
+            _id: metadata::ExternalId,
+        ) -> Result<MetadataPerson, metadata::PluginError> {
+            Err(PluginError::NotFound)
+        }
     }
 
     impl image::Guest for Tvdb {
@@ -601,7 +612,7 @@ mod guest {
             kind: image::ImageKind,
             language: Option<String>,
         ) -> Result<(image::ImageMeta, wit_bindgen::StreamReader<u8>), image::PluginError> {
-            if id.kind == ExternalIdKind::Tvdb
+            if id.namespace == TVDB
                 && let Some(person) = api::person_id(&id.value)
             {
                 if kind != ImageKind::Primary {

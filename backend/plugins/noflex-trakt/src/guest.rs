@@ -24,8 +24,8 @@ use exports::noflex::plugin::{background, event_consumer, user_link};
 use noflex::plugin::{
     host_log, host_net, host_secrets, host_tasks,
     types::{
-        EventEnvelope, EventPayload, ExternalId, ExternalIdKind, PluginError, ScrobbleAction,
-        ScrobbleEvent, WorkKind,
+        EventEnvelope, EventPayload, ExternalId, PluginError, ScrobbleAction, ScrobbleEvent,
+        WorkKind,
     },
 };
 use noflex_plugin_sdk::Shared;
@@ -383,15 +383,7 @@ impl From<ScrobbleAction> for Action {
 
 fn trakt_ids(ids: &[ExternalId]) -> Vec<(IdKind, &str)> {
     ids.iter()
-        .map(|id| {
-            let kind = match id.kind {
-                ExternalIdKind::Tmdb => IdKind::Tmdb,
-                ExternalIdKind::Tvdb => IdKind::Tvdb,
-                ExternalIdKind::Imdb => IdKind::Imdb,
-                _ => IdKind::Other,
-            };
-            (kind, id.value.as_str())
-        })
+        .map(|id| (IdKind::from_namespace(&id.namespace), id.value.as_str()))
         .collect()
 }
 

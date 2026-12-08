@@ -1,0 +1,67 @@
+{
+ "id": 37854,
+ "name": "One Piece",
+ "original_name": "ワンピース",
+ "first_air_date": "1999-10-20",
+ "genres": [
+  {
+   "id": 10759,
+   "name": "Action & Adventure"
+  },
+  {
+   "id": 35,
+   "name": "Comedy"
+  },
+  {
+   "id": 16,
+   "name": "Animation"
+  }
+ ],
+ "original_language": "ja",
+ "origin_country": [
+  "JP"
+ ],
+ "status": "Returning Series",
+ "overview": "Years ago, the fearsome Pirate King, Gol D. Roger was executed leaving a huge pile of treasure and the famous \"One Piece",
+ "poster_path": "/dB4EDhre2dsC2kxYDavyKWqLQwi.jpg",
+ "backdrop_path": "/v38qp4bySLTXYu3MF8r5GD51FN3.jpg",
+ "vote_average": 8.755,
+ "vote_count": 5683,
+ "popularity": 184.8011,
+ "episode_run_time": [
+  24
+ ],
+ "next_episode_to_air": {
+  "air_date": "2026-12-14",
+  "episode_number": 1160,
+  "season_number": 22,
+  "name": "Episode 1160",
+  "runtime": 24
+ },
+ "last_episode_to_air": {
+  "id": 7550231,
+  "name": "Elbaph in Despair - Diabolical Covenant, Domi Reversi",
+  "overview": "Filled with rage, Dorry, Brogy, and their fellow Giants charge at the Knights of God. However, blocked by their dark powers, the Giants are unable to go rescue the children. Nami and the others remain captive, while Luffy and his group are completely unaware in the Underworld. Elbaph is plunged into an absolute crisis.",
+  "vote_average": 9.3,
+  "vote_count": 3,
+  "air_date": "2026-09-27",
+  "episode_number": 1180,
+  "episode_type": "standard",
+  "production_code": "",
+  "runtime": 24,
+  "season_number": 23,
+  "show_id": 37854,
+  "still_path": "/dLPMULo2Vz6IRjO92pTqu5GyqR2.jpg"
+ },
+ "external_ids": {
+  "imdb_id": "tt0388629",
+  "freebase_mid": "/m/0ggpb98",
+  "freebase_id": "",
+  "tvdb_id": 81797,
+  "tvrage_id": 8205,
+  "wikidata_id": "Q710324",
+  "facebook_id": "onepieceofficial",
+  "instagram_id": "onepiece_staff",
+  "twitter_id": "OPcom_info"
+ }
+}

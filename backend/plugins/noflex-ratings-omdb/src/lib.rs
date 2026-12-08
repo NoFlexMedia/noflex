@@ -47,7 +47,7 @@ mod guest {
     use noflex::plugin::{
         host_config, host_net, host_secrets,
         host_storage::{self, Operation, PutValue, Scope},
-        types::{ExternalId, ExternalIdKind, PluginError, Rating, WorkKind},
+        types::{ExternalId, PluginError, Rating, WorkKind},
     };
     use noflex_plugin_sdk::Shared;
 
@@ -168,7 +168,7 @@ mod guest {
                 WorkKind::Episode => rates_episodes(),
                 _ => false,
             };
-            let imdb_id = ids.iter().find(|id| id.kind == ExternalIdKind::Imdb);
+            let imdb_id = ids.iter().find(|id| id.namespace == "imdb");
             let Some(imdb_id) = imdb_id.filter(|_| rated) else {
                 return Ok(Vec::new());
             };

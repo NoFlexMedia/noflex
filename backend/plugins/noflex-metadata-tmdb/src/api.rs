@@ -4,13 +4,14 @@
 // structs out) so it is testable off-target against recorded fixtures;
 // the guest module maps these onto the WIT types.
 //
-// External-id convention for `ExternalIdKind::Tmdb` values: the API path
+// External-id convention for the `tmdb` namespace's values: the API path
 // of the record, which is also what this module requests.
 //   movie    `movie/{id}`
 //   series   `tv/{id}`
 //   season   `tv/{id}/season/{n}`
 //   episode  `tv/{id}/season/{n}/episode/{m}`
-//   person   `person/{id}`, which only the image hook answers (a photo)
+//   person   `person/{id}`, which the image and discovery hooks answer
+//   collection `collection/{id}`, which only the discovery hook answers
 
 use noflex_plugin_sdk::matching;
 use serde::{Deserialize, Serialize};
@@ -105,6 +106,17 @@ pub enum IdKind {
     Tmdb,
     Imdb,
     Tvdb,
+}
+
+impl IdKind {
+    /// The `external-id` namespace the kind's ids are issued in.
+    pub fn namespace(self) -> &'static str {
+        match self {
+            Self::Tmdb => "tmdb",
+            Self::Imdb => "imdb",
+            Self::Tvdb => "tvdb",
+        }
+    }
 }
 
 /// The image kinds TMDb has, named after the WIT `image-kind` they map to.
@@ -222,12 +234,7 @@ impl CandidateHandle {
     pub fn decode(handle: &str) -> Result<Self, String> {
         let decoded: Self =
             serde_json::from_str(handle).map_err(|e| format!("tmdb: bad image handle: {e}"))?;
-        let name = decoded.path.strip_prefix('/').unwrap_or_default();
-        let plain = !name.is_empty()
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-        if !plain || name.starts_with('.') {
+        if !cdn_file_path(&decoded.path) {
             return Err("tmdb: bad image handle path".into());
         }
         Ok(decoded)
@@ -237,6 +244,17 @@ impl CandidateHandle {
     pub fn url(&self, preview: bool) -> String {
         image_url(if preview { PREVIEW_SIZE } else { "original" }, &self.path)
     }
+}
+
+/// Whether `path` is `/` and a plain file name, the only form a handle may
+/// carry, so that whatever a handle says it names an image on TMDb's CDN.
+pub(crate) fn cdn_file_path(path: &str) -> bool {
+    let name = path.strip_prefix('/').unwrap_or_default();
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// NoFlex's own key, so metadata works without any setup. Anyone holding the
@@ -379,7 +397,7 @@ pub fn image_mime(content_type: Option<&str>, file_path: &str) -> String {
     .to_string()
 }
 
-fn percent_encode(input: &str) -> String {
+pub(crate) fn percent_encode(input: &str) -> String {
     let mut output = String::new();
     for byte in input.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
@@ -395,9 +413,9 @@ fn percent_encode(input: &str) -> String {
 // ---- response shapes ------------------------------------------------------
 
 #[derive(Debug, Default, Deserialize)]
-struct Named {
+pub(crate) struct Named {
     #[serde(default)]
-    name: String,
+    pub(crate) name: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -466,7 +484,7 @@ struct ExternalIds {
 }
 
 #[derive(Debug, Default, Deserialize)]
-struct ReleaseDates {
+pub(crate) struct ReleaseDates {
     #[serde(default)]
     results: Vec<CountryReleases>,
 }
@@ -486,7 +504,7 @@ struct Certification {
 }
 
 #[derive(Debug, Default, Deserialize)]
-struct ContentRatings {
+pub(crate) struct ContentRatings {
     #[serde(default)]
     results: Vec<CountryRating>,
 }
@@ -497,6 +515,38 @@ struct CountryRating {
     iso_3166_1: String,
     #[serde(default)]
     rating: String,
+}
+
+impl ReleaseDates {
+    /// A film's certification by [`pick_certification`].
+    pub(crate) fn certification(self) -> Option<String> {
+        pick_certification(
+            self.results
+                .into_iter()
+                .map(|c| {
+                    let cert = c
+                        .release_dates
+                        .into_iter()
+                        .map(|r| r.certification)
+                        .find(|r| !r.trim().is_empty())
+                        .unwrap_or_default();
+                    (c.iso_3166_1, cert)
+                })
+                .collect(),
+        )
+    }
+}
+
+impl ContentRatings {
+    /// A series' certification by [`pick_certification`].
+    pub(crate) fn certification(self) -> Option<String> {
+        pick_certification(
+            self.results
+                .into_iter()
+                .map(|r| (r.iso_3166_1, r.rating))
+                .collect(),
+        )
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -692,6 +742,8 @@ struct FindResponse {
     #[serde(default)]
     movie_results: Vec<FindHit>,
     #[serde(default)]
+    person_results: Vec<FindHit>,
+    #[serde(default)]
     tv_results: Vec<FindHit>,
     #[serde(default)]
     tv_episode_results: Vec<FindEpisodeHit>,
@@ -711,7 +763,7 @@ struct FindEpisodeHit {
 
 // ---- parsing --------------------------------------------------------------
 
-fn json<'a, T: Deserialize<'a>>(body: &'a [u8], what: &str) -> Result<T, String> {
+pub(crate) fn json<'a, T: Deserialize<'a>>(body: &'a [u8], what: &str) -> Result<T, String> {
     serde_json::from_slice(body).map_err(|e| format!("tmdb: malformed {what} response: {e}"))
 }
 
@@ -904,6 +956,15 @@ pub fn parse_find(body: &[u8], prefer_series: bool) -> Result<Option<TmdbId>, St
     })
 }
 
+/// The TMDb person `/find` resolved an IMDb `nm…` id to.
+///
+/// # Errors
+/// The body is not a `/find` response.
+pub fn parse_find_person(body: &[u8]) -> Result<Option<u64>, String> {
+    let response: FindResponse = json(body, "find")?;
+    Ok(response.person_results.first().map(|h| h.id))
+}
+
 /// The payload for `id` from its [`details_url`] response.
 ///
 /// # Errors
@@ -931,21 +992,7 @@ fn parse_movie(body: &[u8]) -> Result<Payload, String> {
     {
         ids.push((IdKind::Imdb, imdb));
     }
-    let rating = pick_certification(
-        m.release_dates
-            .results
-            .into_iter()
-            .map(|c| {
-                let cert = c
-                    .release_dates
-                    .into_iter()
-                    .map(|r| r.certification)
-                    .find(|r| !r.trim().is_empty())
-                    .unwrap_or_default();
-                (c.iso_3166_1, cert)
-            })
-            .collect(),
-    );
+    let rating = m.release_dates.certification();
     Ok(Payload {
         ids,
         year: m.release_date.as_deref().and_then(year_from_date),
@@ -1007,13 +1054,7 @@ fn parse_series(body: &[u8]) -> Result<Payload, String> {
             &s.images,
             &[ArtKind::Primary, ArtKind::Backdrop, ArtKind::Logo],
         ),
-        rating: pick_certification(
-            s.content_ratings
-                .results
-                .into_iter()
-                .map(|r| (r.iso_3166_1, r.rating))
-                .collect(),
-        ),
+        rating: s.content_ratings.certification(),
         score: score(s.vote_average, s.vote_count),
         original_language: non_empty(s.original_language),
         origin_countries: s.origin_country,
@@ -1364,18 +1405,18 @@ fn score(average: Option<f32>, votes: Option<u64>) -> Option<Score> {
         .map(|average| Score { average, votes })
 }
 
-fn names(list: Vec<Named>) -> Vec<String> {
+pub(crate) fn names(list: Vec<Named>) -> Vec<String> {
     list.into_iter()
         .map(|n| n.name)
         .filter(|n| !n.trim().is_empty())
         .collect()
 }
 
-fn non_empty(value: Option<String>) -> Option<String> {
+pub(crate) fn non_empty(value: Option<String>) -> Option<String> {
     value.filter(|v| !v.trim().is_empty())
 }
 
-fn year_from_date(date: &str) -> Option<i32> {
+pub(crate) fn year_from_date(date: &str) -> Option<i32> {
     date.get(..4)?.parse().ok()
 }
 
@@ -1427,6 +1468,7 @@ mod tests {
         include_bytes!("../fixtures/movie_671_alternative_titles.json");
     const IMAGES: &[u8] = include_bytes!("../fixtures/movie_603_images.json");
     const FIND: &[u8] = include_bytes!("../fixtures/find_imdb.json");
+    const FIND_PERSON: &[u8] = include_bytes!("../fixtures/find_imdb_person.json");
 
     #[test]
     fn ids_round_trip_through_the_path_convention() {
@@ -1796,6 +1838,8 @@ mod tests {
     #[test]
     fn find_and_hints_resolve_ids() {
         assert_eq!(parse_find(FIND, false).unwrap(), Some(TmdbId::Movie(603)));
+        assert_eq!(parse_find_person(FIND).unwrap(), None);
+        assert_eq!(parse_find_person(FIND_PERSON).unwrap(), Some(6384));
         assert_eq!(parse_find(br#"{"movie_results":[]}"#, false).unwrap(), None);
         let hints = vec![
             "parent-external-id:tmdb:tv/1399".to_string(),

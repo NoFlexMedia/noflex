@@ -3,7 +3,7 @@ plugin_id = "tmdb"
 display_name = "The Movie Database"
 version = "0.0.1"
 noflex_api_version = "0.1"
-hooks = ["metadata", "image"]
+hooks = ["metadata", "image", "discovery"]
 capabilities = ["http.egress", "secrets.read"]
 http_egress_hosts = ["api.themoviedb.org", "image.tmdb.org"]
 secrets_read = ["api_key"]
@@ -16,11 +16,24 @@ license = "AGPL-3.0-only"
 image = 120
 
 [priority]
-metadata = 100
-image    = 80
+metadata  = 100
+image     = 80
+discovery = 100
 
 [[settings]]
 key = "api_key"
 label = "API key"
 description = "Your own read access token or v3 key from themoviedb.org. Without one, NoFlex uses its shared key, which is for non-commercial use only."
 kind = "secret"
+
+# Values are TMDb's own paths (`movie/603`, `tv/1399/season/1`,
+# `person/6384`, `collection/2344`), which its site serves under the same path.
+[[id_namespaces]]
+namespace = "tmdb"
+label = "TMDB"
+link = "https://www.themoviedb.org/{value}"
+
+[[rating_sources]]
+source = "tmdb"
+label = "TMDb"
+rank = 20

@@ -1,0 +1,54 @@
+{
+ "id": 3624,
+ "_id": "5256c89f19c2956ff6046d47",
+ "air_date": "2011-04-17",
+ "episodes": [
+  {
+   "air_date": "2011-04-17",
+   "episode_number": 1,
+   "episode_type": "standard",
+   "id": 63056,
+   "name": "Winter Is Coming",
+   "overview": "Jon Arryn, the Hand of the King, is dead. King Robert Baratheon plans to ask his oldest friend, Eddard Stark, to take Jon's place. Across the sea, Viserys Targaryen plans to wed his sister to a nomadic warlord in exchange for an army.",
+   "production_code": "101",
+   "runtime": 62,
+   "season_number": 1,
+   "show_id": 1399,
+   "still_path": "/o4IX9Mm0kpLITVANJMx7inyEUaY.jpg",
+   "vote_average": 8.179,
+   "vote_count": 556,
+   "crew": [],
+   "guest_stars": []
+  },
+  {
+   "air_date": "2011-04-24",
+   "episode_number": 2,
+   "episode_type": "standard",
+   "id": 63057,
+   "name": "The Kingsroad",
+   "overview": "While Bran recovers from his fall, Ned takes only his daughters to Kings Landing. Jon Snow goes with his uncle Benjen to The Wall. Tyrion joins them.",
+   "production_code": "102",
+   "runtime": 56,
+   "season_number": 1,
+   "show_id": 1399,
+   "still_path": "/l0GJx3IR8YasbztTJi5uK0XqkEo.jpg",
+   "vote_average": 7.978,
+   "vote_count": 334,
+   "crew": [],
+   "guest_stars": []
+  }
+ ],
+ "name": "Season 1",
+ "networks": [
+  {
+   "id": 49,
+   "logo_path": "/tuomPhY2UtuPTqqFnKMVHvSb724.png",
+   "name": "HBO",
+   "origin_country": "US"
+  }
+ ],
+ "overview": "Trouble is brewing in the Seven Kingdoms of Westeros. For the driven inhabitants of this visionary world, control of Westeros' Iron Throne holds the lure of great power. But in a land where the seasons can last a lifetime, winter is coming...and beyond the Great Wall that protects them, an ancient evil has returned. In Season One, the story centers on three primary areas: the Stark and the Lannister families, whose designs on controlling the throne threaten a tenuous peace; the dragon princess Daenerys, heir to the former dynasty, who waits just over the Narrow Sea with her malevolent brother Viserys; and the Great Wall--a massive barrier of ice where a forgotten danger is stirring.",
+ "poster_path": "/wgfKiqzuMrFIkU1M68DDDY8kGC1.jpg",
+ "season_number": 1,
+ "vote_average": 8.4
+}

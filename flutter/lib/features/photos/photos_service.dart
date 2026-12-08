@@ -201,6 +201,8 @@ class PhotosService {
     required bool encrypted,
     required GPhotoImageFormat saverFormat,
     required GPhotoCopySize saverMaxSize,
+    GPhotoVideoEncoding? videoEncoding,
+    GPhotoVideoEffort? videoEffort,
   }) async {
     final data = await _graphql.run(
       GSavePhotoLibraryReq(
@@ -211,7 +213,9 @@ class PhotosService {
           ..input.pregeneratePreviews = pregenerate
           ..input.encrypted = encrypted
           ..input.saverFormat = saverFormat
-          ..input.saverMaxSize = saverMaxSize,
+          ..input.saverMaxSize = saverMaxSize
+          ..input.videoEncoding = videoEncoding
+          ..input.videoEffort = videoEffort,
       ),
     );
     library.value = data.updatePhotoLibrary;

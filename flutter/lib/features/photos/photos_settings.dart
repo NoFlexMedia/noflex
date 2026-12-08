@@ -36,6 +36,7 @@ import 'locked/locked_page.dart';
 import 'photo_saving.dart';
 import 'photos_service.dart';
 import 'takeout.dart';
+import 'video_encoding.dart';
 
 /// Photos settings as a page of its own, over whichever Photos page the
 /// gear was on.
@@ -150,6 +151,8 @@ class _LibraryPanelState extends State<_LibraryPanel> {
   final _fidelity = signal(GPhotoFidelity.OPTIMIZED);
   final _format = signal(GPhotoImageFormat.AVIF);
   final _size = signal(GPhotoCopySize.MP_50);
+  final _video = signal(GPhotoVideoEncoding.AV1_HARDWARE);
+  final _effort = signal(GPhotoVideoEffort.BALANCED);
   final _pregenerate = signal(false);
   final _encrypted = signal(true);
   final _saving = signal(false);
@@ -171,6 +174,8 @@ class _LibraryPanelState extends State<_LibraryPanel> {
       _fidelity.value = library.defaultFidelity;
       _format.value = library.saverFormat;
       _size.value = library.saverMaxSize;
+      _video.value = library.videoEncoding;
+      _effort.value = library.videoEffort;
       _pregenerate.value = library.pregeneratePreviews;
       _encrypted.value = library.encrypted;
       _encryptedNow.value = library.encrypted;
@@ -217,6 +222,7 @@ class _LibraryPanelState extends State<_LibraryPanel> {
     final name = _name.text.trim();
     final photos = getIt<PhotosService>();
     final converting = _encrypted.value != photos.library.value?.encrypted;
+    final before = photos.library.value ?? widget.library;
     final done = await getIt<ToastService>().attempt(
       () => photos.save(
         name: name.isEmpty ? 'Photos' : name,
@@ -228,6 +234,12 @@ class _LibraryPanelState extends State<_LibraryPanel> {
             (photos.policy.value?.requireEncryption ?? false),
         saverFormat: _format.value,
         saverMaxSize: _size.value,
+        // Sent only when changed, so a library that never chose keeps
+        // following what the server recommends.
+        videoEncoding: _video.value != before.videoEncoding
+            ? _video.value
+            : null,
+        videoEffort: _effort.value != before.videoEffort ? _effort.value : null,
       ),
       success: 'Photos settings saved',
     );
@@ -338,6 +350,21 @@ class _LibraryPanelState extends State<_LibraryPanel> {
               ),
               const SizedBox(height: 6),
               Text(sizeNote(_format.value, _size.value), style: NfType.caption),
+              const SizedBox(height: 14),
+              Text('Videos are made as', style: NfType.label),
+              const SizedBox(height: 8),
+              VideoEncodingChoice(
+                offered: [
+                  for (final option in library.videoChoices.offered)
+                    (encoding: option.encoding, hardware: option.hardware),
+                ],
+                recommended: library.videoChoices.recommended,
+                maxEffort: library.videoChoices.maxEffort,
+                value: _video.value,
+                effort: _effort.value,
+                onChanged: (value) => _video.value = value,
+                onEffort: (value) => _effort.value = value,
+              ),
               const SizedBox(height: 10),
               Text(
                 'These apply to copies made from now on; ones already made '

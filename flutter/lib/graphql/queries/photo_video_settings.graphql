@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+query PhotoVideoSettings {
+  photoVideoSettings {
+    encodings { encoding allowed available hardware }
+    maxEffort
+    recommended
+  }
+}

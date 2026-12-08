@@ -7,6 +7,9 @@ fragment PhotoLibraryFields on PhotoLibrary {
   encrypted
   saverFormat
   saverMaxSize
+  videoEncoding
+  videoEffort
+  videoChoices { offered { encoding hardware } recommended maxEffort }
   conversion { total remaining }
   quotaBytes
   usage { storedBytes reservedBytes }

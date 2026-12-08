@@ -2,8 +2,9 @@
 //
 // Photos, as the web's admin `PhotosTab.svelte`: what each user's library
 // takes up against their quota, and the policy behind it (bytes only: what's
-// in a library is its owner's), then the key files encrypted libraries and
-// Locked Folders are sealed under, and saving a copy of them.
+// in a library is its owner's), what everyone's video copies may be made
+// with, then the key files encrypted libraries and Locked Folders are sealed
+// under, and saving a copy of them.
 
 import 'dart:async';
 import 'dart:convert';
@@ -20,9 +21,13 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../graphql/queries/__generated__/admin_photo_usage.data.gql.dart';
 import '../../graphql/queries/__generated__/admin_photo_usage.req.gql.dart';
+import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/export_server_keys.req.gql.dart';
+import '../../graphql/queries/__generated__/photo_video_settings.data.gql.dart';
+import '../../graphql/queries/__generated__/photo_video_settings.req.gql.dart';
 import '../../graphql/queries/__generated__/server_key_files.data.gql.dart';
 import '../../graphql/queries/__generated__/server_key_files.req.gql.dart';
+import '../../graphql/queries/__generated__/set_photo_video_policy.req.gql.dart';
 import '../../services/graphql.dart';
 import '../../services/nav_service.dart';
 import '../../services/toast_service.dart';
@@ -33,6 +38,7 @@ import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/user_avatar.dart';
 import '../photos/photo_saving.dart';
+import '../photos/video_encoding.dart';
 import 'admin_controller.dart';
 import 'admin_format.dart';
 import 'admin_users.dart';
@@ -151,7 +157,10 @@ class _PhotosSectionState extends State<PhotosSection> {
         );
       }
       // The section pane scrolls already.
-      return AdminStack(gap: 24, children: [usage, const _KeyBackup()]);
+      return AdminStack(
+        gap: 24,
+        children: [usage, const _VideoPolicy(), const _KeyBackup()],
+      );
     },
   );
 
@@ -217,6 +226,274 @@ class _PhotosSectionState extends State<PhotosSection> {
       ),
     ];
   }
+}
+
+typedef _VideoSettings = GPhotoVideoSettingsData_photoVideoSettings;
+
+/// What every library may make its video copies with, as the web's
+/// `PhotoVideoPolicy.svelte`: which encodings people may pick, which this
+/// server's hardware runs, and the most effort on the processor.
+class _VideoPolicy extends StatefulWidget {
+  const _VideoPolicy();
+
+  @override
+  State<_VideoPolicy> createState() => _VideoPolicyState();
+}
+
+class _VideoPolicyState extends State<_VideoPolicy> {
+  final _current = signal<_VideoSettings?>(null);
+  final _allowed = signal<Set<GPhotoVideoEncoding>>({});
+  final _maxEffort = signal(GPhotoVideoEffort.BALANCED);
+  final _error = signal<String?>(null);
+  final _saving = signal(false);
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final data = await getIt<GraphqlService>().run(
+        GPhotoVideoSettingsReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
+      );
+      _reset(data.photoVideoSettings);
+    } on Exception catch (cause) {
+      _error.value = cause.toString();
+    }
+  }
+
+  void _reset(_VideoSettings settings) => batch(() {
+    _current.value = settings;
+    _allowed.value = {
+      for (final row in settings.encodings)
+        if (row.allowed) row.encoding,
+    };
+    _maxEffort.value = settings.maxEffort;
+  });
+
+  Future<void> _save() async {
+    _saving.value = true;
+    final data = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GSetPhotoVideoPolicyReq(
+          (b) => b.vars
+            ..allowed.replace(_allowed.value)
+            ..maxEffort = _maxEffort.value,
+        ),
+      ),
+      success: 'Video settings saved',
+    );
+    if (!mounted) return;
+    _saving.value = false;
+    if (data != null) {
+      final saved = data.setPhotoVideoPolicy;
+      _reset(
+        _VideoSettings(
+          (b) => b
+            ..encodings.replace(
+              saved.encodings.map(
+                (row) => GPhotoVideoSettingsData_photoVideoSettings_encodings(
+                  (r) => r
+                    ..encoding = row.encoding
+                    ..allowed = row.allowed
+                    ..available = row.available
+                    ..hardware = row.hardware,
+                ),
+              ),
+            )
+            ..maxEffort = saved.maxEffort
+            ..recommended = saved.recommended,
+        ),
+      );
+    }
+  }
+
+  static String _unavailable(GPhotoVideoEncoding encoding) =>
+      switch (encoding) {
+        GPhotoVideoEncoding.AV1_HARDWARE =>
+          'This server’s graphics hardware can’t encode AV1, or none was '
+              'found.',
+        GPhotoVideoEncoding.H264_HARDWARE =>
+          'No graphics hardware here encodes H.264 for Photos.',
+        _ => 'This server’s ffmpeg doesn’t have this encoder.',
+      };
+
+  static String _effortNote(GPhotoVideoEffort effort) => switch (effort) {
+    GPhotoVideoEffort.THOROUGH =>
+      'People may choose the slowest, smallest copies: on a small server one '
+          'long 4K video can keep the processor busy for hours.',
+    GPhotoVideoEffort.QUICK =>
+      'Copies made on the processor take the least time, at a little more '
+          'space.',
+    _ => 'People may choose Quick or Balanced; Balanced is the default.',
+  };
+
+  @override
+  Widget build(BuildContext context) => NfPanel(
+    child: SignalBuilder(
+      builder: (context) {
+        final current = _current.value;
+        final allowed = _allowed.value;
+        final recommended =
+            current?.encodings
+                .where((row) => allowed.contains(row.encoding) && row.available)
+                .firstOrNull
+                ?.encoding ??
+            GPhotoVideoEncoding.ORIGINAL;
+        final changed =
+            current != null &&
+            (_maxEffort.value != current.maxEffort ||
+                current.encodings.any(
+                  (row) => row.allowed != allowed.contains(row.encoding),
+                ));
+        return AdminStack(
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  PhosphorIconsRegular.filmStrip,
+                  color: NfColors.text2,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Videos', style: NfType.label),
+                      const SizedBox(height: 4),
+                      Text(
+                        'How the storage saver may re-encode people’s videos. '
+                        'Graphics hardware is quick and spares the processor; '
+                        'the processor makes smaller copies, slowly. People '
+                        'pick from what you allow in You → Photos.',
+                        style: NfType.small,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (_error.value case final error?)
+              Notice(error)
+            else if (current == null)
+              const NfSkeletonRows(count: 5, height: 52)
+            else ...[
+              for (final row in current.encodings)
+                Opacity(
+                  opacity: row.available ? 1 : 0.6,
+                  child: _EncodingToggle(
+                    title: encodingInfo(row.encoding).title,
+                    isDefault: row.encoding == recommended,
+                    detail: row.available
+                        ? encodingInfo(row.encoding).hint(row.hardware)
+                        : _unavailable(row.encoding),
+                    value: allowed.contains(row.encoding),
+                    onChanged: (on) => _allowed.value = on
+                        ? {...allowed, row.encoding}
+                        : ({...allowed}..remove(row.encoding)),
+                  ),
+                ),
+              if (allowed.isEmpty)
+                const Notice(
+                  'Allow at least one, even if only keeping originals.',
+                ),
+              Text('Most effort on the processor', style: NfType.label),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final (effort, label) in videoEfforts)
+                    NfChip(
+                      label,
+                      selected: _maxEffort.value == effort,
+                      onTap: () => _maxEffort.value = effort,
+                      size: NfChipSize.regular,
+                    ),
+                ],
+              ),
+              Text(_effortNote(_maxEffort.value), style: NfType.caption),
+              Text(
+                'People who haven’t chosen get the first allowed one this '
+                'server runs'
+                '${recommended == GPhotoVideoEncoding.ORIGINAL ? ': here that’s keeping originals.' : '.'}'
+                ' A choice you stop allowing falls back to it. Copies already '
+                'made stay.',
+                style: NfType.caption,
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (changed)
+                    NfButton(
+                      label: 'Undo',
+                      size: NfButtonSize.small,
+                      style: NfButtonStyle.ghost,
+                      onPressed: () => _reset(current),
+                    ),
+                  const SizedBox(width: 8),
+                  NfButton(
+                    label: 'Save',
+                    size: NfButtonSize.small,
+                    style: NfButtonStyle.primary,
+                    busy: _saving.value,
+                    onPressed: changed && allowed.isNotEmpty
+                        ? () => unawaited(_save())
+                        : null,
+                  ),
+                ],
+              ),
+            ],
+          ],
+        );
+      },
+    ),
+  );
+}
+
+/// One encoding an administrator allows or doesn't, flagged when it's what
+/// people who haven't chosen get.
+class _EncodingToggle extends StatelessWidget {
+  const _EncodingToggle({
+    required this.title,
+    required this.isDefault,
+    required this.detail,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String title;
+  final bool isDefault;
+  final String detail;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Flexible(child: Text(title, style: nfText(14.5, weight: 550))),
+                if (isDefault) ...[
+                  const SizedBox(width: 8),
+                  const NfChip('Default', tone: ChipTone.success),
+                ],
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(detail, style: NfType.caption),
+          ],
+        ),
+      ),
+      const SizedBox(width: 12),
+      Switch(value: value, onChanged: onChanged),
+    ],
+  );
 }
 
 /// The server's key files, and saving a copy of each: without them its

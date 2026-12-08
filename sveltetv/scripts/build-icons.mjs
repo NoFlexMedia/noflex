@@ -8,7 +8,7 @@
 // draws the smallest one at least as large as the device pixels it covers
 // (src/lib/sprites.ts).
 
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { Resvg } from "@resvg/resvg-js";
 
@@ -33,7 +33,7 @@ const ICONS = {
   "list-numbers": "regular", microphone: "regular", plus: "regular", "television-simple": "regular", "user-switch": "regular", "user-minus": "regular", "caret-left": "regular", eye: "regular", "eye-slash": "regular",
   compass: "regular", bell: "regular", "bookmark-simple": "regular", "bookmark-simple-fill": "fill", tray: "regular", flag: "regular", headphones: "regular",
   "funnel-simple": "regular", moon: "regular", "arrow-down": "regular", hourglass: "regular", prohibit: "regular", "pencil-simple": "regular", "chat-circle-text": "regular",
-  users: "regular", "skip-back": "fill", "dots-three-vertical": "bold", "user-circle": "regular", "list-bullets": "regular", "caret-up": "regular",
+  users: "regular", "skip-back": "fill", "user-circle": "regular", "list-bullets": "regular", "caret-up": "regular",
   // Status chips: lib/ts/status.ts.
   "calendar-blank": "regular", "circle-dashed": "regular", "circle-half": "regular", queue: "regular", "tray-arrow-down": "regular", "x-circle": "regular",
 };
@@ -54,8 +54,11 @@ const rows = Math.ceil(names.length / COLUMNS);
 const glyphs = names.map((name) => MARKS[name]
   ? ["0 0 24 24", inner(readFileSync(`node_modules/simple-icons/icons/${MARKS[name]}.svg`, "utf8")).replace(/<title>.*?<\/title>/, "")]
   : ["0 0 256 256", inner(source(name, ICONS[name]))]);
-rmSync("public/sprites", { recursive: true, force: true });
+// Files are replaced in place and only stale ones removed: a running Vite dev server stops
+// serving a public directory that is deleted and recreated, and every icon goes blank.
 mkdirSync("public/sprites", { recursive: true });
+const sprites = new Set([...ICON_TIERS.map((cell) => `icons-${cell}.png`), ...BRAND_TIERS.map((size) => `brand-${size}.png`)]);
+for (const file of readdirSync("public/sprites")) if (!sprites.has(file)) rmSync(`public/sprites/${file}`);
 for (const cell of ICON_TIERS) {
   const stride = cell + GUTTER;
   const body = glyphs.map(([box, glyph], index) => `<svg x="${(index % COLUMNS) * stride}" y="${Math.floor(index / COLUMNS) * stride}" width="${cell}" height="${cell}" viewBox="${box}" fill="#ffffff">${glyph}</svg>`).join("");

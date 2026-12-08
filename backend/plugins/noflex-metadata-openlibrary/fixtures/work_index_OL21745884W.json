@@ -1,0 +1,34 @@
+{
+ "numFound": 1,
+ "start": 0,
+ "numFoundExact": true,
+ "num_found": 1,
+ "q": "key:\"/works/OL21745884W\"",
+ "offset": null,
+ "docs": [
+  {
+   "author_key": [
+    "OL7234434A"
+   ],
+   "author_name": [
+    "Andy Weir"
+   ],
+   "first_publish_year": 2021,
+   "key": "/works/OL21745884W",
+   "language": [
+    "eng",
+    "kor",
+    "ger",
+    "fin",
+    "spa",
+    "por",
+    "dut",
+    "tur",
+    "fre"
+   ],
+   "number_of_pages_median": 496,
+   "ratings_average": 4.5365853,
+   "ratings_count": 205
+  }
+ ]
+}

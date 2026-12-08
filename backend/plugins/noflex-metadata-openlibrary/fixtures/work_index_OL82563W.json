@@ -1,0 +1,83 @@
+{
+ "numFound": 1,
+ "start": 0,
+ "numFoundExact": true,
+ "num_found": 1,
+ "q": "key:\"/works/OL82563W\"",
+ "offset": null,
+ "docs": [
+  {
+   "author_key": [
+    "OL23919A"
+   ],
+   "author_name": [
+    "J. K. Rowling"
+   ],
+   "first_publish_year": 1997,
+   "key": "/works/OL82563W",
+   "language": [
+    "eng",
+    "wel",
+    "rum",
+    "vie",
+    "gla",
+    "jpn",
+    "hun",
+    "gre",
+    "per",
+    "grc",
+    "urd",
+    "tib",
+    "lav",
+    "kal",
+    "kor",
+    "fin",
+    "ita",
+    "afr",
+    "ben",
+    "ara",
+    "swe",
+    "ltz",
+    "hrv",
+    "mar",
+    "ger",
+    "bul",
+    "tha",
+    "chi",
+    "por",
+    "dut",
+    "rus",
+    "ukr",
+    "hin",
+    "heb",
+    "alb",
+    "yid",
+    "pol",
+    "nor",
+    "spa",
+    "lat",
+    "cze",
+    "lit",
+    "dan",
+    "ice",
+    "nep",
+    "cat",
+    "gle",
+    "tur",
+    "fre"
+   ],
+   "number_of_pages_median": 302,
+   "series_key": [
+    "OL326110L"
+   ],
+   "series_name": [
+    "Harry Potter"
+   ],
+   "series_position": [
+    "1"
+   ],
+   "ratings_average": 4.2238398,
+   "ratings_count": 1099
+  }
+ ]
+}

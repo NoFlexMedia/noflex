@@ -10,3 +10,45 @@ license = "AGPL-3.0-only"
 
 [priority]
 metadata = 100
+
+# Audiobooks: after Audnexus, which knows a recording by its ASIN, and
+# before Apple Books, which knows neither readers nor chapters.
+[priority_by_kind.metadata]
+audio-book = 85
+
+# MBIDs. A release group is the album as a work, over its releases
+# (pressings, editions); a recording is a track as performed, over the
+# releases it appears on; an artist is a person or a group. All three
+# name works rather than editions.
+[[id_namespaces]]
+namespace = "musicbrainz-release-group"
+label = "MusicBrainz"
+link = "https://musicbrainz.org/release-group/{value}"
+
+[[id_namespaces]]
+namespace = "musicbrainz-recording"
+label = "MusicBrainz"
+link = "https://musicbrainz.org/recording/{value}"
+
+# One release of a release group: a pressing, or an audiobook's download
+# or CD set, whose tracks differ from its other releases'.
+[[id_namespaces]]
+namespace = "musicbrainz-release"
+label = "MusicBrainz"
+scope = "edition"
+link = "https://musicbrainz.org/release/{value}"
+
+[[id_namespaces]]
+namespace = "musicbrainz-series"
+label = "MusicBrainz"
+link = "https://musicbrainz.org/series/{value}"
+
+[[id_namespaces]]
+namespace = "musicbrainz-artist"
+label = "MusicBrainz"
+link = "https://musicbrainz.org/artist/{value}"
+
+[[rating_sources]]
+source = "musicbrainz"
+label = "MusicBrainz"
+rank = 40

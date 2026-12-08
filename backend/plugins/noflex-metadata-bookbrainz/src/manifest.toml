@@ -1,0 +1,47 @@
+manifest_version = 1
+plugin_id = "bookbrainz"
+display_name = "BookBrainz"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["metadata"]
+capabilities = ["http.egress"]
+# The web service only.
+http_egress_hosts = ["api.bookbrainz.org"]
+license = "AGPL-3.0-only"
+homepage = "https://bookbrainz.org"
+# It matches nothing by title or ISBN, so filling in is how it's asked at
+# all: by the BookBrainz ids Wikidata linked, for the other catalogues' ids
+# BookBrainz links and what else the matched provider left out.
+enrich = true
+
+# A fetch makes up to six requests at one a second, and may queue behind
+# other calls' for up to 30 s.
+[deadlines_secs]
+metadata = 60
+
+# After Wikidata, whose cross-links lead here, and after ISFDB, so a
+# numbered series of ISFDB's isn't kept out by an unnumbered one of ours.
+[priority]
+metadata = 25
+
+[[id_namespaces]]
+namespace = "bookbrainz-work"
+label = "BookBrainz"
+link = "https://bookbrainz.org/work/{value}"
+
+# One printing, not the book.
+[[id_namespaces]]
+namespace = "bookbrainz-edition"
+label = "BookBrainz"
+scope = "edition"
+link = "https://bookbrainz.org/edition/{value}"
+
+[[id_namespaces]]
+namespace = "bookbrainz-series"
+label = "BookBrainz"
+link = "https://bookbrainz.org/series/{value}"
+
+[[id_namespaces]]
+namespace = "bookbrainz-author"
+label = "BookBrainz"
+link = "https://bookbrainz.org/author/{value}"

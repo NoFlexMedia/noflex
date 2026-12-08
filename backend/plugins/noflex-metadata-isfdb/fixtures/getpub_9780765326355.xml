@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="iso-8859-1" ?>
+<ISFDB>
+  <Records>2</Records>
+  <Publications>
+    <Publication>
+      <Record>323722</Record>
+      <Title>The Way of Kings</Title>
+      <Authors>
+        <Author>Brandon Sanderson</Author>
+      </Authors>
+      <Year>2010-09-00</Year>
+      <Isbn>9780765326355</Isbn>
+      <Publisher>Tor</Publisher>
+      <Price>$27.99</Price>
+      <Pages>1007</Pages>
+      <Binding>hc</Binding>
+      <Type>NOVEL</Type>
+      <Tag>THWFKNGSST2010</Tag>
+      <Image>https://www.isfdb.org/wiki/images/b/b9/THWFKNGSST2010.jpg</Image>
+      <CoverArtists>
+        <Artist>Michael Whelan</Artist>
+      </CoverArtists>
+      <Note>&quot;First edition&quot; on copyright page.&lt;br&gt;Full number line shows first printing.&lt;br&gt;Artists credited on copyright page.
+Individual artworks credited from the &lt;a href=&quot;http://www.isfdb.org/cgi-bin/pl.cgi?814220&quot;&gt;10th Anniversary Edition&lt;/a&gt; published by Dragonsteel.</Note>
+    </Publication>
+    <Publication>
+      <Record>614006</Record>
+      <Title>The Way of Kings</Title>
+      <Authors>
+        <Author>Brandon Sanderson</Author>
+      </Authors>
+      <Year>date unknown</Year>
+      <Isbn>9780765326355</Isbn>
+      <Publisher>Tor</Publisher>
+      <Price>$27.99</Price>
+      <Pages>1007</Pages>
+      <Binding>hc</Binding>
+      <Type>NOVEL</Type>
+      <Tag>THWFKNGSWC0000</Tag>
+      <Image>https://www.isfdb.org/wiki/images/b/b9/THWFKNGSST2010.jpg</Image>
+      <CoverArtists>
+        <Artist>Michael Whelan</Artist>
+      </CoverArtists>
+      <Note>Fourth printing per number line.&lt;br&gt;
+&quot;Jacket art by Michael Whelan&quot; printed on the back flap of the dustjacket.&lt;br&gt;
+Artists credited on copyright page.&lt;br&gt;
+$31.99 in Canada.</Note>
+    </Publication>
+  </Publications>
+</ISFDB>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a666e094be6b8cc5',t:'MTc5NjY4MTYwMw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a666e094be6b8cc5',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script>

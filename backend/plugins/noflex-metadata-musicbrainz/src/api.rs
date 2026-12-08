@@ -44,6 +44,24 @@ pub enum IdKind {
     Recording,
 }
 
+impl IdKind {
+    /// The `external-id` namespace the kind's MBIDs are issued in.
+    pub fn namespace(self) -> &'static str {
+        match self {
+            Self::Artist => "musicbrainz-artist",
+            Self::ReleaseGroup => "musicbrainz-release-group",
+            Self::Recording => "musicbrainz-recording",
+        }
+    }
+
+    /// The kind `namespace` names; `None` for any other provider's.
+    pub fn from_namespace(namespace: &str) -> Option<Self> {
+        [Self::Artist, Self::ReleaseGroup, Self::Recording]
+            .into_iter()
+            .find(|kind| kind.namespace() == namespace)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Match {
     pub id_kind: IdKind,
@@ -57,6 +75,18 @@ pub struct Match {
 pub struct Person {
     pub name: String,
     pub role: Option<String>,
+    /// The credited artist's MBID.
+    pub id: Option<String>,
+}
+
+/// An artist as a person: what [`parse_person`] reads from an artist lookup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonDetails {
+    pub id: String,
+    pub name: String,
+    pub born: Option<String>,
+    pub died: Option<String>,
+    pub birthplace: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -228,6 +258,12 @@ fn confidence(score: Option<u16>) -> f32 {
 #[derive(Debug, Default, Deserialize)]
 struct LifeSpan {
     begin: Option<String>,
+    end: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Area {
+    name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -242,6 +278,12 @@ struct ArtistResponse {
     #[serde(default)]
     genres: Vec<Genre>,
     rating: Option<RatingResponse>,
+    /// `Person`, `Group`, `Orchestra`, ...; a group's life span is when it
+    /// formed and split.
+    #[serde(rename = "type")]
+    artist_type: Option<String>,
+    #[serde(rename = "begin-area")]
+    begin_area: Option<Area>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -298,6 +340,12 @@ struct Genre {
 #[derive(Debug, Deserialize)]
 struct ArtistCredit {
     name: String,
+    artist: Option<CreditedArtist>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CreditedArtist {
+    id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -372,8 +420,32 @@ fn people(credits: Vec<ArtistCredit>) -> Vec<Person> {
         .map(|credit| Person {
             name: credit.name,
             role: Some("Artist".into()),
+            id: credit.artist.map(|artist| artist.id),
         })
         .collect()
+}
+
+/// The artist in an artist lookup ([`fetch_url`] with [`EntityKind::Artist`])
+/// as a person. Dates and birthplace are left out for a group, whose life
+/// span and begin area are its founding, not a birth.
+///
+/// # Errors
+/// The body is not an artist.
+pub fn parse_person(body: &[u8]) -> Result<PersonDetails, String> {
+    let item: ArtistResponse =
+        serde_json::from_slice(body).map_err(|e| format!("parse artist response: {e}"))?;
+    let person = item.artist_type.as_deref() == Some("Person");
+    let date = |date: Option<String>| date.filter(|d| person && !d.is_empty());
+    Ok(PersonDetails {
+        id: item.id,
+        name: item.name,
+        born: date(item.life_span.begin),
+        died: date(item.life_span.end),
+        birthplace: item
+            .begin_area
+            .map(|area| area.name)
+            .filter(|name| person && !name.is_empty()),
+    })
 }
 
 fn earliest_release_date(releases: &[Release]) -> Option<String> {
@@ -467,6 +539,36 @@ mod tests {
         assert_eq!(a.runtime_ms, Some(562000));
         assert_eq!(a.release_date.as_deref(), Some("1959-08-17"));
         assert_eq!(a.rating, None, "an unrated recording");
+    }
+
+    #[test]
+    fn credits_carry_artist_ids_and_people_their_dates() {
+        let album = format!(
+            r#"{{"id":"{ALBUM_ID}","title":"Kind of Blue","artist-credit":[{{"name":"Miles Davis","joinphrase":"","artist":{{"id":"{ARTIST_ID}","name":"Miles Davis"}}}}]}}"#
+        );
+        let a = parse_fetch(EntityKind::Album, album.as_bytes()).unwrap();
+        assert_eq!(a.people[0].id.as_deref(), Some(ARTIST_ID));
+
+        let person = format!(
+            r#"{{"id":"{ARTIST_ID}","name":"Miles Davis","type":"Person","life-span":{{"begin":"1926-05-26","end":"1991-09-28","ended":true}},"begin-area":{{"name":"Alton"}},"area":{{"name":"United States"}}}}"#
+        );
+        let p = parse_person(person.as_bytes()).unwrap();
+        assert_eq!(p.name, "Miles Davis");
+        assert_eq!(p.born.as_deref(), Some("1926-05-26"));
+        assert_eq!(p.died.as_deref(), Some("1991-09-28"));
+        assert_eq!(p.birthplace.as_deref(), Some("Alton"));
+
+        let group = br#"{"id":"b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d","name":"The Beatles","type":"Group","life-span":{"begin":"1960","end":"1970-04-10"},"begin-area":{"name":"Liverpool"}}"#;
+        let g = parse_person(group).unwrap();
+        assert_eq!((g.born, g.died, g.birthplace), (None, None, None));
+    }
+
+    #[test]
+    fn namespaces_round_trip() {
+        for kind in [IdKind::Artist, IdKind::ReleaseGroup, IdKind::Recording] {
+            assert_eq!(IdKind::from_namespace(kind.namespace()), Some(kind));
+        }
+        assert_eq!(IdKind::from_namespace("tmdb"), None);
     }
 
     #[test]

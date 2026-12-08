@@ -1,0 +1,26 @@
+[package]
+name = "noflex-metadata-wikidata"
+version = "0.0.1"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Wikidata book series and cross-id provider for NoFlex (WASM plugin)"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+noflex-plugin-sdk = { path = "../../crates/noflex-plugin-sdk" }
+
+# See noflex-metadata-tmdb for why this must stay a single direct
+# wit-bindgen dep with these features.
+wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Keep debug info in the released `.wasm` so trap backtraces include
+# source-level function names.
+[profile.release]
+debug = true
+strip = "none"

@@ -1,0 +1,230 @@
+<?xml version="1.0" encoding="iso-8859-1" ?>
+<ISFDB>
+  <Records>8</Records>
+  <Publications>
+    <Publication>
+      <Record>11577</Record>
+      <Title>Dune</Title>
+      <Authors>
+        <Author>Frank Herbert</Author>
+      </Authors>
+      <Year>1990-09-00</Year>
+      <Isbn>0441172717</Isbn>
+      <Publisher>Ace Books</Publisher>
+      <Price>$4.95</Price>
+      <Pages>533</Pages>
+      <Binding>pb</Binding>
+      <Type>NOVEL</Type>
+      <Tag>BKTG06036</Tag>
+      <Image>https://www.isfdb.org/wiki/images/c/c7/BKTG06036.jpg</Image>
+      <CoverArtists>
+        <Artist>George Steinmetz</Artist>
+      </CoverArtists>
+      <Note>&lt;br&gt;Special 25th anniversary edition.
+Month and artist from Locus1</Note>
+    <External_IDs>
+      <External_ID>
+          <IDtype>12</IDtype>
+          <IDtypeName>OCLC/WorldCat</IDtypeName>
+          <IDvalue>22440469</IDvalue>
+      </External_ID>
+    </External_IDs>
+
+    </Publication>
+    <Publication>
+      <Record>327351</Record>
+      <Title>Dune</Title>
+      <Authors>
+        <Author>Frank Herbert</Author>
+      </Authors>
+      <Year>date unknown</Year>
+      <Isbn>0441172717</Isbn>
+      <Publisher>Ace Books</Publisher>
+      <Price>$7.99</Price>
+      <Pages>537</Pages>
+      <Binding>pb</Binding>
+      <Type>NOVEL</Type>
+      <Tag>DNJJGLGDFG1999</Tag>
+      <Image>https://www.isfdb.org/wiki/images/c/c5/DNJJGLGDFG1999.jpg</Image>
+      <CoverArtists>
+        <Artist>George Steinmetz</Artist>
+      </CoverArtists>
+      <Note>&lt;ul&gt;
+&lt;li&gt;Forty-Third printing by number line. 
+&lt;li&gt;No printing date in book.
+&lt;li&gt;An Ace book.
+&lt;li&gt;Copyright � 1965 by Frank Herbert.
+&lt;li&gt;Chilton edition published 1965.
+&lt;li&gt;Berkley edition January 1977.
+&lt;li&gt;Ace edition June 1987.
+&lt;li&gt;Ace special 25th Anniversary edition September 1990.
+&lt;li&gt;&quot;Cover art by John Schoenherr&quot; on copyright page. Signature not found. This is a radical departure from previous &apos;Dune art&apos; by Schoenherr. Attribution may be wrong.
+&lt;li&gt;Canada pricing $10.99.&lt;/ul&gt;</Note>
+    </Publication>
+    <Publication>
+      <Record>271903</Record>
+      <Title>Dune</Title>
+      <Authors>
+        <Author>Frank Herbert</Author>
+      </Authors>
+      <Year>date unknown</Year>
+      <Isbn>0441172717</Isbn>
+      <Publisher>Ace Books</Publisher>
+      <Price>$5.99</Price>
+      <Pages>535</Pages>
+      <Binding>pb</Binding>
+      <Type>NOVEL</Type>
+      <Tag>DNWNNWSCVN0000</Tag>
+      <CoverArtists>
+        <Artist>John Schoenherr</Artist>
+      </CoverArtists>
+      <Note>&lt;ul&gt;&lt;li&gt;Copyright 1965 by Frank Herbert.
+&lt;li&gt;Cover art by John Schoener on copyright page. Not spelled Schoenherr.
+&lt;li&gt;Chilton edition published 1965.
+&lt;li&gt;Berkley edition January 1977.
+&lt;li&gt;Ace edition June 1987.
+&lt;li&gt;Ace Special 25th Anniversary Edition September 1990.
+&lt;li&gt;Fifth printing by line number of the Ace Special 25th Anniversary Edition.
+&lt;li&gt;Front cover has &apos;Special 25th Anniversary edition&apos; running vertically down edge in bold type.
+&lt;li&gt;Cover image is for showing the art only. This edition has text portions laid out differently. Large &apos;Dune&apos; in red on front cover.
+&lt;li&gt;&apos;New cover art by the original artist&apos; on back cover.
+&lt;li&gt;Map on page 536 and 537 both unnumbered. Map credited by signature on left bottom of map.
+&lt;li&gt;page 534 is blank without numbering.
+&lt;li&gt;Pages 493 through 511 are four appendixes to enhance the story.
+&lt;li&gt;Page 513 to 533 is an alphabetic &quot;Terminology of the Empire&quot;.&lt;/ul&gt;</Note>
+    </Publication>
+    <Publication>
+      <Record>291060</Record>
+      <Title>Dune</Title>
+      <Authors>
+        <Author>Frank Herbert</Author>
+      </Authors>
+      <Year>1999-10-00</Year>
+      <Isbn>0441172717</Isbn>
+      <Publisher>Ace Books</Publisher>
+      <Price>$6.99</Price>
+      <Pages>533</Pages>
+      <Binding>pb</Binding>
+      <Type>NOVEL</Type>
+      <Tag>DNDVBHDZQF1999</Tag>
+      <Image>https://www.isfdb.org/wiki/images/1/1d/DNDVBHDZQF1999.jpg</Image>
+      <CoverArtists>
+        <Artist>John Schoenherr</Artist>
+      </CoverArtists>
+      <Note>22nd printing. (Locus1)</Note>
+    </Publication>
+    <Publication>
+      <Record>1130740</Record>
+      <Title>Dune</Title>
+      <Authors>
+        <Author>Frank Herbert</Author>
+      </Authors>
+      <Year>date unknown</Year>
+      <Isbn>0441172717</Isbn>
+      <Publisher>Ace Books</Publisher>
+      <Price>$6.99</Price>
+      <Pages>535</Pages>
+      <Binding>pb</Binding>
+      <Type>NOVEL</Type>
+      <Tag>DNTZJGZQCF1999</Tag>
+      <Image>https://www.isfdb.org/wiki/images/1/1d/DNDVBHDZQF1999.jpg</Image>
+      <CoverArtists>
+        <Artist>John Schoenherr</Artist>
+      </CoverArtists>
+      <Note>Ace Special 25th Anniversary Edition September 1990.
+Stated 21st printing by line number of the Ace Special 25th Anniversary Edition.
+C$8.99</Note>
+    </Publication>
+    <Publication>
+      <Record>426303</Record>
+      <Title>Dune</Title>
+      <Authors>
+        <Author>Frank Herbert</Author>
+      </Authors>
+      <Year>2010-00-00</Year>
+      <Isbn>9780441172719</Isbn>
+      <Publisher>Ace Books</Publisher>
+      <Price>$9.99</Price>
+      <Pages>883</Pages>
+      <Binding>pb</Binding>
+      <Type>NOVEL</Type>
+      <Tag>DNNCQDFMJS2010</Tag>
+      <Note>Sources: Worldcat, Amazon
+Premium mass market paperback 7.5&quot;/19cm tall.</Note>
+    <External_IDs>
+      <External_ID>
+          <IDtype>12</IDtype>
+          <IDtypeName>OCLC/WorldCat</IDtypeName>
+          <IDvalue>711178140</IDvalue>
+      </External_ID>
+    </External_IDs>
+
+    </Publication>
+    <Publication>
+      <Record>591640</Record>
+      <Title>Dune</Title>
+      <Authors>
+        <Author>Frank Herbert</Author>
+      </Authors>
+      <Year>date unknown</Year>
+      <Isbn>9780441172719</Isbn>
+      <Publisher>Ace Books</Publisher>
+      <Price>$7.99</Price>
+      <Pages>537</Pages>
+      <Binding>pb</Binding>
+      <Type>NOVEL</Type>
+      <Tag>DNMTBFNMVL0000</Tag>
+      <Image>https://www.isfdb.org/wiki/images/c/c5/DNJJGLGDFG1999.jpg</Image>
+      <CoverArtists>
+        <Artist>George Steinmetz</Artist>
+      </CoverArtists>
+      <Note>&lt;ul&gt;
+&lt;li&gt;Forty-Sixth printing by number line. 
+&lt;li&gt;No printing date in book.
+&lt;li&gt;An Ace book.
+&lt;li&gt;Copyright � 1965 by Frank Herbert.
+&lt;li&gt;Chilton edition published 1965.
+&lt;li&gt;Berkley edition January 1977.
+&lt;li&gt;Ace edition June 1987.
+&lt;li&gt;Ace special 25th Anniversary mass-market edition September 1990.
+&lt;li&gt;&quot;Cover art by John Schoenherr&quot; on copyright page. Signature not found. This is a radical departure from previous &apos;Dune art&apos; by Schoenherr. Attribution may be wrong. - Correct cover artist is credited on parent publication.
+&lt;li&gt;Canada pricing $8.99.&lt;/ul&gt;</Note>
+    </Publication>
+    <Publication>
+      <Record>860298</Record>
+      <Title>Dune</Title>
+      <Authors>
+        <Author>Frank Herbert</Author>
+      </Authors>
+      <Year>date unknown</Year>
+      <Isbn>9780441172719</Isbn>
+      <Publisher>Ace Books</Publisher>
+      <Price>$9.99</Price>
+      <Pages>883</Pages>
+      <Binding>tp</Binding>
+      <Type>NOVEL</Type>
+      <Tag>DNTKZHCWPK0000</Tag>
+      <Image>https://images-na.ssl-images-amazon.com/images/I/41Sa2ScObvL.jpg</Image>
+      <CoverArtists>
+        <Artist>George Steinmetz</Artist>
+      </CoverArtists>
+      <Note>&lt;ul&gt;
+&lt;li&gt;52nd printing by number line.
+&lt;li&gt;Copyright � 1965 by Frank Herbert.
+&lt;li&gt;Afterword copyright � 2005 by Brian Herbert.
+&lt;li&gt;Chilton edition published 1965.
+&lt;li&gt;Berkley edition January 1977.
+&lt;li&gt;Ace edition June 1987.
+&lt;li&gt;Ace special 25th Anniversary mass-market edition September 1990.
+&lt;li&gt;Ace premium edition / December 2010.
+&lt;li&gt;Cover photograph copyright � 1998 by George Steinmetz.
+&lt;li&gt;Cover design by Judith Murello.
+&lt;li&gt;Canadian price $12.50.
+&lt;li&gt;Signature on map.
+&lt;li&gt;Author&apos;s photo and biography inside back cover.
+&lt;li&gt;Novel divided into 3 sections, &quot;Dune&quot; on page 1, &quot;Muad&apos;Dib&quot; on page 325, and &quot;The Prophet&quot; on page 589.
+&lt;/ul&gt;</Note>
+    </Publication>
+  </Publications>
+</ISFDB>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a666e2e2de5761a4',t:'MTc5NjY4MTY5Nw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a666e2e2de5761a4',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script>

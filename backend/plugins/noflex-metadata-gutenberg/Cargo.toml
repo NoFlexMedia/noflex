@@ -1,0 +1,27 @@
+[package]
+name = "noflex-metadata-gutenberg"
+version = "0.0.1"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Project Gutenberg ebook metadata and cover provider for NoFlex (WASM plugin)"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+noflex-plugin-sdk = { path = "../../crates/noflex-plugin-sdk" }
+
+# See noflex-metadata-tmdb for why this must stay a single direct
+# wit-bindgen dep with exactly these features (`async-spawn` writes
+# `image::fetch` streams after returning).
+wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async", "async-spawn"] }
+
+# A DOM over the per-book RDF, which nests what it says a few levels deep.
+roxmltree = "0.20"
+
+# Keep debug info in the released `.wasm` so trap backtraces include
+# source-level function names.
+[profile.release]
+debug = true
+strip = "none"

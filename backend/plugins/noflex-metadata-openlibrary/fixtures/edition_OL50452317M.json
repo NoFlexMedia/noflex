@@ -1,0 +1,78 @@
+{
+ "type": {
+  "key": "/type/edition"
+ },
+ "publish_date": "1968",
+ "publish_country": "nyu",
+ "languages": [
+  {
+   "key": "/languages/eng"
+  }
+ ],
+ "work_titles": [
+  "Prestuplenie i nakazanie"
+ ],
+ "title": "Crime and Punishment",
+ "by_statement": "Fyodor Dostoyevsky ; translated, with an afterword, by Sidney Monas",
+ "authors": [
+  {
+   "key": "/authors/OL22242A"
+  }
+ ],
+ "series": [
+  "CY 924"
+ ],
+ "notes": {
+  "type": "/type/text",
+  "value": "\"A Signet Classic.\"\r\n\r\n\"Unabridged.\"\r\n\r\nBibliography: p. 543."
+ },
+ "description": "Determined to overreach his humanity and assert his untrammelled individual will, Raskolnikov, an impoverished student living in the St. Petersburg of the Tsars, commits an act of murder and theft and sets into motion a story which, for its excrutiating suspense, its atmospheric vividness, and its profundity of characterization and vision, is almost unequaled in the literatures of the world. The best known of Dostoevsky's masterpieces, Crime and Punishment can bear any amount of rereading without losing a drop of its power over our imagination.",
+ "translated_from": [
+  {
+   "key": "/languages/rus"
+  }
+ ],
+ "contributions": [
+  "Monas, Sidney, translator"
+ ],
+ "subjects": [
+  "Murder",
+  "Fiction",
+  "Psychological fiction",
+  "Mystery"
+ ],
+ "subject_places": [
+  "Russia (Federation)",
+  "Saint Petersburg",
+  "Russia",
+  "Saint Petersburg (Russia)"
+ ],
+ "publishers": [
+  "New American Library"
+ ],
+ "publish_places": [
+  "New York"
+ ],
+ "pagination": "543 p.",
+ "number_of_pages": 543,
+ "full_title": "Crime and punishment",
+ "works": [
+  {
+   "key": "/works/OL166894W"
+  }
+ ],
+ "key": "/books/OL50452317M",
+ "covers": [
+  14898568
+ ],
+ "contributors": [
+  {
+   "role": "Translator",
+   "name": "Sidney Monas"
+  },
+  {
+   "role": "Afterword",
+   "name": "Sidney Monas"
+  }
+ ]
+}

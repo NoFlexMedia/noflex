@@ -1,0 +1,35 @@
+{
+ "asin": "B003ZWFO7E",
+ "brandIntroDurationMs": 3970,
+ "brandOutroDurationMs": 4945,
+ "chapters": [
+  {
+   "lengthMs": 59163,
+   "startOffsetMs": 0,
+   "startOffsetSec": 0,
+   "title": "Opening Credits"
+  },
+  {
+   "lengthMs": 8370,
+   "startOffsetMs": 59163,
+   "startOffsetSec": 59,
+   "title": "Dedication"
+  },
+  {
+   "lengthMs": 632444,
+   "startOffsetMs": 67533,
+   "startOffsetSec": 67,
+   "title": "Prelude to the Stormlight Archive"
+  },
+  {
+   "lengthMs": 52847,
+   "startOffsetMs": 163771874,
+   "startOffsetSec": 163771,
+   "title": "End Credits"
+  }
+ ],
+ "isAccurate": true,
+ "region": "us",
+ "runtimeLengthMs": 163824721,
+ "runtimeLengthSec": 163824
+}

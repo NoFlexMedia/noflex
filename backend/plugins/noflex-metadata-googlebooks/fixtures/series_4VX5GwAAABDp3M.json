@@ -1,0 +1,11 @@
+{
+  "kind": "books#series",
+  "series": [
+    {
+      "kind": "books#series#series",
+      "seriesId": "4VX5GwAAABDp3M",
+      "title": "The Stormlight Archive",
+      "seriesType": "SERIES"
+    }
+  ]
+}

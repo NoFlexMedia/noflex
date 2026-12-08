@@ -1,0 +1,48 @@
+{
+  "kind": "books#volume",
+  "id": "-fH-u9sGtIkC",
+  "etag": "c0ZmB6Yb1H4",
+  "selfLink": "https://www.googleapis.com/books/v1/volumes/-fH-u9sGtIkC",
+  "volumeInfo": {
+    "title": "The Way of Kings",
+    "subtitle": "Book One of the Stormlight Archive",
+    "authors": ["Brandon Sanderson"],
+    "publisher": "Tor",
+    "publishedDate": "2010-08-31",
+    "description": "<p><b>Introduces Roshar,</b> a world of stone and storms.</p><p>Uncanny tempests of incredible power sweep across the rocky terrain.</p>",
+    "industryIdentifiers": [
+      { "type": "ISBN_10", "identifier": "0765326353" },
+      { "type": "ISBN_13", "identifier": "9780765326355" }
+    ],
+    "pageCount": 1007,
+    "printedPageCount": 1008,
+    "printType": "BOOK",
+    "categories": [
+      "Fiction / Fantasy / Epic",
+      "Fiction / Fantasy / General",
+      "Fiction / Action & Adventure"
+    ],
+    "averageRating": 4.5,
+    "ratingsCount": 312,
+    "maturityRating": "NOT_MATURE",
+    "language": "en",
+    "imageLinks": {
+      "smallThumbnail": "http://books.google.com/books/content?id=-fH-u9sGtIkC&printsec=frontcover&img=1&zoom=5&edge=curl&source=gbs_api",
+      "thumbnail": "http://books.google.com/books/content?id=-fH-u9sGtIkC&printsec=frontcover&img=1&zoom=1&edge=curl&source=gbs_api",
+      "small": "http://books.google.com/books/publisher/content?id=-fH-u9sGtIkC&printsec=frontcover&img=1&zoom=2&edge=curl&imgtk=AFLRE70&source=gbs_api",
+      "medium": "http://books.google.com/books/publisher/content?id=-fH-u9sGtIkC&printsec=frontcover&img=1&zoom=3&edge=curl&imgtk=AFLRE71&source=gbs_api",
+      "large": "http://books.google.com/books/publisher/content?id=-fH-u9sGtIkC&printsec=frontcover&img=1&zoom=4&edge=curl&imgtk=AFLRE72&source=gbs_api",
+      "extraLarge": "http://books.google.com/books/publisher/content?id=-fH-u9sGtIkC&printsec=frontcover&img=1&zoom=6&edge=curl&imgtk=AFLRE73&source=gbs_api"
+    },
+    "seriesInfo": {
+      "kind": "books#volume_series_info",
+      "shortSeriesBookTitle": "The Way of Kings",
+      "bookDisplayNumber": "1",
+      "volumeSeries": [
+        { "seriesId": "4VX5GwAAABDp3M", "seriesBookType": "COLLECTED_EDITION", "orderNumber": 1 }
+      ]
+    }
+  },
+  "saleInfo": { "country": "US", "saleability": "NOT_FOR_SALE", "isEbook": false },
+  "accessInfo": { "country": "US", "viewability": "PARTIAL" }
+}

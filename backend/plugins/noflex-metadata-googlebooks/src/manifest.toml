@@ -1,0 +1,56 @@
+manifest_version = 1
+plugin_id = "googlebooks"
+display_name = "Google Books"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["metadata", "image"]
+capabilities = ["http.egress", "secrets.read"]
+# The API, and the cover service with the host its covers redirect to.
+http_egress_hosts = ["www.googleapis.com", "books.google.com", "books.googleusercontent.com"]
+secrets_read = ["api_key"]
+license = "AGPL-3.0-only"
+homepage = "https://books.google.com"
+# Descriptions, page counts and categories the catalog matched first often
+# lacks: asked to fill what the matched provider left empty.
+enrich = true
+
+# A fetch makes up to three requests at one a second, and may queue behind
+# other calls' for up to 20 s.
+[deadlines_secs]
+metadata = 60
+image = 60
+
+[priority]
+metadata = 80
+image = 60
+
+# Google Books knows a recording only by its ISBN, and has no runtime to
+# tell recordings apart; the audiobook providers lead.
+[priority_by_kind.metadata]
+audio-book = 50
+
+[[settings]]
+key = "api_key"
+label = "API key"
+description = "Required: Google Books asks nothing until one is set. In the Google Cloud console (console.cloud.google.com), enable the Books API, then create a key under APIs & Services → Credentials."
+kind = "secret"
+required = true
+
+# A volume is one edition: a printing or an ebook.
+[[id_namespaces]]
+namespace = "googlebooks"
+label = "Google Books"
+scope = "edition"
+link = "https://books.google.com/books?id={value}"
+
+[[id_namespaces]]
+namespace = "googlebooks-series"
+label = "Google Books"
+
+# Readers' ratings, but outside the community rating as it stands: no
+# default rating source list has named it.
+[[rating_sources]]
+source = "googlebooks"
+label = "Google Books"
+community = false
+rank = 55

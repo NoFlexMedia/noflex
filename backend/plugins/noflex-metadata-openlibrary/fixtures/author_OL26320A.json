@@ -1,0 +1,13 @@
+{
+  "key": "/authors/OL26320A",
+  "name": "J.R.R. Tolkien",
+  "personal_name": "J.R.R. Tolkien",
+  "birth_date": "3 January 1892",
+  "death_date": "2 September 1973",
+  "bio": {
+    "type": "/type/text",
+    "value": "John Ronald Reuel Tolkien was an English writer, poet, philologist, and academic, best known as the author of *The Hobbit* and *The Lord of the Rings*.\r\n\r\n([Source][1])\r\n\r\n[1]: https://en.wikipedia.org/wiki/J._R._R._Tolkien"
+  },
+  "photos": [6155606],
+  "type": { "key": "/type/author" }
+}

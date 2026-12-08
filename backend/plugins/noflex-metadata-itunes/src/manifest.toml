@@ -1,0 +1,36 @@
+manifest_version = 1
+plugin_id = "itunes"
+display_name = "Apple Books"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["metadata", "image"]
+capabilities = ["http.egress"]
+http_egress_hosts = ["itunes.apple.com", "*.mzstatic.com"]
+license = "AGPL-3.0-only"
+homepage = "https://books.apple.com"
+
+# Searches are paced at one every 3 s (Apple allows about 20 a minute) and
+# may queue behind others for up to 15 s.
+[deadlines_secs]
+metadata = 45
+image = 60
+
+[priority]
+metadata = 60
+image = 60
+
+[[settings]]
+key = "country"
+label = "Store"
+description = "The two-letter country code of the Apple Books store to search, such as us or gb."
+kind = "text"
+default = "us"
+
+# The iTunes Store's collection id: one recording on sale, not the book.
+# The store redirects an id-only URL to the product's page in the
+# viewer's country.
+[[id_namespaces]]
+namespace = "itunes"
+label = "Apple Books"
+scope = "edition"
+link = "https://books.apple.com/audiobook/id{value}"

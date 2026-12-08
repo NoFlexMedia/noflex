@@ -1,0 +1,49 @@
+{
+ "works": [
+  {
+   "key": "/works/OL166894W"
+  }
+ ],
+ "title": "Schuld und Sühne",
+ "publishers": [
+  "Goldmann Verlag"
+ ],
+ "publish_date": "1991-12",
+ "key": "/books/OL61547940M",
+ "type": {
+  "key": "/type/edition"
+ },
+ "identifiers": {
+  "bookbrainz": [
+   "addf8a70-5160-4539-917d-df11653d0b8f"
+  ]
+ },
+ "covers": [
+  15210537
+ ],
+ "isbn_10": [
+  "3442075319"
+ ],
+ "subtitle": "Roman",
+ "publish_places": [
+  "München"
+ ],
+ "copyright_date": "1980",
+ "edition_name": "5. Auflage",
+ "series": [
+  "Goldmann Klassiker 7531"
+ ],
+ "languages": [
+  {
+   "key": "/languages/ger"
+  }
+ ],
+ "translation_of": "Преступление и наказание",
+ "translated_from": [
+  {
+   "key": "/languages/rus"
+  }
+ ],
+ "physical_format": "Taschenbuch",
+ "number_of_pages": 650
+}

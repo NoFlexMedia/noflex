@@ -1,0 +1,52 @@
+manifest_version = 1
+plugin_id = "audnexus"
+display_name = "Audnexus"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["metadata", "image"]
+capabilities = ["http.egress"]
+# The API, and the Amazon image hosts its covers and author photos are on.
+http_egress_hosts = ["api.audnex.us", "m.media-amazon.com", "images-na.ssl-images-amazon.com"]
+license = "AGPL-3.0-only"
+homepage = "https://audnex.us"
+# Also asked to fill in an audiobook another provider matched, by its ASIN.
+enrich = true
+
+# A fetch makes two requests, and Audnexus may take a while to fetch a book
+# it hasn't cached from Audible.
+[deadlines_secs]
+metadata = 45
+image = 60
+
+# It answers only ASINs, so it leads for audiobooks and never matches an
+# ebook.
+[priority]
+metadata = 95
+image = 80
+
+[[settings]]
+key = "region"
+label = "Store"
+description = "Which Audible storefront's catalogue Audnexus reads; each has titles and editions of its own."
+kind = "choice"
+choices = ["us", "uk", "ca", "au", "de", "fr", "it", "es", "in", "jp"]
+default = "us"
+
+# Audible's author ids (themselves ASINs), which Audnexus serves photos and
+# biographies by.
+[[id_namespaces]]
+namespace = "audnexus-author"
+label = "Audible"
+link = "https://www.audible.com/author/{value}"
+
+# A series on Audible.
+[[id_namespaces]]
+namespace = "audnexus-series"
+label = "Audible"
+link = "https://www.audible.com/series/{value}"
+
+[[rating_sources]]
+source = "audible"
+label = "Audible"
+community = false
+rank = 45

@@ -1,0 +1,86 @@
+{
+ "numFound": 2,
+ "start": 0,
+ "numFoundExact": true,
+ "num_found": 2,
+ "q": "",
+ "offset": null,
+ "docs": [
+  {
+   "author_key": [
+    "OL7234434A"
+   ],
+   "author_name": [
+    "Andy Weir"
+   ],
+   "cover_i": 11200092,
+   "edition_key": [
+    "OL63507642M",
+    "OL62426553M",
+    "OL62218708M",
+    "OL62032361M",
+    "OL47110121M",
+    "OL61717680M",
+    "OL61717677M",
+    "OL39218015M"
+   ],
+   "first_publish_year": 2021,
+   "isbn": [
+    "9780593135204",
+    "9781473582583",
+    "9788556511218",
+    "0593135229"
+   ],
+   "key": "/works/OL21745884W",
+   "language": [
+    "eng",
+    "kor",
+    "ger",
+    "fin",
+    "spa",
+    "por",
+    "dut",
+    "tur"
+   ],
+   "number_of_pages_median": 496,
+   "title": "Project Hail Mary",
+   "subject": [
+    "hard science-fiction",
+    "science-fiction",
+    "hard sci-fi",
+    "nyt:hardcover-fiction=2021-05-23",
+    "New York Times bestseller"
+   ],
+   "ratings_average": 4.5365853,
+   "ratings_count": 205
+  },
+  {
+   "author_key": [
+    "OL7234434A"
+   ],
+   "author_name": [
+    "Andy Weir"
+   ],
+   "edition_key": [
+    "OL49615465M"
+   ],
+   "first_publish_year": 2022,
+   "isbn": [
+    "9781637990520",
+    "1637990529"
+   ],
+   "key": "/works/OL36735881W",
+   "language": [
+    "eng"
+   ],
+   "number_of_pages_median": 1344,
+   "title": "The Martian / Artemis / Project Hail Mary",
+   "subject": [
+    "Fiction, science fiction, general",
+    "Anthology"
+   ],
+   "ratings_average": 5.0,
+   "ratings_count": 1
+  }
+ ]
+}

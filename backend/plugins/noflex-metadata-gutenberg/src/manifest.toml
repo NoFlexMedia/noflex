@@ -1,0 +1,36 @@
+manifest_version = 1
+plugin_id = "gutenberg"
+display_name = "Project Gutenberg"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["metadata", "image"]
+capabilities = ["http.egress"]
+http_egress_hosts = ["www.gutenberg.org", "gutenberg.org"]
+license = "AGPL-3.0-only"
+homepage = "https://www.gutenberg.org"
+# Also asked to fill in an ebook another provider matched, by the Gutenberg
+# number its file carries.
+enrich = true
+
+# Requests are 2 s apart and may queue behind others for up to 20 s.
+[deadlines_secs]
+metadata = 45
+image = 45
+
+# After Open Library and Google Books, whose records of the same book carry
+# covers and editions; it fills in what they leave of its own ebooks, and
+# matches one only when neither does.
+[priority]
+metadata = 70
+image = 60
+
+[[id_namespaces]]
+namespace = "gutenberg"
+label = "Project Gutenberg"
+link = "https://www.gutenberg.org/ebooks/{value}"
+
+# The people its books credit, by agent number.
+[[id_namespaces]]
+namespace = "gutenberg-agent"
+label = "Project Gutenberg"
+link = "https://www.gutenberg.org/ebooks/author/{value}"

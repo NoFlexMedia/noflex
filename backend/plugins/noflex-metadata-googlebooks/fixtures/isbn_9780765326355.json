@@ -1,0 +1,59 @@
+{
+  "kind": "books#volumes",
+  "totalItems": 2,
+  "items": [
+    {
+      "kind": "books#volume",
+      "id": "QVn-CgAAQBAJ",
+      "etag": "pIbdx1aWbBM",
+      "selfLink": "https://www.googleapis.com/books/v1/volumes/QVn-CgAAQBAJ",
+      "volumeInfo": {
+        "title": "The Way of Kings",
+        "subtitle": "Book One of the Stormlight Archive",
+        "authors": ["Brandon Sanderson"],
+        "publisher": "Tor Books",
+        "publishedDate": "2014-03-04",
+        "description": "Roshar is a world of stone and storms.",
+        "industryIdentifiers": [
+          { "type": "ISBN_13", "identifier": "9780765365279" },
+          { "type": "ISBN_10", "identifier": "0765365278" }
+        ],
+        "pageCount": 1258,
+        "printType": "BOOK",
+        "categories": ["Fiction"],
+        "language": "en",
+        "imageLinks": {
+          "smallThumbnail": "http://books.google.com/books/content?id=QVn-CgAAQBAJ&printsec=frontcover&img=1&zoom=5&edge=curl&source=gbs_api",
+          "thumbnail": "http://books.google.com/books/content?id=QVn-CgAAQBAJ&printsec=frontcover&img=1&zoom=1&edge=curl&source=gbs_api"
+        }
+      }
+    },
+    {
+      "kind": "books#volume",
+      "id": "-fH-u9sGtIkC",
+      "etag": "Y4Wx9Yz4vZ8",
+      "selfLink": "https://www.googleapis.com/books/v1/volumes/-fH-u9sGtIkC",
+      "volumeInfo": {
+        "title": "The Way of Kings",
+        "authors": ["Brandon Sanderson"],
+        "publisher": "Tor",
+        "publishedDate": "2010-08-31",
+        "description": "Introduces Roshar, a world of stone and storms.",
+        "industryIdentifiers": [
+          { "type": "ISBN_10", "identifier": "0765326353" },
+          { "type": "ISBN_13", "identifier": "9780765326355" }
+        ],
+        "pageCount": 1007,
+        "printType": "BOOK",
+        "categories": ["Fiction"],
+        "averageRating": 4.5,
+        "ratingsCount": 312,
+        "language": "en",
+        "imageLinks": {
+          "smallThumbnail": "http://books.google.com/books/content?id=-fH-u9sGtIkC&printsec=frontcover&img=1&zoom=5&edge=curl&source=gbs_api",
+          "thumbnail": "http://books.google.com/books/content?id=-fH-u9sGtIkC&printsec=frontcover&img=1&zoom=1&edge=curl&source=gbs_api"
+        }
+      }
+    }
+  ]
+}

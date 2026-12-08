@@ -1,0 +1,51 @@
+manifest_version = 1
+plugin_id = "openlibrary"
+display_name = "Open Library"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["metadata", "image"]
+capabilities = ["http.egress"]
+# The API, its cover service, and the Internet Archive hosts covers redirect to.
+http_egress_hosts = ["openlibrary.org", "covers.openlibrary.org", "archive.org", "*.us.archive.org"]
+license = "AGPL-3.0-only"
+homepage = "https://openlibrary.org"
+# Also asked to fill in a book another provider matched, by its ISBN or an
+# Open Library id another provider found.
+enrich = true
+
+# A fetch makes three or four requests at Open Library's 1 a second, and may
+# queue behind other calls' for up to 20 s.
+[deadlines_secs]
+metadata = 60
+image = 90
+
+[priority]
+metadata = 90
+image = 70
+
+# Its audio editions carry no runtime, readers or chapters: audiobook
+# providers lead, and it fills in after them.
+[priority_by_kind.metadata]
+audio-book = 55
+
+# Works, authors and series, by their paths on the site (`works/OL…W`,
+# `authors/OL…A`, `series/OL…L`).
+[[id_namespaces]]
+namespace = "open-library"
+label = "Open Library"
+link = "https://openlibrary.org/{value}"
+
+# Editions (`books/OL…M`): one printing or recording, not the book.
+[[id_namespaces]]
+namespace = "open-library-edition"
+label = "Open Library"
+scope = "edition"
+link = "https://openlibrary.org/{value}"
+
+# Readers' ratings, but outside the community rating as it stands: no
+# default rating source list has named it.
+[[rating_sources]]
+source = "openlibrary"
+label = "Open Library"
+community = false
+rank = 50

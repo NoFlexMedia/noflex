@@ -1,0 +1,50 @@
+{
+ "key": "/works/OL166894W",
+ "title": "Преступление и наказание",
+ "authors": [
+  {
+   "author": {
+    "key": "/authors/OL22242A"
+   },
+   "type": {
+    "key": "/type/author_role"
+   }
+  }
+ ],
+ "type": {
+  "key": "/type/work"
+ },
+ "subjects": [
+  "English Translations",
+  "Russian literature",
+  "Novela psicológica",
+  "Fiction",
+  "Translations into Yiddish",
+  "Psychological fiction",
+  "German language",
+  "Murder",
+  "Fiction in Spanish",
+  "Mystery fiction",
+  "Classic Literature",
+  "Detective and mystery stories"
+ ],
+ "covers": [
+  9411873,
+  12370975,
+  -1,
+  10719925
+ ],
+ "first_publish_date": "1884",
+ "description": {
+  "type": "/type/text",
+  "value": "From [wikipedia](https://en.wikipedia.org/wiki/Crime_and_Punishment):\r\n\r\nCrime and Punishment (Russian: Преступлéние и наказáние, tr. Prestupleniye i nakazaniye; IPA: \\[prʲɪstʊˈplʲenʲə ɪ nəkɐˈzanʲə\\]) is a novel by the Russian author Fyodor Dostoyevsky. It was first published in the literary journal The Russian Messenger in twelve monthly installments during 1866.[1](https://en.wikipedia.org/wiki/Crime_and_Punishment) It was later published in a single volume. It is the second of Dostoyevsky's full-length novels following his return from ten years of exile in Siberia. Crime and Punishment is considered the first great novel of his \"mature\" period of writing.\\[2\\]\r\n\r\nCrime and Punishment focuses on the mental anguish and moral dilemmas of Rodion Raskolnikov, an impoverished ex-student in St. Petersburg who formulates and executes a plan to kill an unscrupulous pawnbroker for her cash. Raskolnikov argues that with the pawnbroker's money he can perform good deeds to counterbalance the crime, while ridding the world of a worthless vermin. He also commits this murder to test his own hypothesis that some people are naturally capable of such things, and even have the right to do them. Several times throughout the novel, Raskolnikov justifies his actions by comparing himself with Napoleon Bonaparte, believing that murder is permissible in pursuit of a higher purpose.\r\n\r\n---\r\n\r\nSee also:\r\n\r\n- [Преступлéние и наказáние: 1/2](https://openlibrary.org/works/OL7998899W/Prestuplenie_i_nakazanie._1_2)"
+ },
+ "identifiers": {
+  "librarything": [
+   "10072"
+  ],
+  "wikidata": [
+   "Q165318"
+  ]
+ }
+}

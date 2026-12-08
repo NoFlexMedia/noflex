@@ -1,0 +1,45 @@
+manifest_version = 1
+plugin_id = "wikidata"
+display_name = "Wikidata"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["metadata"]
+capabilities = ["http.egress"]
+http_egress_hosts = ["www.wikidata.org"]
+license = "AGPL-3.0-only"
+homepage = "https://www.wikidata.org"
+# Wikidata rarely has a whole record better than a book provider's, but it
+# knows series and their order, and the ids other catalogues use: it fills
+# what the matched provider left out.
+enrich = true
+
+# A fetch makes up to four requests at one a second, and may queue behind
+# other calls' for up to 20 s.
+[deadlines_secs]
+metadata = 45
+
+[priority]
+metadata = 40
+
+# Items (`Q…`): works, series and people.
+[[id_namespaces]]
+namespace = "wikidata"
+label = "Wikidata"
+link = "https://www.wikidata.org/wiki/{value}"
+
+# Cross-ids Wikidata links that no first-party plugin issues.
+[[id_namespaces]]
+namespace = "goodreads-work"
+label = "Goodreads"
+link = "https://www.goodreads.com/work/editions/{value}"
+
+[[id_namespaces]]
+namespace = "goodreads-edition"
+label = "Goodreads"
+scope = "edition"
+link = "https://www.goodreads.com/book/show/{value}"
+
+[[id_namespaces]]
+namespace = "librarything-work"
+label = "LibraryThing"
+link = "https://www.librarything.com/work/{value}"

@@ -1,0 +1,46 @@
+manifest_version = 1
+plugin_id = "isfdb"
+display_name = "ISFDB"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["metadata"]
+capabilities = ["http.egress"]
+# The web API and the site's record pages, which answer on both names.
+http_egress_hosts = ["www.isfdb.org", "isfdb.org"]
+license = "AGPL-3.0-only"
+homepage = "https://www.isfdb.org"
+# Science fiction, fantasy and horror only, but with series and their order
+# for what it has: asked to fill what the matched provider left empty.
+enrich = true
+
+# A fetch makes up to three requests, one per 2 s, and may queue behind
+# other calls' for up to 20 s.
+[deadlines_secs]
+metadata = 60
+
+[priority]
+metadata = 30
+
+# Title records: the book whatever its printing. A translation or retitling
+# is issued as the title it's a variant of.
+[[id_namespaces]]
+namespace = "isfdb-title"
+label = "ISFDB"
+link = "https://www.isfdb.org/cgi-bin/title.cgi?{value}"
+
+# Publication records: one printing.
+[[id_namespaces]]
+namespace = "isfdb-publication"
+label = "ISFDB"
+scope = "edition"
+link = "https://www.isfdb.org/cgi-bin/pl.cgi?{value}"
+
+[[id_namespaces]]
+namespace = "isfdb-author"
+label = "ISFDB"
+link = "https://www.isfdb.org/cgi-bin/ea.cgi?{value}"
+
+[[id_namespaces]]
+namespace = "isfdb-series"
+label = "ISFDB"
+link = "https://www.isfdb.org/cgi-bin/pe.cgi?{value}"

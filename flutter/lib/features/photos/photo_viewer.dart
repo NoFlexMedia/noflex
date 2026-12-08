@@ -15,8 +15,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
-import 'package:photo_manager/photo_manager.dart';
-import 'package:photo_manager_image_provider/photo_manager_image_provider.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
@@ -882,11 +880,13 @@ class _StripThumb extends StatelessWidget {
                 if (url != null)
                   Image(
                     // A Top Shot frame is full size: decode it small.
-                    image: ResizeImage(
-                      photoImage(url, sealed: locked),
-                      width: 128,
-                      policy: ResizeImagePolicy.fit,
-                    ),
+                    image: frame.thumbUrl == null && frame.isFile
+                        ? photoStill(url, maxSide: 128, sealed: locked)
+                        : ResizeImage(
+                            photoImage(url, sealed: locked),
+                            width: 128,
+                            policy: ResizeImagePolicy.fit,
+                          ),
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) => const SizedBox.shrink(),
                   ),
@@ -1143,7 +1143,9 @@ class _PageState extends State<_Page> with SingleTickerProviderStateMixin {
               if (frame?.pictureUrl case final url?)
                 Image(
                   key: ValueKey(url),
-                  image: photoImage(url, sealed: locked),
+                  image: frame!.isFile
+                      ? photoStill(url, maxSide: 2048, sealed: locked)
+                      : photoImage(url, sealed: locked),
                   fit: BoxFit.contain,
                   gaplessPlayback: true,
                   errorBuilder: (_, _, _) => const SizedBox.shrink(),
@@ -1158,15 +1160,7 @@ class _PageState extends State<_Page> with SingleTickerProviderStateMixin {
           );
         },
       ),
-    LocalPhoto() => Image(
-      image: AssetEntityImageProvider(
-        assetOf(item),
-        isOriginal: false,
-        thumbnailSize: const ThumbnailSize.square(2048),
-      ),
-      fit: BoxFit.contain,
-      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-    ),
+    LocalPhoto() => devicePicture(item, 2048, fit: BoxFit.contain),
   };
 
   Widget _fadeIn(ImageProvider image) => AnimatedOpacity(
@@ -1203,14 +1197,15 @@ bool _isAvif(PhotoDetail detail) =>
     detail.fileName.toLowerCase().endsWith('.avif');
 
 /// What a sphere is drawn from: the edit full size, or the original where
-/// Flutter decodes it itself, else the preview. A sphere needs every pixel.
+/// it's a still the app decodes (`photoStill`; not RAW), else the preview. A
+/// sphere needs every pixel.
 String sphereSourceOf(PhotoDetail detail) {
   final edited = detail.edit?.editedUrl;
   if (edited != null) return edited;
   final original = detail.originalUrl;
   if (original != null &&
       RegExp(
-        r'\.(jpe?g|png|webp)$',
+        r'\.(jpe?g|png|webp|hei[cf]|avif|jxl|tiff?)$',
         caseSensitive: false,
       ).hasMatch(detail.fileName)) {
     return original;

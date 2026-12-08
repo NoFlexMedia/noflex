@@ -52,14 +52,19 @@ void main() {
         burst: burst,
         frames: [
           (id: 'f1', url: '/f/1', mime: 'image/jpeg'),
-          // Flutter can't draw an AVIF frame, so it's left out.
+          // An AVIF frame decodes through libmpv (utils/stills/).
           (id: 'f2', url: '/f/2', mime: 'image/avif'),
+          // Nothing here reads a RAW frame, so it's left out.
+          (id: 'f3', url: '/f/3', mime: 'image/x-adobe-dng'),
         ],
       );
-      expect(strip.map((frame) => frame.key), ['cover', 'b', 'c', 'f1']);
+      expect(strip.map((frame) => frame.key), ['cover', 'b', 'c', 'f1', 'f2']);
       expect(strip.first.cover, isTrue);
       expect(strip[1].label, 'Frame 2 of 3');
-      expect(strip.last.pictureUrl, '/f/1');
+      expect(strip.last.pictureUrl, '/f/2');
+      // Frames are their own files; the burst's pictures are the server's.
+      expect(strip.last.isFile, isTrue);
+      expect(strip[1].isFile, isFalse);
     });
 
     test('a lone photo with Top Shot frames leads with itself', () {

@@ -35,6 +35,7 @@ Grouped as Google Photos groups them, with the web's names (`photos_places.dart`
 - ThumbHashes decode in Dart (`thumbhash.dart`, a port of the web's) into a cached `ThumbHashImage` per hash.
 - `/photos/assets/...` URLs come signed in `thumbUrl`, `previewUrl` and `originalUrl`. Load them through `photoImage`, which keeps the token out of the disk cache's key and the owner's version `v` in it, so a picture made again is fetched again. All of a photo's URLs share one `v`, which is how `previewCacheKey` finds a preview's key from its thumbnail's.
 - **On a phone, device photos the library lacks are merged into their months** with a "not backed up" badge (`mergeTimeline`); one the library has by `deviceAssetId` shows once, as the library's.
+- **A device photo draws the system's thumbnail** (`devicePicture`), and where the system can't make one (JPEG XL on Android), its original decoded here (`deviceStill`), so a photo shows before it's backed up whatever its format.
 
 - **Within a month photos are grouped by day** (`DayHeading`), each day justified on its own, in the zone it was taken in when the camera said (`dayKeyOf`). A month not read yet estimates a day heading for every six photos.
 
@@ -54,8 +55,9 @@ Grouped as Google Photos groups them, with the web's names (`photos_places.dart`
 - **Videos play in the app's player through a session** (`PlaybackService.playPhoto`, `startPhotoPlayback` with the device's capabilities): the original directly where libmpv decodes it, which is nearly always, else transcoded live; no progress is kept. A trimmed video plays its trimmed cut through `playFile`. Their frame shows `posterUrl`; a video's `previewUrl` is its file, not a picture.
 - **Details come from `photoDetails`** (`photo_details.dart`), one signal per photo, shared by the viewer, its info, the editor and the album's likes. A mutation's answer updates it (`update`, `put`) rather than each part reading again; a pending edit listens to `photoLibraryEvents` (`EDIT_SETTLED`, with 900ms polling only while the WebSocket is down) until its picture is made, and the view under the viewer then settles the new tile.
 - **What a capture shows is `CaptureState`**: the clip plays while held (once) or toggled on (looping), a burst's or Top Shot's frame stands in for the cover, and picking one stops the clip. Clips (`ClipView`) have a muted player of their own, never the app's, drawn on black of the clip's shape: media_kit's Linux texture carries no alpha worth trusting.
-- Animations play from their originals: GIF and WebP as images, AVIF through `ClipView`, since Flutter decodes no AVIF. Top Shot frames in AVIF are left out of the strip for the same reason.
-- Panoramas open as a sphere (`PanoramaView`, `shaders/panorama.frag`), from the edit or an original Flutter decodes, else the preview, at most 4096 px a side on a phone and 8192 elsewhere. While it shows, drags and arrow keys look about rather than page.
+- Animations play from their originals: GIF and WebP as images, an animated AVIF through `ClipView`, as a still's decoder shows one frame.
+- **A photo's own files are drawn through `photoStill`** (`utils/stills/`), whatever format they were taken in: Top Shot frames in the strip, and originals. Only a frame nothing here reads (RAW) is left out of the strip.
+- Panoramas open as a sphere (`PanoramaView`, `shaders/panorama.frag`), from the edit or the original where it's a still (not RAW), else the preview, at most 4096 px a side on a phone and 8192 elsewhere. While it shows, drags and arrow keys look about rather than page.
 - Opened from an album (`ScopeController.social`), the heart is the album's like for the photo, a favorite moves under More, and its comments sit beside it or in a sheet.
 
 ## Editor

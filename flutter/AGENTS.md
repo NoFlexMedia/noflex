@@ -31,7 +31,7 @@ lib/
 ├── services/         # singletons: tokens, graphql, session, nav, toast, network, watch state, PiP
 ├── features/<area>/  # screens, their controllers and services
 ├── widgets/          # nf_* kit, Artwork, WorkCard, Rail. Build UI from these
-└── utils/            # format, tracks, images, categories, merge
+└── utils/            # format, tracks, images, stills, categories, merge
 packages/noflex_video_ios/  # iOS's video output, replacing media_kit_libs_ios_video
 shaders/                    # fragment shaders, listed under flutter: shaders: in pubspec.yaml
 tool/make_decoder_probes.sh # regenerates assets/decoder-probes/
@@ -111,6 +111,14 @@ The design is in [`DESIGN.md`](../DESIGN.md); the app's pieces are named there.
 
 - Timing comes from `NfMotion`. Check `MediaQuery.disableAnimationsOf` wherever you start motion yourself.
 - `AmbientGlow` goes inside a page, behind its content: routes are opaque, so a tint under the shell never shows.
+
+## Still images
+
+**A picture that may not be JPEG, PNG, GIF, WebP or BMP goes through `utils/stills/`.** `StillImage` hands Flutter what it reads and decodes the rest (HEIF, AVIF, JPEG XL, TIFF) with the app's own libmpv: one headless mpv per image through its public software render API, in worker isolates, at the size it's drawn, turned as the file says. The app ships no other image decoder.
+
+- Photos builds on it: `photoStill` for a photo's own files from the server, `devicePicture` for the device's.
+- JPEG XL needs libjxl in [ffmpeg-builds](../packaging/libmpv/AGENTS.md)' SDK, which a release requires; nixpkgs' libmpv in the Nix shells has none, so `test/stills_test.dart` covers HEIF, AVIF and TIFF.
+- mpv keeps no alpha from an AVIF or HEIF (FFmpeg demuxes it as a stream of its own) and no flip, only rotation.
 
 ## Licenses
 

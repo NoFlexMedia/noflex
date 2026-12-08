@@ -17,6 +17,7 @@ class StripFrame {
     this.thumbUrl,
     this.thumbhash,
     this.pictureUrl,
+    this.isFile = false,
     this.cover = false,
   });
 
@@ -30,6 +31,10 @@ class StripFrame {
   /// Screen-sized, for showing in place of the cover.
   final String? pictureUrl;
 
+  /// [pictureUrl] is the frame's own file, full size and in the format it
+  /// was taken (`photoStill` draws it), not a picture the server made.
+  final bool isFile;
+
   /// The capture's own picture, which picking puts back.
   final bool cover;
 }
@@ -38,7 +43,7 @@ class StripFrame {
 /// moment; empty when there's only the one picture.
 ///
 /// [burst] is `burstFrames` (the cover among them), [frames] the `FRAME`
-/// files. Frames Flutter can't decode (AVIF, once optimized) are left out.
+/// files. Frames that aren't a still the app decodes are left out.
 List<StripFrame> stripFramesOf({
   required String coverId,
   required List<
@@ -76,14 +81,26 @@ List<StripFrame> stripFramesOf({
         key: frame.id,
         label: 'Another shot of the moment, ${i + 1} of ${drawable.length}',
         pictureUrl: frame.url,
+        isFile: true,
       ),
     );
   }
   return strip;
 }
 
-bool _decodable(String mime) =>
-    const {'image/jpeg', 'image/png', 'image/webp', 'image/gif'}.contains(mime);
+/// Flutter's formats, and libmpv's stills (`utils/stills/`).
+bool _decodable(String mime) => const {
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/bmp',
+  'image/avif',
+  'image/heic',
+  'image/heif',
+  'image/jxl',
+  'image/tiff',
+}.contains(mime);
 
 /// Whether a still's clip is playing, and which frame of its strip shows.
 class CaptureState {

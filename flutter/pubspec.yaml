@@ -41,6 +41,9 @@ dependencies:
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.7
+  # Stills Flutter can't read (HEIF, AVIF, JPEG XL, TIFF) go through the same
+  # libmpv's software renderer; see lib/utils/stills/.
+  ffi: ^2.2.0
   wakelock_plus: ^1.8.2
   window_manager: ^0.5.2
 

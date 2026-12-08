@@ -125,11 +125,10 @@ class _PanoramaViewState extends State<PanoramaView> {
     _unlisten();
     // Past what a GPU takes as one texture: shrink it, keeping its shape.
     final largest = Platform.isAndroid || Platform.isIOS ? 4096 : 8192;
-    final stream = ResizeImage(
-      photoImage(widget.url, sealed: widget.sealed),
-      width: largest,
-      height: largest,
-      policy: ResizeImagePolicy.fit,
+    final stream = photoStill(
+      widget.url,
+      maxSide: largest,
+      sealed: widget.sealed,
     ).resolve(ImageConfiguration.empty);
     final listener = ImageStreamListener((info, _) {
       final image = info.image;

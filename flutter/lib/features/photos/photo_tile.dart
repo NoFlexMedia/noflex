@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -13,6 +14,7 @@ import '../../di.dart';
 import '../../services/tokens.dart';
 import '../../theme.dart';
 import '../../utils/images.dart';
+import '../../utils/stills/stills.dart';
 import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_press.dart';
 import 'photo_models.dart';
@@ -25,6 +27,34 @@ AssetEntity assetOf(LocalPhoto photo) => AssetEntity(
   width: photo.width,
   height: photo.height,
 );
+
+/// A device photo's original decoded here, [side] pixels at most: for what
+/// the system can't make a thumbnail of itself (JPEG XL on Android).
+ImageProvider deviceStill(LocalPhoto photo, int side) =>
+    StillImage('device:${photo.assetId}', () async {
+      final file = await assetOf(photo).originFile;
+      if (file == null) throw StateError('${photo.assetId} has no file');
+      return StillInput.file(file.path);
+    }, maxSide: side);
+
+/// A device photo at [side] pixels a side: the system's own thumbnail, else
+/// its original decoded here (`deviceStill`).
+Widget devicePicture(LocalPhoto photo, int side, {required BoxFit fit}) =>
+    Image(
+      image: AssetEntityImageProvider(
+        assetOf(photo),
+        isOriginal: false,
+        thumbnailSize: ThumbnailSize.square(side),
+      ),
+      fit: fit,
+      errorBuilder: (_, _, _) => photo.isVideo
+          ? const SizedBox.shrink()
+          : Image(
+              image: deviceStill(photo, side),
+              fit: fit,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            ),
+    );
 
 /// A signed `/photos/assets/...` URL as this app requests it. The token
 /// stays out of the cache's key: it's signed afresh on every read.
@@ -45,9 +75,39 @@ ImageProvider photoImage(String url, {bool sealed = false}) {
   );
 }
 
+/// A photo's own file at [url], in whatever format it was taken (an
+/// original or a Top Shot frame, rather than a picture the server made),
+/// decoded at most [maxSide] pixels a side (`StillImage`). Kept in the disk
+/// cache as [photoImage] keeps pictures; a [sealed] one only in memory.
+ImageProvider photoStill(
+  String url, {
+  required int maxSide,
+  bool sealed = false,
+}) {
+  final absolute = getIt<TokenStore>().absolute(url);
+  final key = imageCacheKey(absolute);
+  if (sealed) {
+    return sealedImages['$key#$maxSide'] ??= StillImage(key, () async {
+      final response = await http.get(Uri.parse(absolute));
+      if (response.statusCode != 200) {
+        throw http.ClientException(
+          '${response.statusCode}',
+          response.request?.url,
+        );
+      }
+      return StillInput.bytes(response.bodyBytes);
+    }, maxSide: maxSide);
+  }
+  return StillImage(key, () async {
+    final file = await CachedNetworkImageProvider.defaultCacheManager
+        .getSingleFile(absolute, key: key);
+    return StillInput.file(file.path);
+  }, maxSide: maxSide);
+}
+
 /// The Locked Folder's pictures drawn since it was last locked, by URL
 /// without its token, so the same picture is one provider.
-final sealedImages = <String, NetworkImage>{};
+final sealedImages = <String, ImageProvider>{};
 
 /// Drop every Locked Folder picture from memory.
 void forgetSealedImages() {
@@ -155,15 +215,7 @@ class PhotoTile extends StatelessWidget {
             ),
         ],
       ),
-      LocalPhoto() => Image(
-        image: AssetEntityImageProvider(
-          assetOf(item),
-          isOriginal: false,
-          thumbnailSize: const ThumbnailSize.square(360),
-        ),
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => const SizedBox.shrink(),
-      ),
+      LocalPhoto() => devicePicture(item, 360, fit: BoxFit.cover),
     };
     final still = MediaQuery.disableAnimationsOf(context);
     final trashedAt = item is RemotePhoto ? item.trashedAt : null;

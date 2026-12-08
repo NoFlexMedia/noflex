@@ -19,6 +19,7 @@ import 'services/licenses.dart';
 import 'services/nav_service.dart';
 import 'services/session.dart';
 import 'services/tokens.dart';
+import 'utils/stills/mpv_stills.dart';
 
 /// The libmpv a Linux bundle carries (packages/noflex_libmpv_linux), by path:
 /// media_kit would otherwise open the first `libmpv.so` the system has. Null
@@ -33,6 +34,7 @@ String? bundledLibmpv() {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized(libmpv: bundledLibmpv());
+  stillsLibmpv = bundledLibmpv();
   registerNativeLicenses();
   if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
     await windowManager.ensureInitialized();

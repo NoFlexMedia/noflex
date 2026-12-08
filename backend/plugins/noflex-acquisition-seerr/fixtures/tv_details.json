@@ -1,0 +1,112 @@
+{
+  "id": 1399,
+  "name": "Game of Thrones",
+  "firstAirDate": "2011-04-17",
+  "externalIds": {
+    "tvdbId": 121361,
+    "imdbId": "tt0944947"
+  },
+  "mediaInfo": {
+    "id": 50,
+    "tmdbId": 1399,
+    "tvdbId": 121361,
+    "imdbId": "tt0944947",
+    "status": 4,
+    "status4k": 1,
+    "mediaType": "tv",
+    "seasons": [
+      {
+        "id": 1,
+        "seasonNumber": 1,
+        "status": 5,
+        "status4k": 1
+      },
+      {
+        "id": 2,
+        "seasonNumber": 2,
+        "status": 3,
+        "status4k": 1
+      }
+    ],
+    "requests": [
+      {
+        "id": 10,
+        "status": 2,
+        "is4k": false,
+        "type": "tv",
+        "createdAt": "2024-05-01T09:00:00.000Z",
+        "updatedAt": "2024-05-01T09:00:00.000Z",
+        "requestedBy": {
+          "id": 3,
+          "displayName": "user3"
+        },
+        "seasons": [
+          {
+            "id": 201,
+            "seasonNumber": 1,
+            "status": 2
+          }
+        ]
+      },
+      {
+        "id": 11,
+        "status": 2,
+        "is4k": false,
+        "type": "tv",
+        "createdAt": "2024-05-01T09:00:00.000Z",
+        "updatedAt": "2024-05-01T09:00:00.000Z",
+        "requestedBy": {
+          "id": 2,
+          "displayName": "user2"
+        },
+        "seasons": [
+          {
+            "id": 212,
+            "seasonNumber": 2,
+            "status": 2
+          }
+        ]
+      },
+      {
+        "id": 12,
+        "status": 3,
+        "is4k": false,
+        "type": "tv",
+        "createdAt": "2024-05-01T09:00:00.000Z",
+        "updatedAt": "2024-05-01T09:00:00.000Z",
+        "requestedBy": {
+          "id": 5,
+          "displayName": "user5"
+        },
+        "seasons": [
+          {
+            "id": 222,
+            "seasonNumber": 2,
+            "status": 3
+          }
+        ]
+      },
+      {
+        "id": 13,
+        "status": 1,
+        "is4k": false,
+        "type": "tv",
+        "createdAt": "2024-05-01T09:00:00.000Z",
+        "updatedAt": "2024-05-01T09:00:00.000Z",
+        "requestedBy": {
+          "id": 6,
+          "displayName": "user6"
+        },
+        "seasons": [
+          {
+            "id": 233,
+            "seasonNumber": 3,
+            "status": 1
+          }
+        ]
+      }
+    ],
+    "downloadStatus": [],
+    "downloadStatus4k": []
+  }
+}

@@ -1,0 +1,24 @@
+[
+  {
+    "id": 1,
+    "name": "Any",
+    "upgradeAllowed": false,
+    "cutoff": 3,
+    "items": [
+      { "quality": { "id": 3, "name": "WEBDL-1080p", "source": "webdl", "resolution": 1080 }, "items": [], "allowed": true }
+    ]
+  },
+  {
+    "id": 4,
+    "name": "HD-1080p",
+    "upgradeAllowed": true,
+    "cutoff": 1001,
+    "items": [
+      { "quality": { "id": 7, "name": "Bluray-1080p" }, "items": [], "allowed": true },
+      { "id": 1001, "name": "WEB 1080p", "items": [
+        { "quality": { "id": 3, "name": "WEBDL-1080p" }, "items": [], "allowed": true },
+        { "quality": { "id": 15, "name": "WEBRip-1080p" }, "items": [], "allowed": true }
+      ], "allowed": true }
+    ]
+  }
+]

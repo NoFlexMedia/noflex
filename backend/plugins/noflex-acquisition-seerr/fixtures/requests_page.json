@@ -1,0 +1,68 @@
+{
+  "pageInfo": {
+    "pages": 3,
+    "pageSize": 2,
+    "results": 6,
+    "page": 1
+  },
+  "results": [
+    {
+      "id": 31,
+      "status": 1,
+      "type": "tv",
+      "is4k": false,
+      "createdAt": "2024-05-02T09:00:00.000Z",
+      "updatedAt": "2024-05-02T09:00:00.000Z",
+      "requestedBy": {
+        "id": 4,
+        "email": "carol@example.com",
+        "plexUsername": "carolp",
+        "displayName": "Carol"
+      },
+      "seasons": [
+        {
+          "id": 311,
+          "seasonNumber": 3,
+          "status": 1
+        }
+      ],
+      "media": {
+        "id": 50,
+        "tmdbId": 1399,
+        "tvdbId": 121361,
+        "imdbId": "tt0944947",
+        "mediaType": "tv",
+        "status": 4,
+        "status4k": 1
+      }
+    },
+    {
+      "id": 30,
+      "status": 2,
+      "type": "movie",
+      "is4k": false,
+      "createdAt": "2024-05-01T09:00:00.000Z",
+      "updatedAt": "2024-05-01T10:00:00.000Z",
+      "requestedBy": {
+        "id": 2,
+        "email": "alice@example.com",
+        "plexUsername": "alicep",
+        "displayName": "alicep"
+      },
+      "seasons": [],
+      "media": {
+        "id": 60,
+        "tmdbId": 603,
+        "tvdbId": null,
+        "imdbId": null,
+        "mediaType": "movie",
+        "status": 3,
+        "status4k": 1
+      }
+    }
+  ],
+  "serviceErrors": {
+    "radarr": [],
+    "sonarr": []
+  }
+}

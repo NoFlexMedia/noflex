@@ -1,0 +1,12 @@
+{
+  "id": 1,
+  "email": "admin@example.com",
+  "username": "admin",
+  "displayName": "admin",
+  "permissions": 2,
+  "userType": 2,
+  "requestCount": 3,
+  "settings": {
+    "locale": "en"
+  }
+}

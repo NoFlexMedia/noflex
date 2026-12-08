@@ -1,0 +1,122 @@
+{
+  "id": 7,
+  "title": "Game of Thrones",
+  "alternateTitles": [],
+  "sortTitle": "game thrones",
+  "status": "ended",
+  "ended": true,
+  "overview": "Seven noble families fight for control of the mythical land of Westeros.",
+  "network": "HBO",
+  "airTime": "21:00",
+  "images": [
+    {
+      "coverType": "banner",
+      "remoteUrl": "https://artworks.thetvdb.com/banners/graphical/121361-g19.jpg"
+    }
+  ],
+  "originalLanguage": {
+    "id": 1,
+    "name": "English"
+  },
+  "seasons": [
+    {
+      "seasonNumber": 0,
+      "monitored": false,
+      "statistics": {
+        "previousAiring": null,
+        "episodeFileCount": 0,
+        "episodeCount": 0,
+        "totalEpisodeCount": 1,
+        "sizeOnDisk": 0,
+        "releaseGroups": [],
+        "percentOfEpisodes": 0.0
+      }
+    },
+    {
+      "seasonNumber": 1,
+      "monitored": true,
+      "statistics": {
+        "previousAiring": "2012-06-03T01:00:00Z",
+        "episodeFileCount": 2,
+        "episodeCount": 2,
+        "totalEpisodeCount": 2,
+        "sizeOnDisk": 4000000000,
+        "releaseGroups": [
+          "GRP"
+        ],
+        "percentOfEpisodes": 100.0
+      }
+    },
+    {
+      "seasonNumber": 2,
+      "monitored": true,
+      "statistics": {
+        "previousAiring": "2012-06-03T01:00:00Z",
+        "episodeFileCount": 1,
+        "episodeCount": 2,
+        "totalEpisodeCount": 2,
+        "sizeOnDisk": 2000000000,
+        "releaseGroups": [
+          "GRP"
+        ],
+        "percentOfEpisodes": 50.0
+      }
+    },
+    {
+      "seasonNumber": 3,
+      "monitored": false,
+      "statistics": {
+        "previousAiring": null,
+        "episodeFileCount": 0,
+        "episodeCount": 0,
+        "totalEpisodeCount": 1,
+        "sizeOnDisk": 0,
+        "releaseGroups": [],
+        "percentOfEpisodes": 0.0
+      }
+    }
+  ],
+  "year": 2011,
+  "path": "/tv/Game of Thrones",
+  "qualityProfileId": 6,
+  "seasonFolder": true,
+  "monitored": true,
+  "monitorNewItems": "none",
+  "useSceneNumbering": false,
+  "runtime": 60,
+  "tvdbId": 121361,
+  "tvRageId": 24493,
+  "tvMazeId": 82,
+  "tmdbId": 1399,
+  "firstAired": "2011-04-17T00:00:00Z",
+  "lastAired": "2019-05-19T00:00:00Z",
+  "seriesType": "standard",
+  "cleanTitle": "gamethrones",
+  "imdbId": "tt0944947",
+  "titleSlug": "game-of-thrones",
+  "rootFolderPath": "/tv/",
+  "certification": "TV-MA",
+  "genres": [
+    "Drama",
+    "Fantasy"
+  ],
+  "tags": [
+    2
+  ],
+  "added": "2024-05-01T12:00:00Z",
+  "ratings": {
+    "votes": 1000,
+    "value": 9.0
+  },
+  "statistics": {
+    "seasonCount": 3,
+    "episodeFileCount": 3,
+    "episodeCount": 4,
+    "totalEpisodeCount": 6,
+    "sizeOnDisk": 6000000000,
+    "percentOfEpisodes": 75.0
+  },
+  "customField": {
+    "kept": "by read-modify-write"
+  }
+}

@@ -1,0 +1,30 @@
+[
+  {
+    "id": 1,
+    "name": "English",
+    "upgradeAllowed": false,
+    "cutoff": {
+      "id": 1,
+      "name": "English"
+    },
+    "languages": [
+      {
+        "language": {
+          "id": 1,
+          "name": "English"
+        },
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": 2,
+    "name": "Original",
+    "upgradeAllowed": false,
+    "cutoff": {
+      "id": 1,
+      "name": "English"
+    },
+    "languages": []
+  }
+]

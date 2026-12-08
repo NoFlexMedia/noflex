@@ -1,0 +1,109 @@
+{
+  "id": 11,
+  "status": 2,
+  "type": "tv",
+  "is4k": false,
+  "serverId": 0,
+  "profileId": 6,
+  "rootFolder": "/tv",
+  "createdAt": "2024-05-01T09:00:00.000Z",
+  "updatedAt": "2024-05-01T09:05:00.000Z",
+  "requestedBy": {
+    "id": 2,
+    "email": "alice@example.com",
+    "plexUsername": "alicep",
+    "displayName": "alicep"
+  },
+  "modifiedBy": {
+    "id": 1,
+    "displayName": "admin"
+  },
+  "seasons": [
+    {
+      "id": 111,
+      "seasonNumber": 2,
+      "status": 2
+    }
+  ],
+  "media": {
+    "id": 50,
+    "mediaType": "tv",
+    "tmdbId": 1399,
+    "tvdbId": 121361,
+    "imdbId": "tt0944947",
+    "status": 4,
+    "status4k": 1,
+    "serviceId": 0,
+    "externalServiceId": 7,
+    "externalServiceSlug": "game-of-thrones",
+    "seasons": [
+      {
+        "id": 1,
+        "seasonNumber": 1,
+        "status": 5,
+        "status4k": 1
+      },
+      {
+        "id": 2,
+        "seasonNumber": 2,
+        "status": 3,
+        "status4k": 1
+      }
+    ],
+    "downloadStatus": [
+      {
+        "mediaType": "tv",
+        "externalId": 7,
+        "size": 20000000000,
+        "sizeLeft": 10000000000,
+        "status": "downloading",
+        "timeLeft": "00:20:00",
+        "estimatedCompletionTime": "2024-05-01T10:20:00.000Z",
+        "title": "Game.of.Thrones.S02.1080p",
+        "downloadId": "PACK",
+        "episode": {
+          "seasonNumber": 2,
+          "episodeNumber": 1,
+          "absoluteEpisodeNumber": 11,
+          "id": 201
+        }
+      },
+      {
+        "mediaType": "tv",
+        "externalId": 7,
+        "size": 20000000000,
+        "sizeLeft": 10000000000,
+        "status": "downloading",
+        "timeLeft": "00:20:00",
+        "estimatedCompletionTime": "2024-05-01T10:20:00.000Z",
+        "title": "Game.of.Thrones.S02.1080p",
+        "downloadId": "PACK",
+        "episode": {
+          "seasonNumber": 2,
+          "episodeNumber": 2,
+          "absoluteEpisodeNumber": 12,
+          "id": 202
+        }
+      },
+      {
+        "mediaType": "tv",
+        "externalId": 7,
+        "size": 1000000000,
+        "sizeLeft": 500000000,
+        "status": "downloading",
+        "timeLeft": "00:20:00",
+        "estimatedCompletionTime": "2024-05-01T10:20:00.000Z",
+        "title": "Game.of.Thrones.S02E03.1080p",
+        "downloadId": "SINGLE",
+        "episode": {
+          "seasonNumber": 2,
+          "episodeNumber": 3,
+          "absoluteEpisodeNumber": 13,
+          "id": 203
+        }
+      }
+    ],
+    "downloadStatus4k": [],
+    "serviceUrl": "http://sonarr:8989/series/game-of-thrones"
+  }
+}

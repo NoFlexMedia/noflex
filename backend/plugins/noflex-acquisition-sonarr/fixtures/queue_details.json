@@ -1,0 +1,170 @@
+[
+  {
+    "id": 1,
+    "seriesId": 7,
+    "episodeId": 201,
+    "seasonNumber": 2,
+    "episode": {
+      "id": 201,
+      "seriesId": 7,
+      "seasonNumber": 2,
+      "episodeNumber": 1,
+      "title": "Episode 2x1",
+      "hasFile": false,
+      "monitored": true
+    },
+    "languages": [
+      {
+        "id": 1,
+        "name": "English"
+      }
+    ],
+    "quality": {
+      "quality": {
+        "id": 7,
+        "name": "Bluray-1080p"
+      }
+    },
+    "customFormatScore": 0,
+    "size": 20000000000.0,
+    "title": "Release.PACK",
+    "sizeleft": 5000000000.0,
+    "timeleft": "00:30:00",
+    "estimatedCompletionTime": "2023-11-14T23:00:00Z",
+    "added": "2023-11-14T22:00:00Z",
+    "status": "downloading",
+    "trackedDownloadStatus": "ok",
+    "trackedDownloadState": "downloading",
+    "statusMessages": [],
+    "downloadId": "PACK",
+    "protocol": "torrent",
+    "downloadClient": "qBittorrent",
+    "episodeHasFile": false
+  },
+  {
+    "id": 2,
+    "seriesId": 7,
+    "episodeId": 202,
+    "seasonNumber": 2,
+    "episode": {
+      "id": 202,
+      "seriesId": 7,
+      "seasonNumber": 2,
+      "episodeNumber": 2,
+      "title": "Episode 2x2",
+      "hasFile": false,
+      "monitored": true
+    },
+    "languages": [
+      {
+        "id": 1,
+        "name": "English"
+      }
+    ],
+    "quality": {
+      "quality": {
+        "id": 7,
+        "name": "Bluray-1080p"
+      }
+    },
+    "customFormatScore": 0,
+    "size": 20000000000.0,
+    "title": "Release.PACK",
+    "sizeleft": 5000000000.0,
+    "timeleft": "00:30:00",
+    "estimatedCompletionTime": "2023-11-14T23:00:00Z",
+    "added": "2023-11-14T22:00:00Z",
+    "status": "downloading",
+    "trackedDownloadStatus": "ok",
+    "trackedDownloadState": "downloading",
+    "statusMessages": [],
+    "downloadId": "PACK",
+    "protocol": "torrent",
+    "downloadClient": "qBittorrent",
+    "episodeHasFile": false
+  },
+  {
+    "id": 3,
+    "seriesId": 7,
+    "episodeId": 301,
+    "seasonNumber": 3,
+    "episode": {
+      "id": 301,
+      "seriesId": 7,
+      "seasonNumber": 3,
+      "episodeNumber": 1,
+      "title": "Episode 3x1",
+      "hasFile": false,
+      "monitored": true
+    },
+    "languages": [
+      {
+        "id": 1,
+        "name": "English"
+      }
+    ],
+    "quality": {
+      "quality": {
+        "id": 7,
+        "name": "Bluray-1080p"
+      }
+    },
+    "customFormatScore": 0,
+    "size": 1500000000.0,
+    "title": "Release.SINGLE",
+    "sizeleft": 1500000000.0,
+    "timeleft": "00:30:00",
+    "estimatedCompletionTime": "2023-11-14T23:00:00Z",
+    "added": "2023-11-14T22:00:00Z",
+    "status": "queued",
+    "trackedDownloadStatus": "ok",
+    "trackedDownloadState": "downloading",
+    "statusMessages": [],
+    "downloadId": "SINGLE",
+    "protocol": "torrent",
+    "downloadClient": "qBittorrent",
+    "episodeHasFile": false
+  },
+  {
+    "id": 4,
+    "seriesId": 99,
+    "episodeId": 101,
+    "seasonNumber": 1,
+    "episode": {
+      "id": 101,
+      "seriesId": 99,
+      "seasonNumber": 1,
+      "episodeNumber": 1,
+      "title": "Episode 1x1",
+      "hasFile": false,
+      "monitored": true
+    },
+    "languages": [
+      {
+        "id": 1,
+        "name": "English"
+      }
+    ],
+    "quality": {
+      "quality": {
+        "id": 7,
+        "name": "Bluray-1080p"
+      }
+    },
+    "customFormatScore": 0,
+    "size": 100.0,
+    "title": "Release.OTHER",
+    "sizeleft": 50.0,
+    "timeleft": "00:30:00",
+    "estimatedCompletionTime": "2023-11-14T23:00:00Z",
+    "added": "2023-11-14T22:00:00Z",
+    "status": "downloading",
+    "trackedDownloadStatus": "ok",
+    "trackedDownloadState": "downloading",
+    "statusMessages": [],
+    "downloadId": "OTHER",
+    "protocol": "torrent",
+    "downloadClient": "qBittorrent",
+    "episodeHasFile": false
+  }
+]

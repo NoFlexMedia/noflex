@@ -1,0 +1,16 @@
+{
+  "appName": "Radarr",
+  "instanceName": "Radarr",
+  "version": "5.14.0.9383",
+  "buildTime": "2024-10-27T12:00:00Z",
+  "isDebug": false,
+  "isProduction": true,
+  "isAdmin": false,
+  "osName": "ubuntu",
+  "isDocker": true,
+  "branch": "master",
+  "authentication": "forms",
+  "urlBase": "",
+  "runtimeVersion": "6.0.35",
+  "databaseType": "sqLite"
+}

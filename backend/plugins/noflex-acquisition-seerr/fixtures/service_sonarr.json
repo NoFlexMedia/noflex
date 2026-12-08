@@ -1,0 +1,15 @@
+[
+  {
+    "id": 0,
+    "name": "Sonarr",
+    "is4k": false,
+    "isDefault": true,
+    "activeDirectory": "/tv",
+    "activeProfileId": 6,
+    "activeAnimeProfileId": null,
+    "activeAnimeDirectory": null,
+    "activeLanguageProfileId": null,
+    "activeAnimeLanguageProfileId": null,
+    "activeTags": []
+  }
+]

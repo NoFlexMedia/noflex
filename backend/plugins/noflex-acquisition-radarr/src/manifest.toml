@@ -1,0 +1,73 @@
+manifest_version = 1
+plugin_id = "radarr"
+display_name = "Radarr"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["acquisition"]
+# Radarr runs on the administrator's own network at an address only they
+# know, so egress is unrestricted and private addresses are allowed; the
+# host audit-logs every request by origin.
+capabilities = ["http.egress", "http.private-network", "secrets.read", "storage.plugin"]
+http_egress_hosts = ["*"]
+secrets_read = ["api_key"]
+license = "AGPL-3.0-only"
+homepage = "https://radarr.video"
+
+[connections]
+label = "Radarr server"
+description = "A Radarr server that approved film requests go to: say, one for HD and one for 4K."
+max = 8
+
+[[connections.fields]]
+key = "url"
+label = "URL"
+description = "Radarr's address, as http://host:7878 (with its URL base, if it has one)."
+kind = "url"
+required = true
+
+[[connections.fields]]
+key = "api_key"
+label = "API key"
+description = "From Radarr's Settings → General."
+kind = "secret"
+required = true
+
+[[connections.fields]]
+key = "quality_4k"
+label = "4K server"
+description = "This server holds 4K copies; it takes 4K requests and only those."
+kind = "boolean"
+default = false
+
+[[connections.fields]]
+key = "default_profile"
+label = "Default quality profile"
+description = "A profile's name or id, for requests that don't pick one. Needed if Radarr has more than one."
+kind = "text"
+
+[[connections.fields]]
+key = "default_root_folder"
+label = "Default root folder"
+description = "A root folder's path, for requests that don't pick one. Needed if Radarr has more than one."
+kind = "text"
+
+[[connections.fields]]
+key = "default_tags"
+label = "Default tags"
+description = "Radarr tags (labels or ids, comma-separated) for films added without tags of their own."
+kind = "text"
+
+[[connections.fields]]
+key = "minimum_availability"
+label = "Minimum availability"
+description = "When Radarr starts looking for a film it adds."
+kind = "choice"
+choices = ["announced", "inCinemas", "released"]
+default = "released"
+
+[[connections.fields]]
+key = "search_on_add"
+label = "Search when adding"
+description = "Search as soon as a film is added. Off, Radarr waits for new releases even when a request asks to search now."
+kind = "boolean"
+default = true

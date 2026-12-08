@@ -1,0 +1,49 @@
+[
+  {
+    "id": 1,
+    "name": "Any",
+    "upgradeAllowed": false,
+    "cutoff": 1,
+    "items": [
+      {
+        "quality": {
+          "id": 1,
+          "name": "SDTV"
+        },
+        "items": [],
+        "allowed": true
+      }
+    ]
+  },
+  {
+    "id": 6,
+    "name": "HD-1080p",
+    "upgradeAllowed": true,
+    "cutoff": 7,
+    "items": [
+      {
+        "quality": {
+          "id": 7,
+          "name": "Bluray-1080p"
+        },
+        "items": [],
+        "allowed": true
+      },
+      {
+        "id": 1002,
+        "name": "WEB 1080p",
+        "items": [
+          {
+            "quality": {
+              "id": 3,
+              "name": "WEBDL-1080p"
+            },
+            "items": [],
+            "allowed": true
+          }
+        ],
+        "allowed": true
+      }
+    ]
+  }
+]

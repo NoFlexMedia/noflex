@@ -1,0 +1,59 @@
+{
+  "pageInfo": {
+    "pages": 1,
+    "pageSize": 50,
+    "results": 6,
+    "page": 1
+  },
+  "results": [
+    {
+      "id": 1,
+      "email": "admin@example.com",
+      "username": "admin",
+      "displayName": "admin",
+      "permissions": 2,
+      "userType": 2,
+      "requestCount": 3
+    },
+    {
+      "id": 2,
+      "email": "alice@example.com",
+      "plexUsername": "alicep",
+      "displayName": "alicep",
+      "permissions": 32,
+      "userType": 1
+    },
+    {
+      "id": 3,
+      "email": "bob@example.com",
+      "username": "bob",
+      "displayName": "bob",
+      "permissions": 32,
+      "userType": 2
+    },
+    {
+      "id": 4,
+      "email": "carol@example.com",
+      "plexUsername": "carolp",
+      "displayName": "Carol",
+      "permissions": 32,
+      "userType": 1
+    },
+    {
+      "id": 5,
+      "email": "sam1@example.com",
+      "username": "sam",
+      "displayName": "sam",
+      "permissions": 32,
+      "userType": 2
+    },
+    {
+      "id": 6,
+      "email": "sam2@example.com",
+      "jellyfinUsername": "Sam",
+      "displayName": "Sam",
+      "permissions": 32,
+      "userType": 3
+    }
+  ]
+}

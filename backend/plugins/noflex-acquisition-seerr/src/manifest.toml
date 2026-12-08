@@ -1,0 +1,64 @@
+manifest_version = 1
+plugin_id = "seerr"
+display_name = "Seerr"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["acquisition"]
+# Seerr runs on the administrator's own network at an address only they
+# know, so egress is unrestricted and private addresses are allowed; the
+# host audit-logs every request by origin.
+capabilities = ["http.egress", "http.private-network", "secrets.read", "storage.plugin"]
+http_egress_hosts = ["*"]
+secrets_read = ["api_key"]
+license = "AGPL-3.0-only"
+homepage = "https://github.com/seerr-team/seerr"
+
+[connections]
+label = "Seerr server"
+description = "A Seerr, Jellyseerr or Overseerr server that approved requests go to, approved and in the requester's name."
+max = 4
+
+[[connections.fields]]
+key = "url"
+label = "URL"
+description = "Seerr's address, as http://host:5055."
+kind = "url"
+required = true
+
+[[connections.fields]]
+key = "api_key"
+label = "API key"
+description = "From Seerr's Settings → General. Requests made with it are approved at once."
+kind = "secret"
+required = true
+
+[[connections.fields]]
+key = "create_missing_users"
+label = "Create missing users"
+description = "Give requesters with no Seerr account one, by their email, so requests stay in their name."
+kind = "boolean"
+default = false
+
+[[connections.fields]]
+key = "default_radarr_server"
+label = "Default Radarr server"
+description = "Seerr's id for the Radarr server film requests go to. Empty uses Seerr's default."
+kind = "text"
+
+[[connections.fields]]
+key = "default_sonarr_server"
+label = "Default Sonarr server"
+description = "Seerr's id for the Sonarr server series requests go to. Empty uses Seerr's default."
+kind = "text"
+
+[[connections.fields]]
+key = "default_radarr_4k_server"
+label = "Default 4K Radarr server"
+description = "Seerr's id for the Radarr server 4K film requests go to. Empty uses Seerr's default."
+kind = "text"
+
+[[connections.fields]]
+key = "default_sonarr_4k_server"
+label = "Default 4K Sonarr server"
+description = "Seerr's id for the Sonarr server 4K series requests go to. Empty uses Seerr's default."
+kind = "text"

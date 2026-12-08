@@ -1,0 +1,39 @@
+{
+  "server": {
+    "id": 0,
+    "name": "Radarr",
+    "is4k": false,
+    "isDefault": true,
+    "activeDirectory": "/movies",
+    "activeProfileId": 4,
+    "activeTags": []
+  },
+  "profiles": [
+    {
+      "id": 1,
+      "name": "Any"
+    },
+    {
+      "id": 4,
+      "name": "HD-1080p"
+    }
+  ],
+  "rootFolders": [
+    {
+      "id": 1,
+      "freeSpace": 1649267441664,
+      "path": "/movies",
+      "totalSpace": 4000000000000
+    }
+  ],
+  "tags": [
+    {
+      "id": 3,
+      "label": "requested"
+    },
+    {
+      "id": 7,
+      "label": "kids"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "id": 20,
+  "status": 2,
+  "type": "movie",
+  "is4k": false,
+  "createdAt": "2024-05-01T09:00:00.000Z",
+  "updatedAt": "2024-05-01T09:00:00.000Z",
+  "requestedBy": {
+    "id": 3,
+    "email": "bob@example.com",
+    "username": "bob",
+    "displayName": "bob"
+  },
+  "seasons": [],
+  "media": {
+    "id": 60,
+    "mediaType": "movie",
+    "tmdbId": 603,
+    "imdbId": "tt0133093",
+    "status": 3,
+    "status4k": 1,
+    "seasons": [],
+    "downloadStatus": [
+      {
+        "mediaType": "movie",
+        "externalId": 12,
+        "size": 8000000000,
+        "sizeLeft": 8000000000,
+        "status": "queued",
+        "timeLeft": "01:00:00",
+        "estimatedCompletionTime": "2024-05-01T10:00:00.000Z",
+        "title": "The.Matrix.1999.1080p",
+        "downloadId": "X"
+      }
+    ],
+    "downloadStatus4k": []
+  }
+}

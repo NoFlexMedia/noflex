@@ -1,0 +1,51 @@
+[
+  {
+    "id": 1001,
+    "movieId": 12,
+    "languages": [{ "id": 1, "name": "English" }],
+    "quality": { "quality": { "id": 7, "name": "Bluray-1080p" } },
+    "customFormatScore": 0,
+    "size": 8000000000.0,
+    "title": "The.Matrix.1999.1080p.BluRay.x264",
+    "sizeleft": 2000000000.0,
+    "timeleft": "00:12:34",
+    "estimatedCompletionTime": "2024-05-01T12:12:34Z",
+    "added": "2024-05-01T12:00:00Z",
+    "status": "downloading",
+    "trackedDownloadStatus": "ok",
+    "trackedDownloadState": "downloading",
+    "statusMessages": [],
+    "downloadId": "SABnzbd_nzo_abc",
+    "protocol": "usenet",
+    "downloadClient": "SABnzbd",
+    "indexer": "NZBgeek",
+    "outputPath": "/downloads/incomplete/The.Matrix.1999.1080p.BluRay.x264"
+  },
+  {
+    "id": 1002,
+    "movieId": 12,
+    "size": 8000000000.0,
+    "title": "The.Matrix.1999.REMASTERED.1080p",
+    "sizeleft": 0.0,
+    "timeleft": "00:00:00",
+    "status": "completed",
+    "trackedDownloadStatus": "warning",
+    "trackedDownloadState": "importBlocked",
+    "statusMessages": [
+      { "title": "The.Matrix.1999.REMASTERED.1080p", "messages": ["No files found are eligible for import"] }
+    ],
+    "downloadId": "qbittorrent_DEF",
+    "protocol": "torrent",
+    "downloadClient": "qBittorrent"
+  },
+  {
+    "id": 1003,
+    "movieId": 99,
+    "size": 1000.0,
+    "title": "Another.Film.2020",
+    "sizeleft": 500.0,
+    "status": "downloading",
+    "trackedDownloadState": "downloading",
+    "downloadId": "SABnzbd_nzo_other"
+  }
+]

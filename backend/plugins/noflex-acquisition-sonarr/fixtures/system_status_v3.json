@@ -1,0 +1,16 @@
+{
+  "appName": "Sonarr",
+  "instanceName": "Sonarr",
+  "version": "3.0.10.1567",
+  "buildTime": "2023-01-10T00:00:00Z",
+  "isDebug": false,
+  "isProduction": true,
+  "isAdmin": false,
+  "osName": "ubuntu",
+  "isMono": true,
+  "branch": "main",
+  "authentication": "forms",
+  "urlBase": "",
+  "runtimeVersion": "6.12.0.182",
+  "runtimeName": "mono"
+}

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use noflex_core::{ImageKind, LibraryId, WorkKind};
+use std::collections::HashMap;
+
+use noflex_core::{ImageKind, LibraryId, WorkId, WorkKind};
 use noflex_storage::{
-    domain::{Image, ImageSource, ImageTarget, Work},
+    domain::{ArtworkPreference, Image, ImageSource, ImageTarget, Work},
     error::StorageResult,
     query::{Page, PageCursor},
 };
@@ -13,8 +15,8 @@ use crate::{
         blob_to_uuid, col_blob, col_int_opt, col_text, col_text_opt, uuid_to_blob,
         work_kind_to_text,
     },
-    error::map_turso,
-    repo::{search::parse_missing_cursor, works::row_to_work},
+    error::{backend_msg, map_turso},
+    repo::{libraries::text_to_artwork, search::parse_missing_cursor, works::row_to_work},
 };
 
 const COLUMNS: &str =
@@ -127,6 +129,55 @@ pub(crate) async fn list(
     let sql = format!("SELECT {COLUMNS} FROM images WHERE target_kind = ?1 AND target_id = ?2");
     let rows = collect(conn, &sql, target_values(target)).await?;
     Ok(Image::resolve_effective(rows, order))
+}
+
+/// Resolves each work's images with its own library's preference. Works without
+/// effective images are absent.
+pub(crate) async fn for_works(
+    conn: &Connection,
+    works: &[WorkId],
+) -> StorageResult<HashMap<WorkId, Vec<Image>>> {
+    let mut out = HashMap::new();
+    for chunk in works.chunks(200) {
+        let placeholders = placeholders(1, chunk.len());
+        // Turso can seek an IN list only on an index's first key. Drive from works
+        // so each image lookup uses both leading keys of the images primary key.
+        let sql = format!(
+            "SELECT i.target_kind, i.target_id, i.kind, i.path, i.width, i.height, \
+             i.language, i.source, i.provider, l.config_artwork_preference \
+             FROM works w CROSS JOIN images i ON i.target_kind = 'work' AND i.target_id = w.id \
+             LEFT JOIN libraries l ON l.id = w.library_id \
+             WHERE w.id IN ({placeholders})"
+        );
+        let params = chunk
+            .iter()
+            .map(|id| Value::Blob(uuid_to_blob(id.into_uuid())))
+            .collect::<Vec<_>>();
+        let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+        let mut by_work = HashMap::new();
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            let image = row_to_image(&row)?;
+            let ImageTarget::Work(work) = image.target else {
+                return Err(backend_msg("expected work image"));
+            };
+            let preference = match row.get_value(9).map_err(map_turso)? {
+                Value::Null => ArtworkPreference::default(),
+                value => text_to_artwork(col_text(&value)?)?,
+            };
+            by_work
+                .entry(work)
+                .or_insert_with(|| (preference, Vec::new()))
+                .1
+                .push(image);
+        }
+        for (work, (preference, images)) in by_work {
+            let images = Image::resolve_effective(images, preference.source_order());
+            if !images.is_empty() {
+                out.insert(work, images);
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) async fn list_for_library_works(

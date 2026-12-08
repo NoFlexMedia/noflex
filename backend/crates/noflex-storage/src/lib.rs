@@ -33,6 +33,7 @@ pub mod requests;
 pub mod search;
 pub mod store;
 pub mod test_suite;
+pub mod work_cards;
 
 pub use access::{CallerSession, RequestUser};
 pub use domain::{

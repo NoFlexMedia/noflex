@@ -18,6 +18,11 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::work_cards::{
+    WorkAncestorKey, WorkCardLoader, WorkImageAccessKey, WorkImagesKey, WorkRuntimeKey,
+    WorkUserDataKey,
+};
+
 /// A logical work — the abstract thing a user thinks of as "the movie" or
 /// "the episode," regardless of how many files it's stored as.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
@@ -1988,40 +1993,6 @@ impl ImageTarget {
     }
 }
 
-/// Batches library lookups for resolvers that need a library's config
-/// per row (e.g. `Work.images` reading the artwork preference). One
-/// listing serves a whole batch; missing libraries are absent.
-pub struct LibraryLoader {
-    storage: std::sync::Arc<dyn crate::Storage>,
-}
-
-impl LibraryLoader {
-    /// Loads through `storage`; holds no cache across requests.
-    pub fn new(storage: std::sync::Arc<dyn crate::Storage>) -> Self {
-        Self { storage }
-    }
-}
-
-impl async_graphql::dataloader::Loader<LibraryId> for LibraryLoader {
-    type Value = Library;
-    type Error = String;
-
-    async fn load(
-        &self,
-        keys: &[LibraryId],
-    ) -> Result<std::collections::HashMap<LibraryId, Library>, Self::Error> {
-        Ok(self
-            .storage
-            .list_libraries()
-            .await
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .filter(|lib| keys.contains(&lib.id))
-            .map(|lib| (lib.id, lib))
-            .collect())
-    }
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 pub enum ScanSchedule {
     #[default]
@@ -2459,15 +2430,17 @@ impl Image {
         let storage = complex_storage(ctx)?;
         let user = crate::access::request_user(ctx)?;
         let visible = match self.target {
-            ImageTarget::Work(id) => {
-                crate::access::user_can_access_work(storage.as_ref(), user, id).await
-            }
+            ImageTarget::Work(id) => WorkCardLoader::from_context(ctx)?
+                .load_one(WorkImageAccessKey(user.user_id, id))
+                .await?
+                .is_some(),
             ImageTarget::Edition(id) => {
-                crate::access::user_can_access_edition(storage.as_ref(), user, id).await
+                crate::access::user_can_access_edition(storage.as_ref(), user, id)
+                    .await
+                    .map_err(|e| async_graphql::Error::new(e.to_string()))?
             }
-            ImageTarget::Tag(_) => Ok(true),
-        }
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            ImageTarget::Tag(_) => true,
+        };
         if !visible {
             return Err(async_graphql::Error::new("not found"));
         }
@@ -3302,25 +3275,10 @@ impl Work {
     #[graphql(complexity = 2)]
     async fn images(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<Vec<Image>> {
         crate::access::request_user(ctx)?;
-        let preference =
-            match ctx.data_opt::<async_graphql::dataloader::DataLoader<LibraryLoader>>() {
-                Some(loader) => loader
-                    .load_one(self.library_id)
-                    .await
-                    .map_err(async_graphql::Error::new)?
-                    .map(|lib| lib.config.artwork_preference)
-                    .unwrap_or_default(),
-                None => complex_storage(ctx)?
-                    .get_library(self.library_id)
-                    .await
-                    .map_err(|e| async_graphql::Error::new(e.to_string()))?
-                    .map(|lib| lib.config.artwork_preference)
-                    .unwrap_or_default(),
-            };
-        complex_storage(ctx)?
-            .list_images(ImageTarget::Work(self.id), preference.source_order())
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+        Ok(WorkCardLoader::from_context(ctx)?
+            .load_one(WorkImagesKey(self.id))
+            .await?
+            .unwrap_or_default())
     }
 
     /// The requesting user's play state for this work itself (not its
@@ -3333,11 +3291,12 @@ impl Work {
         let Ok(user) = crate::access::request_user(ctx) else {
             return Ok(None);
         };
-        complex_storage(ctx)?
-            .user_data(user.user_id, noflex_core::PlayTarget::Work(self.id))
-            .await
-            .map(Some)
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+        Ok(Some(
+            WorkCardLoader::from_context(ctx)?
+                .load_one(WorkUserDataKey(user.user_id, self.id))
+                .await?
+                .unwrap_or_default(),
+        ))
     }
 
     /// Runtime of the work's first edition (in `editions` order), so
@@ -3349,12 +3308,9 @@ impl Work {
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Option<i64>> {
         crate::access::request_user(ctx)?;
-        Ok(complex_storage(ctx)?
-            .editions_for_work(self.id)
+        WorkCardLoader::from_context(ctx)?
+            .load_one(WorkRuntimeKey(self.id))
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
-            .first()
-            .and_then(|edition| edition.runtime_ms))
     }
 
     /// Provider IDs of the series this episode belongs to, which identify it
@@ -3367,10 +3323,7 @@ impl Work {
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Vec<ExternalIdView>> {
         crate::access::request_user(ctx)?;
-        let series = self
-            .series_of_episode(complex_storage(ctx)?.as_ref())
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let series = self.load_episode_series(ctx).await?;
         Ok(series
             .map(|series| {
                 ExternalIdView::list(ctx, &series.external_ids, IdSubject::Work(WorkKind::Series))
@@ -3397,10 +3350,7 @@ impl Work {
             (WorkKind::Season, Some(parent)) => load_visible_work(ctx, parent)
                 .await?
                 .filter(|parent| parent.kind == WorkKind::Series),
-            _ => self
-                .series_of_episode(complex_storage(ctx)?.as_ref())
-                .await
-                .map_err(|e| async_graphql::Error::new(e.to_string()))?,
+            _ => self.load_episode_series(ctx).await?,
         };
         Ok(series.map(|series| series.title))
     }
@@ -3415,20 +3365,16 @@ impl Work {
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Option<WorkId>> {
         crate::access::request_user(ctx)?;
-        match (self.kind, self.parent_id) {
-            (WorkKind::Season, parent) => Ok(parent),
-            (WorkKind::Episode, Some(parent)) => {
-                let parent = complex_storage(ctx)?
-                    .get_work(parent)
-                    .await
-                    .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-                Ok(parent.and_then(|parent| match parent.kind {
-                    WorkKind::Series => Some(parent.id),
-                    _ => parent.parent_id,
-                }))
-            }
-            _ => Ok(None),
+        if self.kind == WorkKind::Season {
+            return Ok(self.parent_id);
         }
+        Ok(self
+            .load_episode_parent(ctx)
+            .await?
+            .and_then(|parent| match parent.kind {
+                WorkKind::Series => Some(parent.id),
+                _ => parent.parent_id,
+            }))
     }
 
     /// What the server is still doing to this newly found work; null once
@@ -3508,6 +3454,37 @@ impl Work {
                     | WorkKind::AudioBook
                     | WorkKind::Book
             )
+    }
+
+    /// The immediate parent of an episode, whether it has a season or not.
+    async fn load_episode_parent(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<Work>> {
+        let (WorkKind::Episode, Some(parent)) = (self.kind, self.parent_id) else {
+            return Ok(None);
+        };
+        WorkCardLoader::from_context(ctx)?
+            .load_one(WorkAncestorKey(parent))
+            .await
+    }
+
+    /// The batched equivalent of [`Self::series_of_episode`]; unlike `seriesId`,
+    /// it follows the parent chain through two hops.
+    async fn load_episode_series(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<Work>> {
+        let Some(series) = self
+            .load_episode_parent(ctx)
+            .await?
+            .and_then(|parent| parent.parent_id)
+        else {
+            return Ok(None);
+        };
+        WorkCardLoader::from_context(ctx)?
+            .load_one(WorkAncestorKey(series))
+            .await
     }
 
     /// The series above an episode, through its season. `None` for anything else.

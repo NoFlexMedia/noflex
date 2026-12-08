@@ -149,6 +149,7 @@ where
     work_fills_are_replaced_whole_and_queued_by_ticket(store).await;
     identified_works_unrated_by_sweep(store).await;
     image_source_order_follows_library_preference(store).await;
+    work_card_batches_keep_preferences_and_viewer_state(store).await;
     search_lexical_match(store).await;
     search_lexical_miss(store).await;
     search_lexical_finds_credited_people(store).await;
@@ -6800,6 +6801,101 @@ async fn image_source_order_follows_library_preference<S: Storage + ?Sized>(stor
 
     store.delete_work(work.id).await.ok();
     store.delete_library(lib.id).await.ok();
+}
+
+async fn work_card_batches_keep_preferences_and_viewer_state<S: Storage + ?Sized>(store: &S) {
+    use noflex_core::ImageKind;
+
+    use crate::domain::{ArtworkPreference, ImageTarget};
+
+    let provider_lib = test_library("Work Cards Provider");
+    let mut local_lib = test_library("Work Cards Local");
+    local_lib.config.artwork_preference = ArtworkPreference::PreferLocal;
+    for lib in [&provider_lib, &local_lib] {
+        store.upsert_library(lib).await.expect("library");
+    }
+    let now = OffsetDateTime::now_utc();
+    let provider = make_work(provider_lib.id, "Provider Card", now);
+    let local = make_work(local_lib.id, "Local Card", now);
+    let bare = make_work(local_lib.id, "Bare Card", now);
+    for work in [&provider, &local, &bare] {
+        store.upsert_work(work).await.expect("work");
+    }
+    for work in [provider.id, local.id] {
+        for (kind, source, path) in [
+            (
+                ImageKind::Primary,
+                ImageSource::Provider,
+                "/cache/poster.jpg",
+            ),
+            (ImageKind::Primary, ImageSource::Local, "/lib/poster.jpg"),
+            (ImageKind::Backdrop, ImageSource::Local, "/lib/fanart.jpg"),
+        ] {
+            store
+                .upsert_image(&sourced_image(ImageTarget::Work(work), kind, source, path))
+                .await
+                .expect("image");
+        }
+    }
+    for (work, first_runtime) in [(provider.id, Some(7_000)), (local.id, None)] {
+        let mut later = make_edition(work, "Z Cut");
+        later.runtime_ms = Some(4_000);
+        store.upsert_edition(&later).await.expect("later edition");
+        let mut first = make_edition(work, "A Cut");
+        first.runtime_ms = first_runtime;
+        store.upsert_edition(&first).await.expect("first edition");
+    }
+    let viewer = make_user("work-cards-viewer", false);
+    let other = make_user("work-cards-other", false);
+    for user in [&viewer, &other] {
+        store.upsert_user(user).await.expect("user");
+    }
+    for (user, work, position) in [
+        (viewer.id, provider.id, 1_000),
+        (other.id, provider.id, 2_000),
+        (other.id, local.id, 3_000),
+    ] {
+        store
+            .record_playback_progress(user, PlayTarget::Work(work), position)
+            .await
+            .expect("progress");
+    }
+
+    let works = [local.id, WorkId::new(), bare.id, provider.id];
+    let images = store.work_images(&works).await.expect("work images");
+    assert_eq!(images.len(), 2);
+    for (work, source) in [
+        (provider.id, ImageSource::Provider),
+        (local.id, ImageSource::Local),
+    ] {
+        let choices: Vec<_> = images[&work].iter().map(|i| (i.kind, i.source)).collect();
+        assert_eq!(
+            choices,
+            [
+                (ImageKind::Backdrop, ImageSource::Local),
+                (ImageKind::Primary, source),
+            ]
+        );
+    }
+    let runtimes = store.work_runtimes(&works).await.expect("work runtimes");
+    assert_eq!(runtimes.len(), 1);
+    assert_eq!(runtimes.get(&provider.id), Some(&7_000));
+    let state = store
+        .work_user_data(viewer.id, &works)
+        .await
+        .expect("viewer data");
+    assert_eq!(state.len(), 1);
+    assert_eq!(state[&provider.id].position_ms, Some(1_000));
+
+    for work in [provider, local, bare] {
+        store.delete_work(work.id).await.ok();
+    }
+    for user in [viewer, other] {
+        store.delete_user(user.id).await.ok();
+    }
+    for lib in [provider_lib, local_lib] {
+        store.delete_library(lib.id).await.ok();
+    }
 }
 
 /// A title-only search hits the work whose title contains the query.

@@ -71,7 +71,8 @@ fn artwork_to_text(p: ArtworkPreference) -> &'static str {
     }
 }
 
-fn text_to_artwork(s: &str) -> StorageResult<ArtworkPreference> {
+/// Decodes the stored library preference, rejecting unknown values.
+pub(super) fn text_to_artwork(s: &str) -> StorageResult<ArtworkPreference> {
     Ok(match s {
         "PREFER_PROVIDER" => ArtworkPreference::PreferProvider,
         "PREFER_LOCAL" => ArtworkPreference::PreferLocal,

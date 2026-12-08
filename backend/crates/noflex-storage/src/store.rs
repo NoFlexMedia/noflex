@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::future::Future;
+use std::{collections::HashMap, future::Future};
 
 use async_trait::async_trait;
 use noflex_core::{
@@ -134,6 +134,9 @@ pub trait Storage:
 
     // ---- Editions / Media files ----------------------------------------
     async fn editions_for_work(&self, work: WorkId) -> StorageResult<Vec<Edition>>;
+    /// Runtime of each work's first edition by name. Omits works with no
+    /// edition or an unknown first runtime, even if a later edition has one.
+    async fn work_runtimes(&self, works: &[WorkId]) -> StorageResult<HashMap<WorkId, i64>>;
     async fn get_edition(&self, id: EditionId) -> StorageResult<Option<Edition>>;
     /// Fetches editions in the same order as `ids`, omitting missing rows.
     async fn get_editions(&self, ids: &[EditionId]) -> StorageResult<Vec<Edition>> {
@@ -1481,6 +1484,13 @@ pub trait Storage:
     async fn delete_device_code(&self, id: DeviceCodeId) -> StorageResult<bool>;
 
     async fn user_data(&self, user: UserId, target: PlayTarget) -> StorageResult<UserData>;
+    /// The user's state for the works themselves, not their editions.
+    /// Omits works with no stored state for that user.
+    async fn work_user_data(
+        &self,
+        user: UserId,
+        works: &[WorkId],
+    ) -> StorageResult<HashMap<WorkId, UserData>>;
     async fn record_playback_progress(
         &self,
         user: UserId,
@@ -2264,6 +2274,9 @@ pub trait Storage:
         target: ImageTarget,
         order: &[ImageSource],
     ) -> StorageResult<Vec<Image>>;
+    /// Effective images in kind order, under each work's library artwork
+    /// preference. Omits works with no effective images.
+    async fn work_images(&self, works: &[WorkId]) -> StorageResult<HashMap<WorkId, Vec<Image>>>;
     /// Every image row of every source whose target is a work in
     /// `library`, ordered by work id, kind, then source. Edition and tag
     /// images are never included.

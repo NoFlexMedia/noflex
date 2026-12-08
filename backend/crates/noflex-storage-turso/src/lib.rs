@@ -4,7 +4,7 @@
 // canonical `Storage` trait. SQL stays inside the `repo` submodules; this
 // file is wiring only.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use noflex_core::{
@@ -340,6 +340,10 @@ impl Storage for TursoStore {
     async fn editions_for_work(&self, work: WorkId) -> StorageResult<Vec<Edition>> {
         let (_schema, conn) = self.reader().await?;
         repo::editions::for_work(&conn, work).await
+    }
+    async fn work_runtimes(&self, works: &[WorkId]) -> StorageResult<HashMap<WorkId, i64>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::editions::work_runtimes(&conn, works).await
     }
     async fn get_edition(&self, id: EditionId) -> StorageResult<Option<Edition>> {
         let (_schema, conn) = self.reader().await?;
@@ -2024,6 +2028,14 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::user_data::get(&conn, user, target).await
     }
+    async fn work_user_data(
+        &self,
+        user: UserId,
+        works: &[WorkId],
+    ) -> StorageResult<HashMap<WorkId, UserData>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::user_data::for_works(&conn, user, works).await
+    }
     async fn record_playback_progress(
         &self,
         user: UserId,
@@ -2113,10 +2125,8 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         let ids = repo::user_data::continue_watching(&conn, user, active_since, limit).await?;
         let mut out = Vec::with_capacity(ids.len());
-        for id in ids {
-            if let Some(w) = repo::works::get(&conn, id).await? {
-                out.push(w);
-            }
+        for chunk in ids.chunks(1_000) {
+            out.extend(repo::works::get_many(&conn, chunk).await?);
         }
         Ok(out)
     }
@@ -3182,6 +3192,10 @@ impl Storage for TursoStore {
     ) -> StorageResult<Vec<Image>> {
         let (_schema, conn) = self.reader().await?;
         repo::images::list(&conn, target, order).await
+    }
+    async fn work_images(&self, works: &[WorkId]) -> StorageResult<HashMap<WorkId, Vec<Image>>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::images::for_works(&conn, works).await
     }
     async fn list_work_images_for_library(&self, library: LibraryId) -> StorageResult<Vec<Image>> {
         let (_schema, conn) = self.reader().await?;

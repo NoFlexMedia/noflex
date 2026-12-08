@@ -4,13 +4,19 @@
 // `Work.runtimeMs`, `HistoryRow.work`, `WatchRoom.work`) and for the
 // access, paging, and credential-throttling fixes around them.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    fmt::Debug,
+    sync::{Arc, Once},
+};
 
 use async_graphql::Request;
 use futures::StreamExt;
 use noflex_auth::JwtConfig;
 use noflex_core::{
-    EditionId, ImageKind, LibraryId, MediaFileId, PlayTarget, UserId, WatchRoomId, WorkId, WorkKind,
+    EditionId, ExternalId, ImageKind, LibraryId, MediaFileId, PlayTarget, UserId, WatchRoomId,
+    WorkId, WorkKind,
 };
 use noflex_graphql::{NoflexSchema, SchemaContext, build_schema};
 use noflex_storage::{
@@ -23,6 +29,13 @@ use noflex_storage::{
 use noflex_storage_turso::TursoStore;
 use serde_json::Value;
 use time::OffsetDateTime;
+use tracing::{
+    Level, Metadata, Subscriber,
+    field::{Field, Visit},
+    span::{Attributes, Id},
+    subscriber::Interest,
+};
+use tracing_subscriber::{Layer, layer::Context, prelude::*};
 
 fn user(name: &str, is_admin: bool) -> User {
     User {
@@ -133,6 +146,10 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
+    fixture_with_library_kind(LibraryKind::Movies).await
+}
+
+async fn fixture_with_library_kind(kind: LibraryKind) -> Fixture {
     let store = TursoStore::open_temp().await.expect("temp store");
     store.migrate().await.expect("migrate");
     let storage: Arc<dyn Storage> = Arc::new(store);
@@ -142,7 +159,10 @@ async fn fixture() -> Fixture {
     for u in [&admin, &viewer, &other] {
         storage.upsert_user(u).await.expect("user");
     }
-    let visible = library("visible");
+    let visible = Library {
+        kind,
+        ..library("visible")
+    };
     let hidden = library("hidden");
     storage.upsert_library(&visible).await.expect("library");
     storage.upsert_library(&hidden).await.expect("library");
@@ -174,33 +194,215 @@ impl Fixture {
     async fn work(&self, library: LibraryId, title: &str) -> (Work, Edition) {
         let w = work(library, title);
         self.storage.upsert_work(&w).await.expect("work");
-        let e = edition(w.id, Some(5_400_000));
-        self.storage.upsert_edition(&e).await.expect("edition");
+        let e = self.add_edition(w.id).await;
         (w, e)
     }
+
+    async fn add_edition(&self, id: WorkId) -> Edition {
+        let e = edition(id, Some(5_400_000));
+        self.storage.upsert_edition(&e).await.expect("edition");
+        e
+    }
+
+    async fn add_card_state(&self, id: WorkId) {
+        self.storage
+            .upsert_image(&Image {
+                target: ImageTarget::Work(id),
+                kind: ImageKind::Primary,
+                source: noflex_storage::domain::ImageSource::Local,
+                path: format!("/srv/{id}/poster.jpg"),
+                width: Some(1000),
+                height: Some(1500),
+                language: None,
+                provider: None,
+            })
+            .await
+            .expect("image");
+        self.storage
+            .record_playback_progress(self.viewer.id, PlayTarget::Work(id), 60_000)
+            .await
+            .expect("progress");
+    }
+
+    async fn season(&self, index: usize) -> (Work, Work) {
+        let series = Work {
+            kind: WorkKind::Series,
+            external_ids: vec![ExternalId {
+                namespace: "tmdb".into(),
+                value: format!("tv/{}", index + 1),
+            }],
+            ..work(self.visible, &format!("Series {index}"))
+        };
+        self.storage.upsert_work(&series).await.expect("series");
+        let season = Work {
+            kind: WorkKind::Season,
+            parent_id: Some(series.id),
+            index_number: Some(1),
+            ..work(self.visible, "Season 1")
+        };
+        self.storage.upsert_work(&season).await.expect("season");
+        (series, season)
+    }
+
+    async fn episode(&self, season: &Work, number: i32) -> WorkId {
+        let episode = Work {
+            kind: WorkKind::Episode,
+            parent_id: Some(season.id),
+            parent_index: season.index_number,
+            index_number: Some(number),
+            ..work(season.library_id, &format!("Episode {number}"))
+        };
+        self.storage.upsert_work(&episode).await.expect("episode");
+        episode.id
+    }
+
+    async fn execute_counting_statements(&self, query: &str) -> (Value, usize) {
+        static INSTALL: Once = Once::new();
+        INSTALL.call_once(|| {
+            tracing::subscriber::set_global_default(
+                tracing_subscriber::registry().with(StatementRuns),
+            )
+            .expect("install the statement counter");
+        });
+        // Both the request and its spawned loaders stay on this test's runtime thread.
+        STATEMENT_RUNS.set(Some(0));
+        let response = self.schema.execute(as_user(query, &self.viewer)).await;
+        let count = STATEMENT_RUNS
+            .replace(None)
+            .expect("statement counter active");
+        assert!(count > 0, "no Turso statements captured for {query}");
+        (data(response), count)
+    }
+}
+
+thread_local! {
+    static STATEMENT_RUNS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+struct StatementRuns;
+
+impl<S: Subscriber> Layer<S> for StatementRuns {
+    fn register_callsite(&self, meta: &'static Metadata<'static>) -> Interest {
+        // Turso checks a TRACE hint before tracing opcodes; the events aren't needed.
+        if meta.target() == "turso_core::vdbe"
+            && (meta.name() == "trace_insn"
+                || (*meta.level() == Level::TRACE && !meta.is_event() && !meta.is_span()))
+        {
+            Interest::sometimes()
+        } else {
+            Interest::never()
+        }
+    }
+
+    fn enabled(&self, meta: &Metadata<'_>, _: Context<'_, S>) -> bool {
+        meta.target() == "turso_core::vdbe" && STATEMENT_RUNS.get().is_some()
+    }
+
+    fn on_new_span(&self, attrs: &Attributes<'_>, _: &Id, _: Context<'_, S>) {
+        attrs.record(&mut InitOpcode);
+    }
+}
+
+struct InitOpcode;
+
+impl Visit for InitOpcode {
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        // Turso counts a statement run at Init, even if it reused a prepared program.
+        if field.name() == "insn" && format!("{value:?}").starts_with("Init {") {
+            STATEMENT_RUNS.with(|runs| runs.set(runs.get().map(|n| n + 1)));
+        }
+    }
+}
+
+fn assert_bounded_statement_growth([small, large]: [usize; 2]) {
+    // Leave room for extra batching waves, but not one query per added row.
+    assert!(
+        large <= small + 24,
+        "Turso statement count grew from {small} to {large}"
+    );
+}
+
+// A busy test runner shouldn't split batches by expiring their dispatch timers early.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn catalog_work_cards_have_bounded_statement_growth() {
+    let f = fixture_with_library_kind(LibraryKind::Shows).await;
+    let query = "{ works(first: 32, filter: { kinds: [EPISODE] }) { nodes {
+        id images { kind url } userData { positionMs played } runtimeMs
+        seriesId seriesTitle seriesExternalIds { namespace value }
+    } } }";
+    let mut expected = HashMap::new();
+    let mut counts = [0; 2];
+    for (size, count) in [1, 32].into_iter().zip(&mut counts) {
+        for i in expected.len()..size {
+            let (series, season) = f.season(i).await;
+            let id = f.episode(&season, 1).await;
+            f.add_edition(id).await;
+            f.add_card_state(id).await;
+            expected.insert(id.to_string(), series);
+        }
+
+        let (json, statements) = f.execute_counting_statements(query).await;
+        *count = statements;
+        let rows = json["works"]["nodes"].as_array().expect("rows");
+        assert_eq!(rows.len(), size);
+        let mut seen = HashSet::new();
+        for row in rows {
+            let id = row["id"].as_str().expect("work id");
+            assert!(seen.insert(id), "duplicate work {id}");
+            let series = &expected[id];
+            assert_eq!(row["images"][0]["kind"], "PRIMARY");
+            assert!(row["images"][0]["url"].is_string());
+            assert_eq!(row["userData"]["positionMs"], 60_000);
+            assert_eq!(row["userData"]["played"], false);
+            assert_eq!(row["runtimeMs"], 5_400_000);
+            assert_eq!(row["seriesId"], series.id.to_string());
+            assert_eq!(row["seriesTitle"], series.title);
+            assert_eq!(row["seriesExternalIds"][0]["namespace"], "tmdb");
+            assert_eq!(
+                row["seriesExternalIds"][0]["value"],
+                series.external_ids[0].value
+            );
+        }
+    }
+    assert_bounded_statement_growth(counts);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn continue_watching_has_bounded_statement_growth() {
+    let f = fixture_with_library_kind(LibraryKind::Shows).await;
+    let query = "{ continueWatching(first: 32) { nodes { id } } }";
+    let mut expected = HashSet::new();
+    let mut counts = [0; 2];
+    for (size, count) in [1, 32].into_iter().zip(&mut counts) {
+        for i in expected.len()..size {
+            let (_, season) = f.season(i).await;
+            let watched = f.episode(&season, 1).await;
+            let next = f.episode(&season, 2).await;
+            f.storage
+                .mark_played(f.viewer.id, PlayTarget::Work(watched), true)
+                .await
+                .expect("played");
+            expected.insert(next.to_string());
+        }
+
+        let (json, statements) = f.execute_counting_statements(query).await;
+        *count = statements;
+        let rows = json["continueWatching"]["nodes"].as_array().expect("rows");
+        assert_eq!(rows.len(), size);
+        let ids = rows
+            .iter()
+            .map(|row| row["id"].as_str().expect("work id").to_string())
+            .collect::<HashSet<_>>();
+        assert_eq!(ids, expected);
+    }
+    assert_bounded_statement_growth(counts);
 }
 
 #[tokio::test]
 async fn work_images_user_data_and_runtime_resolve() {
     let f = fixture().await;
     let (w, _) = f.work(f.visible, "Arrival").await;
-    f.storage
-        .upsert_image(&Image {
-            target: ImageTarget::Work(w.id),
-            kind: ImageKind::Primary,
-            source: noflex_storage::domain::ImageSource::Local,
-            path: "/srv/poster.jpg".to_string(),
-            width: Some(1000),
-            height: Some(1500),
-            language: None,
-            provider: None,
-        })
-        .await
-        .expect("image");
-    f.storage
-        .record_playback_progress(f.viewer.id, PlayTarget::Work(w.id), 60_000)
-        .await
-        .expect("progress");
+    f.add_card_state(w.id).await;
 
     let query = "{ recentlyAdded(first: 50) { nodes { id images { kind url } userData { positionMs } runtimeMs } } }";
     let json = data(f.schema.execute(as_user(query, &f.viewer)).await);

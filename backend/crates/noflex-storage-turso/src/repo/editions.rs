@@ -139,6 +139,38 @@ pub(crate) async fn for_work(conn: &Connection, work: WorkId) -> StorageResult<V
     Ok(out)
 }
 
+/// Reads the runtime of each work's first edition by name, omitting works
+/// with no first edition or no runtime on that edition.
+pub(crate) async fn work_runtimes(
+    conn: &Connection,
+    works: &[WorkId],
+) -> StorageResult<HashMap<WorkId, i64>> {
+    let mut out = HashMap::new();
+    for chunk in works.chunks(200) {
+        let placeholders = (1..=chunk.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT w.id, (SELECT e.runtime_ms FROM editions e INDEXED BY editions_work_name \
+             WHERE e.work_id = w.id ORDER BY e.name LIMIT 1) \
+             FROM works w WHERE w.id IN ({placeholders})"
+        );
+        let params = chunk
+            .iter()
+            .map(|id| Value::Blob(uuid_to_blob(id.into_uuid())))
+            .collect::<Vec<_>>();
+        let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            if let Some(runtime) = col_int_opt(&row.get_value(1).map_err(map_turso)?)? {
+                let id = row.get_value(0).map_err(map_turso)?;
+                out.insert(WorkId::from_uuid(blob_to_uuid(col_blob(&id)?)?), runtime);
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub(super) fn row_to_edition(row: &turso::Row) -> StorageResult<Edition> {
     let id = row.get_value(0).map_err(map_turso)?;
     let work_id = row.get_value(1).map_err(map_turso)?;

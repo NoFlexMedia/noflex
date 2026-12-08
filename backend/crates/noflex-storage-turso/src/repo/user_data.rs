@@ -61,14 +61,27 @@ const EPISODE_ACTIVITY: &str = "SELECT e.id, season.parent_id, e.parent_index, e
         AND ud.last_played IS NOT NULL AND season.parent_id IS NOT NULL \
         AND (ud.played = 1 OR ud.position_ms > 0)";
 
-const NEXT_EPISODE: &str = "SELECT e.id, e.added_at \
-    FROM works e \
-    JOIN works season ON season.id = e.parent_id \
-    LEFT JOIN user_data ud ON ud.user_id = ?1 AND ud.target_kind = 'work' AND ud.target_id = e.id \
-    WHERE season.parent_id = ?2 AND e.kind = 'episode' AND e.parent_index > 0 \
-        AND COALESCE(ud.played, 0) = 0 \
-        AND (e.parent_index > ?3 OR (e.parent_index = ?3 AND e.index_number > ?4)) \
-    ORDER BY e.parent_index, e.index_number LIMIT 1";
+// Take the first match down each season's index so the series sort sees at
+// most one episode per season.
+const NEXT_EPISODE: &str = "SELECT latest.series_id, next.id, next.added_at \
+    FROM latest CROSS JOIN works next ON next.id = (\
+        SELECT e.id FROM works season INDEXED BY works_parent_idx \
+        CROSS JOIN works e ON e.id = (\
+            SELECT candidate.id FROM works candidate INDEXED BY works_parent_idx \
+            LEFT JOIN user_data ud ON ud.user_id = ?1 AND ud.target_kind = 'work' \
+                AND ud.target_id = candidate.id \
+            WHERE candidate.parent_id = season.id AND candidate.kind = 'episode' \
+                AND candidate.parent_index >= max(1, latest.season_number) \
+                AND (candidate.parent_index > latest.season_number \
+                    OR candidate.index_number > latest.episode_end) \
+                AND COALESCE(ud.played, 0) = 0 \
+            ORDER BY candidate.parent_index, candidate.index_number LIMIT 1\
+        ) \
+        WHERE season.parent_id = latest.series_id \
+        ORDER BY e.parent_index, e.index_number LIMIT 1\
+    )";
+
+const NEXT_EPISODE_CHUNK: usize = 200;
 
 const EPISODES_AFTER: &str = "SELECT e.id \
     FROM works e \
@@ -120,6 +133,43 @@ pub(crate) async fn get(
     }
 }
 
+/// Returns the viewer's stored work state, omitting works with no row.
+pub(crate) async fn for_works(
+    conn: &Connection,
+    user: UserId,
+    works: &[WorkId],
+) -> StorageResult<HashMap<WorkId, UserData>> {
+    let mut out = HashMap::new();
+    let user = Value::Blob(uuid_to_blob(user.into_uuid()));
+    for chunk in works.chunks(200) {
+        let ids = (2..2 + chunk.len())
+            .map(|i| format!("(?{i})"))
+            .collect::<Vec<_>>()
+            .join(",");
+        // An IN list on target_id lets Turso scan the viewer's entire history.
+        let sql = format!(
+            "WITH requested(id) AS (VALUES {ids}) \
+             SELECT played, position_ms, play_count, rating, favorite, last_played, played_at, \
+             book_locator, book_progress, playback_speed, target_id \
+             FROM requested r CROSS JOIN user_data ud INDEXED BY sqlite_autoindex_user_data_1 \
+             ON ud.user_id = ?1 AND ud.target_kind = 'work' AND ud.target_id = r.id"
+        );
+        let mut params = vec![user.clone()];
+        params.extend(
+            chunk
+                .iter()
+                .map(|id| Value::Blob(uuid_to_blob(id.into_uuid()))),
+        );
+        let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            let id = row.get_value(10).map_err(map_turso)?;
+            let work = WorkId::from_uuid(blob_to_uuid(col_blob(&id)?)?);
+            out.insert(work, row_to_user_data(&row));
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) async fn write(
     conn: &Connection,
     user: UserId,
@@ -167,27 +217,13 @@ pub(crate) async fn continue_watching(
         entries.push((WorkId::from_uuid(id), at));
     }
 
-    for (series, latest) in latest_episode_per_series(conn, &user_blob).await? {
+    let latest = latest_episode_per_series(conn, &user_blob).await?;
+    let next = next_episodes(conn, &user_blob, &latest).await?;
+    for (series, latest) in latest {
         if !latest.played {
             entries.push((latest.episode, latest.at));
-            continue;
-        }
-        let mut rows = conn
-            .query(
-                NEXT_EPISODE,
-                vec![
-                    user_blob.clone(),
-                    Value::Blob(uuid_to_blob(series)),
-                    Value::Integer(latest.season),
-                    Value::Integer(latest.number),
-                ],
-            )
-            .await
-            .map_err(map_turso)?;
-        if let Some(row) = rows.next().await.map_err(map_turso)? {
-            let id = blob_to_uuid(col_blob(&row.get_value(0).map_err(map_turso)?)?)?;
-            let added_at = text_to_dt(col_text(&row.get_value(1).map_err(map_turso)?)?)?;
-            entries.push((WorkId::from_uuid(id), latest.at.max(added_at)));
+        } else if let Some(&(id, added_at)) = next.get(&series) {
+            entries.push((id, latest.at.max(added_at)));
         }
     }
 
@@ -195,6 +231,48 @@ pub(crate) async fn continue_watching(
     entries.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
     entries.truncate(limit as usize);
     Ok(entries.into_iter().map(|(id, _)| id).collect())
+}
+
+/// Returns the next unwatched episode and its added time for each finished series with a match.
+async fn next_episodes(
+    conn: &Connection,
+    user: &Value,
+    latest: &HashMap<Uuid, LatestEpisode>,
+) -> StorageResult<HashMap<Uuid, (WorkId, OffsetDateTime)>> {
+    let played: Vec<_> = latest
+        .iter()
+        .filter_map(|(&series, episode)| episode.played.then_some((series, episode)))
+        .collect();
+    let mut next = HashMap::with_capacity(played.len());
+    for chunk in played.chunks(NEXT_EPISODE_CHUNK) {
+        let values = (0..chunk.len())
+            .map(|i| {
+                let p = 2 + 3 * i;
+                format!("(?{p},?{},?{})", p + 1, p + 2)
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "WITH latest(series_id, season_number, episode_end) AS (VALUES {values}) {NEXT_EPISODE}"
+        );
+        let mut params = Vec::with_capacity(1 + 3 * chunk.len());
+        params.push(user.clone());
+        for &(series, episode) in chunk {
+            params.extend([
+                Value::Blob(uuid_to_blob(series)),
+                Value::Integer(episode.season),
+                Value::Integer(episode.number),
+            ]);
+        }
+        let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            let series = blob_to_uuid(col_blob(&row.get_value(0).map_err(map_turso)?)?)?;
+            let id = blob_to_uuid(col_blob(&row.get_value(1).map_err(map_turso)?)?)?;
+            let added_at = text_to_dt(col_text(&row.get_value(2).map_err(map_turso)?)?)?;
+            next.insert(series, (WorkId::from_uuid(id), added_at));
+        }
+    }
+    Ok(next)
 }
 
 pub(crate) async fn episodes_after(

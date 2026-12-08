@@ -1089,7 +1089,7 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
                 tokio::spawn,
             ))
             .data(DataLoader::new(
-                noflex_storage::domain::LibraryLoader::new(storage.clone()),
+                noflex_storage::work_cards::WorkCardLoader::new(storage.clone()),
                 tokio::spawn,
             ))
             .data(DataLoader::new(

@@ -88,10 +88,11 @@
         fontSize={type.caption} fontWeight={weight.semibold} color={color.text3}
         alpha={slow && stage !== "leaving" ? 1 : 0} transition={rich ? { alpha: fade } : undefined}>{slow ? `Reaching ${slow}…` : ""}</Text>
     </View>
-    <View x={mark.x} y={mark.y} width={MARK} height={MARK} scale={mark.scale} vector={brand}
+    <!-- Set the flight transition before its targets so y and scale animate instead of snapping. -->
+    <View transition={rich ? stage === "leaving" ? { x: fly, y: fly, scale: fly, alpha: fade } : { x: settle } : undefined}
+      x={mark.x} y={mark.y} width={MARK} height={MARK} scale={mark.scale} vector={brand}
       onEvent={{ loaded: handoff, failed: handoff }}
-      alpha={stage === "leaving" && !landing ? 0 : 1}
-      transition={rich ? stage === "leaving" ? { x: fly, y: fly, scale: fly, alpha: fade } : { x: settle } : undefined} />
+      alpha={stage === "leaving" && !landing ? 0 : 1} />
     <Text x={mark.x + WORD_X + (stage === "lockup" ? 0 : -28)} y={centre.y} height={MARK} lineHeight={MARK}
       fontSize={MARK * 0.57} fontWeight={weight.bold} color={color.text}
       alpha={stage === "lockup" ? 1 : 0}

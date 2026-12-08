@@ -7,27 +7,27 @@
 # What this release built, for consumers to pin: copy it, and fetch each
 # archive by its url, checking its sha256.
 version = "9.0.3"
-revision = 2
-tag = "9.0.3-r2"
+revision = 3
+tag = "9.0.3-r3"
 commit = "76c070aa057b590b75343e848f8b98b03c496572"
-inputs = "473588a3b2a26f113fb98ce3e1aebfd531c6e634b1cf0f643466c36837974b7b"
-source = "https://github.com/GodTamIt/ffmpeg-builds/tree/9.0.3-r2"
+inputs = "c8596ca93b63d00e2a180fb1ae37ddc0ac095c77d94532184837ad31d4419375"
+source = "https://github.com/GodTamIt/ffmpeg-builds/tree/9.0.3-r3"
 
 [targets.linux-x86_64]
-url = "https://github.com/GodTamIt/ffmpeg-builds/releases/download/9.0.3-r2/ffmpeg-9.0.3-r2-linux-x86_64.tar.zst"
-sha256 = "c15762171a5f05b21460e178a891aab3f830425f8588582e2378c1c99505aafa"
+url = "https://github.com/GodTamIt/ffmpeg-builds/releases/download/9.0.3-r3/ffmpeg-9.0.3-r3-linux-x86_64.tar.zst"
+sha256 = "c314505ce501ab9f0ea67b3aaf6d0a12701438e2869e19cd681418ff3f367322"
 
 [targets.linux-arm64]
-url = "https://github.com/GodTamIt/ffmpeg-builds/releases/download/9.0.3-r2/ffmpeg-9.0.3-r2-linux-arm64.tar.zst"
-sha256 = "24ae4ddbcda05ca21bb0941689ab74b605a54d484cbfcde6a23655010fb54d84"
+url = "https://github.com/GodTamIt/ffmpeg-builds/releases/download/9.0.3-r3/ffmpeg-9.0.3-r3-linux-arm64.tar.zst"
+sha256 = "97c0b3696abd63a017207da25fbf0962c9fd3c67f314f0a9ed22e3f283c84fca"
 
 [targets.windows-x86_64]
-url = "https://github.com/GodTamIt/ffmpeg-builds/releases/download/9.0.3-r2/ffmpeg-9.0.3-r2-windows-x86_64.zip"
-sha256 = "79f7b4eddc74a147d2fd0b720b6f30fead8eabc30da06b795c9890b4d85e04e2"
+url = "https://github.com/GodTamIt/ffmpeg-builds/releases/download/9.0.3-r3/ffmpeg-9.0.3-r3-windows-x86_64.zip"
+sha256 = "3d8a51b579b65420361cfc3126381dad6b8000ab9cf2ec8983caf638321e0292"
 
 [targets.macos-arm64]
-url = "https://github.com/GodTamIt/ffmpeg-builds/releases/download/9.0.3-r2/ffmpeg-9.0.3-r2-macos-arm64.tar.zst"
-sha256 = "5eabaa299200f1827ddb647999ab24b1223bdbaabb0472ee6a4db39fad56a582"
+url = "https://github.com/GodTamIt/ffmpeg-builds/releases/download/9.0.3-r3/ffmpeg-9.0.3-r3-macos-arm64.tar.zst"
+sha256 = "764082d1ac397871079858ad0b21f71b247b1d289c371c54b6e013b6361b24a2"
 
 [components]
 "mingw-std-threads" = "c931bac289dd431f1dd30fc4a5d1a7be36668073"

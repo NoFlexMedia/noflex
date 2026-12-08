@@ -1,31 +1,37 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script module>
-  export const TRANSPORT_HEIGHT = 98;
+  /** The play button's circle; the rest are smaller and centred on the same line. */
+  export const TRANSPORT_HEIGHT = 104;
+  const SMALL = 84;
+  /** A transport button's width in the row. */
+  export const transportWidth = (/** @type {boolean} */ primary) => primary ? TRANSPORT_HEIGHT : SMALL;
 </script>
 
 <script>
   import { onDestroy } from "svelte";
   import { Text, View } from "svelte-tv-native";
   import Icon from "$components/Icon.svelte";
-  import { baselineIn, CAP_HEIGHT, color, duration, motion, radius, richMotion, type, weight } from "$theme";
+  import { baselineIn, CAP_HEIGHT, color, duration, motion, richMotion, type, weight } from "$theme";
 
-  /** @type {{id?: string, icon: string, label: string, announce?: string, iconText?: string, onPress: () => void}} */
-  let { id, icon, label, announce = label, iconText, onPress } = $props();
+  /** @type {{id?: string, icon: string, label: string, announce?: string, iconText?: string, primary?: boolean, onPress: () => void}} */
+  let { id, icon, label, announce = label, iconText, primary = false, onPress } = $props();
   let focused = $state(false);
   let pressed = $state(false);
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let release;
 
-  const WIDTH = 144;
-  const ICON_CENTER = 30;
-  const glyph = $derived(iconText ? 60 : 44);
-  const iconX = $derived((WIDTH - glyph) / 2);
-  const iconY = $derived(ICON_CENTER - glyph / 2);
+  // Round and icon-only, as on the web; the focused one names itself underneath.
+  const size = $derived(transportWidth(primary));
+  const top = $derived((TRANSPORT_HEIGHT - size) / 2);
+  const glyph = $derived(primary ? 48 : iconText ? 50 : 38);
+  const iconXY = $derived((size - glyph) / 2);
   // Let the figures clear the arrowhead as well as the ring.
   const figureSize = $derived(glyph * 0.3);
-  const figureY = $derived(iconY + glyph * 0.56 - baselineIn(figureSize, figureSize) + CAP_HEIGHT * figureSize / 2);
+  const figureY = $derived(iconXY + glyph * 0.56 - baselineIn(figureSize, figureSize) + CAP_HEIGHT * figureSize / 2);
   const ink = $derived(focused ? color.lightInk : color.text);
+  const LABEL = 220;
   const transition = { scale: motion.spring, color: motion.fast };
+  const reveal = { alpha: motion.fast, y: motion.out };
 
   onDestroy(() => clearTimeout(release));
 
@@ -40,22 +46,19 @@
   }
 </script>
 
-<View {id} width={WIDTH} height={TRANSPORT_HEIGHT} borderRadius={radius.l} color={focused ? color.focus : color.lineStrong}
-  scale={pressed ? 0.98 : focused ? 1.06 : 1} transition={richMotion() ? transition : undefined}
+<View {id} width={size} height={TRANSPORT_HEIGHT}
+  scale={pressed ? 0.92 : focused ? 1.1 : 1} transition={richMotion() ? transition : undefined}
   {announce} onEnter={press} onEnterRelease={() => { pressed = false; return true; }}
   onFocusChanged={(has) => { focused = has; if (!has) pressed = false; }}>
-  {#if icon === "dots-three-vertical"}
-    <!-- The dots aren't in the shared sprite. -->
-    {#each [-11, 0, 11] as offset}
-      <View x={WIDTH / 2 - 3} y={ICON_CENTER + offset - 3} width={6} height={6} borderRadius={3} color={ink} skipFocus />
-    {/each}
-  {:else}
-    <Icon name={icon} size={glyph} x={iconX} y={iconY} color={ink} />
-  {/if}
-  {#if iconText}
-    <Text x={iconX} y={figureY} maxWidth={glyph} maxHeight={figureSize} contain="both" maxLines={1} textAlign="center"
-      lineHeight={figureSize} fontSize={figureSize} fontWeight={weight.bold} color={ink}>{iconText}</Text>
-  {/if}
-  <Text y={58} maxWidth={WIDTH} maxHeight={32} contain="both" maxLines={1} textAlign="center"
-    lineHeight={32} fontSize={type.caption} fontWeight={weight.semibold} color={ink}>{label}</Text>
+  <View y={top} width={size} height={size} borderRadius={size / 2} skipFocus
+    color={focused ? color.focus : primary ? 0xffffff2e : 0xffffff17} transition={richMotion() ? transition : undefined}>
+    <Icon name={icon} size={glyph} x={iconXY} y={iconXY} color={ink} />
+    {#if iconText}
+      <Text x={iconXY} y={figureY} maxWidth={glyph} maxHeight={figureSize} contain="both" maxLines={1} textAlign="center"
+        lineHeight={figureSize} fontSize={figureSize} fontWeight={weight.bold} color={ink}>{iconText}</Text>
+    {/if}
+  </View>
+  <Text x={(size - LABEL) / 2} y={TRANSPORT_HEIGHT + (focused ? 14 : 6)} maxWidth={LABEL} maxHeight={30} contain="both" maxLines={1}
+    textAlign="center" lineHeight={30} fontSize={type.caption - 2} fontWeight={weight.semibold} color={color.text}
+    alpha={focused ? 1 : 0} transition={richMotion() ? reveal : undefined}>{label}</Text>
 </View>

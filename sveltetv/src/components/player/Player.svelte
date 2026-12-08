@@ -34,7 +34,7 @@
   import ChoiceSheet, { type MenuChoice } from "./ChoiceSheet.svelte";
   import PlaybackInfo from "./PlaybackInfo.svelte";
   import Timeline from "./Timeline.svelte";
-  import TransportButton, { TRANSPORT_HEIGHT } from "./TransportButton.svelte";
+  import TransportButton, { TRANSPORT_HEIGHT, transportWidth } from "./TransportButton.svelte";
   import ValueSelector from "./ValueSelector.svelte";
   import { thumbnail } from "./playerScene.js";
   import { progressQueue } from "./progressQueue.js";
@@ -47,8 +47,10 @@
   /** The most the playback route's chip may take, from the right edge. */
   const ROUTE_ROOM = 600;
   const BAR_WIDTH = SCREEN.width - GUTTER * 2;
-  const TRANSPORT_Y = SCREEN.height - 56 - TRANSPORT_HEIGHT;
-  const TIMELINE_Y = TRANSPORT_Y - 64;
+  // Room under the row for the focused button's name, clear of the chapters hint.
+  const TRANSPORT_Y = SCREEN.height - 112 - TRANSPORT_HEIGHT;
+  const TIMELINE_Y = TRANSPORT_Y - 72;
+  const TRANSPORT_GAP = 20;
   const THUMB_WIDTH = 384;
   const LIFT = CHAPTER_HEIGHT + 92;
   const SCRIM = 460;
@@ -679,6 +681,10 @@
   });
 
   const audioOptions = $derived(tracks.length > 1 ? tracks.map((track) => ({ value: String(track.id), label: track.label })) : audioChoices(playback?.audioStreams));
+  const transportSpacer = $derived.by(() => {
+    const small = [!live, !live, !!next, !live && !!playback?.subtitleTracks?.length, !live && audioOptions.length > 1, true].filter(Boolean).length;
+    return Math.max(0, BAR_WIDTH - transportWidth(true) - small * transportWidth(false) - (small + 1) * TRANSPORT_GAP);
+  });
   const canPickQuality = $derived(!live && (playback?.qualities?.length ?? 0) > 0);
   const qualityOptions: MenuChoice[] = $derived([
     { value: "original", label: "Original", hint: [frameLabel(playback?.decision?.source?.width, playback?.decision?.source?.height), megabits(playback?.decision?.source?.bitrateBps)].filter(Boolean).join(" · ") },
@@ -823,14 +829,11 @@
         {#if chrome}
           <view x={GUTTER} y={TRANSPORT_Y} width={BAR_WIDTH} height={TRANSPORT_HEIGHT} onLeft={() => true} onRight={() => true}>
             <Row
-              ref={(node) => { controls = node; }} width={BAR_WIDTH} height={TRANSPORT_HEIGHT} gap={18} scroll="none"
+              ref={(node) => { controls = node; }} width={BAR_WIDTH} height={TRANSPORT_HEIGHT} gap={TRANSPORT_GAP} scroll="none"
               onFocusChanged={(has) => { controlsFocused = has; if (has) showChrome(); }}
               onLeft={() => { showChrome(); }} onRight={() => { showChrome(); }}
             >
-              <TransportButton id="transport-play" icon={paused ? "play" : "pause"} label={paused ? "Play" : "Pause"} onPress={toggle} />
-              {#if !live && playback?.subtitleTracks?.length}
-                <TransportButton icon="subtitles" label="Subtitles" onPress={() => openMenu("subtitle")} />
-              {/if}
+              <TransportButton id="transport-play" primary icon={paused ? "play" : "pause"} label={paused ? "Play" : "Pause"} onPress={toggle} />
               {#if !live}
                 <TransportButton id="transport-back" icon="arrow-counter-clockwise" label="Back" announce={`Back ${settings.skipStep} seconds`}
                   iconText={String(settings.skipStep)} onPress={() => skipBy(-settings.skipStep)} />
@@ -839,6 +842,11 @@
               {/if}
               {#if next}
                 <TransportButton icon="skip-forward" label="Next" onPress={() => void playNext()} />
+              {/if}
+              <!-- Playing on the left, the picture's options on the right, as on the web. -->
+              <view width={transportSpacer} height={TRANSPORT_HEIGHT} skipFocus />
+              {#if !live && playback?.subtitleTracks?.length}
+                <TransportButton icon="subtitles" label="Subtitles" onPress={() => openMenu("subtitle")} />
               {/if}
               {#if !live && audioOptions.length > 1}
                 <TransportButton icon="translate" label="Audio" onPress={() => openMenu("audio")} />

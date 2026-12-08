@@ -86,7 +86,7 @@
       </section>
     {:else if chosen.length}
       <section class="card">
-        {#each chosen as file (file.name)}
+        {#each chosen as file, index (`${file.name}\0${file.size}\0${file.lastModified}\0${index}`)}
           <div class="line"><span class="name"><FileZip size={16} />{file.name}</span><span>{bytes(file.size)}</span></div>
         {/each}
         <div class="row">

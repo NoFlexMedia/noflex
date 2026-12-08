@@ -50,13 +50,17 @@
 
   /** A month's photos as days, each with its rows, stacked. */
   function layOut(assets) {
-    const days = [];
+    const byDay = new Map();
     for (const asset of assets) {
       const key = dayOf(asset);
-      const last = days[days.length - 1];
-      if (last?.key === key) last.assets.push(asset);
-      else days.push({ key, assets: [asset] });
+      let group = byDay.get(key);
+      if (!group) {
+        group = { key, assets: [] };
+        byDay.set(key, group);
+      }
+      group.assets.push(asset);
     }
+    const days = [...byDay.values()].sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
     let y = 0;
     for (const day of days) {
       day.y = y;

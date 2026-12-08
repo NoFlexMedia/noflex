@@ -404,7 +404,7 @@
         </header>
         {#if photos.collections.length}
           <ul class="named">
-            {#each photos.collections as hit (hit.kind + hit.id)}
+            {#each photos.collections as hit (`${hit.kind}:${hit.id}`)}
               <li>
                 <Chip label={hit.name} detail={kindLabel(hit)} look="outline" size="regular" href={hit.href}>
                   {#snippet leading()}{#if hit.face}<FaceCover cover={hit.face} kind={hit.kind === "pet" ? "PET" : "FACE"} size={18} />{:else if hit.thumbUrl}<img src={mediaUrl(hit.thumbUrl)} alt="" />{/if}{/snippet}

@@ -109,9 +109,9 @@
   ].filter(Boolean));
 
   let problems = $derived([
-    unreachable && { kind: "bad", title: "Can’t reach the server", detail: "Status will return when it answers.", short: "Can’t reach the server" },
-    status?.databaseHealthy === false && { kind: "bad", title: "The database is unhealthy", detail: "See the server tab for details.", short: "Database unhealthy", href: "/admin?tab=server" },
-    status?.pluginsPaused > 0 && { kind: "warn", title: `${count(status.pluginsPaused, "plugin")} paused after failures`, detail: "See the plugins tab for details.", short: "Plugin trouble", href: "/admin?tab=plugins" },
+    unreachable && { id: "unreachable", kind: "bad", title: "Can’t reach the server", detail: "Status will return when it answers.", short: "Can’t reach the server" },
+    status?.databaseHealthy === false && { id: "db", kind: "bad", title: "The database is unhealthy", detail: "See the server tab for details.", short: "Database unhealthy", href: "/admin?tab=server" },
+    status?.pluginsPaused > 0 && { id: "plugins", kind: "warn", title: `${count(status.pluginsPaused, "plugin")} paused after failures`, detail: "See the plugins tab for details.", short: "Plugin trouble", href: "/admin?tab=plugins" },
   ].filter(Boolean));
 
   let name = $derived(app.server?.name ?? "NoFlex");
@@ -143,7 +143,7 @@
       <button {...props} type="button" class="server" title={described} aria-label="Server activity. {described}">{@render row()}</button>
     {/snippet}
     <div class="nf-menu-label">{name} · {version}</div>
-    {#each [...problems, ...rings] as item (item.title)}
+    {#each [...problems, ...rings] as item (item.id ?? item.kind)}
       {#if item.href}
         <MenuItem href={item.href}>{@render entry(item)}</MenuItem>
       {:else}

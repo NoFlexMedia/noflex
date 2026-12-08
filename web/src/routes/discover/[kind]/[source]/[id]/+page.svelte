@@ -117,7 +117,7 @@
         {#if item.overview}
           <button class="overview" class:expanded onclick={() => (expanded = !expanded)} aria-expanded={expanded}><span class:clamp-3={!expanded}>{item.overview}</span></button>
         {/if}
-        {#if directors.length}<p class="by">{series ? "Created by" : "Directed by"} {#each directors as person, index (person.name)}{index ? ", " : ""}{#if personHref(person)}<a href={personHref(person)}>{person.name}</a>{:else}{person.name}{/if}{/each}</p>{/if}
+        {#if directors.length}<p class="by">{series ? "Created by" : "Directed by"} {#each directors as person, index (`${person.name}\0${index}`)}{index ? ", " : ""}{#if personHref(person)}<a href={personHref(person)}>{person.name}</a>{:else}{person.name}{/if}{/each}</p>{/if}
 
         <div class="actions">
           {#if item.work}

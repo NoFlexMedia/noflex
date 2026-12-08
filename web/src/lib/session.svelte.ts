@@ -222,7 +222,15 @@ export async function bootstrap(): Promise<void> {
     setLinkedServers(data.linkedServers as LinkedServer[]);
     app.showLibraries = data.preferences.some((item: { key: string; value: unknown }) => item.key === SHOW_LIBRARIES_KEY && item.value === true);
     const saved = data.preferences.find((item: { key: string; value: unknown }) => item.key === SAVED_FILTERS_KEY)?.value;
-    app.savedFilters = Array.isArray(saved) ? saved : [];
+    const seenFilters = new Set<string>();
+    app.savedFilters = Array.isArray(saved)
+      ? saved.filter((item): item is SavedFilter => {
+          if (typeof item?.name !== "string" || typeof item?.rules !== "string") return false;
+          if (seenFilters.has(item.name)) return false;
+          seenFilters.add(item.name);
+          return true;
+        })
+      : [];
     const setup = data.preferences.find((item: { key: string; value: unknown }) => item.key === SETUP_GUIDE_KEY)?.value as { seen?: unknown; finished?: unknown } | undefined;
     app.setup = { seen: Array.isArray(setup?.seen) ? setup.seen.filter((key): key is string => typeof key === "string") : [], finished: setup?.finished === true };
     app.playbackPrefs = data.playbackPreferences;

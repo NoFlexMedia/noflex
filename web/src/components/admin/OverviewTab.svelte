@@ -183,7 +183,7 @@
         <div class="skeleton line"></div><div class="skeleton line"></div>
       {:else if issues.length}
         <ul class="issues">
-          {#each issues.slice(0, 8) as issue (issue.title + issue.detail)}
+          {#each issues.slice(0, 8) as issue, index (`${issue.title}\0${issue.detail}\0${index}`)}
             <li>
               <button onclick={() => navigate(issue.tab)}>
                 <span class="glyph {issue.tone}"><issue.icon size={15} /></span>

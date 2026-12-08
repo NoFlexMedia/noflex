@@ -59,7 +59,7 @@
 {:else if list.length}
   <h3 class="heading">Marked to watch next</h3>
   <ul class="marks stagger">
-    {#each list as mark, index (`${mark.work.id}-${mark.device?.id ?? "all"}`)}
+    {#each list as mark, index (`${mark.work.id}-${mark.device?.id ?? "all"}-${index}`)}
       {@const title = mark.work.kind === "SEASON" && mark.work.seriesTitle ? `${mark.work.seriesTitle} · ${mark.work.title}` : mark.work.title}
       {@const [label, tone, detail] = STATES[mark.state] ?? [mark.state, "neutral", ""]}
       {@const done = mark.state === "READY" || mark.state === "NOT_NEEDED"}

@@ -277,7 +277,7 @@
         <table class="dtable cards folders">
           <thead><tr><th scope="col">Folder</th><th scope="col" class="num">Size</th><th scope="col" class="drive-col">Drive</th></tr></thead>
           <tbody>
-            {#each s.storage as location (location.kind + location.path)}
+            {#each s.storage as location, index (`${location.kind}\0${location.path}\0${index}`)}
               {@const bar = drive(location)}
               <tr>
                 <td class="folder">

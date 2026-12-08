@@ -2,11 +2,13 @@
 <script>
   import CaretLeft from "phosphor-svelte/lib/CaretLeft";
   import CaretRight from "phosphor-svelte/lib/CaretRight";
-  import { itemKey } from "$lib/requests.svelte.js";
+  import { distinctTitles, itemKey } from "$lib/requests.svelte.js";
   import DiscoverCard from "./DiscoverCard.svelte";
 
   /** `Rail`'s look for discovered titles, which have no library id to key on. */
   let { title, eyebrow = null, items = [], href = null, id = title.toLowerCase().replace(/\W+/g, "-") } = $props();
+
+  let shown = $derived(distinctTitles(items));
 
   let track = $state();
   let atStart = $state(true);
@@ -40,7 +42,7 @@
   </header>
   <div class="viewport" class:fade-start={!atStart} class:fade-end={!atEnd}>
     <div class="track stagger" bind:this={track} onscroll={measure}>
-      {#each items as item, index (itemKey(item))}
+      {#each shown as item, index (itemKey(item))}
         <div class="slot" style:--i={index}><DiscoverCard {item} key="{id}:{itemKey(item)}" /></div>
       {/each}
     </div>

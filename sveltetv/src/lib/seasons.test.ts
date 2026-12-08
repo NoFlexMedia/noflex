@@ -41,6 +41,12 @@ describe("seasonEntries", () => {
   it("leaves out specials the provider lists as empty", () => {
     expect(seasonEntries([season(0, "NONE", { episodeCount: 0 }), season(1, "NONE")], [], null, TODAY)).toHaveLength(1);
   });
+
+  it("deduplicates duplicate provider seasons with the same number", () => {
+    const entries = seasonEntries([season(1, "FULL"), season(1, "NONE")], [work(1)], null, TODAY);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.state).toBe("full");
+  });
 });
 
 describe("what's missing", () => {

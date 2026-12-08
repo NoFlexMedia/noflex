@@ -82,7 +82,7 @@
   </State>
 {:else}
   <div class="history">
-    {#each groups as group (group.key)}
+    {#each groups as group, index (`${group.key}\0${index}`)}
       <section>
         <h2 class="eyebrow">{group.label}</h2>
         <ol class="stagger">

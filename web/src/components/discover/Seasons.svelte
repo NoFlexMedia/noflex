@@ -70,7 +70,7 @@
       {#if missing && requestable && !req}<button class="btn sm" onclick={() => openRequest(item, seasons.map((season) => season.number))}><Plus size={15} weight="bold" />Request what’s missing</button>{/if}
     </div>
     <ul class="list-rows stagger">
-      {#each seasons as season, index (season.number)}
+      {#each seasons as season, index (`${season.number}:${index}`)}
         {@const have = season.availability === "FULL"}
         <li style:--i={index}>
           <div class="row">
@@ -96,7 +96,7 @@
                 <p class="faint">Episodes didn’t load. {shown.error}</p>
               {:else}
                 <ol>
-                  {#each shown?.list ?? [] as episode (episode.episode)}
+                  {#each shown?.list ?? [] as episode, epIndex (`${episode.episode}:${epIndex}`)}
                     <li class:have={episode.inLibrary}>
                       <span class="num tabular">{episode.episode}</span>
                       <span class="ep"><strong>{episode.title}</strong><small>{[episode.airDate ? date(episode.airDate) : "", runtime(episode.runtimeMs)].filter(Boolean).join(" · ")}</small></span>

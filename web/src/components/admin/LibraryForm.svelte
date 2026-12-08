@@ -51,7 +51,7 @@
     if (!open) return;
     // Seed once per open; a background refresh mustn't clobber edits.
     form = untrack(() => library
-      ? { name: library.name, kind: library.kind, paths: [...library.paths], languages: library.config.preferredLanguages.join(", "), providers: [...library.config.preferredProviders], excluded: [...library.config.excludedFolders], schedule: library.config.scanSchedule, watch: library.config.watchEnabled, artwork: library.config.artworkPreference, category: library.config.contentCategory, scan: false }
+      ? { name: library.name, kind: library.kind, paths: [...library.paths], languages: library.config.preferredLanguages.join(", "), providers: [...new Set(library.config.preferredProviders)], excluded: [...library.config.excludedFolders], schedule: library.config.scanSchedule, watch: library.config.watchEnabled, artwork: library.config.artworkPreference, category: library.config.contentCategory, scan: false }
       : blank());
   });
 
@@ -64,7 +64,7 @@
     [next[index], next[index + by]] = [next[index + by], next[index]];
     form.providers = next;
   }
-  const cleaned = (list) => list.map((item) => item.trim()).filter(Boolean);
+  const cleaned = (list) => [...new Set(list.map((item) => item.trim()).filter(Boolean))];
   let paths = $derived(cleaned(form.paths));
   const same = (a, b) => a.length === b.length && a.every((item, index) => item === b[index]);
 
@@ -123,7 +123,7 @@
         <span id="provider-order">Provider order</span>
         {#if chosen.length}
           <ol class="providers" aria-labelledby="provider-order">
-            {#each chosen as id, index (id)}
+            {#each chosen as id, index (`${id}\0${index}`)}
               <li>
                 <span class="rank tabular">{index + 1}</span>
                 <span class="id" class:named={credits.has(id)} class:missing={!providers.includes(id)} title={providers.includes(id) ? undefined : "Not installed"}>

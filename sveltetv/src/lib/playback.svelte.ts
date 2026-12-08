@@ -249,10 +249,15 @@ export const byIndex = (a: Work, b: Work) => (a.parentIndex ?? 0) - (b.parentInd
  */
 export async function fetchChildren(libraryId: string, parentId: string, read: typeof lookup = request): Promise<Work[]> {
   const items: Work[] = [];
+  const seen = new Set<string>();
   let cursor: string | null = null;
   do {
     const data: ResultOf<typeof CHILD_PAGE> = await read(CHILD_PAGE, { library: libraryId, parent: parentId, after: cursor });
-    items.push(...data.works.nodes);
+    for (const item of data.works.nodes) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      items.push(item);
+    }
     cursor = data.works.pageInfo?.hasNextPage ? data.works.pageInfo.endCursor ?? null : null;
   } while (cursor);
   return items.sort(byIndex);

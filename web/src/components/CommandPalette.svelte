@@ -152,7 +152,7 @@
               {#if loading || (withPhotos && query.length >= 2 && finder.loading)}<span class="spinner sm"></span>{:else}<kbd>esc</kbd>{/if}
             </div>
             <ul id="palette-list" role="listbox" bind:this={list}>
-              {#each entries as entry, index (entry.href + index)}
+              {#each entries as entry, index (`${entry.href}\0${index}`)}
                 {#if entry.group !== entries[index - 1]?.group}<li class="group" role="presentation">{entry.group}</li>{/if}
                 <li id="palette-{index}" role="option" aria-selected={index === active} data-active={index === active} class:photo={entry.kind === "photo"}>
                   <a href={entry.href} onclick={(event) => { event.preventDefault(); choose(entry); }} onpointermove={() => (active = index)} aria-label={entry.kind === "photo" ? "Photo" : undefined}>

@@ -228,7 +228,7 @@
         <div class="dtable-wrap">
           <table class="dtable cards">
             <tbody>
-              {#each entry.roots as root (root.path)}
+              {#each entry.roots as root, rootIndex (`${root.path}\0${rootIndex}`)}
                 <tr>
                   <td class="mono wrap span-all">{root.path}</td>
                   <td class="num span-all">
@@ -251,7 +251,7 @@
           </div>
           {#if expanded[lib.id]}
             <ul class="failures">
-              {#each entry.recentFailures as failed (failed.at + failed.path + failed.stage)}
+              {#each entry.recentFailures as failed, failIndex (`${failed.at}\0${failed.path}\0${failed.stage}\0${failIndex}`)}
                 <li>
                   <span class="mono path">{failed.path}</span>
                   <small><strong>{failed.stage.replace(/^scan: /, "")}</strong>{failed.error ? ` — ${failed.error}` : ""} · {ago(failed.at)}</small>

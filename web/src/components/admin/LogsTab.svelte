@@ -163,7 +163,7 @@
             <div class="detail">
               {#if node.spans.length}<p class="spans mono">{node.spans.join(" › ")}</p>{/if}
               {#if node.fields.length}
-                <dl>{#each node.fields as field, i (field.name + i)}<dt class="mono">{field.name}</dt><dd class="mono">{field.value}</dd>{/each}</dl>
+                <dl>{#each node.fields as field, i (`${field.name}\0${i}`)}<dt class="mono">{field.name}</dt><dd class="mono">{field.value}</dd>{/each}</dl>
               {/if}
             </div>
           {/if}

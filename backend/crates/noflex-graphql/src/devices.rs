@@ -2,7 +2,7 @@
 //
 // The device registry behind smart transcoding and downloads.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use async_graphql::{Context, ErrorExtensions, Json, Object, SimpleObject, connection::Connection};
 use noflex_core::{DeviceId, MediaFileId, OptimizedVersionId, TonemapCurve, VideoCodec};
@@ -225,6 +225,7 @@ impl DevicesQuery {
         let storage = storage(ctx)?;
         let user = access::request_user(ctx)?;
         let mut prepared = Vec::new();
+        let mut seen = HashSet::new();
         let mut after = None;
         loop {
             let page = storage
@@ -232,6 +233,9 @@ impl DevicesQuery {
                 .await
                 .map_err(gql_err)?;
             for version in page.items {
+                if !seen.insert(version.id) {
+                    continue;
+                }
                 let Some(work) = version
                     .source_work(storage.as_ref())
                     .await

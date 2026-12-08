@@ -112,7 +112,7 @@
         <section>
           <h3 class="eyebrow">{group.label}</h3>
           <ul>
-            {#each group.offers as offer (offer.provider + offer.handle)}
+            {#each group.offers as offer, index (`${offer.provider}\0${offer.handle}\0${index}`)}
               <li>
                 <button type="button" class="offer" disabled={picking != null} onclick={() => pick(offer)}>
                   <span class="text">

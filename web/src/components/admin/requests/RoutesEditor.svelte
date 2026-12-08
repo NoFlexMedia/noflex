@@ -30,7 +30,7 @@
   let saving = $state(false);
   let dirty = $derived(routes != null && JSON.stringify(routes) !== saved);
 
-  const editable = (route) => ({ ...route, kinds: [...route.kinds], languages: route.languages.join(", "), users: [...route.users], target: route.pluginId ? `${route.pluginId}/${route.connectionId}` : "", quality: route.quality ?? "", anime: route.anime == null ? "" : String(route.anime), searchNow: route.searchNow == null ? "" : String(route.searchNow), libraryId: route.libraryId ?? "", options: fromList(route.options) });
+  const editable = (route) => ({ ...route, kinds: [...route.kinds], languages: route.languages.join(", "), users: [...new Set(route.users)], target: route.pluginId ? `${route.pluginId}/${route.connectionId}` : "", quality: route.quality ?? "", anime: route.anime == null ? "" : String(route.anime), searchNow: route.searchNow == null ? "" : String(route.searchNow), libraryId: route.libraryId ?? "", options: fromList(route.options) });
 
   async function load(fresh = false) {
     error = "";
@@ -135,7 +135,7 @@
     </div>
   {/if}
 
-  {#each unreachable as c (c.pluginId + c.connectionId)}
+  {#each unreachable as c (`${c.pluginId}\0${c.connectionId}`)}
     <p class="warn" role="status"><Warning size={16} /><span><strong>{c.name}</strong> can’t be reached. {serviceError(c.error)}. What it offers can’t be listed until it answers.</span></p>
   {/each}
 
@@ -170,7 +170,7 @@
             <div class="field">
               <span>Requested by</span>
               <div class="people">
-                {#each route.users as id (id)}<Chip label={userName(id)} size="regular" onremove={() => (route.users = route.users.filter((other) => other !== id))} />{/each}
+                {#each route.users as id, userIndex (`${id}\0${userIndex}`)}<Chip label={userName(id)} size="regular" onremove={() => (route.users = route.users.filter((other) => other !== id))} />{/each}
                 <div class="pick"><Select value="" placeholder={route.users.length ? "Add someone…" : "Anyone"} label="Add a person" items={users.filter((user) => !route.users.includes(user.id)).map((user) => ({ value: user.id, label: user.name, hint: user.username }))} onchange={(id) => { if (id) route.users = [...route.users, id]; }} /></div>
               </div>
             </div>

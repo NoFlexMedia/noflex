@@ -89,6 +89,23 @@ async fn out_of_space(
     Ok(used >= quota)
 }
 
+async fn describe_with_device(
+    ctx: &Context<'_>,
+    storage: &Arc<dyn Storage>,
+    mark: SmartTranscodeMark,
+    work: Work,
+    device: Option<Device>,
+) -> async_graphql::Result<SmartMark> {
+    let (state, progress) = state_of(ctx, storage, &mark).await?;
+    Ok(SmartMark {
+        work,
+        device,
+        marked_at: mark.created_at,
+        state,
+        progress,
+    })
+}
+
 async fn describe(
     ctx: &Context<'_>,
     storage: &Arc<dyn Storage>,
@@ -99,14 +116,7 @@ async fn describe(
         Some(id) => storage.get_device(id).await.map_err(gql_err)?,
         None => None,
     };
-    let (state, progress) = state_of(ctx, storage, &mark).await?;
-    Ok(SmartMark {
-        work,
-        device,
-        marked_at: mark.created_at,
-        state,
-        progress,
-    })
+    describe_with_device(ctx, storage, mark, work, device).await
 }
 
 async fn state_of(
@@ -219,10 +229,19 @@ impl SmartMarksQuery {
             {
                 continue;
             }
+            let device = match mark.device_id {
+                Some(id) => {
+                    let Some(found) = storage.get_device(id).await.map_err(gql_err)? else {
+                        continue;
+                    };
+                    Some(found)
+                }
+                None => None,
+            };
             let Some(work) = storage.get_work(mark.work_id).await.map_err(gql_err)? else {
                 continue;
             };
-            out.push(describe(ctx, storage, mark, work).await?);
+            out.push(describe_with_device(ctx, storage, mark, work, device).await?);
         }
         Ok(out)
     }

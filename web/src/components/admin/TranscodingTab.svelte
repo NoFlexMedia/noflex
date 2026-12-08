@@ -259,7 +259,7 @@
             <button class="btn ghost sm flags-toggle" aria-expanded={showFlags[name]} onclick={() => (showFlags[name] = !showFlags[name])}>
               <CaretDown size={14} />{bin.buildFlags.length} build flags
             </button>
-            {#if showFlags[name]}<div class="flags">{#each bin.buildFlags as flag (flag)}<code>{flag.replace("--enable-", "")}</code>{/each}</div>{/if}
+            {#if showFlags[name]}<div class="flags">{#each bin.buildFlags as flag, index (`${flag}\0${index}`)}<code>{flag.replace("--enable-", "")}</code>{/each}</div>{/if}
           {/if}
         </section>
       {/each}
@@ -342,7 +342,7 @@
             <dd><Select value={$curve.data.tonemapCurve} items={CURVES.map((item) => ({ ...item, disabled: item.gpu && !info.gpuTonemap, hint: item.gpu && !info.gpuTonemap ? "Needs GPU tone-mapping" : item.hint }))} label="Tone-mapping curve" onchange={chooseCurve} /></dd>
           </div>
         {/if}
-        <div class="full"><dt>ffmpeg hwaccels</dt><dd class="chips">{#each info.hwaccels as accel (accel)}<Chip label={accel} />{:else}<span class="faint">None</span>{/each}</dd></div>
+        <div class="full"><dt>ffmpeg hwaccels</dt><dd class="chips">{#each info.hwaccels as accel, index (`${accel}\0${index}`)}<Chip label={accel} />{:else}<span class="faint">None</span>{/each}</dd></div>
         <div class="full"><dt>Transcode cache</dt><dd class="mono">{info.transcodeDir}</dd></div>
       </dl>
     </section>
@@ -383,7 +383,7 @@
         <table class="dtable cards">
           <thead><tr><th scope="col">Max picture</th><th scope="col">Video profile</th><th scope="col">Audio</th><th scope="col">Container</th><th scope="col" class="num">Bitrate</th><th scope="col">Encoder</th><th scope="col">This browser</th></tr></thead>
           <tbody>
-            {#each info.ladder as rung (rung.maxPixels + rung.videoCodec)}
+            {#each info.ladder as rung, index (`${rung.maxPixels}:${rung.videoCodec}:${index}`)}
               <tr>
                 <td class="strong nowrap" title={megapixels(rung.maxPixels)}>{pixelTier(rung.maxPixels)}</td>
                 <td class="nowrap span-2">{codec(rung.videoCodec)} {profileName(rung.videoProfile)}</td>
@@ -408,7 +408,7 @@
       {#each [["Encoders", encoderGroups], ["Decoders", decoderGroups]] as [title, groups] (title)}
         <section class="panel dense">
           <header class="panel-head"><div><h3>{title}</h3><p>{title === "Encoders" ? "Everything the ladder can map to." : "Common source formats, including GPU decoders."}</p></div></header>
-          {#each groups as group (group.media + group.backend)}
+          {#each groups as group (`${group.media}:${group.backend}`)}
             <div class="group">
               <p class="eyebrow">{group.media === "VIDEO" ? "Video" : "Audio"} · {backendLabel(group.backend)}</p>
               <div class="codecs">

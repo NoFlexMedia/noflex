@@ -73,7 +73,13 @@ export function seasonEntries<W extends { indexNumber?: number | null; title: st
 ): SeasonEntry<W>[] {
   const byNumber = new Map<number, W>();
   for (const work of library) if (work.indexNumber != null) byNumber.set(work.indexNumber, work);
-  const entries: SeasonEntry<W>[] = listed(provider ?? []).map((season) => {
+  const seenSeasons = new Set<number>();
+  const providerSeasons = listed(provider ?? []).filter((season) => {
+    if (seenSeasons.has(season.number)) return false;
+    seenSeasons.add(season.number);
+    return true;
+  });
+  const entries: SeasonEntry<W>[] = providerSeasons.map((season) => {
     const work = byNumber.get(season.number);
     byNumber.delete(season.number);
     const state: SeasonState = season.availability === "FULL" ? "full"

@@ -70,7 +70,7 @@
       </header>
       {#if info.hardware.length}
         <ul class="rows">
-          {#each info.hardware as device, index (device.location ?? `${device.label}-${index}`)}
+          {#each info.hardware as device, index (`${device.location || device.label}\0${index}`)}
             {@const pack = device.backends.length ? null : packFor(device)}
             <li class="row">
               <div class="row-head">

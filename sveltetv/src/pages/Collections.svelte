@@ -48,7 +48,12 @@
     busy = true;
     void Promise.all(libraries.map((library) => shelvesOf(library, () => active && epoch === cacheEpoch()))).then((answers) => {
       if (!active) return;
-      shelves = answers.flat().filter((shelf) => shelf.items.nodes.length);
+      const seen = new Set<string>();
+      shelves = answers.flat().filter((shelf) => {
+        if (!shelf.items.nodes.length || seen.has(shelf.id)) return false;
+        seen.add(shelf.id);
+        return true;
+      });
       error = "";
     }).catch((cause: unknown) => {
       if (active) error = cause instanceof Error ? cause.message : String(cause);

@@ -57,7 +57,13 @@ function readAccounts(): Account[] {
   try {
     const stored: unknown = JSON.parse(host.storage.get(ACCOUNTS_KEY) ?? "[]");
     if (!Array.isArray(stored)) return [];
-    return stored.filter((item): item is Account => !!item && typeof item.id === "string" && typeof item.refreshToken === "string" && typeof item.deviceId === "string");
+    const seen = new Set<string>();
+    return stored.filter((item): item is Account => {
+      if (!item || typeof item.id !== "string" || typeof item.refreshToken !== "string" || typeof item.deviceId !== "string") return false;
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
   } catch {
     return [];
   }

@@ -133,7 +133,7 @@
               </div>
               <div class="meter" aria-hidden="true"><span style:width="{(row.watchedMs / topWatched) * 100}%"></span></div>
               <ul class="libs">
-                {#each row.libraries as entry (entry.library?.id)}
+                {#each row.libraries as entry, libIndex (entry.library?.id ?? `removed:${libIndex}`)}
                   {@const Glyph = libraryIcon[entry.library?.kind] ?? Folder}
                   <li>
                     <button class="lib" onclick={() => openSessions(row, entry)} aria-label="{row.user?.name}: {hours(entry.watchedMs)} in {entry.library?.name}, {entry.plays} plays. Show sessions">
@@ -162,7 +162,7 @@
         <State compact icon={FilmStrip} title="Nothing played yet" message="The most played titles in each library show up here." />
       {:else}
         <div class="libraries">
-          {#each played as group (group.library?.id)}
+          {#each played as group, groupIndex (group.library?.id ?? `removed:${groupIndex}`)}
             {@const Glyph = libraryIcon[group.library?.kind] ?? Folder}
             <div class="group">
               <div class="sub-head"><Glyph size={15} /><h3>{group.library?.name ?? "Removed library"}</h3><small>{titleCase(group.library?.kind ?? "")} · {group.plays} plays</small></div>

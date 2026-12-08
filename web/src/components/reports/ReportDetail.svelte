@@ -84,7 +84,7 @@
     {#if playback}<dt>Subtitles</dt><dd>{playback.subtitles ?? "Off"}</dd>{/if}
     {#if playback?.plan}
       <dt>Playing</dt>
-      <dd>{planLabel(playback.plan)}{#if playback.reasons.length}<ul class="why">{#each playback.reasons as reason (reason.code)}<li>{reason.description}</li>{/each}</ul>{/if}</dd>
+      <dd>{planLabel(playback.plan)}{#if playback.reasons.length}<ul class="why">{#each playback.reasons as reason, index (`${reason.code}:${index}`)}<li>{reason.description}</li>{/each}</ul>{/if}</dd>
     {/if}
     {#if version || fileName}<dt>Version</dt><dd>{version}{#if admin && fileName}<small class="mono">{fileName}</small>{/if}</dd>{/if}
     {#if report.client || report.device}<dt>From</dt><dd>{[report.client, report.device].filter(Boolean).join(" on ")}</dd>{/if}

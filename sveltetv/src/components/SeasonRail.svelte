@@ -29,7 +29,7 @@
   } = $props();
 
   const location = useLocation();
-  const key = (entry: SeasonEntry<W>) => String(entry.number);
+  const key = (entry: SeasonEntry<W>, index: number) => (entry.work ? `work:${entry.work.id}` : `season:${entry.number}:${index}`);
   // Start on the season whose episodes show: Up from them comes back to it.
   const start = untrack(() => Math.max(0, entries.findIndex((entry) => entry.number === current)));
   const roll = untrack(() => createRollout(location().key, `rail:${id}`, "Seasons",
@@ -70,12 +70,12 @@
   <View {id} width={PAGE_WIDTH} height={railHeight(false)} forwardFocus={0} announceContext="Seasons">
     <Row id={`${id}:items`} y={RAIL_HEADING} width={PAGE_WIDTH - GUTTER} height={POSTER.total} selected={start}
       gap={RAIL_GAP} scroll="auto" endOffset={GUTTER}>
-      {#each entries as entry, index (key(entry))}
+      {#each entries as entry, index (key(entry, index))}
         {@const on = focused === index}
         {@const dim = entry.state === "missing" || entry.state === "unaired"}
-        <view id={`${id}:slot:${key(entry)}`} width={POSTER.width} height={POSTER.total} forwardFocus={0}>
-          <view width={POSTER.width} height={POSTER.total} forwardFocus={0} in:roll|global={key(entry)}>
-            <View id={`${id}:${key(entry)}`} width={POSTER.width} height={POSTER.total} announce={announce(entry)}
+        <view id={`${id}:slot:${key(entry, index)}`} width={POSTER.width} height={POSTER.total} forwardFocus={0}>
+          <view width={POSTER.width} height={POSTER.total} forwardFocus={0} in:roll|global={key(entry, index)}>
+            <View id={`${id}:${key(entry, index)}`} width={POSTER.width} height={POSTER.total} announce={announce(entry)}
               scale={on ? 1.07 : 1} zIndex={on ? 5 : 1} transition={richMotion() ? lift : undefined}
               onFocusChanged={(has) => { if (has) focused = index; else if (focused === index) focused = null; }}
               onEnter={(event, target, node) => {

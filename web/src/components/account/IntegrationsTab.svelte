@@ -174,7 +174,7 @@
       </header>
       {#if identities.length}
         <ul class="list">
-          {#each identities as identity (identity.pluginId + identity.subject)}
+          {#each identities as identity (`${identity.pluginId}\0${identity.subject}`)}
             <li>
               <span class="mark on"><Check size={16} weight="bold" /></span>
               <span class="what"><strong>{identity.displayName || identity.username || providerName(identity.pluginId)}</strong><small>{providerName(identity.pluginId)} · {identity.email || identity.issuer} · linked {date(identity.linkedAt)}</small></span>

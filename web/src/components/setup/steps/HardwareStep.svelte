@@ -112,7 +112,7 @@
     <section class="s-section">
       <h2>Found in this server</h2>
       <ul class="devices">
-        {#each gpus as device, index (device.location ?? `${device.label}-${index}`)}
+        {#each gpus as device, index (`${device.location || device.label}\0${index}`)}
           <li style:--i={index}>
             <span class="s-icon" class:on={device.backends.length}><GraphicsCard size={18} /></span>
             <span class="what"><strong>{device.label}</strong><small>{device.kind}{#if device.memoryTotal} · {bytes(device.memoryTotal)}{/if}</small></span>

@@ -222,7 +222,7 @@
     {#if app.savedFilters.length}
       <Menu width={240}>
         {#snippet trigger(props)}<button {...props} class="btn ghost sm"><BookmarkSimple size={15} />Saved</button>{/snippet}
-        {#each app.savedFilters as item (item.name)}
+        {#each app.savedFilters as item, index (`${item.name}\0${index}`)}
           <MenuItem icon={item.rules === urlRules ? Check : null} onSelect={() => editor.replace(item.rules)}>{item.name}</MenuItem>
         {/each}
         <div class="nf-menu-sep"></div>
@@ -270,7 +270,7 @@
 
 <Dialog bind:open={managing} title="Saved filters" width={420}>
   <ul class="list">
-    {#each app.savedFilters as item (item.name)}
+    {#each app.savedFilters as item, index (`${item.name}\0${index}`)}
       <li>
         <span class="saved-name">{item.name}</span>
         <button class="icon-btn sm" aria-label="Delete {item.name}" onclick={() => persist(app.savedFilters.filter((other) => other !== item), `Deleted “${item.name}”`)}><Trash size={15} /></button>

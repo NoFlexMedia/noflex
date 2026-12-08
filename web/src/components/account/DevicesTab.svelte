@@ -54,7 +54,7 @@
   `);
   const createApiKey = graphql(`
     mutation CreateApiKey($name: String!) {
-      createApiKey(name: $name) { key apiKey { id userId name createdAt revokedAt ...ApiKeys_insert } }
+      createApiKey(name: $name) { key apiKey { id userId name createdAt revokedAt ...ApiKeys_upsert } }
     }
   `);
   const revokeApiKey = graphql(`

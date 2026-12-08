@@ -135,7 +135,7 @@
   let drives = $derived(current?.path === "");
   let here = $derived(missing || (current && !error && !drives ? (root ? relative(current.path, root) : current.path) : ""));
   let already = $derived(!!here && chosen.includes(here));
-  let rootItems = $derived(roots.map((path) => ({ value: path, label: path })));
+  let rootItems = $derived([...new Set(roots)].map((path) => ({ value: path, label: path })));
   $effect(() => { selection = here && !loading && !already ? here : null; });
 
   function pick() {

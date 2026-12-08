@@ -53,7 +53,7 @@
 
   const createUser = graphql(`
     mutation CreateUser($username: String!, $password: String!, $role: UserRole!) {
-      createUser(username: $username, password: $password, role: $role) { ...UserFields ...Users_insert }
+      createUser(username: $username, password: $password, role: $role) { ...UserFields ...Users_upsert }
     }
   `);
   const updateUser = graphql(`

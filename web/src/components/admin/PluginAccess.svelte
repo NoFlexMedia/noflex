@@ -86,7 +86,7 @@
       media: known(access.mediaRead?.libraries ?? [], media),
       analysis: known(access.analysis?.libraries ?? [], media),
       previews: known(access.photoPreviews?.owners ?? [], people),
-      routes: Object.fromEntries(access.providerRoutes.map((route) => [route.contract, [...route.providers]])),
+      routes: Object.fromEntries(access.providerRoutes.map((route) => [route.contract, [...new Set(route.providers)]])),
       publicRoutes: access.publicRoutes.filter((route) => route.granted).map((route) => route.key),
       durable: access.durableEvents.filter((topic) => topic.granted).map((topic) => topic.topic),
     };
@@ -235,7 +235,7 @@
               </div>
               {#if chosen.length}
                 <ol class="providers" aria-label="Providers for {route.contract}">
-                  {#each chosen as id, index (id)}
+                  {#each chosen as id, index (`${id}\0${index}`)}
                     {@const missing = !route.candidates.includes(id)}
                     <li>
                       <span class="rank tabular">{index + 1}</span>

@@ -220,7 +220,7 @@
       {#if stops.length}
         <BitsTabs.Content value="chapters" class="tab-body">
           <ol class="rows stagger">
-            {#each stops as stop, index (stop.positionMs)}
+            {#each stops as stop, index (`${stop.positionMs}:${index}`)}
               {@const here = index === playingStop}
               {@const tile = thumbAt?.(stop.positionMs / 1000)}
               <li style:--i={index}>

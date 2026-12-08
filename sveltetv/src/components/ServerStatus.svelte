@@ -58,11 +58,11 @@
     const playing = status.streams.length - transcoding;
     const tasks = status.tasks.some(({ run }) => run && (run.work || run.done || run.waitingSince || run.stepTotal));
     return [
-      { active: status.scans.length, tone: color.focus, label: "Scanning" },
-      { active: transcoding, tone: color.accent, label: `${transcoding} transcoding` },
-      { active: playing, tone: color.success, label: `${playing} playing` },
-      { active: status.optimizing.running, tone: color.text2, label: "Optimizing" },
-      { active: tasks, tone: color.text3, label: "Working" },
+      { id: "scans", active: status.scans.length, tone: color.focus, label: "Scanning" },
+      { id: "transcoding", active: transcoding, tone: color.accent, label: `${transcoding} transcoding` },
+      { id: "playing", active: playing, tone: color.success, label: `${playing} playing` },
+      { id: "optimizing", active: status.optimizing.running, tone: color.text2, label: "Optimizing" },
+      { id: "tasks", active: tasks, tone: color.text3, label: "Working" },
     ].filter(({ active }) => active);
   });
   let problem = $derived(unreachable ? "Can’t reach the server" : status?.databaseHealthy === false
@@ -72,7 +72,7 @@
 
 {#if admin}
   <View x={20} y={10} width={16} height={16} borderRadius={8} color={tone} skipFocus />
-  {#each rings as ring, index (ring.tone)}
+  {#each rings as ring, index (ring.id)}
     {@const size = 16 + (index + 1) * 12}
     <View x={28 - size / 2} y={18 - size / 2} width={size} height={size} color={color.clear}
       borderRadius={size / 2} border={{ width: 3, color: ring.tone }} skipFocus />

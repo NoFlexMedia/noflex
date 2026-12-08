@@ -22,7 +22,7 @@
   <Select.Portal>
     <Select.Content class="nf-menu nf-listbox" sideOffset={6} collisionPadding={12}>
       <Select.Viewport>
-        {#each items as item, index (item.value)}
+        {#each items as item, index (`${item.value}\0${index}`)}
           {#if startsGroup(item, index)}<div class="nf-menu-label">{item.group}</div>{/if}
           <Select.Item class="nf-menu-item" value={item.value} label={item.label} disabled={item.disabled}>
             {#snippet children({ selected })}

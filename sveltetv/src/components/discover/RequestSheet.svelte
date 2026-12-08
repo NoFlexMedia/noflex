@@ -126,7 +126,7 @@
       <SettingsRow id="request-all" {width} label="All seasons" autofocus
         detail={wanted.length && wanted.length < shown.length ? `The ${wanted.length} not in your library` : shown.length ? undefined : "No seasons are listed yet"}
         checked={all} onPress={() => { if (all) { form.all = false; form.seasons = []; } else form.all = true; }} />
-      {#each shown as season (season.number)}
+      {#each shown as season, index (`${season.number}:${index}`)}
         <SettingsRow id={`request-season-${season.number}`} {width} label={season.title || (season.number ? `Season ${season.number}` : "Specials")}
           detail={seasonNote(season)} checked={held(season) || chosen.includes(season.number)} onPress={() => { if (!held(season)) toggle(season.number); }} />
       {/each}

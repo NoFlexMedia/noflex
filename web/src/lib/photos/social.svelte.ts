@@ -94,7 +94,9 @@ export class Thread {
     const result = await attempt(() => request(new CommentOnPhotoAlbumStore(), { id: this.albumId, workId: this.workId, body }));
     this.sending = false;
     if (!result) return false;
-    this.comments = [...(this.comments ?? []), result.commentOnPhotoAlbum];
+    const added = result.commentOnPhotoAlbum;
+    const list = this.comments ?? [];
+    if (!list.some((each) => each.id === added.id)) this.comments = [...list, added];
     return true;
   }
 

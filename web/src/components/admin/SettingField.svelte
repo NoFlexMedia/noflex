@@ -23,8 +23,14 @@
   });
   let current = $derived(edited ? (edits[setting.key] ?? "") : (setting.value ?? ""));
   let choices = $derived.by(() => {
-    const items = setting.choices.map((choice) => ({ value: choice, label: choice }));
-    return setting.required ? items : [{ value: "", label: "Not set" }, ...items];
+    const seen = new Set(setting.required ? [] : [""]);
+    const items = setting.required ? [] : [{ value: "", label: "Not set" }];
+    for (const choice of setting.choices) {
+      if (seen.has(choice)) continue;
+      seen.add(choice);
+      items.push({ value: choice, label: choice });
+    }
+    return items;
   });
   const edit = (value) => (edits = { ...edits, [setting.key]: value });
   function undo() {

@@ -34,7 +34,7 @@
     {#if loading}
       {#each Array(3) as _}<li><span class="skeleton row"></span></li>{/each}
     {:else}
-      {#each shown as season (season.number)}
+      {#each shown as season, index (`${season.number}:${index}`)}
         <li>
           <label class="check" class:have={held(season)}>
             <input type="checkbox" disabled={held(season)} checked={held(season) || picked.includes(season.number)} onchange={() => toggle(season.number)} />

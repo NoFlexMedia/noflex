@@ -71,18 +71,20 @@ const keysOf = (kind: string, ids: readonly ExternalId[] = []) => ids.map((id) =
 
 /** A stable key for a title outside the library, which has no id of NoFlex's own: for keyed lists. */
 export const itemKey = (item: { kind: string; title?: string; externalIds?: readonly ExternalId[] }): string =>
-  keysOf(item.kind, item.externalIds).join() || `${item.kind}:${item.title ?? ""}`;
+  keysOf(item.kind, item.externalIds).join("\0") || `${item.kind}:${item.title ?? ""}`;
 
 /**
  * Titles once each, the first showing kept. Two are the same when they share
  * any id of the same kind: whichever providers described them, never a
  * favoured one.
  */
-export function distinctTitles<Item extends { kind: string; externalIds?: readonly ExternalId[] }>(items: readonly Item[]): Item[] {
+export function distinctTitles<Item extends { kind: string; title?: string; externalIds?: readonly ExternalId[] }>(items: readonly Item[]): Item[] {
   const seen = new Set<string>();
   return items.filter((item) => {
     const keys = keysOf(item.kind, item.externalIds);
-    if (keys.some((key) => seen.has(key))) return false;
+    const full = itemKey(item);
+    if (seen.has(full) || keys.some((key) => seen.has(key))) return false;
+    seen.add(full);
     for (const key of keys) seen.add(key);
     return true;
   });
@@ -231,7 +233,7 @@ export async function toggleWatchlist(item: { kind: string; title: string; year?
     watchlist.items = watchlist.items.filter((other) => other.key !== entry.key);
     const done = await attempt(() => request(new RemoveFromWatchlistStore(), { key: entry.key }));
     if (done) toast(`${item.title} is off your watchlist`, "info", { label: "Undo", run: () => void toggleWatchlist(item) });
-    else watchlist.items = [entry, ...watchlist.items];
+    else watchlist.items = [entry, ...watchlist.items.filter((other) => other.key !== entry.key)];
     return;
   }
   const input = { kind: item.kind, externalIds: idInputs(item.externalIds), title: item.title, year: item.year ?? null, posterUrl: item.posterUrl ?? null };

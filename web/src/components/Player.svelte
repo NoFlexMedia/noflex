@@ -1383,7 +1383,7 @@
       {#if stripOpen && stops.length}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <ol class="strip" bind:this={strip} aria-label={chapters.length ? "Chapters" : "Scenes"} onkeydown={stripKey}>
-          {#each stops as stop, index (stop.positionMs)}
+          {#each stops as stop, index (`${stop.positionMs}:${index}`)}
             {@const thumb = sprite(stop.positionMs / 1000)}
             <li>
               <button class:here={index === currentStop} onclick={() => chooseStop(stop)}>
@@ -1404,7 +1404,7 @@
             <span class="buffer" style:width="{duration ? (buffered / duration) * 100 : 0}%"></span>
             <span class="played" style:width="{duration ? (current / duration) * 100 : 0}%"></span>
             {#each chapters as chapter}{#if duration && chapter.positionMs > 0}<span class="tick" style:left="{(chapter.positionMs / 1000 / duration) * 100}%"></span>{/if}{/each}
-            {#if duration}{#each segments as segment (`${segment.kind}${segment.startMs}`)}<span class="segment-zone" style:left="{(segment.startMs / 1000 / duration) * 100}%" style:width="{((segment.endMs - segment.startMs) / 1000 / duration) * 100}%"></span>{/each}{/if}
+            {#if duration}{#each segments as segment, index (`${segment.kind}:${segment.startMs}:${index}`)}<span class="segment-zone" style:left="{(segment.startMs / 1000 / duration) * 100}%" style:width="{((segment.endMs - segment.startMs) / 1000 / duration) * 100}%"></span>{/each}{/if}
             <span class="knob" class:bubble={bubble.phase === "holding"} class:settling={bubble.phase === "settling"} style:--at={duration ? (current / duration) * 100 : 0} style:--label="{labelWidth}px" aria-hidden="true"><span class="label tabular" bind:offsetWidth={labelWidth}>{bubble.label}</span></span>
           </div>
           {#if hover}

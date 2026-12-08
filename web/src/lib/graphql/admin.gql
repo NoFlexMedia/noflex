@@ -32,7 +32,7 @@ query Admin {
 }
 
 mutation CreateLibrary($name: String!, $kind: LibraryKind!, $paths: [String!]!) {
-  createLibrary(name: $name, kind: $kind, paths: $paths) { ...LibraryFields ...Libraries_insert }
+  createLibrary(name: $name, kind: $kind, paths: $paths) { ...LibraryFields ...Libraries_upsert }
 }
 
 mutation UpdateLibrary($id: ID!, $name: String, $kind: LibraryKind, $paths: [String!]) {

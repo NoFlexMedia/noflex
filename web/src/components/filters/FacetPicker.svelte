@@ -13,7 +13,7 @@
   let search = $state("");
   let rows = $derived.by(() => {
     const listed = field.fixed ? field.fixed.map((option) => ({ value: option.value, label: option.label })) : options.map((option) => ({ ...option, label: valueLabel(field, option.value, option.label) }));
-    const missing = selected.filter((value) => !listed.some((row) => row.value === value)).map((value) => ({ value, label: valueLabel(field, value) }));
+    const missing = [...new Set(selected)].filter((value) => !listed.some((row) => row.value === value)).map((value) => ({ value, label: valueLabel(field, value) }));
     return [...missing, ...listed];
   });
   let shown = $derived.by(() => {

@@ -311,7 +311,7 @@
             {@render heading("Marked to watch next")}
             {#if marks.length}
               {@render note("These are prepared first, in this order, until you watch them.")}
-              {#each marks as mark (markKey(mark))}
+              {#each marks as mark, index (`${markKey(mark)}:${index}`)}
                 <SettingsRow id={markKey(mark)} width={PANEL_WIDTH} label={markTitle(mark)} detail={mark.device ? `For ${mark.device.name} only` : "For your devices with smart transcoding on"} value={mark.state === "PREPARING" ? `Preparing ${Math.round(mark.progress * 100)}%` : MARK_STATES[mark.state]} onPress={() => markOptions(mark)} />
               {/each}
             {:else}

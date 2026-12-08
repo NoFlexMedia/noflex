@@ -21,7 +21,7 @@
 
   const createSource = graphql(`
     mutation CreateLiveTvSource($input: CreateLiveTvSourceInput!) {
-      createLiveTvSource(input: $input) { ...LiveTvSourceFields ...LiveTvSources_insert }
+      createLiveTvSource(input: $input) { ...LiveTvSourceFields ...LiveTvSources_upsert }
     }
   `);
   const updateSource = graphql(`

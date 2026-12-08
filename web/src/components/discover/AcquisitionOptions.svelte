@@ -21,9 +21,19 @@
     set(key, now.includes(value) ? now.filter((other) => other !== value) : [...now, value]);
   };
   const hint = (choice) => [choice.detail, choice.isDefault ? "default" : ""].filter(Boolean).join(" · ") || undefined;
+  function selectItems(choices) {
+    const seen = new Set([""]);
+    const items = [{ value: "", label: "Its default" }];
+    for (const choice of choices) {
+      if (seen.has(choice.value)) continue;
+      seen.add(choice.value);
+      items.push({ value: choice.value, label: choice.label, hint: hint(choice) });
+    }
+    return items;
+  }
 </script>
 
-{#each shown as field (field.key)}
+{#each shown as field, fieldIndex (`${field.key}\0${fieldIndex}`)}
   {@const choices = choicesFor(fields, field, values, scope)}
   {@const chosen = values[field.key] ?? []}
   {#if field.kind === "MULTI_CHOICE"}
@@ -31,7 +41,7 @@
       <div class="field wide" role="group" aria-labelledby="{idPrefix}-{field.key}">
         <span id="{idPrefix}-{field.key}">{field.label}</span>
         <div class="chips">
-          {#each choices as choice (choice.value)}
+          {#each choices as choice, choiceIndex (`${choice.parent ?? ""}\0${choice.value}\0${choiceIndex}`)}
             <Chip label={choice.label} size="regular" selected={chosen.includes(choice.value)} title={choice.detail ?? undefined} onclick={() => toggle(field.key, choice.value)} />
           {/each}
           {#if !chosen.length}<span class="faint none">its default</span>{/if}
@@ -44,7 +54,7 @@
   {:else if field.kind === "TEXT"}
     <label class="field">{field.label}<input value={chosen[0] ?? ""} placeholder="Its default" spellcheck="false" oninput={(event) => set(field.key, event.currentTarget.value.trim() ? [event.currentTarget.value] : [])} />{#if field.description}<small>{field.description}</small>{/if}</label>
   {:else if choices.length}
-    <label class="field">{field.label}<Select value={chosen[0] ?? ""} label={field.label} items={[{ value: "", label: "Its default" }, ...choices.map((choice) => ({ value: choice.value, label: choice.label, hint: hint(choice) }))]} onchange={(value) => set(field.key, value ? [value] : [])} />{#if field.description}<small>{field.description}</small>{/if}</label>
+    <label class="field">{field.label}<Select value={chosen[0] ?? ""} label={field.label} items={selectItems(choices)} onchange={(value) => set(field.key, value ? [value] : [])} />{#if field.description}<small>{field.description}</small>{/if}</label>
   {/if}
 {/each}
 

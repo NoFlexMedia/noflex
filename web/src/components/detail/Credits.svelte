@@ -6,7 +6,15 @@
   let { credits = [] } = $props();
 
   const CREW_ORDER = [["Director", "Directed by"], ["Writer", "Written by"], ["Producer", "Produced by"], ["Composer", "Music by"]];
-  let crew = $derived(CREW_ORDER.map(([role, label]) => ({ label, people: credits.filter((credit) => credit.role === role) })).filter((group) => group.people.length));
+  const uniquePeople = (list) => {
+    const seen = new Set();
+    return list.filter((person) => {
+      if (seen.has(person.personId)) return false;
+      seen.add(person.personId);
+      return true;
+    });
+  };
+  let crew = $derived(CREW_ORDER.map(([role, label]) => ({ label, people: uniquePeople(credits.filter((credit) => credit.role === role)) })).filter((group) => group.people.length));
   // Providers don't always name an actor's role, and anything else that isn't
   // crew above still belongs on the page.
   let cast = $derived(credits.filter((credit) => !CREW_ORDER.some(([role]) => role === credit.role)));
@@ -20,14 +28,14 @@
         {#each crew as group (group.label)}
           <div>
             <dt>{group.label}</dt>
-            <dd>{#each group.people as person, index (person.personId)}{index ? ", " : ""}<a href="/people/{person.personId}">{person.name}</a>{/each}</dd>
+            <dd>{#each group.people as person, index (`${person.personId}\0${index}`)}{index ? ", " : ""}<a href="/people/{person.personId}">{person.name}</a>{/each}</dd>
           </div>
         {/each}
       </dl>
     {/if}
     {#if cast.length}
       <ul class="cast">
-        {#each cast as person (person.personId + (person.character ?? ""))}
+        {#each cast as person, index (`${person.personId}\0${person.role ?? ""}\0${person.character ?? ""}\0${index}`)}
           <li>
             <a href="/people/{person.personId}">
               <Face {person} size={84} />

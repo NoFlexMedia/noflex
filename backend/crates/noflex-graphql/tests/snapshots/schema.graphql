@@ -1092,6 +1092,10 @@ enum BackgroundStep {
 	"""
 	MEASURING_LOUDNESS
 	"""
+	Hearing music tracks with the sound model.
+	"""
+	ANALYSING_MUSIC
+	"""
 	Reading what an import holds and pairing Takeout's sidecars.
 	"""
 	LISTING_PHOTOS
@@ -1205,6 +1209,11 @@ enum BackgroundTaskKind {
 	through the media analysis queue.
 	"""
 	MUSIC_LOUDNESS
+	"""
+	Hearing music tracks with a sound model, for music that sounds
+	alike, searching music by its sound, and moods and styles.
+	"""
+	MUSIC_SONIC
 	"""
 	Bringing Google Takeouts and attached folders into Photos libraries.
 	"""
@@ -10172,6 +10181,13 @@ type Query {
 	"""
 	trackLyrics(id: ID!): Lyrics
 	"""
+	Tracks that sound as `text` describes them ("dreamy synth pop with a
+	slow beat"), nearest first, from `libraryId` or every music library
+	the caller can see, as music's sonic analysis hears them. Empty
+	until it has heard tracks. `first` defaults to 50, max 200.
+	"""
+	sonicSearch(text: String!, libraryId: ID, first: Int): [Work!]!
+	"""
 	One of the caller's queues; null when it isn't theirs or is gone.
 	"""
 	playQueue(id: ID!): PlayQueue
@@ -13189,6 +13205,14 @@ type Work {
 	defaults to 10, max 100.
 	"""
 	topTracks(first: Int): [Work!]!
+	"""
+	What sounds most like this track, album or artist: works of its
+	kind in its library, nearest in sound first, as music's sonic
+	analysis hears them, leaving out a track's other copies. Empty for
+	anything else, and until the analysis has heard it. `first` defaults
+	to 20, max 100.
+	"""
+	similar(first: Int): [Work!]!
 	"""
 	The series this book belongs to, each with the book's place in it;
 	a series' `works` are its books, whose own places order them. Empty

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Music beyond what a [`Work`](noflex_storage::Work) carries: lyrics.
+//! Music beyond what a [`Work`](noflex_storage::Work) carries: lyrics, and
+//! searching tracks by a description of their sound.
 
 use std::{path::Path, sync::Arc};
 
 use async_graphql::{Context, Enum, Object, SimpleObject};
-use noflex_core::{MediaFileId, WorkId, WorkKind};
+use noflex_core::{LibraryId, MediaFileId, WorkId, WorkKind};
+use noflex_plugin_host::{PluginRegistry, embed_music_texts};
 use noflex_storage::{
-    Storage,
-    domain::Work,
+    Storage, Work,
+    domain::LibraryKind,
     loudness::MusicLoudness,
     sweet_fade::{self, TransitionPlan},
 };
@@ -16,6 +18,10 @@ use noflex_transcoder::probe::ProbeReport;
 use serde::Deserialize;
 
 use crate::{access, error::internal};
+
+/// The longest description `sonicSearch` takes, in characters: CLAP reads
+/// at most 77 tokens.
+const MAX_DESCRIPTION_CHARS: usize = 300;
 
 /// Where a track's lyrics came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
@@ -289,6 +295,75 @@ impl MusicQuery {
             }
         }
         Ok(None)
+    }
+
+    /// Tracks that sound as `text` describes them ("dreamy synth pop with a
+    /// slow beat"), nearest first, from `libraryId` or every music library
+    /// the caller can see, as music's sonic analysis hears them. Empty
+    /// until it has heard tracks. `first` defaults to 50, max 200.
+    #[graphql(complexity = "5 + first.unwrap_or(50).clamp(1, 200) as usize * child_complexity")]
+    async fn sonic_search(
+        &self,
+        ctx: &Context<'_>,
+        text: String,
+        library_id: Option<LibraryId>,
+        first: Option<i32>,
+    ) -> async_graphql::Result<Vec<Work>> {
+        let user = access::request_user(ctx)?;
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        if text.chars().count() > MAX_DESCRIPTION_CHARS {
+            return Err(async_graphql::Error::new(format!(
+                "a description is at most {MAX_DESCRIPTION_CHARS} characters"
+            )));
+        }
+        let storage = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        let visible = storage
+            .visible_library_ids(user.user_id)
+            .await
+            .map_err(internal)?;
+        let libraries: Vec<LibraryId> = storage
+            .list_libraries()
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .filter(|library| {
+                library.kind == LibraryKind::Music
+                    && visible.contains(&library.id)
+                    && library_id.is_none_or(|wanted| wanted == library.id)
+            })
+            .map(|library| library.id)
+            .collect();
+        if libraries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(registry) = ctx.data_opt::<Arc<PluginRegistry>>() else {
+            return Ok(Vec::new());
+        };
+        let (namespace, vector) = match embed_music_texts(registry, vec![text.to_string()]).await {
+            Ok(Some(mut outcome)) if !outcome.vectors.is_empty() => {
+                (outcome.namespace, outcome.vectors.remove(0))
+            }
+            Ok(_) => return Ok(Vec::new()),
+            Err(error) => {
+                tracing::warn!(%error, "sonic search: embedding the description failed");
+                return Err(async_graphql::Error::new(
+                    "searching music by its sound isn't available right now",
+                ));
+            }
+        };
+        let limit = first.unwrap_or(50).clamp(1, 200) as u32;
+        Ok(storage
+            .sonic_search(&libraries, &namespace, &vector, user.user_id, limit)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .map(|(work, _)| work)
+            .collect())
     }
 }
 

@@ -658,3 +658,175 @@ async fn mixes_follow_what_the_listener_plays_and_a_guest_dj_chimes_in() {
         "the DJ's rock pick goes in after the track playing"
     );
 }
+
+/// Records `vector` as what the sonic analysis heard of `track`.
+async fn heard(store: &TursoStore, track: WorkId, vector: [f32; 3]) {
+    let edition = store.editions_for_work(track).await.expect("editions")[0].id;
+    let file = store
+        .media_files_for_edition(edition)
+        .await
+        .expect("files")
+        .remove(0);
+    let recorded = store
+        .record_music_sonic(&noflex_storage::music_sonic::SonicRecord {
+            work: track,
+            file: file.id,
+            size_bytes: file.size_bytes,
+            mtime: file.mtime,
+            model: "sound".into(),
+            vector: Some(vector.to_vec()),
+            tags: vec![],
+            analysed_at: OffsetDateTime::now_utc(),
+        })
+        .await
+        .expect("record");
+    assert!(recorded);
+}
+
+#[tokio::test]
+async fn similar_tracks_are_only_those_the_caller_may_see() {
+    let store = Arc::new(TursoStore::open_temp().await.expect("store"));
+    store.migrate().await.expect("migrate");
+    let library = Library {
+        id: LibraryId::new(),
+        name: "Music".into(),
+        kind: LibraryKind::Music,
+        paths: vec!["/music".into()],
+        ..Default::default()
+    };
+    store.upsert_library(&library).await.expect("library");
+    let band = work(library.id, WorkKind::Artist, "Band", None);
+    let album = work(library.id, WorkKind::Album, "Album", Some(band.id));
+    for w in [&band, &album] {
+        store.upsert_work(w).await.expect("work");
+    }
+    let mut tracks = Vec::new();
+    for (n, title) in ["Seed", "Near", "Nearest"].into_iter().enumerate() {
+        tracks.push(
+            track(
+                &store,
+                library.id,
+                album.id,
+                (1, n as i32 + 1, title),
+                vec![],
+            )
+            .await,
+        );
+    }
+    heard(&store, tracks[0], [1.0, 0.0, 0.0]).await;
+    heard(&store, tracks[1], [0.6, 0.8, 0.0]).await;
+    heard(&store, tracks[2], [0.9, 0.0, 0.436]).await;
+    // The nearest is rated for adults, which the viewer may not see.
+    let adults = noflex_storage::domain::Tag {
+        id: noflex_core::TagId::new(),
+        namespace: "parental".into(),
+        slug: "explicit".into(),
+        display: "Explicit".into(),
+        parent_id: None,
+        metadata: json!({}).into(),
+    };
+    let clean = noflex_storage::domain::Tag {
+        id: noflex_core::TagId::new(),
+        slug: "clean".into(),
+        display: "Clean".into(),
+        ..adults.clone()
+    };
+    store.upsert_tag(&adults).await.expect("tag");
+    store.upsert_tag(&clean).await.expect("tag");
+    store
+        .assign_tag(
+            adults.id,
+            noflex_core::TagTarget::Work(tracks[2]),
+            1.0,
+            "provider:file",
+        )
+        .await
+        .expect("rating");
+    let mut users = Vec::new();
+    for (name, is_admin) in [("admin", true), ("viewer", false)] {
+        let id = UserId::new();
+        store
+            .upsert_user(&User {
+                id,
+                username: name.into(),
+                display_name: None,
+                password_hash: String::new(),
+                is_admin,
+                role: if is_admin {
+                    UserRole::Admin
+                } else {
+                    UserRole::User
+                },
+                created_at: OffsetDateTime::now_utc(),
+                avatar_updated_at: None,
+                has_pin: false,
+            })
+            .await
+            .expect("user");
+        users.push(RequestUser {
+            user_id: id,
+            is_admin,
+        });
+    }
+    store
+        .grant_library_access(users[1].user_id, library.id)
+        .await
+        .expect("grant");
+    store
+        .set_user_restrictions(&noflex_storage::domain::UserRestrictions {
+            user_id: users[1].user_id,
+            allowed_parental_rating_ids: vec![clean.id],
+            allow_unrated: true,
+            max_stream_bitrate_bps: None,
+            max_concurrent_transcodes: None,
+        })
+        .await
+        .expect("restrictions");
+    let schema = build_schema(SchemaContext {
+        storage: Some(store.clone()),
+        jwt: Some(Arc::new(
+            JwtConfig::dev(b"music-secret-32-bytes-for-tests!!").expect("jwt"),
+        )),
+        ..Default::default()
+    });
+    let similar = |user: RequestUser| {
+        let schema = schema.clone();
+        let seed = tracks[0];
+        async move {
+            let request = Request::new(
+                "query($seed: ID!, $album: ID!) {
+                    work(id: $seed) { similar { title } }
+                    album: work(id: $album) { similar { title } }
+                }",
+            )
+            .variables(async_graphql::Variables::from_json(
+                json!({ "seed": seed.to_string(), "album": album.id.to_string() }),
+            ))
+            .data(user);
+            let response = schema.execute(request).await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            let data = response.data.into_json().expect("json");
+            let titles = |value: &Value| -> Vec<String> {
+                value
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|w| w["title"].as_str().unwrap().to_string())
+                    .collect()
+            };
+            (
+                titles(&data["work"]["similar"]),
+                titles(&data["album"]["similar"]),
+            )
+        }
+    };
+    let (tracks_seen, albums_seen) = similar(users[0]).await;
+    assert_eq!(
+        tracks_seen,
+        ["Nearest", "Near"],
+        "nearest first, itself aside"
+    );
+    assert!(albums_seen.is_empty(), "no other album, and none heard yet");
+    let (tracks_seen, _) = similar(users[1]).await;
+    assert_eq!(tracks_seen, ["Near"]);
+}

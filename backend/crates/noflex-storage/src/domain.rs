@@ -3325,6 +3325,34 @@ impl Work {
             })
     }
 
+    /// What sounds most like this track, album or artist: works of its
+    /// kind in its library, nearest in sound first, as music's sonic
+    /// analysis hears them, leaving out a track's other copies. Empty for
+    /// anything else, and until the analysis has heard it. `first` defaults
+    /// to 20, max 100.
+    #[graphql(complexity = "5 + first.unwrap_or(20).clamp(1, 100) as usize * child_complexity")]
+    async fn similar(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        first: Option<i32>,
+    ) -> async_graphql::Result<Vec<Work>> {
+        let user = crate::access::request_user(ctx)?;
+        if !matches!(
+            self.kind,
+            WorkKind::Track | WorkKind::Album | WorkKind::Artist
+        ) {
+            return Ok(Vec::new());
+        }
+        let limit = first.unwrap_or(20).clamp(1, 100) as u32;
+        complex_storage(ctx)?
+            .sonically_similar(self.id, user.user_id, limit)
+            .await
+            .map_err(|e| {
+                tracing::error!(work = %self.id, error = %e, "similar works failed");
+                async_graphql::Error::new("storage error")
+            })
+    }
+
     /// The series this book belongs to, each with the book's place in it;
     /// a series' `works` are its books, whose own places order them. Empty
     /// for anything else.

@@ -65,6 +65,7 @@ fn media_column(facet: WorkFacet) -> Option<MediaColumn> {
         WorkFacet::Resolution => subtype("video_streams", "x.resolution", "1"),
         WorkFacet::DynamicRange => subtype("video_streams", "x.dynamic_range", "1"),
         WorkFacet::AudioLayout => subtype("audio_streams", "x.layout", "1"),
+        WorkFacet::AudioQuality => subtype("audio_streams", AUDIO_QUALITY, "1"),
         WorkFacet::VideoCodec => base("s.codec", "s.kind = 'video'"),
         WorkFacet::AudioCodec => base("s.codec", "s.kind = 'audio'"),
         WorkFacet::AudioLanguage => base("s.language", "s.kind = 'audio'"),
@@ -79,9 +80,15 @@ fn media_column(facet: WorkFacet) -> Option<MediaColumn> {
     })
 }
 
-const TAG_FACETS: [(WorkFacet, &str); 4] = [
+/// What an audio stream's quality reads as, for [`WorkFacet::AudioQuality`]:
+/// hi-res is lossless past what CD and 48 kHz video carry.
+const AUDIO_QUALITY: &str = "(CASE WHEN x.lossless = 0 THEN 'lossy' \
+    WHEN x.sample_rate > 48000 OR x.bit_depth > 16 THEN 'hires' ELSE 'lossless' END)";
+
+const TAG_FACETS: [(WorkFacet, &str); 5] = [
     (WorkFacet::Genre, "genre"),
     (WorkFacet::Mood, "mood"),
+    (WorkFacet::Style, "style"),
     (WorkFacet::Studio, "studio"),
     (WorkFacet::ContentRating, "parental"),
 ];
@@ -245,6 +252,28 @@ impl Compiler<'_> {
                 placeholders(1, titles.len())
             );
             return Ok(Some(self.scan(&sql, text_values(&titles)).await?));
+        }
+        if facet == WorkFacet::Artist {
+            let names = values
+                .iter()
+                .map(|name| name.to_lowercase())
+                .collect::<Vec<_>>();
+            let sql = format!(
+                "SELECT c.track_id, t.parent_id FROM music_track_artists c \
+                 JOIN works a ON a.id = c.artist_id JOIN works t ON t.id = c.track_id \
+                 WHERE LOWER(a.title) IN ({})",
+                placeholders(1, names.len())
+            );
+            return Ok(Some(self.scan(&sql, text_values(&names)).await?));
+        }
+        if facet == WorkFacet::AlbumType {
+            let sql = format!(
+                "SELECT m.work_id, t.id FROM music_albums m \
+                 LEFT JOIN works t ON t.parent_id = m.work_id \
+                 WHERE m.album_type IN ({})",
+                placeholders(1, values.len())
+            );
+            return Ok(Some(self.scan(&sql, text_values(values)).await?));
         }
         if facet == WorkFacet::Favorite {
             let viewer = self.viewer()?;
@@ -419,6 +448,39 @@ impl Compiler<'_> {
                     ])),
                     _ => Err(invalid()),
                 };
+            }
+            WorkFacet::MinPlays => {
+                let plays: i64 = value.parse().map_err(|_| invalid())?;
+                let viewer = self.viewer()?;
+                self.scan(
+                    "SELECT target_id FROM user_data WHERE user_id = ?1 \
+                     AND target_kind = 'work' AND play_count >= ?2",
+                    vec![viewer, Value::Integer(plays)],
+                )
+                .await?
+            }
+            WorkFacet::PlayedWithinDays => {
+                let days: i64 = value.parse().map_err(|_| invalid())?;
+                let since = OffsetDateTime::now_utc()
+                    .checked_sub(Duration::days(days))
+                    .ok_or_else(invalid)?;
+                let viewer = self.viewer()?;
+                self.scan(
+                    "SELECT target_id FROM user_data WHERE user_id = ?1 \
+                     AND target_kind = 'work' AND last_played >= ?2",
+                    vec![viewer, Value::Text(dt_to_text(since)?)],
+                )
+                .await?
+            }
+            WorkFacet::MinUserRating => {
+                let floor: f64 = value.parse().map_err(|_| invalid())?;
+                let viewer = self.viewer()?;
+                self.scan(
+                    "SELECT target_id FROM user_data WHERE user_id = ?1 \
+                     AND target_kind = 'work' AND rating >= ?2",
+                    vec![viewer, Value::Real(floor)],
+                )
+                .await?
             }
             _ => return Err(invalid()),
         };

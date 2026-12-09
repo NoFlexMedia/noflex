@@ -3085,7 +3085,24 @@ pub struct Playlist {
     pub overview: Option<String>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
+    /// A smart playlist's rules: its items are the tracks matching them for
+    /// whoever reads it, found as it's read. `None` for chosen items.
+    #[graphql(skip)]
+    #[serde(default)]
+    pub smart: Option<SmartRules>,
 }
+
+/// What a smart playlist holds: tracks matching `rules`, in `sort` order,
+/// at most `limit` of them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SmartRules {
+    pub rules: crate::query::WorkRules,
+    pub sort: crate::query::SortOrder,
+    pub limit: Option<u32>,
+}
+
+/// The most tracks a smart playlist with a limit holds: one page of them.
+pub const SMART_PLAYLIST_MAX: u32 = 500;
 
 /// One resolved playlist entry. Exactly one of `work` / `edition` is
 /// set; `kind` says which, so clients don't have to probe both.
@@ -4070,8 +4087,60 @@ impl Collection {
     }
 }
 
+impl Playlist {
+    /// A page of `smart`'s tracks as `user` may see them. With a limit, the
+    /// list is one page of at most that many, whatever `first` asks.
+    pub async fn smart_tracks<S: crate::Storage + ?Sized>(
+        &self,
+        storage: &S,
+        user: crate::RequestUser,
+        smart: &SmartRules,
+        first: u32,
+        after: Option<crate::query::PageCursor>,
+    ) -> async_graphql::Result<crate::query::ItemPage<Work>> {
+        let (limit, cursor) = match smart.limit {
+            // A limited list is its first page and nothing more.
+            Some(_) if after.is_some() => return Ok(crate::query::ItemPage::empty()),
+            Some(limit) => (limit.clamp(1, SMART_PLAYLIST_MAX), None),
+            None => (first, after),
+        };
+        let mut page = storage
+            .list_works(&crate::query::ListWorksQuery {
+                access_user_id: Some(user.user_id),
+                kinds: vec![WorkKind::Track],
+                rules: Some(smart.rules.clone()),
+                viewer: Some(user.user_id),
+                recursive: true,
+                sort: smart.sort,
+                limit,
+                cursor,
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| {
+                tracing::warn!(playlist = %self.id, error = %e, "smart playlist read failed");
+                async_graphql::Error::new(e.to_string())
+            })?;
+        if smart.limit.is_some() {
+            page.has_next = false;
+        }
+        Ok(page)
+    }
+}
+
 #[async_graphql::ComplexObject]
 impl Playlist {
+    /// Its items are the tracks matching rules, found as it's read.
+    async fn smart(&self) -> bool {
+        self.smart.is_some()
+    }
+
+    /// A smart playlist's rules, sort and limit, as set; null for chosen
+    /// items.
+    async fn smart_rules(&self) -> Option<async_graphql::Json<SmartRules>> {
+        self.smart.clone().map(async_graphql::Json)
+    }
+
     /// Visible entries in playlist order, hydrated. `first` defaults to
     /// `ITEM_PAGE_DEFAULT` (50), max `ITEM_PAGE_MAX` (100).
     #[graphql(
@@ -4095,6 +4164,23 @@ impl Playlist {
             return Ok(crate::connection::empty());
         }
         let resumed = window.after.is_some();
+        if let Some(smart) = &self.smart {
+            let page = self
+                .smart_tracks(storage.as_ref(), user, smart, window.first, window.after)
+                .await?;
+            let cursors = page.item_cursors.into_iter().map(|cursor| cursor.0);
+            let items = page.items.into_iter().map(|work| PlaylistItem {
+                target_id: work.id.into_uuid(),
+                kind: PlayTargetKind::Work,
+                work: Some(work),
+                edition: None,
+            });
+            return Ok(crate::connection::from_edges(
+                cursors.zip(items),
+                resumed,
+                page.has_next,
+            ));
+        }
         let page = storage
             .playlist_items(self.id, user, window.first, window.after)
             .await

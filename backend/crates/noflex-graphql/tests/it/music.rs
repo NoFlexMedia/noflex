@@ -213,6 +213,11 @@ fn request(f: &Fixture, user: UserId, query: &str, variables: Value) -> Request 
             user_id: user,
             is_admin: user == f.admin,
         })
+        .data(noflex_auth::Principal {
+            user_id: user,
+            is_admin: user == f.admin,
+            session_id: None,
+        })
 }
 
 async fn run(f: &Fixture, query: &str, variables: Value) -> Value {
@@ -439,4 +444,65 @@ async fn a_queue_plays_an_album_and_takes_changes_from_any_device() {
     )
     .await;
     assert_eq!(code, "\"NOT_FOUND\"");
+}
+
+#[tokio::test]
+async fn a_smart_playlist_holds_the_tracks_its_rules_match() {
+    let f = fixture().await;
+    let created = run(
+        &f,
+        r#"mutation {
+            createSmartPlaylist(
+                title: "Guest spots",
+                rules: { rules: [{ facet: ARTIST, values: ["guest"] }] },
+                sort: TITLE_ASC
+            ) { id smart smartRules items { edges { node { work { title } } } } }
+        }"#,
+        json!({}),
+    )
+    .await["createSmartPlaylist"]
+        .clone();
+    assert_eq!(created["smart"], json!(true));
+    let titles: Vec<_> = created["items"]["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["node"]["work"]["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Guest Spot", "Hit"]);
+    let id = created["id"].as_str().unwrap().to_string();
+
+    let queue = run(
+        &f,
+        "mutation($id: ID!) { createPlayQueue(source: { playlist: $id }) { title length } }",
+        json!({ "id": id }),
+    )
+    .await;
+    assert_eq!(
+        queue["createPlayQueue"],
+        json!({ "title": "Guest spots", "length": 2 })
+    );
+
+    let limited = run(
+        &f,
+        "mutation($id: ID!) { updateSmartPlaylist(id: $id, limit: 1) { items { edges { node { work { title } } } pageInfo { hasNextPage } } } }",
+        json!({ "id": id }),
+    )
+    .await;
+    assert_eq!(
+        limited["updateSmartPlaylist"]["items"],
+        json!({
+            "edges": [{ "node": { "work": { "title": "Guest Spot" } } }],
+            "pageInfo": { "hasNextPage": false },
+        })
+    );
+
+    let refused = fails(
+        &f,
+        f.admin,
+        "mutation($id: ID!, $w: ID!) { addPlaylistItems(id: $id, items: [{ kind: WORK, id: $w }]) { id } }",
+        json!({ "id": id, "w": f.hit.to_string() }),
+    )
+    .await;
+    assert!(refused.contains("rules"), "{refused}");
 }

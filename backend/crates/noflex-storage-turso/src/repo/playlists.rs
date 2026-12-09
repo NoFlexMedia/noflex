@@ -18,17 +18,16 @@ use crate::{
 };
 
 const INSERT: &str = "INSERT INTO playlists (\
-    id, owner_id, title, overview, created_at, updated_at\
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+    id, owner_id, title, overview, created_at, updated_at, smart_json\
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
 
 const UPDATE: &str = "UPDATE playlists SET \
-    owner_id = ?2, title = ?3, overview = ?4, created_at = ?5, updated_at = ?6 \
+    owner_id = ?2, title = ?3, overview = ?4, created_at = ?5, updated_at = ?6, smart_json = ?7 \
     WHERE id = ?1";
 
-const SELECT: &str =
-    "SELECT id, owner_id, title, overview, created_at, updated_at FROM playlists WHERE id = ?1";
+const SELECT: &str = "SELECT id, owner_id, title, overview, created_at, updated_at, smart_json FROM playlists WHERE id = ?1";
 
-const LIST_FOR_OWNER: &str = "SELECT id, owner_id, title, overview, created_at, updated_at FROM playlists \
+const LIST_FOR_OWNER: &str = "SELECT id, owner_id, title, overview, created_at, updated_at, smart_json FROM playlists \
     WHERE owner_id = ?1 AND (?2 IS NULL OR title > ?2 OR (title = ?2 AND id > ?3)) \
     ORDER BY title, id LIMIT ?4";
 
@@ -121,6 +120,10 @@ fn playlist_params(playlist: &Playlist) -> StorageResult<Vec<Value>> {
             .unwrap_or(Value::Null),
         Value::Text(dt_to_text(playlist.created_at)?),
         Value::Text(dt_to_text(playlist.updated_at)?),
+        match &playlist.smart {
+            Some(smart) => Value::Text(crate::convert::to_json(smart)?),
+            None => Value::Null,
+        },
     ])
 }
 
@@ -131,6 +134,7 @@ fn row_to_playlist(row: &turso::Row) -> StorageResult<Playlist> {
     let overview = row.get_value(3).map_err(map_turso)?;
     let created_at = row.get_value(4).map_err(map_turso)?;
     let updated_at = row.get_value(5).map_err(map_turso)?;
+    let smart = row.get_value(6).map_err(map_turso)?;
     Ok(Playlist {
         id: PlaylistId::from_uuid(blob_to_uuid(col_blob(&id)?)?),
         owner_id: UserId::from_uuid(blob_to_uuid(col_blob(&owner_id)?)?),
@@ -138,6 +142,8 @@ fn row_to_playlist(row: &turso::Row) -> StorageResult<Playlist> {
         overview: col_text_opt(&overview)?,
         created_at: text_to_dt(col_text(&created_at)?)?,
         updated_at: text_to_dt(col_text(&updated_at)?)?,
+        // Rules this build can't read count as none rather than failing the list.
+        smart: col_text_opt(&smart)?.and_then(|json| serde_json::from_str(&json).ok()),
     })
 }
 

@@ -244,6 +244,22 @@ pub enum WorkFacet {
     SubtitleCodec,
     /// Any spelling of a language code. Sidecar files count.
     SubtitleLanguage,
+    /// A `style` tag's slug: a music style, finer than a genre.
+    Style,
+    /// A music performer's name, ignoring case: tracks crediting them, and
+    /// the albums holding those tracks.
+    Artist,
+    /// An album's release type (`album`, `ep`, `single`, `compilation`,
+    /// `live`, `soundtrack`, `remix`, `other`), for the album and its tracks.
+    AlbumType,
+    /// `lossy`, `lossless`, or `hires` (lossless past 48 kHz or 16 bits).
+    AudioQuality,
+    /// Played at least this many times by the query's viewer.
+    MinPlays,
+    /// Played by the query's viewer within this many days.
+    PlayedWithinDays,
+    /// Rated at least this (0 to 10) by the query's viewer.
+    MinUserRating,
 }
 
 /// How several things combine.

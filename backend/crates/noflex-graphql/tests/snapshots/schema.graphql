@@ -4934,6 +4934,18 @@ type Mutation {
 	"""
 	createPlaylist(title: String!, overview: String): Playlist!
 	"""
+	Create a smart playlist owned by the caller: the tracks matching
+	`rules` for whoever plays it, in `sort` order (default newest added),
+	at most `limit` (at most 500) when given. Its items follow the
+	library as it changes.
+	"""
+	createSmartPlaylist(title: String!, rules: WorkRuleGroupInput!, sort: SortOrder, limit: Int): Playlist!
+	"""
+	Change a smart playlist's rules, sort or limit; `clearLimit` lifts
+	its limit. Owner or admin only.
+	"""
+	updateSmartPlaylist(id: ID!, rules: WorkRuleGroupInput, sort: SortOrder, limit: Int, clearLimit: Boolean! = false): Playlist!
+	"""
 	Rename / re-annotate a playlist. Owner or admin only.
 	"""
 	updatePlaylist(id: ID!, title: String, overview: String): Playlist!
@@ -8245,6 +8257,15 @@ type Playlist {
 	overview: String
 	createdAt: DateTime!
 	updatedAt: DateTime!
+	"""
+	Its items are the tracks matching rules, found as it's read.
+	"""
+	smart: Boolean!
+	"""
+	A smart playlist's rules, sort and limit, as set; null for chosen
+	items.
+	"""
+	smartRules: JSON
 	"""
 	Visible entries in playlist order, hydrated. `first` defaults to
 	`ITEM_PAGE_DEFAULT` (50), max `ITEM_PAGE_MAX` (100).
@@ -13217,6 +13238,36 @@ enum WorkFacet {
 	Any spelling of a language code. Sidecar files count.
 	"""
 	SUBTITLE_LANGUAGE
+	"""
+	A `style` tag's slug: a music style, finer than a genre.
+	"""
+	STYLE
+	"""
+	A music performer's name, ignoring case: tracks crediting them, and
+	the albums holding those tracks.
+	"""
+	ARTIST
+	"""
+	An album's release type (`album`, `ep`, `single`, `compilation`,
+	`live`, `soundtrack`, `remix`, `other`), for the album and its tracks.
+	"""
+	ALBUM_TYPE
+	"""
+	`lossy`, `lossless`, or `hires` (lossless past 48 kHz or 16 bits).
+	"""
+	AUDIO_QUALITY
+	"""
+	Played at least this many times by the query's viewer.
+	"""
+	MIN_PLAYS
+	"""
+	Played by the query's viewer within this many days.
+	"""
+	PLAYED_WITHIN_DAYS
+	"""
+	Rated at least this (0 to 10) by the query's viewer.
+	"""
+	MIN_USER_RATING
 }
 
 """

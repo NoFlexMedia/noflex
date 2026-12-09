@@ -11859,6 +11859,7 @@ fn make_playlist(owner_id: UserId, title: &str) -> Playlist {
         overview: None,
         created_at: now,
         updated_at: now,
+        smart: None,
     }
 }
 

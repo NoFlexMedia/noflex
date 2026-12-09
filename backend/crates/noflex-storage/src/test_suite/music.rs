@@ -15,6 +15,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     prune_work_walks_up_an_emptied_album(store).await;
     album_tracks_list_by_disc_then_number(store).await;
     play_queues_round_trip_and_refuse_stale_writes(store).await;
+    music_facets_filter_tracks(store).await;
 }
 
 struct Catalog {
@@ -389,4 +390,84 @@ async fn play_queues_round_trip_and_refuse_stale_writes<S: Storage + ?Sized>(sto
 
     store.delete_library(c.library).await.unwrap();
     store.delete_user(owner.id).await.unwrap();
+}
+
+async fn music_facets_filter_tracks<S: Storage + ?Sized>(store: &S) {
+    use crate::query::{ListWorksQuery, MatchMode, WorkFacet, WorkRule, WorkRules};
+
+    let c = catalog(store, "music-facets").await;
+    let featured = guest(store, c.track, "Featured Singer").await;
+    let album = MusicAlbum {
+        album_type: AlbumType::Live,
+        ..Default::default()
+    };
+    let credits = vec![
+        TrackArtist {
+            artist: c.artist,
+            role: CreditRole::Main,
+        },
+        TrackArtist {
+            artist: featured,
+            role: CreditRole::Featured,
+        },
+    ];
+    let track = MusicTrack {
+        work_id: c.track,
+        ..Default::default()
+    };
+    atomic(store, |tx| {
+        Box::pin(async move {
+            tx.set_music_album(c.album, &album).await?;
+            tx.set_music_track(&track, &credits).await
+        })
+    })
+    .await
+    .unwrap();
+    // A hi-res file: lossless past 48 kHz.
+    let edition = store.editions_for_work(c.track).await.unwrap()[0].id;
+    let mut file = store.media_files_for_edition(edition).await.unwrap()[0].clone();
+    file.probe = serde_json::json!({ "audio": [{
+        "codec": "flac", "channels": 2, "sample_rate": 96000, "bit_depth": 24
+    }] })
+    .into();
+    store.upsert_media_file(&file).await.unwrap();
+    let viewer = super::make_user("facet-viewer", false);
+    store.upsert_user(&viewer).await.unwrap();
+    store
+        .mark_played(viewer.id, noflex_core::PlayTarget::Work(c.track), true)
+        .await
+        .unwrap();
+
+    let library = store.get_work(c.track).await.unwrap().unwrap().library_id;
+    let tracks = |facet, value: &str| ListWorksQuery {
+        library: Some(library),
+        kinds: vec![WorkKind::Track],
+        rules: Some(WorkRules {
+            mode: MatchMode::All,
+            rules: vec![WorkRule {
+                facet,
+                values: vec![value.to_string()],
+                mode: MatchMode::Any,
+            }],
+            groups: vec![],
+        }),
+        viewer: Some(viewer.id),
+        recursive: true,
+        limit: 10,
+        ..Default::default()
+    };
+    for (facet, hit, miss) in [
+        (WorkFacet::Artist, "featured singer", "nobody"),
+        (WorkFacet::AlbumType, "live", "single"),
+        (WorkFacet::AudioQuality, "hires", "lossy"),
+        (WorkFacet::MinPlays, "1", "2"),
+        (WorkFacet::PlayedWithinDays, "1", "-1"),
+    ] {
+        let found = store.list_works(&tracks(facet, hit)).await.unwrap().items;
+        assert_eq!(found.len(), 1, "{facet:?} {hit}");
+        let none = store.list_works(&tracks(facet, miss)).await.unwrap().items;
+        assert!(none.is_empty(), "{facet:?} {miss}");
+    }
+    store.delete_library(c.library).await.unwrap();
+    store.delete_user(viewer.id).await.unwrap();
 }

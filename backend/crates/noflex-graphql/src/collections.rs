@@ -12,8 +12,8 @@ use async_graphql::{Context, ErrorExtensions as _, Object, connection::Connectio
 use noflex_core::{CollectionId, LibraryId, PlayTarget, PlaylistId, WorkId};
 use noflex_storage::{
     Storage, StorageError,
-    domain::{Collection, Playlist},
-    query::{ITEM_PAGE_DEFAULT, ITEM_PAGE_MAX},
+    domain::{Collection, Playlist, SMART_PLAYLIST_MAX, SmartRules},
+    query::{ITEM_PAGE_DEFAULT, ITEM_PAGE_MAX, SortOrder},
 };
 use time::OffsetDateTime;
 
@@ -388,8 +388,77 @@ impl CollectionsMutation {
             overview,
             created_at: now,
             updated_at: now,
+            smart: None,
         };
         storage.create_playlist(&playlist).await.map_err(gql_err)?;
+        Ok(playlist)
+    }
+
+    /// Create a smart playlist owned by the caller: the tracks matching
+    /// `rules` for whoever plays it, in `sort` order (default newest added),
+    /// at most `limit` (at most 500) when given. Its items follow the
+    /// library as it changes.
+    async fn create_smart_playlist(
+        &self,
+        ctx: &Context<'_>,
+        title: String,
+        rules: crate::browse::WorkRuleGroupInput,
+        sort: Option<SortOrder>,
+        limit: Option<u32>,
+    ) -> async_graphql::Result<Playlist> {
+        let principal = authed_principal(ctx)?;
+        let storage = storage(ctx)?;
+        if title.trim().is_empty() {
+            return Err(async_graphql::Error::new("title is required"));
+        }
+        let now = OffsetDateTime::now_utc();
+        let playlist = Playlist {
+            id: PlaylistId::new(),
+            owner_id: principal.user_id,
+            title,
+            overview: None,
+            created_at: now,
+            updated_at: now,
+            smart: Some(SmartRules {
+                rules: rules.into(),
+                sort: sort.unwrap_or_default(),
+                limit: limit.map(|l| l.clamp(1, SMART_PLAYLIST_MAX)),
+            }),
+        };
+        storage.create_playlist(&playlist).await.map_err(gql_err)?;
+        Ok(playlist)
+    }
+
+    /// Change a smart playlist's rules, sort or limit; `clearLimit` lifts
+    /// its limit. Owner or admin only.
+    async fn update_smart_playlist(
+        &self,
+        ctx: &Context<'_>,
+        id: PlaylistId,
+        rules: Option<crate::browse::WorkRuleGroupInput>,
+        sort: Option<SortOrder>,
+        limit: Option<u32>,
+        #[graphql(default)] clear_limit: bool,
+    ) -> async_graphql::Result<Playlist> {
+        let storage = storage(ctx)?;
+        let mut playlist = authed_playlist(ctx, storage, id).await?;
+        let Some(smart) = playlist.smart.as_mut() else {
+            return Err(async_graphql::Error::new("not a smart playlist"));
+        };
+        if let Some(rules) = rules {
+            smart.rules = rules.into();
+        }
+        if let Some(sort) = sort {
+            smart.sort = sort;
+        }
+        if let Some(limit) = limit {
+            smart.limit = Some(limit.clamp(1, SMART_PLAYLIST_MAX));
+        }
+        if clear_limit {
+            smart.limit = None;
+        }
+        playlist.updated_at = OffsetDateTime::now_utc();
+        storage.update_playlist(&playlist).await.map_err(gql_err)?;
         Ok(playlist)
     }
 
@@ -451,6 +520,11 @@ impl CollectionsMutation {
     ) -> async_graphql::Result<Playlist> {
         let storage = storage(ctx)?;
         let playlist = authed_playlist(ctx, storage, id).await?;
+        if playlist.smart.is_some() {
+            return Err(async_graphql::Error::new(
+                "a smart playlist's tracks follow its rules",
+            ));
+        }
         let targets = resolve_targets(ctx, storage, &items).await?;
         storage
             .set_playlist_items(playlist.id, &targets)
@@ -469,6 +543,11 @@ impl CollectionsMutation {
     ) -> async_graphql::Result<Playlist> {
         let storage = storage(ctx)?;
         let playlist = authed_playlist(ctx, storage, id).await?;
+        if playlist.smart.is_some() {
+            return Err(async_graphql::Error::new(
+                "a smart playlist's tracks follow its rules",
+            ));
+        }
         let targets = resolve_targets(ctx, storage, &items).await?;
         storage
             .append_playlist_items(playlist.id, &targets)

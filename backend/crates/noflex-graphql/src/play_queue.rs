@@ -305,6 +305,22 @@ async fn resolve(
                 .map_err(internal)?
                 .filter(|p| p.owner_id == user.user_id || user.is_admin)
                 .ok_or_else(|| async_graphql::Error::new("playlist not found"))?;
+            if let Some(smart) = &playlist.smart {
+                let mut tracks = Vec::new();
+                let mut cursor = None;
+                loop {
+                    let page = playlist
+                        .smart_tracks(storage, user, smart, 500, cursor)
+                        .await?;
+                    tracks.extend(page.items.iter().map(|w| w.id));
+                    cursor = page.next_cursor();
+                    if cursor.is_none() || tracks.len() >= MAX_QUEUE_ITEMS {
+                        break;
+                    }
+                }
+                tracks.truncate(MAX_QUEUE_ITEMS);
+                return Ok((tracks, playlist.title));
+            }
             let mut works = Vec::new();
             let mut cursor = None;
             loop {

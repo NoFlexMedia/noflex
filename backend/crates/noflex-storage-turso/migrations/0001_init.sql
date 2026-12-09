@@ -721,7 +721,10 @@ CREATE TABLE IF NOT EXISTS playlists (
     title      TEXT NOT NULL,
     overview   TEXT,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    -- A smart playlist's rules (`noflex_storage::domain::SmartRules`), whose
+    -- tracks are found as it's read; null for a list of chosen items.
+    smart_json TEXT
 );
 
 CREATE INDEX IF NOT EXISTS playlists_owner_title

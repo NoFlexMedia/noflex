@@ -1995,6 +1995,16 @@ pub trait Storage: Send + Sync + 'static {
         target: PlayTarget,
         favorite: bool,
     ) -> StorageResult<()>;
+    /// Rate `target` 0–10 for `user`, or clear the rating with `None`. The
+    /// rating counts as this server's from `now`, so an import's older one
+    /// doesn't win it back.
+    async fn set_rating(
+        &self,
+        user: UserId,
+        target: PlayTarget,
+        rating: Option<f32>,
+        now: time::OffsetDateTime,
+    ) -> StorageResult<()>;
     /// What `user` would pick back up, most recent activity first, at most
     /// `limit` entries: unfinished works with a saved position, plus the
     /// next episode of each series.

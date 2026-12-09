@@ -198,6 +198,30 @@ pub(crate) async fn write(
     Ok(())
 }
 
+/// Record when the user last rated `target` here, or forget it with the
+/// rating.
+pub(crate) async fn stamp_rated(
+    conn: &Connection,
+    user: UserId,
+    target: PlayTarget,
+    at: Option<OffsetDateTime>,
+) -> StorageResult<()> {
+    let (kind, id) = play_target_parts(&target);
+    conn.execute(
+        "UPDATE user_data SET rated_at = ?4 \
+         WHERE user_id = ?1 AND target_kind = ?2 AND target_id = ?3",
+        vec![
+            Value::Blob(uuid_to_blob(user.into_uuid())),
+            Value::Text(kind.to_string()),
+            Value::Blob(uuid_to_blob(id)),
+            optional_dt(at)?,
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
 pub(crate) async fn continue_watching(
     conn: &Connection,
     user: UserId,

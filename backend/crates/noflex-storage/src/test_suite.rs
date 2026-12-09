@@ -112,6 +112,7 @@ where
     subtitle_offsets_are_each_viewers_own(store).await;
     mark_played_play_count(store).await;
     set_favorite_roundtrip(store).await;
+    set_rating_roundtrip(store).await;
     continue_watching_resumes_unfinished_works(store).await;
     continue_watching_suggests_the_next_episode(store).await;
     continue_watching_handles_multi_episode_files(store).await;
@@ -3789,6 +3790,41 @@ async fn set_favorite_roundtrip<S: Storage + ?Sized>(store: &S) {
         .expect("favorite off");
     let off = store.user_data(user.id, target).await.expect("data");
     assert!(!off.favorite);
+
+    store.delete_work(work.id).await.ok();
+    store.delete_user(user.id).await.ok();
+    store.delete_library(library.id).await.ok();
+}
+
+async fn set_rating_roundtrip<S: Storage + ?Sized>(store: &S) {
+    let library = test_library("Rating Lib");
+    store.upsert_library(&library).await.expect("library");
+    let user = make_user("rating-user", false);
+    store.upsert_user(&user).await.expect("user");
+    let work = make_work(library.id, "Rated Track", OffsetDateTime::now_utc());
+    store.upsert_work(&work).await.expect("work");
+    let target = noflex_core::PlayTarget::Work(work.id);
+    let now = OffsetDateTime::now_utc();
+
+    store
+        .set_favorite(user.id, target, true)
+        .await
+        .expect("favorite");
+    store
+        .set_rating(user.id, target, Some(8.0), now)
+        .await
+        .expect("rate");
+    let rated = store.user_data(user.id, target).await.expect("data");
+    assert_eq!(rated.rating, Some(8.0));
+    assert!(rated.favorite, "rating leaves the favorite alone");
+
+    store
+        .set_rating(user.id, target, None, now)
+        .await
+        .expect("clear");
+    let cleared = store.user_data(user.id, target).await.expect("data");
+    assert_eq!(cleared.rating, None);
+    assert!(cleared.favorite);
 
     store.delete_work(work.id).await.ok();
     store.delete_user(user.id).await.ok();

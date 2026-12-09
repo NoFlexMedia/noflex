@@ -713,6 +713,37 @@ impl PlaybackMutation {
         }
         storage.user_data(user, target).await.map_err(gql_err)
     }
+
+    /// Rate a work or edition from 0 to 10 (five stars are 2, 4, … 10), or
+    /// clear the rating with `null`.
+    async fn set_rating(
+        &self,
+        ctx: &Context<'_>,
+        target: PlayTargetInput,
+        rating: Option<f64>,
+    ) -> async_graphql::Result<UserData> {
+        let user = authed_user(ctx)?;
+        if let Some(r) = rating
+            && !(0.0..=10.0).contains(&r)
+        {
+            return Err(async_graphql::Error::new("a rating is from 0 to 10"));
+        }
+        let storage = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        let target = target.to_play_target()?;
+        authorize_target(ctx, storage, target).await?;
+        storage
+            .set_rating(
+                user,
+                target,
+                rating.map(|r| r as f32),
+                time::OffsetDateTime::now_utc(),
+            )
+            .await
+            .map_err(gql_err)?;
+        storage.user_data(user, target).await.map_err(gql_err)
+    }
 }
 
 /// The caller's device label from their auth session row. Best-effort:

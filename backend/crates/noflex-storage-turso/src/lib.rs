@@ -2680,6 +2680,20 @@ impl Storage for TursoStore {
             repo::user_data::write(conn, user, target, &data).await
         })
     }
+    async fn set_rating(
+        &self,
+        user: UserId,
+        target: PlayTarget,
+        rating: Option<f32>,
+        now: time::OffsetDateTime,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| async {
+            let mut data = repo::user_data::get(conn, user, target).await?;
+            data.rating = rating;
+            repo::user_data::write(conn, user, target, &data).await?;
+            repo::user_data::stamp_rated(conn, user, target, rating.map(|_| now)).await
+        })
+    }
     async fn continue_watching(
         &self,
         user: UserId,

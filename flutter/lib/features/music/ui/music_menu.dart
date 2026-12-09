@@ -12,6 +12,7 @@ import '../../../models/work.dart';
 import '../../../services/watch_state.dart';
 import '../../../widgets/nf_overlays.dart';
 import '../offline/music_offline.dart';
+import 'mix_builder.dart';
 import 'music_playlists.dart';
 import '../music_models.dart';
 import '../music_service.dart';
@@ -23,6 +24,7 @@ enum _Act {
   next,
   queue,
   radio,
+  mix,
   album,
   artist,
   download,
@@ -78,6 +80,12 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
           _Act.radio,
           'Start radio',
           leading: icon(PhosphorIconsRegular.radio),
+        ),
+      if (online)
+        NfOption(
+          _Act.mix,
+          'Add to mix',
+          leading: icon(PhosphorIconsRegular.circlesThreePlus),
         ),
       if (isTrack && work.parentId != null)
         NfOption(
@@ -138,6 +146,8 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
       await music.add(sourceOf(work), next: false);
     case _Act.radio:
       await music.startRadio(work);
+    case _Act.mix:
+      addToMix(work);
     case _Act.download:
       await offline.keepWork(work, track: track);
     case _Act.undownload:

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/music_track_fields.graphql'
+#import 'fragments/music_album_fields.graphql'
+# The mix builder's search: artists, albums and tracks whose names match.
+query MusicSeedSearch($rules: WorkRuleGroupInput!) {
+  artists: works(filter: { kinds: [ARTIST], hasChildren: true, rules: $rules }, sort: TITLE_ASC, first: 6) {
+    nodes { ...WorkCard }
+  }
+  albums: works(filter: { kinds: [ALBUM], rules: $rules }, sort: TITLE_ASC, first: 8) {
+    nodes { ...MusicAlbumFields }
+  }
+  tracks: works(filter: { kinds: [TRACK], rules: $rules }, sort: TITLE_ASC, first: 12) {
+    nodes { ...MusicTrackFields }
+  }
+}

@@ -2,7 +2,8 @@
 //
 // Finding something to play: the mixes made from the listener's listening,
 // stations by genre, mood, style and decade, Sonic Adventure (a journey
-// between two tracks) and Sonic Sage (music for a description). Each starts
+// between two tracks), Sonic Sage (music for a description) and the mix
+// builder. Each starts
 // a server queue; a station keeps itself going.
 
 import 'dart:async';
@@ -37,6 +38,7 @@ import '../../../widgets/nf_overlays.dart';
 import '../music_models.dart';
 import '../music_service.dart';
 import '../offline/music_offline.dart';
+import 'mix_builder.dart';
 import 'music_widgets.dart';
 
 /// One mix Home offers: a station, or a fixed list of tracks.
@@ -391,6 +393,14 @@ class RadioSection extends StatelessWidget {
                 label: 'Sonic Sage',
                 icon: const Icon(PhosphorIconsRegular.magicWand, size: 16),
                 onPressed: () => unawaited(openSonicSage()),
+              ),
+              NfButton(
+                label: 'Mix builder',
+                icon: const Icon(
+                  PhosphorIconsRegular.circlesThreePlus,
+                  size: 16,
+                ),
+                onPressed: () => unawaited(openMixBuilder()),
               ),
             ],
           ),

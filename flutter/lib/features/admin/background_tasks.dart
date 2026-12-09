@@ -26,6 +26,7 @@ const taskLabels = {
   'PHOTO_ENCRYPTION': 'Photos encryption',
   'ACCOUNT_PURGE': 'Deleted accounts',
   'PLUGIN_EVENT_RETENTION': 'Plugin event cleanup',
+  'MUSIC_LOUDNESS': 'Music loudness',
 };
 
 const taskAbout = {
@@ -69,6 +70,9 @@ const taskAbout = {
       'Removes the activity and files deleted accounts left behind.',
   'PLUGIN_EVENT_RETENTION':
       'Removes expired plugin notifications and idle delivery cursors.',
+  'MUSIC_LOUDNESS':
+      'Measures each track’s loudness, so music plays at one level and '
+      'sweet fades follow how tracks end and begin.',
 };
 
 const stepLabels = {
@@ -101,6 +105,7 @@ const stepLabels = {
   'CONVERTING_PHOTOS': 'Encrypting or decrypting photos',
   'PURGING_ACCOUNTS': 'Removing what deleted accounts left',
   'PRUNING_PLUGIN_EVENTS': 'Pruning plugin events',
+  'MEASURING_LOUDNESS': 'Measuring loudness',
 };
 
 /// The title a run has in hand, as its label needs it.

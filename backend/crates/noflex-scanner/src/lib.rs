@@ -19,6 +19,7 @@ mod artwork;
 pub mod book_layout;
 mod books;
 pub mod ffprobe;
+pub mod music_tags;
 pub mod parser;
 mod prefetch;
 pub mod registry;

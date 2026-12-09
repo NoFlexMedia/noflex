@@ -185,11 +185,28 @@ async fn album_and_artist_artwork() {
     scan(&h).await;
 
     assert_eq!(
-        art(&h, &key("album", &h, &slugify("Miles Davis/Kind of Blue"))).await,
+        art(
+            &h,
+            &format!(
+                "music:album:{}:{}/{}",
+                h.library_id.into_uuid(),
+                slugify("Miles Davis"),
+                slugify("Kind of Blue")
+            )
+        )
+        .await,
         expect(&[("primary", "Miles Davis/Kind of Blue/cover.jpg")])
     );
     assert_eq!(
-        art(&h, &key("artist", &h, &slugify("Miles Davis"))).await,
+        art(
+            &h,
+            &format!(
+                "music:artist:{}:{}",
+                h.library_id.into_uuid(),
+                slugify("Miles Davis")
+            )
+        )
+        .await,
         expect(&[
             ("primary", "Miles Davis/artist.jpg"),
             ("backdrop", "Miles Davis/fanart.jpg"),

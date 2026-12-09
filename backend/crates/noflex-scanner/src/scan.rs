@@ -48,6 +48,7 @@ use crate::{
 };
 
 mod books;
+mod music;
 
 static SCAN_LOCKS: LazyLock<Mutex<HashMap<LibraryId, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -183,10 +184,16 @@ impl<'a> ScanRun<'a> {
                     stopped = true;
                     break 'roots;
                 }
-                if let Ok(c) = &classified {
-                    self.claim_artwork(&vf.path, c);
-                }
                 let probe = probes.take(&vf.path).await;
+                match &classified {
+                    Ok(Classified::Music(c)) => {
+                        let fresh = probe.as_ref().and_then(|p| p.as_ref().ok());
+                        let tags = self.music_tags(&vf.path, fresh);
+                        self.claim_music_artwork(&vf.path, c, &tags);
+                    }
+                    Ok(c) => self.claim_artwork(&vf.path, c),
+                    Err(_) => {}
+                }
                 if let Err(err) = self.handle_file(&vf, classified, probe).await {
                     tracing::warn!(path = ?vf.path, %err, "scan: file errored");
                     self.summary.errored += 1;
@@ -348,6 +355,14 @@ impl<'a> ScanRun<'a> {
             })
             .collect();
         let target_work = plan.work_id;
+        let refreshed_works: Vec<WorkId> = plan
+            .writes
+            .iter()
+            .filter_map(|op| match op {
+                WriteOp::UpdateWork(w) => Some(w.id),
+                _ => None,
+            })
+            .collect();
         let id = PluginEventId::default();
         let library = self.library.id;
         let planned_editions: Vec<EditionId> = plan
@@ -366,7 +381,25 @@ impl<'a> ScanRun<'a> {
                 let mut change = None;
                 for op in writes {
                     match op {
-                        WriteOp::Work(w) => tx.upsert_work(&w).await?,
+                        WriteOp::Work(w) | WriteOp::UpdateWork(w) => tx.upsert_work(&w).await?,
+                        WriteOp::MusicAlbum(album, info) => {
+                            tx.set_music_album(album, &info).await?
+                        }
+                        WriteOp::MusicTrack(track, artists) => {
+                            pruned.extend(tx.set_music_track(&track, &artists).await?);
+                        }
+                        WriteOp::FileTags(target, tags) => {
+                            tx.replace_provider_tags(
+                                target,
+                                books::FILE_TAG_SOURCE,
+                                &tags,
+                                |_, _| None,
+                            )
+                            .await?;
+                        }
+                        WriteOp::PruneWork(work) => {
+                            pruned.extend(tx.prune_work(work).await?.removed_works);
+                        }
                         WriteOp::Edition(e) => {
                             let planned = e.id;
                             let actual = tx.upsert_edition(&e).await?;
@@ -401,6 +434,7 @@ impl<'a> ScanRun<'a> {
             self.removed_works.extend(pruned);
         }
 
+        self.updated_works.extend(refreshed_works);
         if existing_mf.is_some() {
             self.summary.updated += 1;
             self.updated_works.insert(target_work);
@@ -437,24 +471,11 @@ impl<'a> ScanRun<'a> {
         existing: Option<&MediaFile>,
     ) -> anyhow::Result<Option<TargetPlan>> {
         let size_bytes = vf.meta.len();
-        let target = match classified {
-            Classified::Movie(c) => self.plan_movie_from(c).await?,
-            Classified::Episode(c) => self.plan_episode_from(c).await?,
-            Classified::Music(c) => self.plan_music_from(c).await?,
-            Classified::Photo(c) => self.plan_photo_from(c).await?,
-        };
-        let work_id = target.work_id;
-        let edition_id = target.edition_id;
-        let part_index = target.part_index;
-
         // An unchanged file is only here to be re-planned: keep its probe,
         // and skip it entirely when its target hasn't moved.
         let unchanged =
             existing.filter(|prev| prev.mtime == mtime && prev.size_bytes == size_bytes);
         let probe = match unchanged {
-            Some(prev) if prev.edition_id == edition_id && prev.part_index == part_index => {
-                return Ok(None);
-            }
             Some(prev) => ProbeReport::deserialize(&prev.probe.0).ok(),
             // Best-effort probe. Failure to run ffprobe (binary missing,
             // timeout, parse error) is logged and the scan continues
@@ -466,6 +487,26 @@ impl<'a> ScanRun<'a> {
             .inspect_err(|err| tracing::warn!(path = %path_str, %err, "scan: ffprobe failed"))
             .ok(),
         };
+        // Music is filed by what its tags say, so it's planned from the probe.
+        let target = match classified {
+            Classified::Movie(c) => self.plan_movie_from(c).await?,
+            Classified::Episode(c) => self.plan_episode_from(c).await?,
+            Classified::Music(c) => {
+                let tags = crate::music_tags::MusicTags::read(
+                    &probe.as_ref().map(|p| p.tags.clone()).unwrap_or_default(),
+                );
+                self.plan_music_from(c, &tags, &vf.path).await?
+            }
+            Classified::Photo(c) => self.plan_photo_from(c).await?,
+        };
+        let work_id = target.work_id;
+        let edition_id = target.edition_id;
+        let part_index = target.part_index;
+        if unchanged
+            .is_some_and(|prev| prev.edition_id == edition_id && prev.part_index == part_index)
+        {
+            return Ok(None);
+        }
 
         let id = existing.map(|m| m.id).unwrap_or_default();
         // Keep the probe on the media row too (not just overlaid
@@ -529,7 +570,10 @@ impl<'a> ScanRun<'a> {
                 .map(Classified::Movie)
                 .ok_or_else(|| anyhow::anyhow!("can't classify movie: {path:?}")),
             LibraryKind::Shows => episode(path),
+            // A file the path says nothing of is still a track: its tags
+            // name what it is.
             LibraryKind::Music => classify_music(path, roots)
+                .or_else(|| loose_music(path))
                 .map(Classified::Music)
                 .ok_or_else(|| anyhow::anyhow!("can't classify music track: {path:?}")),
             LibraryKind::Photos => classify_photo(path, roots)
@@ -602,16 +646,8 @@ impl<'a> ScanRun<'a> {
                     );
                 }
             }
-            Classified::Music(c) => {
-                let keys = MusicKeys::new(self.library.id, c, roots);
-                // `Artist/NN - Track.ext` has no album folder of its own.
-                if c.album_path != c.artist_path {
-                    self.art
-                        .add(&c.album_path, ArtRole::AlbumFolder, &keys.album);
-                }
-                self.art
-                    .add(&c.artist_path, ArtRole::ArtistFolder, &keys.artist);
-            }
+            // Claimed with its tags, in `claim_music_artwork`.
+            Classified::Music(_) => {}
             Classified::Photo(_) => {}
         }
     }
@@ -776,65 +812,6 @@ impl<'a> ScanRun<'a> {
             work_id,
             edition_id,
             part_index: classification.parsed.part.unwrap_or(0),
-            writes,
-        })
-    }
-
-    async fn plan_music_from(&mut self, c: MusicClassification) -> anyhow::Result<PlannedTarget> {
-        let keys = MusicKeys::new(self.library.id, &c, &self.library_roots);
-        let (artist_id, artist_writes) = self
-            .plan_work_node(
-                &keys.artist,
-                WorkKind::Artist,
-                c.artist.clone(),
-                slugify(&c.artist),
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
-            .await?;
-
-        let (album_id, album_writes) = self
-            .plan_work_node(
-                &keys.album,
-                WorkKind::Album,
-                c.album.clone(),
-                slugify(&c.album),
-                Some(artist_id),
-                None,
-                None,
-                None,
-                None,
-            )
-            .await?;
-
-        let (track_id, track_writes) = self
-            .plan_work_node(
-                &keys.track,
-                WorkKind::Track,
-                c.track.clone(),
-                slugify(&c.track),
-                Some(album_id),
-                None,
-                c.track_number.map(|n| n as i32),
-                None,
-                None,
-            )
-            .await?;
-        let (edition_id, edition_write) = self.plan_edition(track_id, "Default").await?;
-
-        let mut writes = artist_writes;
-        writes.extend(album_writes);
-        writes.extend(track_writes);
-        if let Some(edition) = edition_write {
-            writes.push(WriteOp::Edition(edition));
-        }
-        Ok(PlannedTarget {
-            work_id: track_id,
-            edition_id,
-            part_index: 0,
             writes,
         })
     }
@@ -1078,9 +1055,24 @@ enum Classified {
 }
 
 enum WriteOp {
+    /// A work new to the library.
     Work(Work),
+    /// A work already stored, changed.
+    UpdateWork(Work),
     Edition(Edition),
     MediaFile(MediaFile),
+    MusicAlbum(WorkId, noflex_storage::music::MusicAlbum),
+    MusicTrack(
+        noflex_storage::music::MusicTrack,
+        Vec<noflex_storage::music::TrackArtist>,
+    ),
+    /// The file's own tags for a work, replacing what the file said before.
+    FileTags(
+        noflex_core::TagTarget,
+        Vec<noflex_storage::domain::ProviderTag>,
+    ),
+    /// A work that may have been left empty.
+    PruneWork(WorkId),
 }
 
 /// What a probed file says about its whole edition: how long it runs and its
@@ -1165,30 +1157,20 @@ impl EpisodeKeys {
 }
 
 /// Scan keys of the artist / album / track works a music file lands under.
-struct MusicKeys {
-    artist: String,
-    album: String,
-    track: String,
-}
-
-impl MusicKeys {
-    fn new(library_id: LibraryId, c: &MusicClassification, roots: &[PathBuf]) -> Self {
-        let lib_uuid = library_id.into_uuid();
-        Self {
-            artist: format!(
-                "fs:artist:{lib_uuid}:{}",
-                relative_slug(&c.artist_path, roots)
-            ),
-            album: format!(
-                "fs:album:{lib_uuid}:{}",
-                relative_slug(&c.album_path, roots)
-            ),
-            track: format!(
-                "fs:track:{lib_uuid}:{}",
-                relative_slug(&c.track_path, roots)
-            ),
-        }
-    }
+/// A track whose path follows no layout: just its own name, under the
+/// folder it sits in, for its tags to file properly.
+fn loose_music(path: &Path) -> Option<MusicClassification> {
+    let stem = path.file_stem()?.to_str()?;
+    let dir = path.parent()?.to_path_buf();
+    Some(MusicClassification {
+        artist: String::new(),
+        album: String::new(),
+        track: stem.trim().to_string(),
+        track_number: None,
+        artist_path: dir.clone(),
+        album_path: dir,
+        track_path: path.with_extension(""),
+    })
 }
 
 fn title_or_fallback(title: &str, fallback: &str) -> String {

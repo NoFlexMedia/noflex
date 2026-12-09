@@ -18,7 +18,10 @@ pub const VIDEO_EXTS: &[&str] = &[
     "mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "wmv", "flv", "ogv", "asf", "mxf", "mpeg",
     "vob", "3gp",
 ];
-pub const AUDIO_EXTS: &[&str] = &["flac", "mp3", "m4a", "ogg", "opus", "wav"];
+pub const AUDIO_EXTS: &[&str] = &[
+    "flac", "mp3", "m4a", "ogg", "oga", "opus", "wav", "aif", "aiff", "aifc", "wv", "ape", "dsf",
+    "dff", "mka", "caf", "wma", "tta", "mpc", "alac",
+];
 pub const PHOTO_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "heic", "heif", "tif", "tiff"];
 /// Folders Plex keeps a film's or a show's extras in, lower-case. NoFlex
 /// has no extras, and a file in one is neither an episode nor a film (it

@@ -26,6 +26,7 @@ The Wasmtime runtime that loads, dispatches and audits plugins, and the services
 
 - **Reading a job never runs or rewrites it** (`src/analysis.rs`): status and results come from storage after an access check; only the worker resolves sources, checks freshness and advances jobs.
 - **A job's audio decodes once while it reads on** (`noflex-server/src/plugin_media/sessions.rs`); every read still re-authorizes, and ffmpeg reads only the already-open descriptor.
+- **A track's loudness outlives its job** (`Storage::keep_media_loudness`, from `noflex-server/src/music_loudness.rs`): the sweep keeps each result per file and deletes the job, so a whole library isn't rechecked hourly. Read a track's loudness from `media_loudness`, never from jobs.
 
 ## Grants
 

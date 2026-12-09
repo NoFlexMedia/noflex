@@ -9,6 +9,7 @@
   import State from "$components/State.svelte";
   import SortBar from "$components/music/browse/SortBar.svelte";
   import TrackList from "$components/music/browse/TrackList.svelte";
+  import TrackSkeleton from "$components/music/browse/TrackSkeleton.svelte";
 
   let { data: route } = $props();
   let works = $derived(route.tracks);
@@ -37,7 +38,7 @@
 {#if failure($works) && !items.length}
   <State kind="error" title="Couldn’t open this page" message={failure($works)} action={() => refetch(works)} />
 {:else if loading && !items.length}
-  <div class="rows" aria-busy="true">{#each Array(12) as _}<div class="skeleton row"></div>{/each}</div>
+  <div aria-busy="true"><TrackSkeleton count={12} art /></div>
 {:else if !items.length}
   <State icon={MusicNotes} title="No tracks yet" message="Tracks show here once a music library has been scanned." />
 {:else}
@@ -48,8 +49,6 @@
 {/if}
 
 <style>
-  .rows { display: grid; gap: 8px; }
-  .row { height: 52px; border-radius: var(--r-s); }
   .refreshing { opacity: 0.55; transition: opacity var(--t); }
   .sentinel { display: grid; place-items: center; height: 120px; }
 </style>

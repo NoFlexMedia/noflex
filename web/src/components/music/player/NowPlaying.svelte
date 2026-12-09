@@ -14,14 +14,10 @@
   import GearSix from "phosphor-svelte/lib/GearSix";
   import Devices from "phosphor-svelte/lib/Devices";
   import Microphone from "phosphor-svelte/lib/MicrophoneStage";
-  import Pause from "phosphor-svelte/lib/Pause";
-  import Play from "phosphor-svelte/lib/Play";
   import Queue from "phosphor-svelte/lib/Queue";
   import Repeat from "phosphor-svelte/lib/Repeat";
   import RepeatOnce from "phosphor-svelte/lib/RepeatOnce";
   import Shuffle from "phosphor-svelte/lib/Shuffle";
-  import SkipBack from "phosphor-svelte/lib/SkipBack";
-  import SkipForward from "phosphor-svelte/lib/SkipForward";
   import SpeakerHigh from "phosphor-svelte/lib/SpeakerHigh";
   import SpeakerX from "phosphor-svelte/lib/SpeakerX";
   import X from "phosphor-svelte/lib/X";
@@ -38,12 +34,19 @@
   import { offline, STATION_HOURS } from "$lib/music/offline/offline.svelte.js";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
+  import Heart from "$components/music/Heart.svelte";
   import Art from "./Art.svelte";
+  import TransportButton from "./TransportButton.svelte";
   import DevicesPanel from "./DevicesPanel.svelte";
   import LyricsPanel from "./LyricsPanel.svelte";
   import QueuePanel from "./QueuePanel.svelte";
 
   let track = $derived(music.current?.track);
+
+  /** The next cover settles in from slightly large as the last one fades under it. */
+  function arrive(node, { duration }) {
+    return { duration, easing: expoOut, css: (t) => `opacity: ${t}; transform: scale(${1.04 - 0.04 * t})` };
+  }
   let artists = $derived((track?.musicTrack?.artists ?? []).filter((credit) => credit.role === "MAIN"));
   let featured = $derived((track?.musicTrack?.artists ?? []).filter((credit) => credit.role === "FEATURED"));
   let cover = $derived(coverOf(track));
@@ -124,7 +127,7 @@
     <div class="stage">
       <div class="now">
         <div class="art" class:playing={music.playing} class:covered={!!panel}>
-          {#key music.current?.itemId}<span class="layer" transition:fade={{ duration: motionMs(music.fading ? 900 : 320) }}><Art work={track} size={440} eager /></span>{/key}
+          {#key music.current?.itemId}<span class="layer" in:arrive={{ duration: motionMs(music.fading ? 900 : 420) }} out:fade={{ duration: motionMs(music.fading ? 900 : 420) }}><Art work={track} size={440} eager /></span>{/key}
         </div>
 
         <div class="titles">
@@ -147,11 +150,9 @@
 
         <div class="transport">
           <button class="icon-btn lg" aria-label="Shuffle" aria-pressed={!!music.queue?.shuffle} onclick={() => setShuffle(!music.queue?.shuffle)}><Shuffle size={22} /></button>
-          <button class="icon-btn lg" aria-label="Previous" onclick={previous}><SkipBack size={26} weight="fill" /></button>
-          <button class="playpause" aria-label={music.playing ? "Pause" : "Play"} onclick={toggle}>
-            {#if music.waiting && music.playing}<span class="spinner"></span>{:else if music.playing}<Pause size={30} weight="fill" />{:else}<Play size={30} weight="fill" />{/if}
-          </button>
-          <button class="icon-btn lg" aria-label="Next" onclick={next}><SkipForward size={26} weight="fill" /></button>
+          <TransportButton kind="previous" size="lg" />
+          <TransportButton kind="play" size="hero" />
+          <TransportButton kind="next" size="lg" />
           <button class="icon-btn lg" aria-label={music.queue?.repeat === "ONE" ? "Repeat this track" : music.queue?.repeat === "ALL" ? "Repeat the queue" : "Repeat"} aria-pressed={music.queue?.repeat !== "OFF"} onclick={cycleRepeat}>
             {#if music.queue?.repeat === "ONE"}<RepeatOnce size={22} />{:else}<Repeat size={22} />{/if}
           </button>
@@ -160,6 +161,7 @@
         {#if music.blocked}<p class="blocked">Press play to start: the browser holds sound back until this page is used.</p>{/if}
 
         <div class="tools">
+          <Heart work={track} size={20} class="love" />
           {#if hasLyrics}<button class="tool" class:on={panel === "lyrics"} aria-pressed={panel === "lyrics"} onclick={() => togglePanel("lyrics")}><Microphone size={18} />Lyrics</button>{/if}
           <button class="tool" class:on={panel === "queue"} aria-pressed={panel === "queue"} onclick={() => togglePanel("queue")}><Queue size={18} />Queue</button>
           <button class="tool" class:on={panel === "devices" || !!music.remote} aria-pressed={panel === "devices"} onclick={() => togglePanel("devices")}><Devices size={18} />Devices</button>
@@ -193,7 +195,9 @@
 
 <style>
   .full { position: fixed; inset: 0; z-index: 90; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg); overflow: hidden; }
-  .glow { position: absolute; inset: -12%; z-index: 0; opacity: 0.55; filter: blur(90px) saturate(1.6); pointer-events: none; background: rgb(var(--tint, var(--ambient)) / 0.35); }
+  .glow { position: absolute; inset: -12%; z-index: 0; opacity: 0.55; filter: blur(90px) saturate(1.6); pointer-events: none; background-color: rgb(var(--tint, var(--ambient)) / 0.35); transition: background-color 1.2s var(--ease-out); }
+  /* The art's colour washes up from the foot, following each new cover. */
+  .full::before { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; background-color: rgb(var(--tint, var(--ambient)) / 0.16); mask-image: linear-gradient(to top, black, transparent 70%); transition: background-color 1.2s var(--ease-out); }
   .glow img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .glow::after { content: ""; position: absolute; inset: 0; background: radial-gradient(70% 60% at 50% 30%, transparent, var(--bg) 88%); }
   .full > :not(.glow) { position: relative; z-index: 1; }
@@ -223,9 +227,6 @@
   .times { display: flex; justify-content: space-between; color: var(--text-3); font-size: 0.8rem; }
   .transport { display: flex; align-items: center; justify-content: center; gap: clamp(6px, 2vw, 16px); }
   .icon-btn.lg { width: 54px; height: 54px; }
-  .playpause { display: grid; place-items: center; width: 74px; height: 74px; border-radius: 50%; background: var(--text); color: var(--bg); transition: transform var(--t-release) var(--ease-spring), background var(--t); }
-  .playpause:hover { background: var(--accent); color: var(--accent-ink); }
-  .playpause:active { transform: scale(var(--press-small)); transition-duration: var(--t-press); }
   .blocked { color: var(--warning); font-size: 0.86rem; text-align: center; }
   .tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
   .tool { display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px; border-radius: 99px; background: var(--surface-2); color: var(--text-2); font-size: 0.86rem; font-weight: 600; transition: background var(--t), color var(--t), transform var(--t-release) var(--ease-spring); }

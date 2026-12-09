@@ -16,6 +16,7 @@
   import MusicRail from "./browse/MusicRail.svelte";
   import TrackList from "./browse/TrackList.svelte";
   import DownloadButton from "./offline/DownloadButton.svelte";
+  import TrackSkeleton from "$components/music/browse/TrackSkeleton.svelte";
 
   /** An artist's page (DESIGN.md Music). `work` is the title page's `WorkFull`. */
   let { work } = $props();
@@ -72,7 +73,7 @@
   {#if failure($store) && !data}
     <State kind="error" title="This artist’s music didn’t load" message={failure($store)} action={() => refetch(store)} compact />
   {:else if !data}
-    <div class="rows" aria-busy="true">{#each Array(5) as _}<div class="skeleton row"></div>{/each}</div>
+    <div aria-busy="true"><TrackSkeleton count={5} art /></div>
   {:else}
     {#if top.length}
       <section>
@@ -104,8 +105,6 @@
   h2 { font-size: 1.18rem; margin-bottom: 14px; }
   .toggle { margin: 8px 0 0 8px; }
   .music-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(132px, 15vw, 186px), 1fr)); gap: clamp(16px, 1.8vw, 26px) clamp(12px, 1.4vw, 20px); }
-  .rows { display: grid; gap: 8px; }
-  .row { height: 52px; border-radius: var(--r-s); }
   @media (max-width: 599px) {
     .head { justify-content: center; text-align: center; }
     .info { justify-items: center; }

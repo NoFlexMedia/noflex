@@ -7,7 +7,7 @@
 //
 //   deck A ─ fade ─ level ─┐
 //                          ├─ bus ─ preamp ─ 31 Hz … 16 kHz ─ limiter ─ trim ─ volume ─ out
-//   deck B ─ fade ─ level ─┘
+//   deck B ─ fade ─ level ─┘                                            └─ spectrum, while drawn
 //
 // Everything on it moves on the context's clock, so fades and leveling steps
 // land where they're scheduled rather than when a timer fires.
@@ -48,6 +48,8 @@ export class Output {
   #trim: GainNode;
   #volume: GainNode;
   #limiting = false;
+  #spectrum: AnalyserNode | null = null;
+  #watchers = 0;
 
   constructor() {
     // "playback" trades latency nobody hears in music for fewer wakeups.
@@ -134,6 +136,28 @@ export class Output {
     // Perceived loudness follows the square, so the slider's middle sounds like the middle.
     const value = Math.min(1, Math.max(0, volume));
     this.#volume.gain.setTargetAtTime(value * value, this.context.currentTime, GLIDE_S);
+  }
+
+  /**
+   * What's heard, after the equalizer and before the volume, for drawing its
+   * spectrum. It's tapped only while someone holds it: each `spectrum()`
+   * wants a `releaseSpectrum()` once it's no longer drawn.
+   */
+  spectrum(): AnalyserNode {
+    if (!this.#spectrum) {
+      this.#spectrum = this.context.createAnalyser();
+      this.#spectrum.fftSize = 4096;
+      this.#spectrum.smoothingTimeConstant = 0.78;
+      this.#spectrum.minDecibels = -96;
+      this.#spectrum.maxDecibels = -12;
+    }
+    if (this.#watchers++ === 0) this.#trim.connect(this.#spectrum);
+    return this.#spectrum;
+  }
+
+  releaseSpectrum(): void {
+    if (!this.#spectrum || this.#watchers === 0) return;
+    if (--this.#watchers === 0) this.#trim.disconnect(this.#spectrum);
   }
 
   /** A deck's leveling gain, from context time `at` (now when left out). */

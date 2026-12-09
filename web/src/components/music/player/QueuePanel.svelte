@@ -7,6 +7,9 @@
      autoplay are chosen at the top. -->
 <script>
   import { tick } from "svelte";
+  import { flip } from "svelte/animate";
+  import { expoOut } from "svelte/easing";
+  import { fade } from "svelte/transition";
   import DotsSixVertical from "phosphor-svelte/lib/DotsSixVertical";
   import Infinity from "phosphor-svelte/lib/Infinity";
   import UserSound from "phosphor-svelte/lib/UserSound";
@@ -16,6 +19,8 @@
   import { music, moveItem, playItem, removeItems, setAutoplay, setDj } from "$lib/music/player.svelte.js";
   import Chip from "$components/ui/Chip.svelte";
   import Select from "$components/ui/Select.svelte";
+  import { motionMs } from "$lib/ui.svelte.js";
+  import EqGlyph from "$components/music/browse/EqGlyph.svelte";
   import Art from "./Art.svelte";
 
   let { onclose } = $props();
@@ -92,7 +97,8 @@
 {#snippet row(item, upcoming)}
   {@const track = item.track}
   {@const origin = ORIGIN[item.origin]}
-  <li
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
     class="row"
     class:played={!upcoming && item.itemId !== current?.itemId}
     class:lifted={dragging?.id === item.itemId}
@@ -106,7 +112,7 @@
     onpointercancel={touchEnd}
   >
     <button class="play" onclick={() => playItem(item.itemId)} disabled={!track} aria-label="Play {track?.title ?? 'this track'}">
-      <span class="thumb"><Art work={track} size={40} /></span>
+      <span class="thumb"><Art work={track} size={40} />{#if item.itemId === current?.itemId}<span class="mark" aria-hidden="true"><EqGlyph playing={music.playing} /></span>{/if}</span>
       <span class="what">
         <strong>{track?.title ?? "Unavailable"}</strong>
         <small>{track?.musicTrack?.artistCredit ?? ""}</small>
@@ -118,7 +124,7 @@
       <button class="icon-btn sm remove" aria-label="Remove {track?.title ?? 'this track'} from the queue" onclick={() => removeItems([item.itemId])}><X size={15} /></button>
       <button class="icon-btn sm grip" aria-label="Move {track?.title ?? 'this track'}; Alt and an arrow key move it too" onpointerdown={(event) => grab(event, item)} onpointermove={drag} onpointerup={drop} onpointercancel={() => (dragging = null)} onkeydown={(event) => nudge(event, item)}><DotsSixVertical size={18} /></button>
     {/if}
-  </li>
+  </div>
 {/snippet}
 
 <div class="head">
@@ -135,23 +141,23 @@
   {/if}
 
   {#if parts.played.length}
-    <ol class="list">{#each parts.played as item (item.itemId)}{@render row(item, false)}{/each}</ol>
+    <ol class="list">{#each parts.played as item (item.itemId)}<li animate:flip={{ duration: motionMs(280), easing: expoOut }} out:fade={{ duration: motionMs(160) }}>{@render row(item, false)}</li>{/each}</ol>
     <hr class="divider" aria-hidden="true" />
   {/if}
 
   {#if current}
     <p class="label">Now playing</p>
-    <ol class="list now">{@render row(current, false)}</ol>
+    <ol class="list now"><li>{@render row(current, false)}</li></ol>
   {/if}
 
   {#if parts.next.length}
     <div class="section"><p class="label">Playing next</p><button class="btn ghost sm" onclick={() => removeItems(parts.next.map((item) => item.itemId))}>Clear</button></div>
-    <ol class="list">{#each parts.next as item (item.itemId)}{@render row(item, true)}{/each}</ol>
+    <ol class="list">{#each parts.next as item (item.itemId)}<li animate:flip={{ duration: motionMs(280), easing: expoOut }} out:fade={{ duration: motionMs(160) }}>{@render row(item, true)}</li>{/each}</ol>
   {/if}
 
   {#if parts.rest.length}
     <div class="section"><p class="label">From {music.queue?.title ?? "the queue"}</p><button class="btn ghost sm" onclick={() => removeItems(parts.rest.map((item) => item.itemId))}>Clear</button></div>
-    <ol class="list">{#each parts.rest as item (item.itemId)}{@render row(item, true)}{/each}</ol>
+    <ol class="list">{#each parts.rest as item (item.itemId)}<li animate:flip={{ duration: motionMs(280), easing: expoOut }} out:fade={{ duration: motionMs(160) }}>{@render row(item, true)}</li>{/each}</ol>
   {:else if !parts.next.length}
     <p class="empty">{music.queue?.autoplay || music.queue?.radio ? "Similar music follows when this ends." : "Nothing after this. Add tracks with Play next or Add to queue."}</p>
   {/if}
@@ -175,7 +181,8 @@
   .row.target { box-shadow: inset 0 2px 0 var(--accent); }
   .now .row { background: var(--accent-soft); }
   .play { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; }
-  .thumb { flex: none; width: 40px; height: 40px; border-radius: var(--r-xs); overflow: hidden; }
+  .thumb { position: relative; flex: none; width: 40px; height: 40px; border-radius: var(--r-xs); overflow: hidden; }
+  .mark { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(7 8 11 / 0.55); }
   .what { display: grid; min-width: 0; }
   .what strong { font-size: 0.88rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .what small { color: var(--text-3); font-size: 0.78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

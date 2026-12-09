@@ -8,6 +8,7 @@
   import { markMorph } from "$lib/transition.js";
   import { openWorkMenu, pointAnchor, workMenu } from "$lib/workMenu.svelte.js";
   import Cover from "./Cover.svelte";
+  import EqGlyph from "./EqGlyph.svelte";
 
   /**
    * An album (square) or an artist (round) as a card: opens its page, plays
@@ -23,6 +24,12 @@
   let artist = $derived(work.kind === "ARTIST");
   let line = $derived(meta ?? (artist ? "Artist" : [work.musicAlbum?.artistCredit, albumTypeLabel(work.musicAlbum?.albumType), work.year].filter(Boolean).join(" · ")));
   let busy = $derived(music.preparing === work.id);
+  // What's playing is from here: the album the track is on, or an artist it's by.
+  let playingHere = $derived.by(() => {
+    const track = music.current?.track;
+    if (!track || music.remote) return false;
+    return artist ? (track.musicTrack?.artists ?? []).some((credit) => credit.artist?.id === work.id) : track.parentId === work.id;
+  });
 
   const play = () => playMusic(artist ? { artist: work.id } : { album: work.id });
 
@@ -74,7 +81,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="card" class:artist bind:this={card} data-morph={key} data-work={work.id} oncontextmenu={contextMenu} onpointerdown={pressDown} onpointermove={pressMove} onpointerup={pressEnd} onpointercancel={pressEnd} ontouchend={touchEnd}>
   <a class="hit" href="/works/{work.id}" bind:this={link} onclick={open} aria-label={line ? `${work.title}, ${line}` : work.title}>
-    <div class="frame" use:tilt><Cover {work} {width} {eager} /></div>
+    <div class="frame" use:tilt><Cover {work} {width} {eager} />{#if playingHere}<span class="now" aria-hidden="true"><EqGlyph playing={music.playing} /></span>{/if}</div>
     <span class="caption"><strong>{work.title}</strong>{#if line}<small>{line}</small>{/if}</span>
   </a>
   <div class="over">
@@ -95,6 +102,11 @@
   .hit:hover .frame, .hit:focus-visible .frame { box-shadow: 0 26px 44px -18px rgb(0 0 0 / 0.95); }
   .hit:hover .frame:not(:global([data-tilting])) { transform: translateY(var(--lift)); }
   .hit:focus-visible .frame { outline: 2px solid var(--focus); outline-offset: 3px; }
+  /* The playing album's or artist's mark: the live bars on the scrim, at the art's foot. */
+  .now { position: absolute; left: 10px; bottom: 10px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: rgb(7 8 11 / 0.7); backdrop-filter: blur(10px); animation: settle 360ms var(--ease-spring); }
+  .artist .now { left: 10%; bottom: 10%; }
+  @keyframes settle { from { transform: scale(0.6); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .now { animation: none; } }
   .caption { display: grid; gap: 2px; padding: 0 2px; min-width: 0; }
   .artist .caption { justify-items: center; text-align: center; }
   .caption strong { font-weight: 600; font-size: 0.92rem; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }

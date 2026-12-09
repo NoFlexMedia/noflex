@@ -18,6 +18,7 @@
   import MusicRail from "./browse/MusicRail.svelte";
   import TrackList from "./browse/TrackList.svelte";
   import DownloadButton from "./offline/DownloadButton.svelte";
+  import TrackSkeleton from "$components/music/browse/TrackSkeleton.svelte";
 
   /** An album's page (DESIGN.md Music). `work` is the title page's `WorkFull`. */
   let { work } = $props();
@@ -96,7 +97,7 @@
   {#if failure($trackStore) && !tracks.length}
     <State kind="error" title="The tracks didn’t load" message={failure($trackStore)} action={() => refetch(trackStore)} compact />
   {:else if !tracksLoaded}
-    <div class="rows" aria-busy="true">{#each Array(8) as _}<div class="skeleton row"></div>{/each}</div>
+    <div aria-busy="true"><TrackSkeleton count={8} /></div>
   {:else if !tracks.length}
     <State title="No tracks here" message="This album’s files may have moved. A scan finds them again." compact />
   {:else}
@@ -120,8 +121,6 @@
   .facts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; color: var(--text-2); font-size: 0.92rem; }
   .genres { color: var(--text-3); font-size: 0.88rem; }
   .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
-  .rows { display: grid; gap: 8px; }
-  .row { height: 52px; border-radius: var(--r-s); }
   .release { margin-top: 18px; padding: 0 12px; color: var(--text-3); font-size: 0.84rem; }
   .more { margin-top: 44px; }
   @media (max-width: 599px) {

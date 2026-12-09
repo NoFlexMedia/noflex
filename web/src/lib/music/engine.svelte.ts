@@ -829,6 +829,15 @@ export function playItem(itemId: number): void {
   void start(itemId);
 }
 
+/** The spectrum of what plays here, for drawing; null before anything has. Release it with `releaseSpectrum` once it isn't drawn. */
+export function spectrum(): AnalyserNode | null {
+  return output && !music.remote ? output.spectrum() : null;
+}
+
+export function releaseSpectrum(): void {
+  output?.releaseSpectrum();
+}
+
 export function setVolume(volume: number): void {
   const value = Math.min(1, Math.max(0, volume));
   if (remoteControl("SET_VOLUME", { volume: value })) { music.volume = value; return; }

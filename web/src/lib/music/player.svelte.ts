@@ -67,6 +67,8 @@ export {
   previous,
   seek,
   setVolume,
+  spectrum,
+  releaseSpectrum,
   setShuffle,
   cycleRepeat,
   setAutoplay,

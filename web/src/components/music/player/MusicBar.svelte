@@ -6,10 +6,11 @@
 <script>
   import Pause from "phosphor-svelte/lib/Pause";
   import Play from "phosphor-svelte/lib/Play";
-  import SkipForward from "phosphor-svelte/lib/SkipForward";
-  import { music, next, toggle } from "$lib/music/player.svelte.js";
-  import { sidebar } from "$lib/ui.svelte.js";
+  import { fade } from "svelte/transition";
+  import { music } from "$lib/music/player.svelte.js";
+  import { motionMs, sidebar } from "$lib/ui.svelte.js";
   import Art from "./Art.svelte";
+  import TransportButton from "./TransportButton.svelte";
 
   /** `sidebar`: in the sidebar's column; `phone`: over the phone bar. */
   let { placement = "sidebar" } = $props();
@@ -36,7 +37,7 @@
     <span class="line" aria-hidden="true"><span style:transform="scaleX({progress})"></span></span>
     <button class="who" onclick={open} aria-label="Open Now playing: {track.title}{artist ? ` by ${artist}` : ''}">
       <span class="thumb">
-        {#key music.current?.itemId}<Art work={track} size={rail ? 44 : 40} />{/key}
+        {#key music.current?.itemId}<span class="cover" transition:fade={{ duration: motionMs(320) }}><Art work={track} size={rail ? 44 : 40} /></span>{/key}
         {#if rail}<span class="state" aria-hidden="true">{#if music.playing}<Pause size={16} weight="fill" />{:else}<Play size={16} weight="fill" />{/if}</span>{/if}
       </span>
       {#if !rail}
@@ -48,10 +49,8 @@
     </button>
     {#if !rail}
       <div class="controls">
-        <button class="icon-btn sm play" aria-label={music.playing ? "Pause" : "Play"} onclick={toggle}>
-          {#if music.waiting && music.playing}<span class="spinner sm"></span>{:else if music.playing}<Pause size={18} weight="fill" />{:else}<Play size={18} weight="fill" />{/if}
-        </button>
-        <button class="icon-btn sm" aria-label="Next track" onclick={next}><SkipForward size={18} weight="fill" /></button>
+        <TransportButton kind="play" />
+        <TransportButton kind="next" />
       </div>
     {/if}
   </div>
@@ -65,12 +64,12 @@
   .who { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; border-radius: var(--r-s); transition: transform var(--t-release) var(--ease-spring); }
   .who:active { transform: scale(var(--press)); transition-duration: var(--t-press); }
   .thumb { position: relative; flex: none; width: 40px; height: 40px; border-radius: var(--r-xs); overflow: hidden; box-shadow: var(--shadow-1); }
+  .cover { position: absolute; inset: 0; }
   .what { display: grid; min-width: 0; }
   .what strong { font-size: 0.86rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: swap var(--t) var(--ease-out); }
   .what small { color: var(--text-3); font-size: 0.76rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   @keyframes swap { from { opacity: 0; } }
   .controls { display: flex; align-items: center; flex: none; }
-  .play { color: var(--text); }
 
   .rail { justify-content: center; padding: 8px 0; background: transparent; border-color: transparent; }
   .rail .thumb { width: 44px; height: 44px; }

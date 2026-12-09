@@ -24,6 +24,14 @@
   import Plus from "phosphor-svelte/lib/Plus";
   import Sparkle from "phosphor-svelte/lib/Sparkle";
   import Television from "phosphor-svelte/lib/Television";
+  import ListPlus from "phosphor-svelte/lib/ListPlus";
+  import Queue from "phosphor-svelte/lib/Queue";
+  import Radio from "phosphor-svelte/lib/Radio";
+  import Shuffle from "phosphor-svelte/lib/Shuffle";
+  import Disc from "phosphor-svelte/lib/Disc";
+  import MicrophoneStage from "phosphor-svelte/lib/MicrophoneStage";
+  import { addToQueue, goToAlbum, goToArtist, playNext, radioFrom, shuffle } from "$lib/music/actions.js";
+  import { isMusic } from "$lib/music/player.svelte.js";
   import { goto } from "$app/navigation";
   import { CollectionMenuStore, PlaylistMenuStore, SmartMarksForWorkStore, WorkCrumbStore } from "$houdini";
   import { runtime, timecode } from "$format";
@@ -220,6 +228,23 @@
       ];
     }
     const list = [];
+    if (isMusic(work) && !elsewhere) {
+      // Music's own menu (DESIGN.md Music): the queue, a station, and where the track belongs.
+      list.push({ icon: Play, fill: true, label: "Play", run: () => playTitle(work) });
+      if (work.kind !== "TRACK") list.push({ icon: Shuffle, label: "Shuffle", run: () => shuffle(work) });
+      list.push({ icon: Queue, label: "Play next", run: () => playNext(work) });
+      list.push({ icon: ListPlus, label: "Add to queue", run: () => addToQueue(work) });
+      list.push({ icon: Radio, label: "Start radio", run: () => radioFrom(work) });
+      list.push({ sep: true });
+      if (work.kind === "TRACK" && work.parentId) list.push({ icon: Disc, label: "Go to album", run: () => goToAlbum(work) });
+      if (work.kind !== "ARTIST") list.push({ icon: MicrophoneStage, label: "Go to artist", run: () => goToArtist(work) });
+      if (work.kind !== "TRACK") list.push({ icon: Info, label: work.kind === "ALBUM" ? "Go to album" : "Go to artist", run: goToTitle });
+      list.push({ sep: true });
+      list.push({ icon: Heart, fill: !!work.userData?.favorite, label: work.userData?.favorite ? "Remove from favorites" : "Add to favorites", run: () => toggleFavorite(work) });
+      list.push({ icon: CardsThree, label: "Add to playlist", opens: "playlists" });
+      list.push({ icon: Link, label: "Copy link", run: () => copyLink(new URL(work.kind === "TRACK" && work.parentId ? pageOf(work.parentId) : href, location.origin).href) });
+      return list;
+    }
     if (container) {
       if (["SERIES", "SEASON"].includes(work.kind)) list.push({ icon: Play, fill: true, label: upNext ? `${upNextVerb(upNext)} ${subtitleFor(upNext.work)}`.trim() : "Play", run: playUpNext });
     } else if (work.kind === "BOOK") {

@@ -58,6 +58,8 @@ test("Chrome's appended MP3 and Opus are placed as measured, other engines at th
   assert.equal(lateSamples("chromium", "FMP4", "OPUS", 312), -312);
   assert.equal(lateSamples("chromium", "FMP4", "AAC", 1024), 0);
   assert.equal(lateSamples("gecko", "MP3", "MP3", 1105), 0);
+  assert.equal(lateSamples("gecko", "FMP4", "MP3", 1105), 0);
+  assert.equal(lateSamples("webkit", "FMP4", "OPUS", 312), 0);
   const placed = place(mp3, 20, null, lateSamples("chromium", "MP3", "MP3", 1105));
   near(placed.timestampOffset, 20 - 576 / 44_100);
   assert.equal(placed.appendWindowStart, 20);
@@ -198,6 +200,8 @@ test("a gapless run asks only for what a SourceBuffer appends", () => {
   const safari = { ...chrome, fmp4: { FLAC: true, OPUS: false, AAC: true }, mseMp3: false };
   assert.deepEqual(formatsFor(safari, true), [{ container: "FMP4", codecs: ["FLAC", "AAC"] }]);
   assert.deepEqual(formatsFor(chrome, false).map((format) => format.container), ["FLAC", "OGG", "M4A", "MP3", "WAV"]);
+  const firefox = { ...chrome, fmp4: { FLAC: true, OPUS: true, AAC: true, MP3: true }, mseMp3: false };
+  assert.deepEqual(formatsFor(firefox, true), [{ container: "FMP4", codecs: ["FLAC", "OPUS", "AAC", "MP3"] }], "an MP3 is copied into fMP4 rather than encoded again");
   assert.deepEqual(formatsFor({ ...chrome, file: { ...chrome.file, OGG_OPUS: false, OGG_VORBIS: false, OGG_FLAC: false } }, false).find((format) => format.container === "OGG"), undefined);
 });
 

@@ -44,7 +44,7 @@ export function probeSupport(): Support {
   const file = (type: string): boolean => !!element && element.canPlayType(type) !== "";
   cached = {
     // Chrome names FLAC in MP4 `flac`, Safari and the spec's registry `fLaC`.
-    fmp4: { FLAC: mse('audio/mp4; codecs="fLaC"') || mse('audio/mp4; codecs="flac"'), OPUS: mse('audio/mp4; codecs="opus"'), AAC: mse('audio/mp4; codecs="mp4a.40.2"') },
+    fmp4: { FLAC: mse('audio/mp4; codecs="fLaC"') || mse('audio/mp4; codecs="flac"'), OPUS: mse('audio/mp4; codecs="opus"'), AAC: mse('audio/mp4; codecs="mp4a.40.2"'), MP3: mse('audio/mp4; codecs="mp3"') },
     mseMp3: mse("audio/mpeg"),
     file: {
       FLAC: file("audio/flac"),

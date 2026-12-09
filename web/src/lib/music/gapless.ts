@@ -44,17 +44,20 @@ export function containerTrimsDelay(container: string): boolean {
  * Samples a browser's MSE path plays of a track before its first real one,
  * beyond what `encoderDelaySamples` (as the container leaves it) accounts
  * for, when the track is appended after another in the same SourceBuffer;
- * negative where it drops more. Measured in Chrome 158 by joining a
- * continuous 10 Hz tone across tracks: an appended MP3 (`audio/mpeg`) starts
- * 529 samples in (its decoder's lag, which the delay counts, is already
- * gone), and Opus in fMP4 loses its pre-skip twice, to the edit list and the
- * decoder. AAC's edit list and FLAC are exact. Other engines are taken at the
- * server's word.
+ * negative where it drops more. Measured by joining a continuous 10 Hz tone
+ * across tracks. Chrome 158: an appended MP3 (`audio/mpeg`) starts 529
+ * samples in (its decoder's lag, which the delay counts, is already gone),
+ * and Opus in fMP4 loses its pre-skip twice, to the edit list and the
+ * decoder; AAC's edit list and FLAC are exact. Firefox 161 joins FLAC
+ * exactly but the lossy codecs by amounts that don't follow from their
+ * delays (an MP3 in fMP4 lands 25 ms late, and trimming its delay lands it
+ * 25 ms early), so there, as anywhere else, the server's word stands.
  */
 export function lateSamples(engine: string, container: string, codec: string, encoderDelaySamples: number): number {
-  if (engine !== "chromium") return 0;
-  if (container === "MP3") return -529;
-  if (container === "FMP4" && codec === "OPUS") return -encoderDelaySamples;
+  if (engine === "chromium") {
+    if (container === "MP3") return -529;
+    if (container === "FMP4" && codec === "OPUS") return -encoderDelaySamples;
+  }
   return 0;
 }
 
@@ -63,7 +66,8 @@ export const APPENDABLE = new Set(["FMP4", "MP3", "ADTS"]);
 
 /** The MIME type a delivery is appended or played as; null for a pair nothing names. */
 export function mimeType(container: string, codec: string): string | null {
-  const mp4 = { FLAC: "fLaC", OPUS: "opus", AAC: "mp4a.40.2", MP3: "mp4a.6B", ALAC: "alac" }[codec];
+  // MP3 in MP4 is `mp3` to Firefox, the one browser that appends it there.
+  const mp4 = { FLAC: "fLaC", OPUS: "opus", AAC: "mp4a.40.2", MP3: "mp3", ALAC: "alac" }[codec];
   switch (container) {
     case "FMP4":
     case "M4A": return mp4 ? `audio/mp4; codecs="${mp4}"` : null;

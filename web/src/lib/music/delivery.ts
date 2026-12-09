@@ -35,7 +35,7 @@ export function networkOf(connection: ConnectionInfo | null | undefined): Networ
 /** What this browser plays, from `MediaSource.isTypeSupported` and `canPlayType`. */
 export interface Support {
   /** Codecs a SourceBuffer takes in fragmented MP4. */
-  fmp4: { FLAC: boolean; OPUS: boolean; AAC: boolean };
+  fmp4: { FLAC: boolean; OPUS: boolean; AAC: boolean; MP3?: boolean };
   /** MP3 frames appended as `audio/mpeg`. */
   mseMp3: boolean;
   /** What an `<audio>` element plays as a whole file. */
@@ -53,8 +53,11 @@ export interface AudioFormatSupport { container: string; codecs: string[] }
 export function formatsFor(support: Support, gapless: boolean): AudioFormatSupport[] {
   const formats: AudioFormatSupport[] = [];
   if (gapless) {
-    const fmp4 = (["FLAC", "OPUS", "AAC"] as const).filter((codec) => support.fmp4[codec]);
-    if (fmp4.length) formats.push({ container: "FMP4", codecs: [...fmp4] });
+    const fmp4: string[] = (["FLAC", "OPUS", "AAC"] as const).filter((codec) => support.fmp4[codec]);
+    // An MP3 goes as it's stored where a SourceBuffer takes MP3 frames (Chrome),
+    // else copied into fMP4 where that's taken (Firefox), never encoded again.
+    if (!support.mseMp3 && support.fmp4.MP3) fmp4.push("MP3");
+    if (fmp4.length) formats.push({ container: "FMP4", codecs: fmp4 });
     if (support.mseMp3) formats.push({ container: "MP3", codecs: ["MP3"] });
     return formats;
   }

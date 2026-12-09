@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# getrandom 0.3, under tokenizers and ahash, knows no WASI 0.3 and fails to
+# compile for wasm32-wasip3. Its `custom` backend calls the plugin's
+# `__getrandom_v03_custom` instead, which reads `wasi:random@0.3.0`. Drop this
+# once tokenizers moves to getrandom 0.4.
+[target.wasm32-wasip3]
+rustflags = ["--cfg", 'getrandom_backend="custom"']

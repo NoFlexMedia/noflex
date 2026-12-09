@@ -1,0 +1,23 @@
+manifest_version = 1
+plugin_id = "clap-text"
+display_name = "Music Search (CLAP)"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["embedder"]
+capabilities = ["assets.read", "inference.run"]
+# RoBERTa's 50k-token vocabulary; the weights live in the host.
+memory_limit_mb = 256
+license = "AGPL-3.0-only"
+
+[deadlines_secs]
+# A query, or a bank of tag prompts, on top of loading the text tower for
+# the first time.
+embedder = 120
+
+# The audio tower's namespace: music's sonic analysis stores each track's
+# vector under the pinned dir's name, and a query compares only within it.
+[embedding]
+namespace = "clap-music-speech"
+model_id = "laion/larger_clap_music_and_speech"
+dimensions = 512
+purpose = "music"

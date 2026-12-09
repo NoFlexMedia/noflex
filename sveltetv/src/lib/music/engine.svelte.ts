@@ -440,8 +440,13 @@ function replan(): void {
 
 /** Tracks carry their album's id; their covers are the albums', read once each. */
 function readCovers(items: readonly QueueItem[]): void {
+  readAlbumCovers(items.map((item) => item.track));
+}
+
+/** Read the covers and titles of the albums `tracks` are on, once each, for rows that mix albums. */
+export function readAlbumCovers(tracks: readonly ({ parentId?: string | null } | null | undefined)[]): void {
   const known = music.covers;
-  const missing = [...new Set(items.map((item) => item.track?.parentId).filter((id): id is string => !!id && !(id in known)))];
+  const missing = [...new Set(tracks.map((track) => track?.parentId).filter((id): id is string => !!id && !(id in known)))];
   if (!missing.length) return;
   music.covers = { ...known, ...Object.fromEntries(missing.map((id) => [id, null])) };
   request(MUSIC_ALBUMS_BY_ID, { ids: missing }, { policy: CachePolicy.CacheOrNetwork }).then((data) => {

@@ -83,11 +83,10 @@
           {#if entry.badge}
             <Badge count={entry.badge} x={40} y={(rowHeight - 36) / 2 - 10} />
           {/if}
-          {#if open}
-            <Text x={76} width={width - 88} height={rowHeight} lineHeight={rowHeight} contain="width"
-              maxLines={1} fontSize={type.caption} fontWeight={weight.semibold}
-              color={ink} skipFocus>{entry.badge ? "Notifications" : entry.label}</Text>
-          {/if}
+          <!-- Mounted while closed: laying out every label as the nav opens held that key press. -->
+          <Text x={76} width={width - 88} height={rowHeight} lineHeight={rowHeight} contain="width"
+            maxLines={1} fontSize={type.caption} fontWeight={weight.semibold}
+            color={ink} alpha={open ? 1 : 0} skipFocus>{entry.badge ? "Notifications" : entry.label}</Text>
         </View>
       {/each}
     </Column>

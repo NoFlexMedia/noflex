@@ -53,6 +53,8 @@ public class MainActivity extends Activity {
     // The page asks to be found while it waits to be set up; the TV is only found while in front.
     private String setUpClient;
     private boolean resumed;
+    private boolean videoShown;
+    private FrameLayout root;
     private static final int LISTEN = 1;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -93,6 +95,14 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return false;
             }
+
+            // The page draws its own splash from here. A TV GPU pays for every full-screen
+            // layer of every frame, and the launch splash stayed under the page.
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                getWindow().setBackgroundDrawable(null);
+                if (!videoShown) root.setBackground(null);
+            }
         });
         // Otherwise a WebView draws its grey play button over any <video> without a poster.
         webView.setWebChromeClient(new WebChromeClient() {
@@ -102,7 +112,7 @@ public class MainActivity extends Activity {
             }
         });
         // The splash until the page paints; black around a playing picture that doesn't fill the screen.
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         root.setBackground(splash());
         SurfaceView surface = new SurfaceView(this);
         surface.setFocusable(false);
@@ -117,8 +127,10 @@ public class MainActivity extends Activity {
 
             @Override
             public void showVideo(boolean shown) {
+                videoShown = shown;
+                // Black only around a picture: the page paints its own background otherwise.
                 if (shown) root.setBackgroundColor(Color.BLACK);
-                webView.setBackgroundColor(shown ? Color.TRANSPARENT : PAGE);
+                else root.setBackground(null);
             }
         });
         setContentView(root);

@@ -3,7 +3,7 @@
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { quintOut } from "svelte/easing";
   import { activeElement, type ElementNode } from "svelte-tv-native";
-  import { FocusScope, Row } from "svelte-tv-native/primitives";
+  import { BakedGradient, FocusScope, Row } from "svelte-tv-native/primitives";
   import { fade } from "svelte-tv-native/transition";
   import { timecode } from "$format";
   import { clampSpeed, SPEED_DEFAULT, SPEED_PRESETS, SPEED_STEPPER, speedLabel } from "$listening";
@@ -841,8 +841,8 @@
     in:fade={{ duration: richMotion() ? theater.controlsIn.duration : 0, delay: richMotion() ? theater.controlsAfter : 0, easing: quintOut }}
   >
     <view width={SCREEN.width} height={SCREEN.height} alpha={chrome ? 1 : 0} transition={richMotion() ? fadeAlpha : undefined}>
-      <view width={SCREEN.width} height={240} linearGradient={topScrim} skipFocus />
-      <view y={SCREEN.height - SCRIM + lift} width={SCREEN.width} height={SCRIM + LIFT} linearGradient={bottomScrim} transition={richMotion() ? slide : undefined} skipFocus />
+      <BakedGradient width={SCREEN.width} height={240} linearGradient={topScrim} />
+      <BakedGradient y={SCREEN.height - SCRIM + lift} width={SCREEN.width} height={SCRIM + LIFT} linearGradient={bottomScrim} transition={richMotion() ? slide : undefined} />
       <text x={GUTTER} y={52} width={1400} contain="width" maxLines={1} fontSize={type.title} fontWeight={weight.bold}>{playback?.title ?? ""}</text>
       <text x={GUTTER} y={108} fontSize={type.caption} color={color.text2}>{playback?.subtitle ?? ""}</text>
       <!-- Right-aligned, so the chip keeps its own width. -->

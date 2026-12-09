@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { invalidateAll } from "$app/navigation";
+import { goto, invalidateAll } from "$app/navigation";
 import {
   ApproveTabCodeStore,
   BootstrapStore,
@@ -16,12 +16,14 @@ import {
 } from "$houdini";
 import { deviceName, takeExternalCallback } from "$lib/api.js";
 import { forgetDeviceOf, registerThisDevice, useDeviceOf } from "$lib/device.js";
+import { offline } from "$lib/music/offline/offline.svelte.js";
+import { keptAccounts, type KeptAccount } from "$lib/music/offline/store.js";
 import { deactivateServer, setLinkedServers, type LinkedServer } from "$lib/servers.svelte.js";
 import { syncWatchState } from "$lib/sync.js";
 import { request } from "$lib/graphql.js";
 import { onLiveRefused } from "$lib/live.js";
 import { answerTabs, askApproval, findSignedInTab } from "$lib/tabs.js";
-import { ApiError } from "$refresh";
+import { ApiError, isConnectionError } from "$refresh";
 import { clearSession, hasSession, onSessionExpired, saveSession, SessionExpiredError, tabReady, type SessionResult } from "$lib/tokens.js";
 import { DEFAULT_PLAYBACK_PREFERENCES, type PlaybackPreferences } from "$player";
 import { toast } from "$lib/ui.svelte.js";
@@ -71,7 +73,57 @@ export const app = $state({
   setup: { seen: [] as string[], finished: false },
   error: "",
   authError: "",
+  /**
+   * The page opened while the server was away, for someone whose music is
+   * kept here: only that music works until the server answers again.
+   */
+  offline: false,
+  /** Accounts with music kept in this browser, offered when the server can't be reached and this tab has no session. */
+  keptAccounts: [] as KeptAccount[],
 });
+
+/**
+ * Who this tab is signed in as, kept with its session so a reload while the
+ * server is away still knows whose music to open. Not a credential.
+ */
+const OFFLINE_KEY = "noflex.offlineIdentity";
+
+interface SavedIdentity { identity: KeptAccount; viewer: any; server: any; navigation: { order: string[]; hidden: string[] } }
+
+function identityOf(viewer: any, server: any): KeptAccount {
+  return { account: `${server?.id || location.origin}:${viewer.id}`, server: { id: server?.id ?? "", name: server?.name ?? "", version: server?.version ?? "", backend: server?.backend ?? "" }, viewer: { id: viewer.id, username: viewer.username, name: viewer.name ?? null } };
+}
+
+function saveIdentity(saved: SavedIdentity): void {
+  try { sessionStorage.setItem(OFFLINE_KEY, JSON.stringify(saved)); } catch { /* a reload while away shows the error instead */ }
+}
+
+function savedIdentity(): SavedIdentity | null {
+  try { return JSON.parse(sessionStorage.getItem(OFFLINE_KEY) ?? "null"); } catch { return null; }
+}
+
+/** Open the app with only `saved`'s kept music, the server being away. */
+function enterOffline(saved: SavedIdentity): void {
+  app.viewer = saved.viewer;
+  app.server = saved.server;
+  app.navigation = saved.navigation ?? app.navigation;
+  // Music is all there is until the server's back.
+  app.categories = [{ category: "MUSIC", workCount: 1 }];
+  app.offline = true;
+  app.authError = "";
+  app.phase = "app";
+  void offline.attach(saved.identity, { booted: true });
+  const path = location.pathname;
+  if (!path.startsWith("/music") && !path.startsWith("/works/")) void goto("/music", { replaceState: true });
+}
+
+/** Listen to what `account` kept here, from a tab with no session of its own while the server is away. */
+export function listenOffline(account: KeptAccount): void {
+  enterOffline({ identity: account, viewer: { id: account.viewer.id, username: account.viewer.username, name: account.viewer.name, isAdmin: false, avatarUrl: null }, server: { ...account.server }, navigation: app.navigation });
+}
+
+// The server answering again after the page opened without it: start properly.
+offline.whenBack = () => { if (app.offline) void start(); };
 
 // Mirrors the cached library list; library mutations write through the
 // cache, so every view reading `app.libraries` follows along.
@@ -85,6 +137,9 @@ async function watchLibraries(): Promise<void> {
 
 function signedOut(authError: string): void {
   unwatchLibraries();
+  offline.detach();
+  app.offline = false;
+  try { sessionStorage.removeItem(OFFLINE_KEY); } catch { /* gone with the tab */ }
   cache.reset();
   app.viewer = null;
   useDeviceOf(null);
@@ -175,6 +230,7 @@ async function followReset(): Promise<void> {
  */
 export function accountDeleted(serverErased: boolean): void {
   forgetDeviceOf(serverErased ? "everyone" : app.viewer.id);
+  void offline.forget();
   clearSession();
   signedOut("");
   if (serverErased) void awaitReset();
@@ -248,7 +304,11 @@ export async function bootstrap(): Promise<void> {
     app.navigation = { order: [...data.navigationPreferences.order], hidden: [...data.navigationPreferences.hidden] };
     await watchLibraries();
     app.authError = "";
+    app.offline = false;
     app.phase = "app";
+    const identity = identityOf(data.viewer, data.serverInfo);
+    saveIdentity({ identity, viewer: data.viewer, server: data.serverInfo, navigation: app.navigation });
+    void offline.attach(identity);
     void registerThisDevice();
     void syncWatchState();
   } catch (cause) {
@@ -314,12 +374,19 @@ export async function start(): Promise<void> {
       }
     }
   } catch (cause) {
-    app.error = cause instanceof Error ? cause.message : String(cause);
+    const message = cause instanceof Error ? cause.message : String(cause);
+    // Away, someone whose music is kept here can still listen to it.
+    const saved = isConnectionError(message) && hasSession() ? savedIdentity() : null;
+    if (saved && keptAccounts().some((entry) => entry.account === saved.identity.account)) { enterOffline(saved); return; }
+    app.keptAccounts = isConnectionError(message) && !hasSession() ? keptAccounts() : [];
+    app.error = message;
     app.phase = "error";
   }
 }
 
 export async function logout(): Promise<void> {
+  // Music kept here is theirs: it goes with them, once what waited for the server is told.
+  await offline.forget();
   try { await request(new LogoutStore(), {}, { metadata: { noRefresh: true, ownServer: true } }); } catch { /* signing out locally regardless */ }
   clearSession();
   signedOut("");

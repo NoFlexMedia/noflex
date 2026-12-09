@@ -49,6 +49,11 @@ mutation SetFavorite($id: ID!, $favorite: Boolean!) {
   setFavorite(target: { kind: WORK, id: $id }, favorite: $favorite) { ...UserDataFields }
 }
 
+# Out of 10, five stars being 2, 4 … 10; null clears it.
+mutation SetRating($id: ID!, $rating: Float) {
+  setRating(target: { kind: WORK, id: $id }, rating: $rating) { ...UserDataFields }
+}
+
 mutation MarkPlayed($id: ID!) {
   markPlayed(target: { kind: WORK, id: $id }) { ...UserDataFields }
 }

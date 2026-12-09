@@ -26,6 +26,8 @@ export function pickImage(images: { kind: string; url: string }[] | null | undef
 }
 
 export function sized(url: string, width: number, height?: number): string {
+  // Music kept for offline draws its art from a blob, whole already.
+  if (url.startsWith("blob:")) return url;
   const params = new URLSearchParams({ w: String(Math.round(width)) });
   if (height) {
     params.set("h", String(Math.round(height)));

@@ -9,6 +9,7 @@ import { fetch as fetchPlugin, HoudiniClient, subscription } from "$houdini";
 import type { RequestHandler } from "$houdini/runtime/plugins/fetch";
 import type { GraphQLError } from "houdini/runtime";
 import { live } from "$lib/live.js";
+import { reached } from "$lib/reach.js";
 import { ApiError, gatewayUnavailable, SERVER_UNAVAILABLE, UNREACHABLE } from "$refresh";
 import { activeGraphqlUrl, activeHeaders, authHeaders, currentAccessToken, GRAPHQL_URL, hasSession, refreshAccessToken, usingLinkedServer } from "$lib/tokens.js";
 
@@ -42,12 +43,15 @@ async function post(fetch: typeof globalThis.fetch, body: string, refreshAllowed
     return post(fetch, body, false, ownServer);
   };
   let response: Response;
+  const home = ownServer || !usingLinkedServer();
   try {
     response = await fetch(ownServer ? GRAPHQL_URL : activeGraphqlUrl(), { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json", ...(ownServer ? authHeaders() : activeHeaders()) }, body });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
+    if (home) reached(false);
     return failed(new Error(UNREACHABLE));
   }
+  if (home) reached(!gatewayUnavailable(response.status));
   if (!response.ok) {
     if (mayRefresh && hasSession() && (response.status === 401 || response.status === 403)) return retry();
     if (gatewayUnavailable(response.status)) return failed(new Error(SERVER_UNAVAILABLE));

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 query ServerInfo @cache(policy: NetworkOnly) {
-  serverInfo { name version backend isConfigured resetting downloadsAllowed castSdk }
+  serverInfo { id name version backend isConfigured resetting downloadsAllowed castSdk }
 }
 
 query Bootstrap @cache(policy: NetworkOnly) {
@@ -16,7 +16,7 @@ query Bootstrap @cache(policy: NetworkOnly) {
   playbackPreferences { ...PlaybackPreferencesFields }
   navigationPreferences { order hidden }
   linkedServers { id origin name apiKey syncEnabled syncedUntil }
-  serverInfo { name version backend isConfigured resetting downloadsAllowed castSdk }
+  serverInfo { id name version backend isConfigured resetting downloadsAllowed castSdk }
 }
 
 # Whether Photos shows, read again as the tab comes back (session.svelte.ts).

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Settings → Playback → Music: quality per connection, sweet fades, leveling,
-// the equalizer and autoplay. They belong to the listener on this browser (the
+// Settings → Playback → Music: quality per connection and for downloads, the
+// playback cache's size, sweet fades, leveling, the equalizer and autoplay. They belong to the listener on this browser (the
 // equalizer is for these speakers or those headphones), so they're kept in
 // `localStorage` per viewer, as the player's other per-browser choices are.
 
@@ -12,6 +12,10 @@ import type { LevelingMode } from "$music/leveling";
 export interface MusicSettings {
   qualityWifi: AudioQuality;
   qualityCellular: AudioQuality;
+  /** What music kept for offline is fetched at; apart from streaming's. */
+  downloadQuality: AudioQuality;
+  /** How much recently streamed music is kept to play again, MB; 0 keeps none. */
+  cacheMb: number;
   sweetFades: boolean;
   /** The longest two tracks may overlap, ms. */
   maxOverlapMs: number;
@@ -24,9 +28,14 @@ export interface MusicSettings {
 
 export const OVERLAP_RANGE = { min: 1_000, max: 12_000, step: 500 };
 
+/** The playback cache's sizes on offer, MB. */
+export const CACHE_SIZES = [0, 256, 512, 1024, 2048, 5120, 10240];
+
 export const DEFAULTS: MusicSettings = {
   qualityWifi: "ORIGINAL",
   qualityCellular: "HIGH",
+  downloadQuality: "ORIGINAL",
+  cacheMb: 1024,
   sweetFades: true,
   maxOverlapMs: 8_000,
   leveling: "auto",
@@ -47,6 +56,8 @@ export function parseSettings(raw: string | null): MusicSettings {
   return {
     qualityWifi: pick(stored.qualityWifi, QUALITY, DEFAULTS.qualityWifi),
     qualityCellular: pick(stored.qualityCellular, QUALITY, DEFAULTS.qualityCellular),
+    downloadQuality: pick(stored.downloadQuality, QUALITY, DEFAULTS.downloadQuality),
+    cacheMb: pick(stored.cacheMb, CACHE_SIZES, DEFAULTS.cacheMb),
     sweetFades: typeof stored.sweetFades === "boolean" ? stored.sweetFades : DEFAULTS.sweetFades,
     maxOverlapMs: Number.isFinite(overlap) ? Math.min(OVERLAP_RANGE.max, Math.max(OVERLAP_RANGE.min, overlap)) : DEFAULTS.maxOverlapMs,
     leveling: pick(stored.leveling, LEVELING, DEFAULTS.leveling),

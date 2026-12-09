@@ -12,7 +12,7 @@
   import { reportSoon, useReceiver } from "$lib/receiver.svelte.js";
   import { followReports, loadReporting } from "$lib/reports.svelte.js";
   import { followRequests, loadDiscovery } from "$lib/requests.svelte.js";
-  import { app, start } from "$lib/session.svelte.js";
+  import { app, listenOffline, start } from "$lib/session.svelte.js";
   import { forgetMorph, nameSource, nameTarget, settleMorph } from "$lib/transition.js";
   import { ambient, palette, prefersReducedMotion, toggleSidebar } from "$lib/ui.svelte.js";
   import AuthScreen from "$components/AuthScreen.svelte";
@@ -54,16 +54,17 @@
   // A library title's page, or one outside the library: both morph from and to their cards.
   const TITLE = /^\/(works|discover\/(movie|series))\//;
 
-  // The viewer's other devices, for as long as they are signed in.
-  $effect(() => { if (app.phase === "app") return connect.run(); });
-  $effect(() => { if (app.phase === "app") return useReceiver(); });
-  $effect(() => { if (app.phase === "app") return cast.run(); });
+  // The viewer's other devices, for as long as they are signed in (and the server's there).
+  let live = $derived(app.phase === "app" && !app.offline);
+  $effect(() => { if (live) return connect.run(); });
+  $effect(() => { if (live) return useReceiver(); });
+  $effect(() => { if (live) return cast.run(); });
   // Request status shows live on every card and page, for as long as the viewer is signed in.
-  $effect(() => { if (app.phase === "app") return followRequests(); });
-  $effect(() => { if (app.phase === "app" && app.viewer?.id) void loadDiscovery(); });
+  $effect(() => { if (live) return followRequests(); });
+  $effect(() => { if (live && app.viewer?.id) void loadDiscovery(); });
   // So are problem reports, which the bell and Administration → Reports follow.
-  $effect(() => { if (app.phase === "app") return followReports(); });
-  $effect(() => { if (app.phase === "app" && app.viewer?.id) void loadReporting(); });
+  $effect(() => { if (live) return followReports(); });
+  $effect(() => { if (live && app.viewer?.id) void loadReporting(); });
   // Music's settings are the signed-in viewer's on this browser.
   $effect(() => { musicSettings.load(app.viewer?.id); });
   // Music playing on another device follows what that device reports.
@@ -128,7 +129,14 @@
       <span class="sr-only">Opening NoFlex</span>
     </main>
   {:else if app.phase === "error"}
-    <main class="boot" id="main"><State kind="error" title="NoFlex couldn’t start" message={app.error} action={start} changeServer /></main>
+    <main class="boot" id="main">
+      <State kind="error" title="NoFlex couldn’t start" message={app.error} action={start} changeServer>
+        <!-- Music kept here plays without the server: whose, since this tab has no session to say. -->
+        {#each app.keptAccounts as account (account.account)}
+          <button class="btn sm" onclick={() => listenOffline(account)}>Listen to {app.keptAccounts.length > 1 ? `${account.viewer.name || account.viewer.username}’s` : "your"} downloads</button>
+        {/each}
+      </State>
+    </main>
   {:else if app.phase === "resetting"}
     <main class="boot" id="main" aria-busy="true"><State kind="loading" title="This server is being erased" message="Its last administrator deleted their account, so every account, library and setting is going, and everyone is signed out. Media files stay where they are. This page moves on to setup once it’s done." /></main>
   {:else if app.phase === "gone"}

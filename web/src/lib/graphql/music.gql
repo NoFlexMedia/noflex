@@ -3,12 +3,14 @@
 # A track as a row draws it: number, title, performers, length.
 fragment MusicTrackRow on Work {
   ...WorkCard
+  userData { rating }
   musicTrack { artistCredit hasLyrics artists { role artist { id title } } }
 }
 
 # An album as a square card draws it.
 fragment MusicAlbumCard on Work {
   ...WorkCard
+  userData { rating }
   musicAlbum { artistCredit albumType compilation originalYear }
 }
 
@@ -96,6 +98,11 @@ mutation PlayQueueSetDj($id: ID!, $dj: GuestDj, $version: Int) {
 # Moving within an item doesn't change the queue, so only where it is comes back.
 mutation PlayQueuePosition($id: ID!, $item: Int!, $position: Int!) {
   playQueuePosition(id: $id, itemId: $item, positionMs: $position) { id currentItemId currentIndex positionMs version }
+}
+
+# A queue a page at a time: what a source holds, read whole to keep it (offline.svelte.ts).
+query MusicQueuePage($id: ID!, $offset: Int!, $first: Int!) @cache(policy: NetworkOnly) {
+  playQueue(id: $id) { id length items(offset: $offset, first: $first) { itemId track { ...MusicTrackRow } } }
 }
 
 mutation DeletePlayQueue($id: ID!) {

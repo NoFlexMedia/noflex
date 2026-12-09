@@ -24,6 +24,7 @@ import '../downloads/downloads_screen.dart';
 import '../home/home_screen.dart';
 import '../photos/photos_screen.dart';
 import '../photos/upload_tray.dart';
+import '../music/ui/music_bar.dart';
 import '../player/mini_player.dart';
 import '../search/search_screen.dart';
 import 'navigation.dart';
@@ -110,7 +111,7 @@ class AppShell extends SignalWidget {
           // In the bar's column, the content above keeps clear of them.
           ? const Column(
               mainAxisSize: MainAxisSize.min,
-              children: [AudiobookBar(), RemoteBar(), _BottomNav()],
+              children: [AudiobookBar(), MusicBar(), RemoteBar(), _BottomNav()],
             )
           : null,
       body: Stack(
@@ -128,13 +129,18 @@ class AppShell extends SignalWidget {
                         child: const ShellContent(tabRoot: _TabStack()),
                       ),
                     ),
-                    // Beside the navigation, the book's bar takes its own
+                    // Beside the navigation, the book's and music's bars take their own
                     // room under the content rather than covering it.
-                    if (!compact)
-                      const Padding(
+                    if (!compact) ...const [
+                      Padding(
                         padding: EdgeInsets.symmetric(horizontal: 8),
                         child: AudiobookBar(),
                       ),
+                      Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 8),
+                        child: MusicBar(),
+                      ),
+                    ],
                   ],
                 ),
               ),

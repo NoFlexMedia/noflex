@@ -786,19 +786,23 @@ class MusicService implements MediaSessionSource {
     if (changed != null) _changed(changed, changed.items);
   }
 
-  Future<void> remove(int itemId) async {
+  Future<void> remove(int itemId) => removeAll([itemId]);
+
+  /// Takes [itemIds] out of the queue; the playing one stays.
+  Future<void> removeAll(List<int> itemIds) async {
     final state = queue.peek();
-    if (state == null || itemId == currentItemId.peek()) return;
+    final ids = {...itemIds}..remove(currentItemId.peek());
+    if (state == null || ids.isEmpty) return;
     queue.value = state.withItems([
       for (final entry in state.items)
-        if (entry.itemId != itemId) entry,
+        if (!ids.contains(entry.itemId)) entry,
     ]);
     final data = await _toasts.attempt(
       () => _graphql.run(
         GPlayQueueRemoveReq(
           (b) => b.vars
             ..id = state.id
-            ..items.add(itemId),
+            ..items.addAll(ids),
         ),
       ),
     );

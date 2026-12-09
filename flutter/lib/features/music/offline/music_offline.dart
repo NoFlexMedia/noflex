@@ -441,7 +441,7 @@ class MusicOffline {
             ..fetchPolicy = FetchPolicy.NetworkOnly
             ..vars.id = id
             ..vars.offset = offset
-            ..vars.first = 500,
+            ..vars.first = 200,
         ),
       );
       final queue = data.playQueue;

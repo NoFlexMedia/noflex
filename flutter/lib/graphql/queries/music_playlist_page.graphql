@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# The server caps an operation's cost: 80 tracks a page fits under it.
 #import 'fragments/music_track_fields.graphql'
 query MusicPlaylistPage($id: ID!, $after: String) {
   playlist(id: $id) {
@@ -7,7 +8,7 @@ query MusicPlaylistPage($id: ID!, $after: String) {
     overview
     smart
     smartRules
-    items(first: 100, after: $after) {
+    items(first: 80, after: $after) {
       nodes { id kind work { ...MusicTrackFields } }
       pageInfo { hasNextPage endCursor }
     }

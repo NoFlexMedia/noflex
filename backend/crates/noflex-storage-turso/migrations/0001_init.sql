@@ -1179,6 +1179,23 @@ CREATE TABLE IF NOT EXISTS media_loudness (
     measured_at TEXT NOT NULL
 );
 
+-- What music's sonic analysis made of each track: the file and the bytes
+-- it read (`size_bytes`, `mtime`) and the model it heard them with. The
+-- track's vector is in `embeddings` under target kind `sonic`, beside its
+-- albums' and artists'; `heard = 0` records a track with nothing to hear,
+-- tried again after a week.
+CREATE TABLE IF NOT EXISTS music_sonic (
+    work_id     BLOB PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+    file_id     BLOB NOT NULL REFERENCES media_files(id) ON DELETE CASCADE,
+    size_bytes  INTEGER NOT NULL,
+    mtime       TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    heard       INTEGER NOT NULL,
+    analysed_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS music_sonic_file ON music_sonic(file_id);
+
 -- The durable outbox plugins replay: scan completions and scanned file
 -- changes, in commit order per topic.
 CREATE TABLE IF NOT EXISTS plugin_events (

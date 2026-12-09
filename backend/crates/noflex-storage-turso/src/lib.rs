@@ -130,6 +130,7 @@ mod photo_scale_tests;
 mod photo_vectors;
 #[cfg(test)]
 mod shelf_scale_tests;
+mod sonic_vectors;
 mod vector_index;
 
 #[derive(Clone, Debug)]
@@ -168,6 +169,7 @@ pub struct TursoStore {
     /// Whether the database was opened with a key, which a backup keeps.
     encrypted: bool,
     photo_vectors: photo_vectors::PhotoVectors,
+    sonic_vectors: sonic_vectors::SonicVectors,
 }
 
 impl TursoStore {
@@ -199,6 +201,7 @@ impl TursoStore {
             busy_timeout: options.busy_timeout,
             encrypted: options.encryption_key.is_some(),
             photo_vectors: photo_vectors::PhotoVectors::default(),
+            sonic_vectors: sonic_vectors::SonicVectors::default(),
         })
     }
 
@@ -1104,6 +1107,7 @@ impl Storage for TursoStore {
         let _schema = self.gates.schema.write().await;
         let conn = self.writers.acquire().await?;
         self.photo_vectors.clear();
+        self.sonic_vectors.clear();
         repo::erasure::erase_all(&conn).await
     }
     async fn finish_server_reset(&self) -> StorageResult<()> {
@@ -3461,6 +3465,125 @@ impl Storage for TursoStore {
     ) -> StorageResult<Option<noflex_storage::loudness::AlbumLoudness>> {
         let (_schema, conn) = self.reader().await?;
         repo::loudness::album(&conn, file).await
+    }
+
+    async fn music_tracks_missing_sonic(
+        &self,
+        model: &str,
+        failed_before: OffsetDateTime,
+        after: Option<WorkId>,
+        limit: u32,
+    ) -> StorageResult<Vec<noflex_storage::music_sonic::SonicCandidate>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music_sonic::missing(&conn, model, failed_before, after, limit).await
+    }
+
+    async fn record_music_sonic(
+        &self,
+        record: &noflex_storage::music_sonic::SonicRecord,
+    ) -> StorageResult<bool> {
+        let changed = transact!(self, Lane::Serial, |conn| repo::music_sonic::record(
+            conn, record
+        ))?;
+        let Some(changed) = changed else {
+            return Ok(false);
+        };
+        self.sonic_vectors
+            .recorded(&record.model, std::slice::from_ref(&changed))
+            .await;
+        Ok(true)
+    }
+
+    async fn roll_up_music_sonic(&self, model: &str, tracks: &[WorkId]) -> StorageResult<()> {
+        if tracks.is_empty() {
+            return Ok(());
+        }
+        let changed = transact!(self, Lane::Serial, |conn| repo::music_sonic::roll_up(
+            conn, model, tracks
+        ))?;
+        self.sonic_vectors.recorded(model, &changed).await;
+        Ok(())
+    }
+
+    async fn prune_music_sonic(&self) -> StorageResult<u64> {
+        transact!(self, Lane::Serial, |conn| repo::music_sonic::prune(conn))
+    }
+
+    async fn sonically_similar(
+        &self,
+        work: WorkId,
+        user: UserId,
+        limit: u32,
+    ) -> StorageResult<Vec<Work>> {
+        let (_schema, conn) = self.reader().await?;
+        let Some((library, kind, namespace, vector)) =
+            repo::music_sonic::vector_of(&conn, work).await?
+        else {
+            return Ok(Vec::new());
+        };
+        // Room for a track's other copies, which are left out once scored.
+        let slack = if kind == "track" { 8 } else { 0 };
+        let scored = self
+            .sonic_vectors
+            .nearest(
+                &conn,
+                (library, kind, &namespace),
+                &vector,
+                user,
+                (limit + slack, Some(work)),
+            )
+            .await?;
+        let mut ids: Vec<WorkId> = scored.into_iter().map(|(work, _)| work).collect();
+        if kind == "track" {
+            let mut asked = ids.clone();
+            asked.push(work);
+            let recordings = repo::music_sonic::recordings(&conn, &asked).await?;
+            if let Some((isrc, title)) = recordings.get(&work) {
+                ids.retain(|other| {
+                    recordings
+                        .get(other)
+                        .is_none_or(|(other_isrc, other_title)| {
+                            other_title != title && (isrc.is_none() || other_isrc != isrc)
+                        })
+                });
+            }
+        }
+        ids.truncate(limit as usize);
+        repo::music_sonic::works_in_order(&conn, &ids).await
+    }
+
+    async fn sonic_search(
+        &self,
+        libraries: &[LibraryId],
+        namespace: &str,
+        vector: &[f32],
+        user: UserId,
+        limit: u32,
+    ) -> StorageResult<Vec<(Work, f32)>> {
+        let (_schema, conn) = self.reader().await?;
+        let mut scored = Vec::new();
+        for library in libraries {
+            scored.extend(
+                self.sonic_vectors
+                    .nearest(
+                        &conn,
+                        (*library, "track", namespace),
+                        vector,
+                        user,
+                        (limit, None),
+                    )
+                    .await?,
+            );
+        }
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+        scored.truncate(limit as usize);
+        let ids: Vec<WorkId> = scored.iter().map(|(work, _)| *work).collect();
+        let works = repo::music_sonic::works_in_order(&conn, &ids).await?;
+        Ok(works
+            .into_iter()
+            .zip(scored)
+            .map(|(work, (_, score))| (work, score))
+            .collect())
     }
 
     async fn plugin_task_state(

@@ -16,6 +16,7 @@ pub mod error;
 pub mod indexing;
 pub mod loudness;
 pub mod music;
+pub mod music_sonic;
 pub mod photo_edits;
 pub mod photo_encryption;
 pub mod photo_imports;

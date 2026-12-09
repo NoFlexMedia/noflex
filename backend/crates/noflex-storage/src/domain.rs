@@ -1971,8 +1971,8 @@ pub const PUBLISHER_TAG_NAMESPACE: &str = "publisher";
 /// claim: metadata providers' (`genre`, `keyword`, `scale`, `studio`,
 /// `person`, `parental`, [`SERIES_TAG_NAMESPACE`],
 /// [`PUBLISHER_TAG_NAMESPACE`]), [`CATEGORY_TAG_NAMESPACE`], and those kept for
-/// moods, quality and edition labels, people's own tags, and Photos' places and
-/// labels.
+/// moods and music's styles, quality and edition labels, people's own tags,
+/// and Photos' places and labels.
 pub const CORE_TAG_NAMESPACES: &[&str] = &[
     "genre",
     "keyword",
@@ -1983,7 +1983,8 @@ pub const CORE_TAG_NAMESPACES: &[&str] = &[
     SERIES_TAG_NAMESPACE,
     PUBLISHER_TAG_NAMESPACE,
     CATEGORY_TAG_NAMESPACE,
-    "mood",
+    crate::music_sonic::MOOD_TAG_NAMESPACE,
+    crate::music_sonic::STYLE_TAG_NAMESPACE,
     "quality",
     "edition",
     "user",

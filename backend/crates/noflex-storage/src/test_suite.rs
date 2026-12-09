@@ -37,6 +37,7 @@ use crate::{
 };
 
 mod loudness;
+mod music_sonic;
 mod photo_devices;
 mod photo_duplicates;
 mod photo_encryption;
@@ -92,6 +93,7 @@ where
     plugin_kv::run(store).await;
     plugin_analysis::run(store).await;
     music::run(store).await;
+    music_sonic::run(store).await;
     plugin_events::run(store).await;
     plugin_grants::run(store).await;
     plugin_webhooks::run(store).await;

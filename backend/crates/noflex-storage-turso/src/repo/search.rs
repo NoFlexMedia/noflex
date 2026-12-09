@@ -397,9 +397,10 @@ pub(crate) async fn activate_embedding_model(
 
 pub(crate) async fn prune_embeddings(conn: &Connection, namespace: &str) -> StorageResult<u64> {
     conn.execute(
-        // Photos' vectors are their own models', which the text embedder's
-        // changes don't touch.
-        "DELETE FROM embeddings WHERE namespace <> ?1 AND target_kind NOT IN ('photo', 'detection')",
+        // Photos' and music's vectors are their own models', which the text
+        // embedder's changes don't touch.
+        "DELETE FROM embeddings WHERE namespace <> ?1 \
+         AND target_kind NOT IN ('photo', 'detection', 'sonic')",
         vec![Value::Text(namespace.to_string())],
     )
     .await

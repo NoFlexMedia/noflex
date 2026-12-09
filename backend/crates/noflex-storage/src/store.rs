@@ -2539,6 +2539,64 @@ pub trait Storage: Send + Sync + 'static {
         file: MediaFileId,
     ) -> StorageResult<Option<crate::loudness::AlbumLoudness>>;
 
+    // ---- Music sonic analysis ------------------------------------------
+
+    /// Up to `limit` music tracks, in id order after `after`, whose sound has
+    /// no current analysis by `model`: none recorded, one of other bytes (a
+    /// size or modification time its file no longer has), by another model,
+    /// or one that heard nothing before `failed_before`. A track is read from
+    /// its first file. Server-internal and unfiltered.
+    async fn music_tracks_missing_sonic(
+        &self,
+        model: &str,
+        failed_before: OffsetDateTime,
+        after: Option<WorkId>,
+        limit: u32,
+    ) -> StorageResult<Vec<crate::music_sonic::SonicCandidate>>;
+
+    /// Record `record` for its track if its file still has the bytes it
+    /// records: its vector in place of any other model's, and its tags in
+    /// place of those the analysis gave it before. Returns whether it was
+    /// recorded.
+    async fn record_music_sonic(
+        &self,
+        record: &crate::music_sonic::SonicRecord,
+    ) -> StorageResult<bool>;
+
+    /// Work out again, under `model`, the albums `tracks` are on and those
+    /// albums' artists: an album's vector is the
+    /// [mean direction](crate::music_sonic::mean_direction) of its tracks',
+    /// an artist's of their albums', and each carries the moods and styles
+    /// at least half of what it averages carries. An album or artist left
+    /// with nothing to average loses its vector and those tags.
+    async fn roll_up_music_sonic(&self, model: &str, tracks: &[WorkId]) -> StorageResult<()>;
+
+    /// Drop sonic vectors whose work is gone, returning how many.
+    async fn prune_music_sonic(&self) -> StorageResult<u64>;
+
+    /// Works of `work`'s kind in its library nearest it in sound, best
+    /// first, that `user` can see: `work` aside, and for a track its other
+    /// copies (the same ISRC, or the same title credited alike). Empty when
+    /// `work` has no sonic vector.
+    async fn sonically_similar(
+        &self,
+        work: WorkId,
+        user: UserId,
+        limit: u32,
+    ) -> StorageResult<Vec<Work>>;
+
+    /// Tracks in `libraries` nearest `vector` under `namespace` (a sound
+    /// model's), best first, with their cosine similarity, that `user` can
+    /// see.
+    async fn sonic_search(
+        &self,
+        libraries: &[LibraryId],
+        namespace: &str,
+        vector: &[f32],
+        user: UserId,
+        limit: u32,
+    ) -> StorageResult<Vec<(Work, f32)>>;
+
     // ---- Plugin background tasks ---------------------------------------
     /// Current cursor + health row for one plugin background task.
     /// `None` when the (plugin, task) pair has never checkpointed.

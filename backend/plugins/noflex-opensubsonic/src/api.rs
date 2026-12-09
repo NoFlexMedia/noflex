@@ -60,6 +60,7 @@ pub enum AudioFormat {
     Opus,
     Aac,
     Flac,
+    Mp3,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -656,9 +657,8 @@ pub fn stream_media(track: &Track, format: Option<&str>, max_bitrate: Option<u32
             ..lossy(AudioFormat::Original)
         },
         Some("opus" | "ogg") => lossy(AudioFormat::Opus),
-        // The server's ffmpeg build has no MP3 muxer, so an app asking for
-        // MP3 gets AAC, which every player that plays MP3 also plays.
-        Some("aac" | "m4a" | "mp3") => lossy(AudioFormat::Aac),
+        Some("aac" | "m4a") => lossy(AudioFormat::Aac),
+        Some("mp3") => lossy(AudioFormat::Mp3),
         Some("flac") => Media {
             max_bitrate_kbps: None,
             ..lossy(AudioFormat::Flac)
@@ -1877,8 +1877,9 @@ mod tests {
         );
         assert_eq!(
             media(&[("format", "mp3"), ("maxBitRate", "192")]),
-            (AudioFormat::Aac, Some(192), false)
+            (AudioFormat::Mp3, Some(192), false)
         );
+        assert_eq!(media(&[("format", "aac")]), (AudioFormat::Aac, None, false));
         assert_eq!(
             media(&[("format", "opus")]),
             (AudioFormat::Opus, None, false)

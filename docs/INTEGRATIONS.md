@@ -171,6 +171,6 @@ What the app sees is what that person sees in NoFlex: only the libraries they're
 
 Things to know:
 
-- **Formats.** A track plays as stored unless the app asks for less. An app asking for Opus gets Opus, for AAC or MP3 gets AAC (the server makes no MP3), and a bitrate limit encodes AAC at it. Encodes are made once and kept in the audio cache, so seeking in them is free. An administrator's quality limits for that person hold here too.
+- **Formats.** A track plays as stored unless the app asks for less. An app asking for Opus gets Opus, for AAC gets AAC, for MP3 gets MP3, and a bitrate limit encodes AAC at it. Encodes are made once and kept in the audio cache, so seeking in them is free. An administrator's quality limits for that person hold here too.
 - **Guessing keys** locks the guessing device out for a while, as wrong passwords do; other devices aren't affected.
 - Starting an encode partway into a track (OpenSubsonic's `transcodeOffset`), playback on the server itself ("jukebox"), podcasts, internet radio, shares and managing users aren't offered.

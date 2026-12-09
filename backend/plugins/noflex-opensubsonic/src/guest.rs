@@ -330,6 +330,7 @@ impl api_mount::Guest for OpenSubsonic {
                     AudioFormat::Opus => api_mount::AudioFormat::Opus,
                     AudioFormat::Aac => api_mount::AudioFormat::Aac,
                     AudioFormat::Flac => api_mount::AudioFormat::Flac,
+                    AudioFormat::Mp3 => api_mount::AudioFormat::Mp3,
                 },
                 max_bitrate_kbps: media.max_bitrate_kbps,
                 download: media.download,

@@ -86,7 +86,7 @@ impl AudioContainer {
     }
 
     /// Whether the server writes `codec` into this container. Only these
-    /// four are written; any other is played only as a source is.
+    /// five are written; any other is played only as a source is.
     pub fn carries(self, codec: AudioCodec) -> bool {
         match self {
             AudioContainer::Flac => codec == AudioCodec::Flac,
@@ -95,6 +95,7 @@ impl AudioContainer {
                 AudioCodec::Opus | AudioCodec::Flac | AudioCodec::Vorbis
             ),
             AudioContainer::M4a => matches!(codec, AudioCodec::Aac | AudioCodec::Alac),
+            AudioContainer::Mp3 => codec == AudioCodec::Mp3,
             AudioContainer::Fmp4 => matches!(
                 codec,
                 AudioCodec::Aac
@@ -649,6 +650,11 @@ impl AudioDeliveryPlan {
         let format: &[&str] = match self.container {
             AudioContainer::Flac => &["-f", "flac"],
             AudioContainer::Ogg => &["-f", "ogg"],
+            // The LAME header after the ID3 tag is written again once the
+            // encode ends, in place and at the same size, with the frame
+            // count and padding; a reader following the file gets the
+            // same audio frames, its header still unfilled.
+            AudioContainer::Mp3 => &["-f", "mp3"],
             AudioContainer::M4a => &["-f", "mp4", "-movflags", "+faststart"],
             // `delay_moov` holds the index until the first fragment, so its
             // edit list can skip the encoder's priming; one-second fragments
@@ -946,6 +952,24 @@ mod tests {
             (plan.codec, plan.bitrate_bps),
             (AudioCodec::Opus, Some(256_000))
         );
+    }
+
+    #[test]
+    fn a_client_playing_only_mp3_gets_an_mp3_file() {
+        let opts = options(
+            AudioQuality::Medium,
+            &[(AudioContainer::Mp3, &[AudioCodec::Mp3])],
+        );
+        let probe = flac(44_100, 16);
+        let plan = decide_audio(&probe, 0, &opts, None).unwrap();
+        assert_eq!(plan.route, AudioRoute::Transcode);
+        assert_eq!(
+            (plan.container, plan.codec, plan.bitrate_bps),
+            (AudioContainer::Mp3, AudioCodec::Mp3, Some(160_000))
+        );
+        let argv = args(&plan, &probe);
+        assert_eq!(after(&argv, "-c:a"), "libmp3lame");
+        assert_eq!(after(&argv, "-f"), "mp3");
     }
 
     #[test]

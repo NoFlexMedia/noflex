@@ -348,6 +348,52 @@ async fn a_fragmented_mp4_encode_carries_pre_skip_in_its_edit_list() {
 }
 
 #[tokio::test]
+async fn a_client_playing_only_mp3_gets_mp3_with_its_lame_header() {
+    let fx = fixture("mp3").await;
+    let (_, delivery) = fx
+        .start(options(
+            AudioQuality::Medium,
+            AudioContainer::Mp3,
+            &[AudioCodec::Mp3],
+        ))
+        .await;
+    assert_eq!(delivery.route, AudioRoute::Transcode);
+    assert_eq!(
+        (delivery.codec, delivery.container, delivery.sample_rate),
+        (AudioCodec::Mp3, AudioContainer::Mp3, 44_100)
+    );
+    assert_eq!(delivery.encoder_delay_samples, 576 + 529);
+    let name = fx.name(&delivery);
+    assert!(name.ends_with(".mp3"), "{name}");
+    // Followed while written, then whole once the header is filled in.
+    let (status, headers, streamed) = fx.fetch(&name, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get("content-type").and_then(|v| v.to_str().ok()),
+        Some("audio/mpeg")
+    );
+    let (status, _, whole) = fx.fetch(&name, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        whole.len(),
+        streamed.len(),
+        "the header is rewritten in place"
+    );
+    let probe = fx.probe(&whole, "mp3").await;
+    let stream = &probe.audio[0];
+    assert_eq!(stream.codec, "mp3");
+    assert_eq!(
+        stream.timing.start_samples,
+        Some(i64::from(delivery.encoder_delay_samples)),
+        "the LAME header's delay, as ffmpeg skips it"
+    );
+    assert_eq!(
+        stream.timing.duration_samples, delivery.duration_samples,
+        "and its padding trims the length to the source's"
+    );
+}
+
+#[tokio::test]
 async fn flac_plays_as_stored_or_remuxed_losslessly() {
     let fx = fixture("flac").await;
     let (_, direct) = fx

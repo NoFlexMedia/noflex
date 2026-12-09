@@ -456,11 +456,21 @@ async fn a_track_is_sent_with_ranges_as_stored_or_encoded() {
         "/rest/stream?id={}&format=mp3&maxBitRate=128&apiKey={key}",
         f.track
     );
-    let (status, headers, _) = f
+    let (status, headers, body) = f
         .send(Request::get(&mp3).body(Body::empty()).unwrap())
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers[header::CONTENT_TYPE], "audio/mp4");
+    assert_eq!(headers[header::CONTENT_TYPE], "audio/mpeg");
+    let served = f.dir.join("served.mp3");
+    std::fs::write(&served, &body).unwrap();
+    let probe = noflex_scanner::ffprobe::probe_media_file(&served, None)
+        .await
+        .expect("an MP3 that decodes");
+    assert_eq!(probe.audio[0].codec, "mp3");
+    assert!(
+        probe.audio[0].bit_rate.is_some_and(|bps| bps <= 128_000),
+        "within maxBitRate"
+    );
 
     // Nobody else's key sends the track: the app hears it isn't there.
     let (status, headers, body) = f

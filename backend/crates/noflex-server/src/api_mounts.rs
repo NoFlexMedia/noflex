@@ -278,6 +278,7 @@ impl ApiMounts {
                 let support = match format {
                     AudioFormat::Opus => (AudioContainer::Ogg, AudioCodec::Opus),
                     AudioFormat::Flac => (AudioContainer::Flac, AudioCodec::Flac),
+                    AudioFormat::Mp3 => (AudioContainer::Mp3, AudioCodec::Mp3),
                     _ => (AudioContainer::M4a, AudioCodec::Aac),
                 };
                 let options = AudioPlaybackOptions {

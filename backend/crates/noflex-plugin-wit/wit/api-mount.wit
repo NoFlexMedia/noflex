@@ -71,6 +71,8 @@ interface api-mount {
         aac,
         /// FLAC, lossless.
         flac,
+        /// MP3, which nearly every player plays.
+        mp3,
     }
 
     /// A track for the host to send: as stored when it already is what's

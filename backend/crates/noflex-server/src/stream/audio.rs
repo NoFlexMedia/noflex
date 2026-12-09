@@ -299,7 +299,14 @@ impl AudioCache {
                     }
                     match tokio::fs::File::open(&part).await {
                         Ok(file) => return follow(file, written, container),
-                        Err(_) => continue,
+                        // Moved to its name, which `written` says only
+                        // once the move is done.
+                        Err(_) => {
+                            let _ = written
+                                .wait_for(|w| !matches!(w, Written::Growing(_)))
+                                .await;
+                            continue;
+                        }
                     }
                 }
             }
@@ -334,6 +341,7 @@ fn container_of(name: &str) -> Option<AudioContainer> {
     [
         AudioContainer::Flac,
         AudioContainer::Ogg,
+        AudioContainer::Mp3,
         AudioContainer::M4a,
         AudioContainer::Fmp4,
     ]

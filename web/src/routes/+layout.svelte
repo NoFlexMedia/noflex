@@ -2,6 +2,7 @@
 <script>
   import "../app.css";
   import { onNavigate } from "$app/navigation";
+  import { untrack } from "svelte";
   import { Tooltip } from "bits-ui";
   import IconContext from "phosphor-svelte/lib/IconContext";
   import UserMinus from "phosphor-svelte/lib/UserMinus";
@@ -26,6 +27,10 @@
   import Player from "$components/Player.svelte";
   import AudiobookPlayer from "$components/books/AudiobookPlayer.svelte";
   import { audiobook } from "$lib/audiobook.svelte.js";
+  import { followRemote, music } from "$lib/music/player.svelte.js";
+  import { musicSettings } from "$lib/music/settings.svelte.js";
+  import MusicBar from "$components/music/player/MusicBar.svelte";
+  import NowPlaying from "$components/music/player/NowPlaying.svelte";
   import Sidebar from "$components/Sidebar.svelte";
   import State from "$components/State.svelte";
   import { navigating, page } from "$app/state";
@@ -59,6 +64,10 @@
   // So are problem reports, which the bell and Administration → Reports follow.
   $effect(() => { if (app.phase === "app") return followReports(); });
   $effect(() => { if (app.phase === "app" && app.viewer?.id) void loadReporting(); });
+  // Music's settings are the signed-in viewer's on this browser.
+  $effect(() => { musicSettings.load(app.viewer?.id); });
+  // Music playing on another device follows what that device reports.
+  $effect(() => { connect.devices; connect.now; if (music.remote) untrack(followRemote); });
 
   onNavigate((navigation) => {
     const from = navigation.from?.url.pathname ?? "";
@@ -137,15 +146,17 @@
     <a class="skip" href="#main">Skip to content</a>
     <Sidebar />
     <Topbar />
-    <main id="main" class="main nav-follow" class:listening={!!audiobook.current} tabindex="-1">{@render children()}</main>
+    <main id="main" class="main nav-follow" class:listening={!!audiobook.current} class:music={!!music.current} tabindex="-1">{@render children()}</main>
     <MobileNav />
-    {#if !player.current}<RemoteBar />{/if}
+    {#if !player.current && !music.current}<RemoteBar />{/if}
+    <MusicBar placement="phone" />
     <CommandPalette bind:open={palette.open} />
     <WorkMenu />
     <RequestDialog />
     <ReportDialog />
     {#if player.current}<Player playback={player.current} />{/if}
     <AudiobookPlayer />
+    <NowPlaying />
   {/if}
   <NavProgress />
   <Toaster />
@@ -163,5 +174,5 @@
   .skip:focus { top: 12px; }
   /* Room for the audiobook's bar, so it never covers the end of a page. */
   .main.listening { padding-bottom: 88px; }
-  @media (max-width: 759px) { .main { padding-bottom: 72px; } .main.listening { padding-bottom: 148px; } }
+  @media (max-width: 759px) { .main { padding-bottom: 72px; } .main.listening, .main.music { padding-bottom: 148px; } }
 </style>

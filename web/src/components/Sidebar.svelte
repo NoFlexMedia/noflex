@@ -23,6 +23,7 @@
   import Dialog from "$components/ui/Dialog.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
   import SidebarEditor from "$components/SidebarEditor.svelte";
+  import MusicBar from "$components/music/player/MusicBar.svelte";
   import { pointAnchor } from "$lib/workMenu.svelte.js";
 
   const LIBRARY_ICON = { MOVIES: FilmStrip, SHOWS: Television, MUSIC: MusicNotes, AUDIOBOOKS: BookOpen, PHOTOS: ImageIcon, MIXED: Stack };
@@ -148,6 +149,7 @@
       {/each}
     {/if}
   </nav>
+  <div class="music"><MusicBar /></div>
   <div class="foot">
     {#if app.viewer?.isAdmin}{@render item({ href: "/admin", label: "Administration", icon: ShieldCheck })}{/if}
     <ServerStatus />
@@ -201,6 +203,7 @@
   .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* Labels return once the sidebar has opened enough to hold them, and leave at once. */
   .label, .wordmark { transition: opacity 180ms var(--ease-out) 90ms; }
+  .music:not(:empty) { padding: 8px 0 4px; }
   .foot { display: grid; gap: 2px; padding-top: 10px; border-top: 1px solid var(--line); }
 
   :global(:root[data-sidebar="collapsed"]) .label, :global(:root[data-sidebar="collapsed"]) .wordmark { opacity: 0; transition-duration: 110ms; transition-delay: 0ms; }

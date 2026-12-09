@@ -30,6 +30,7 @@ const CAPSULES = {
     ".bubble": "the seek bubble (DESIGN.md), a readout riding the scrubber",
     ".tool": "the player's tool buttons",
   },
+  "components/music/player/NowPlaying.svelte": { ".tool": "Now playing's panel buttons (Lyrics, Queue, Devices), as the audiobook player's tools" },
   "components/detail/AdminSheet.svelte": { ".lock": "a field's lock toggle, an icon button that reads “Locked” while on" },
   "components/filters/RuleGroup.svelte": { ".connector": "the rule tree's all/any switch, opaque over the tree's line" },
   "components/photos/Scrubber.svelte": { ".label": "the scrubber's month readout, a tooltip that follows the pointer" },

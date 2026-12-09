@@ -234,6 +234,10 @@ async fn loads_real_musicbrainz_plugin() {
         .unwrap_or_else(|e| panic!("load musicbrainz plugin: {e}"));
     assert_eq!(info.id, "musicbrainz");
     assert!(info.hooks.contains(&HookKind::Metadata));
+    assert!(
+        info.hooks.contains(&HookKind::Image),
+        "album covers and artist portraits"
+    );
 
     // The plugin imports `wasi:clocks@0.3.0` for request pacing; a call that
     // fails fast (unsupported kind, no network) proves the host links it.

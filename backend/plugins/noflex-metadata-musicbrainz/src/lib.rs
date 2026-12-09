@@ -11,6 +11,7 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 mod api;
+mod art;
 mod audiobook;
 mod book;
 
@@ -24,7 +25,7 @@ mod guest {
             package noflex:musicbrainz;
 
             world musicbrainz {
-                include noflex:plugin/metadata-plugin@0.1.0;
+                include noflex:plugin/metadata-image-plugin@0.1.0;
                 import wasi:clocks/monotonic-clock@0.3.0;
             }
         "#,
@@ -40,16 +41,16 @@ mod guest {
 
     use std::time::Duration;
 
-    use exports::noflex::plugin::{background, metadata};
+    use exports::noflex::plugin::{background, image, metadata};
     use noflex::plugin::{
         host_net,
-        types::{BookDetails, BookSeries, ChapterMark, MetadataPerson, Rating},
+        types::{BookDetails, BookSeries, ChapterMark, MetadataPerson, PluginError, Rating},
     };
     use noflex_plugin_sdk::{Shared, cache::TtlCache, pace::Pacer};
 
     use crate::{
         api::{self, EntityKind, IdKind},
-        audiobook,
+        art, audiobook,
         book::{self, Hints},
     };
 
@@ -485,6 +486,142 @@ mod guest {
                 chapters_lead_in_ms: None,
                 chapters_lead_out_ms: None,
             }),
+        }
+    }
+
+    /// The most redirects an artwork download follows: the archive and
+    /// Commons each send one to their file host.
+    const MAX_REDIRECTS: usize = 4;
+    /// How wide a portrait is asked for.
+    const PORTRAIT_WIDTH: u32 = 1000;
+
+    /// `url`'s bytes and content type, following redirects, which the host
+    /// leaves to the plugin so every hop meets the allowlist.
+    async fn download(mut url: String) -> Result<(Vec<u8>, Option<String>), PluginError> {
+        for _ in 0..=MAX_REDIRECTS {
+            let response = host_net::request(host_net::HttpRequest {
+                method: "GET".into(),
+                url: url.clone(),
+                headers: api::headers(),
+                body: None,
+                timeout_ms: Some(TIMEOUT_MS),
+            })
+            .await
+            .map_err(|e| PluginError::Unavailable(format!("artwork request failed: {e:?}")))?;
+            let header = |name: &str| {
+                response
+                    .headers
+                    .iter()
+                    .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                    .map(|(_, v)| v.clone())
+            };
+            match response.status {
+                200 => return Ok((response.body, header("content-type"))),
+                301 | 302 | 303 | 307 | 308 => {
+                    url = header("location")
+                        .ok_or_else(|| PluginError::Unavailable("a redirect went nowhere".into()))?;
+                }
+                404 => return Err(PluginError::NotFound),
+                status => {
+                    return Err(PluginError::Unavailable(format!(
+                        "artwork host answered {status}"
+                    )));
+                }
+            }
+        }
+        Err(PluginError::Unavailable("too many redirects".into()))
+    }
+
+    fn stream_of(bytes: Vec<u8>) -> wit_bindgen::StreamReader<u8> {
+        let (mut writer, reader) = wit_stream::new::<u8>();
+        // The host reads only after the export returns the read end, so an
+        // inline (backpressured) write would deadlock.
+        wit_bindgen::spawn_local(async move {
+            writer.write_all(bytes).await;
+        });
+        reader
+    }
+
+    /// Where the `kind` image of the record `id` names is, if anywhere: an
+    /// album's front cover, or an artist's portrait.
+    async fn artwork_url(id: &image::ExternalId, kind: image::ImageKind) -> Result<String, PluginError> {
+        if kind != image::ImageKind::Primary {
+            return Err(PluginError::NotFound);
+        }
+        match id.namespace.as_str() {
+            "musicbrainz-release-group" | "musicbrainz-release" => {
+                let entity = id.namespace.trim_start_matches("musicbrainz-");
+                let (listing, _) = download(art::cover_listing_url(entity, &id.value)).await?;
+                art::front_cover(&listing)
+                    .map_err(PluginError::Unavailable)?
+                    .ok_or(PluginError::NotFound)
+            }
+            "musicbrainz-artist" => {
+                let links = get(art::artist_links_url(&id.value)).await?;
+                let q = art::wikidata_item(&links)
+                    .map_err(PluginError::Unavailable)?
+                    .ok_or(PluginError::NotFound)?;
+                let (entity, _) = download(art::wikidata_url(&q)).await?;
+                let file = art::commons_file(&entity, &q)
+                    .map_err(PluginError::Unavailable)?
+                    .ok_or(PluginError::NotFound)?;
+                Ok(art::commons_url(&file, PORTRAIT_WIDTH))
+            }
+            _ => Err(PluginError::NotFound),
+        }
+    }
+
+    impl image::Guest for MusicBrainz {
+        async fn fetch(
+            id: image::ExternalId,
+            kind: image::ImageKind,
+            _language: Option<String>,
+        ) -> Result<(image::ImageMeta, wit_bindgen::StreamReader<u8>), image::PluginError> {
+            let url = artwork_url(&id, kind).await?;
+            let (bytes, content_type) = download(url.clone()).await?;
+            let meta = image::ImageMeta {
+                kind,
+                language: None,
+                mime: art::mime(content_type.as_deref(), &url),
+                width: None,
+                height: None,
+            };
+            Ok((meta, stream_of(bytes)))
+        }
+
+        async fn list_candidates(
+            id: image::ExternalId,
+            kind: image::ImageKind,
+        ) -> Result<Vec<image::ImageCandidate>, image::PluginError> {
+            match artwork_url(&id, kind).await {
+                Ok(url) => Ok(vec![image::ImageCandidate {
+                    handle: url,
+                    kind,
+                    language: None,
+                    width: None,
+                    height: None,
+                    score: None,
+                }]),
+                Err(PluginError::NotFound) => Ok(Vec::new()),
+                Err(e) => Err(e),
+            }
+        }
+
+        async fn fetch_candidate(
+            handle: String,
+            _preview: bool,
+        ) -> Result<(image::ImageMeta, wit_bindgen::StreamReader<u8>), image::PluginError> {
+            // A handle is the URL `list-candidates` found, on a host the
+            // allowlist admits; the host refuses any other.
+            let (bytes, content_type) = download(handle.clone()).await?;
+            let meta = image::ImageMeta {
+                kind: image::ImageKind::Primary,
+                language: None,
+                mime: art::mime(content_type.as_deref(), &handle),
+                width: None,
+                height: None,
+            };
+            Ok((meta, stream_of(bytes)))
         }
     }
 

@@ -3,9 +3,20 @@ plugin_id = "musicbrainz"
 display_name = "MusicBrainz"
 version = "0.0.1"
 noflex_api_version = "0.1"
-hooks = ["metadata"]
+hooks = ["metadata", "image"]
 capabilities = ["http.egress"]
-http_egress_hosts = ["musicbrainz.org"]
+# Album covers come from the Cover Art Archive, which serves its files from
+# the Internet Archive; artists' portraits from the Wikidata item MusicBrainz
+# links them to, as Wikimedia Commons holds it.
+http_egress_hosts = [
+    "musicbrainz.org",
+    "coverartarchive.org",
+    "archive.org",
+    "*.archive.org",
+    "www.wikidata.org",
+    "commons.wikimedia.org",
+    "upload.wikimedia.org",
+]
 license = "AGPL-3.0-only"
 
 [priority]

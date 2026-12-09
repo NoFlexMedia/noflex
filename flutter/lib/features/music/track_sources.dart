@@ -132,7 +132,7 @@ class ServerTrackSources implements TrackSources {
       GStartAudioSessionReq(
         (b) => b.vars
           ..media = file.id
-          ..capabilities.replace(_noVideo)
+          ..capabilities.replace(noVideoCapabilities)
           ..audio.replace(audioOptions(quality)),
       ),
       server: server,
@@ -179,6 +179,9 @@ class ServerTrackSources implements TrackSources {
     final copy = _copies[prepared.sessionId];
     return copy == null ? prepared : prepared.withUrl(copy);
   }
+
+  /// [prepared]'s whole copy on the device, if it's here yet.
+  String? copyOf(PreparedTrack prepared) => _copies[prepared.sessionId];
 
   @override
   Future<void> release(PreparedTrack prepared) async {
@@ -256,7 +259,7 @@ class ServerTrackSources implements TrackSources {
 
 /// An audio session needs capabilities, but none of them is about audio
 /// delivery, which `audio` describes: this asks for no video at all.
-final _noVideo = GClientCapabilities(
+final noVideoCapabilities = GClientCapabilities(
   (b) => b
     ..directPlay.clear()
     ..hls.clear()

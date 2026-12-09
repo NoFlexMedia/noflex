@@ -50,6 +50,7 @@ import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
 import '../books/audiobook_service.dart';
+import '../music/offline/music_manifest.dart';
 import '../player/capabilities.dart';
 import '../player/decoder_probe.dart';
 import '../player/decoders.dart';
@@ -90,6 +91,10 @@ class OfflineStore {
   List<OfflineItem> items = const [];
   List<PendingReport> reports = const [];
   List<OfflineItem> _evicted = const [];
+
+  /// Music kept here: its sources, its tracks' facts, and listens waiting
+  /// for the server.
+  MusicManifest music = MusicManifest.empty;
 
   /// Transfers stopped when their profile was locked, to start again when
   /// it's opened.
@@ -134,6 +139,10 @@ class OfflineStore {
           PendingReport.fromJson((report as Map).cast<String, dynamic>()),
       ];
       held = [...(json['held'] as List? ?? const []).cast<String>()];
+      final music = json['music'];
+      if (music is Map) {
+        this.music = MusicManifest.fromJson(music.cast<String, dynamic>());
+      }
       _evicted = [
         for (final row in json['evicted'] as List? ?? const [])
           OfflineItem.fromJson((row as Map).cast<String, dynamic>()),
@@ -164,6 +173,7 @@ class OfflineStore {
     'items': [for (final item in items) item.toJson()],
     'reports': [for (final report in reports) report.toJson()],
     'held': held,
+    if (!music.isEmpty) 'music': music.toJson(),
     if (_evicted.isNotEmpty)
       'evicted': [for (final row in _evicted) row.toJson()],
   });
@@ -553,6 +563,9 @@ class DownloadsService {
     const [],
   );
 
+  /// The active account's kept music (`features/music/offline/`).
+  final music = signal(MusicManifest.empty);
+
   /// The folder new downloads go to; null is the app's own storage.
   final targetDirectory = signal<String?>(null);
 
@@ -634,7 +647,10 @@ class DownloadsService {
     if (!current()) return;
     _store = store;
     _storeOrigin = profile.origin;
-    items.value = store.items;
+    batch(() {
+      items.value = store.items;
+      music.value = store.music;
+    });
     await _release(store, profile);
     await _syncWithDownloader(store);
   }
@@ -896,6 +912,27 @@ class DownloadsService {
     _saveDebounce?.cancel();
     unawaited(_store.save());
   }
+
+  /// Whose downloads are held now; null for nobody's.
+  String? get accountId => _store.accountId;
+
+  /// What this device may hold, from its settings on the server.
+  int? get budgetBytes => _session.device.peek()?.downloadBudgetBytes;
+
+  /// Changes the active account's kept music and saves it.
+  void editMusic(MusicManifest Function(MusicManifest music) change) {
+    final store = _store;
+    if (store.accountId == null) return;
+    store.music = change(store.music);
+    music.value = store.music;
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(const Duration(seconds: 2), _saveNow);
+  }
+
+  /// Keeps [file] for the viewer, as a download they chose. False when the
+  /// downloader refused it.
+  Future<bool> keepFile(WantedFile file, {String? mediaId}) =>
+      _enqueue(file, OfflineOrigin.manual, mediaId: mediaId);
 
   /// A finished copy of the first part, which is what playing a title opens.
   OfflineItem? completedFor(String workId) {
@@ -1331,7 +1368,10 @@ class DownloadsService {
         _saveDebounce?.cancel();
         _store = OfflineStore(null);
         _storeOrigin = null;
-        items.value = const [];
+        batch(() {
+          items.value = const [];
+          music.value = MusicManifest.empty;
+        });
       }
       await store.delete();
     } finally {

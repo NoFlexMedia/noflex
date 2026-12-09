@@ -17,9 +17,11 @@ import '../../../theme.dart';
 import '../../../widgets/artwork.dart';
 import '../../../widgets/nf_press.dart';
 import '../music_models.dart';
+import '../offline/music_offline.dart';
 import 'album_page.dart';
 import 'artist_page.dart';
 import 'music_menu.dart';
+import 'offline_music.dart';
 
 /// Album art is square everywhere; an artist is a circle.
 class MusicArt extends StatelessWidget {
@@ -38,6 +40,16 @@ class MusicArt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // With the server away, art comes from what's downloaded.
+    final local = _localArt(work);
+    if (local != null) {
+      return OfflineArt(
+        trackId: local,
+        size: size,
+        radius: radius,
+        circle: circle,
+      );
+    }
     final art = AspectRatio(
       aspectRatio: 1,
       child: circle
@@ -46,6 +58,16 @@ class MusicArt extends StatelessWidget {
     );
     return size == null ? art : SizedBox.square(dimension: size, child: art);
   }
+}
+
+/// The downloaded track whose cover stands for [work] while the server is
+/// away.
+String? _localArt(WorkSummary work) {
+  if (!getIt.isRegistered<MusicOffline>()) return null;
+  final offline = getIt<MusicOffline>();
+  if (offline.online.peek()) return null;
+  final id = work.kind == 'TRACK' ? work.id : offline.covers.peek()[work.id];
+  return id != null && offlineArtPath(id) != null ? id : null;
 }
 
 void openAlbum(String id, {WorkSummary? seed}) =>
@@ -76,9 +98,14 @@ class MusicCard extends StatelessWidget {
     this.circle = false,
     required this.onTap,
     this.onMenu,
+    this.art,
   });
 
   final WorkSummary work;
+
+  /// Drawn in place of [work]'s own art: a mix's covers, a file on the
+  /// device.
+  final Widget? art;
   final String title;
   final String? subtitle;
   final bool circle;
@@ -100,7 +127,7 @@ class MusicCard extends StatelessWidget {
               ? CrossAxisAlignment.center
               : CrossAxisAlignment.start,
           children: [
-            MusicArt(work: work, circle: circle, radius: NfRadii.m),
+            art ?? MusicArt(work: work, circle: circle, radius: NfRadii.m),
             const SizedBox(height: 8),
             Text(
               title,
@@ -175,15 +202,19 @@ class MusicRail extends StatelessWidget {
     required this.title,
     required this.children,
     this.cardWidth = 150,
+    this.inset,
   });
 
   final String title;
   final List<Widget> children;
   final double cardWidth;
 
+  /// Its sides' padding; the window's gutter unless a page already has it.
+  final double? inset;
+
   @override
   Widget build(BuildContext context) {
-    final gutter = context.gutter;
+    final gutter = inset ?? context.gutter;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

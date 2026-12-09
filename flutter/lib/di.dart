@@ -11,7 +11,8 @@ import 'features/discover/discover_filter.dart';
 import 'features/discover/requests.dart';
 import 'features/downloads/downloads_service.dart';
 import 'features/home/home_service.dart';
-import 'features/music/music_service.dart';
+import 'features/music/music_settings.dart';
+import 'features/music/offline/music_offline.dart';
 import 'features/photos/backup/backup_service.dart';
 import 'features/photos/locked/locked_folder.dart';
 import 'features/photos/photos_service.dart';
@@ -79,8 +80,9 @@ void configureDependencies() {
     )
     ..registerLazySingleton(AudiobookExpansion.new)
     // A queue started while a device is chosen in Connect plays there.
+    ..registerLazySingleton(() => MusicOffline(settings: MusicSettings()))
     ..registerLazySingleton(
-      () => MusicService()
+      () => musicWithOffline(getIt<MusicOffline>())
         ..castHandler = (queue, positionMs) =>
             getIt<ConnectService>().castQueue(queue, positionMs: positionMs),
     )

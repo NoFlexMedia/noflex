@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/music_album_fields.graphql'
+# An album's own facts, for music kept on the device to be browsed by.
+query MusicAlbumHead($id: ID!) {
+  work(id: $id) { ...MusicAlbumFields }
+}

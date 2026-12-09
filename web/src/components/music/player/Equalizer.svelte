@@ -4,7 +4,7 @@
      the curve, and the sound, live. The curve is the filters' own response. -->
 <script>
   import ArrowCounterClockwise from "phosphor-svelte/lib/ArrowCounterClockwise";
-  import { BANDS, logFrequencies, PRESETS, presetOf, RANGE_DB, response } from "$lib/music/eq.js";
+  import { BANDS, logFrequencies, PRESETS, presetOf, RANGE_DB, response } from "$music/eq";
   import Select from "$components/ui/Select.svelte";
 
   /** `eq` is the equalizer as set; `onchange` gets each change, as it's dragged. */

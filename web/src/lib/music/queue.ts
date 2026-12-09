@@ -21,7 +21,7 @@ import {
 import { request } from "$lib/graphql.js";
 import type { GuestDj, MusicSource, QueueInfo, QueueItem, RepeatMode } from "$lib/music/player.svelte.js";
 
-export { following, preceding } from "$lib/music/order.js";
+export { following, preceding } from "$music/order";
 
 export interface QueueSnapshot {
   info: QueueInfo;

@@ -5,9 +5,9 @@
 // equalizer is for these speakers or those headphones), so they're kept in
 // `localStorage` per viewer, as the player's other per-browser choices are.
 
-import { normalize, type Equalizer } from "$lib/music/eq.js";
-import type { AudioQuality } from "$lib/music/delivery.js";
-import type { LevelingMode } from "$lib/music/leveling.js";
+import { normalize, type Equalizer } from "$music/eq";
+import type { AudioQuality } from "$music/delivery";
+import type { LevelingMode } from "$music/leveling";
 
 export interface MusicSettings {
   qualityWifi: AudioQuality;

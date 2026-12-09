@@ -10,9 +10,9 @@ import { clientCapabilities } from "$codecs";
 import { request } from "$lib/graphql.js";
 import { stopSession } from "$lib/playback.svelte.js";
 import { mediaUrl } from "$lib/tokens.js";
-import type { AudioFormatSupport, AudioQuality, Delivered } from "$lib/music/delivery.js";
-import type { Measured, Tagged } from "$lib/music/leveling.js";
-import type { Samples } from "$lib/music/gapless.js";
+import type { AudioFormatSupport, AudioQuality, Delivered } from "$music/delivery";
+import type { Measured, Tagged } from "$music/leveling";
+import type { Samples } from "$music/gapless";
 
 /** A track's file and what leveling reads of it. */
 export interface TrackFile {

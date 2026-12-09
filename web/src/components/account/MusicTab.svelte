@@ -8,7 +8,7 @@
   import Faders from "phosphor-svelte/lib/Faders";
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import WifiHigh from "phosphor-svelte/lib/WifiHigh";
-  import { QUALITIES } from "$lib/music/delivery.js";
+  import { QUALITIES } from "$music/delivery";
   import { applySettings } from "$lib/music/player.svelte.js";
   import { musicSettings, OVERLAP_RANGE } from "$lib/music/settings.svelte.js";
   import Segmented from "$components/ui/Segmented.svelte";

@@ -12,7 +12,7 @@
   import UserSound from "phosphor-svelte/lib/UserSound";
   import X from "phosphor-svelte/lib/X";
   import { timecode } from "$format";
-  import { sections } from "$lib/music/order.js";
+  import { sections } from "$music/order";
   import { music, moveItem, playItem, removeItems, setAutoplay, setDj } from "$lib/music/player.svelte.js";
   import Chip from "$components/ui/Chip.svelte";
   import Select from "$components/ui/Select.svelte";

@@ -7,9 +7,9 @@
   import { runtime } from "$format";
   import { failure, fetchQuery, nextPage, refetch, request } from "$lib/graphql.js";
   import { ambientColor, pickImage } from "$lib/images.js";
-  import { formatLabel, sourceFormat } from "$lib/music/delivery.js";
+  import { formatLabel, sourceFormat } from "$music/delivery";
   import { music, playMusic } from "$lib/music/player.svelte.js";
-  import { albumTypeLabel } from "$lib/musicBrowse.js";
+  import { albumTypeLabel } from "$music/browse";
   import { ambient } from "$lib/ui.svelte.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
   import State from "$components/State.svelte";

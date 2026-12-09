@@ -28,7 +28,8 @@
       "$refresh": ["../lib/ts/refresh.ts"],
       "$motion": ["../lib/ts/motion.ts"],
       "$status": ["../lib/ts/status.ts"],
-      "$listening": ["../lib/ts/listening.ts"]
+      "$listening": ["../lib/ts/listening.ts"],
+      "$music/*": ["../lib/ts/music/*"]
     }
   },
   "include": ["src", "houdini.config.js", "vite.config.ts", "vitest.config.ts"]

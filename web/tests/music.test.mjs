@@ -2,12 +2,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { joins, lateSamples, locate, mimeType, place, settle } from "../src/lib/music/gapless.ts";
-import { equalPower, handover } from "../src/lib/music/fades.ts";
-import { following, preceding, sections } from "../src/lib/music/order.ts";
-import { gainLabel, inAlbumOrder, level, needsLimiter } from "../src/lib/music/leveling.ts";
-import { BANDS, bandSetup, FLAT, maxBoostDb, normalize, peakingDb, presetOf, PRESETS, response } from "../src/lib/music/eq.ts";
-import { formatLabel, formatsFor, networkOf, outputLine } from "../src/lib/music/delivery.ts";
+import { joins, lateSamples, locate, mimeType, place, settle } from "../../lib/ts/music/gapless.ts";
+import { equalPower, handover } from "../../lib/ts/music/fades.ts";
+import { following, preceding, sections } from "../../lib/ts/music/order.ts";
+import { gainLabel, inAlbumOrder, level, needsLimiter } from "../../lib/ts/music/leveling.ts";
+import { BANDS, bandSetup, FLAT, maxBoostDb, normalize, peakingDb, presetOf, PRESETS, response } from "../../lib/ts/music/eq.ts";
+import { formatLabel, formatsFor, networkOf, outputLine } from "../../lib/ts/music/delivery.ts";
 
 const near = (actual, expected, epsilon = 1e-9) => assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} ≉ ${expected}`);
 

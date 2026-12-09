@@ -7,7 +7,7 @@
   import { failure, fetchQuery, nextPage, refetch } from "$lib/graphql.js";
   import { ambientColor, pickImage } from "$lib/images.js";
   import { music, playMusic, startRadio } from "$lib/music/player.svelte.js";
-  import { releaseSections } from "$lib/musicBrowse.js";
+  import { releaseSections } from "$music/browse";
   import { ambient } from "$lib/ui.svelte.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
   import State from "$components/State.svelte";

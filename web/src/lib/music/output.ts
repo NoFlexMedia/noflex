@@ -12,8 +12,8 @@
 // Everything on it moves on the context's clock, so fades and leveling steps
 // land where they're scheduled rather than when a timer fires.
 
-import { bandSetup, preampOf, type Equalizer } from "$lib/music/eq.js";
-import { CEILING_DB, dbToGain } from "$lib/music/leveling.js";
+import { bandSetup, preampOf, type Equalizer } from "$music/eq";
+import { CEILING_DB, dbToGain } from "$music/leveling";
 
 /** One deck's way into the graph. */
 export interface Chain {

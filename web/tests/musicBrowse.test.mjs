@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { albumTypeLabel, discs, featured, radioChoices, recentAlbumIds, releaseSections, screaming, treeFromStored } from "../src/lib/musicBrowse.ts";
+import { albumTypeLabel, discs, featured, radioChoices, recentAlbumIds, releaseSections, screaming, treeFromStored } from "../../lib/ts/music/browse.ts";
 
 test("an album's tracks split by disc, in order", () => {
   const tracks = [{ id: "a", parentIndex: 1 }, { id: "b", parentIndex: 1 }, { id: "c", parentIndex: 2 }, { id: "d" }];

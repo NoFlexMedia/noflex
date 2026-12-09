@@ -3,7 +3,7 @@
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import { MusicAlbumsByIdStore } from "$houdini";
   import { failure, fetchQuery, refetch } from "$lib/graphql.js";
-  import { recentAlbumIds } from "$lib/musicBrowse.js";
+  import { recentAlbumIds } from "$music/browse";
   import State from "$components/State.svelte";
   import MixCard from "$components/music/browse/MixCard.svelte";
   import MusicRail from "$components/music/browse/MusicRail.svelte";

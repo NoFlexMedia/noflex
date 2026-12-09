@@ -4,7 +4,7 @@
   import { CreateSmartPlaylistStore, MusicRadioChoicesStore, RenameMusicPlaylistStore, UpdateSmartPlaylistStore, WorkFacetsStore } from "$houdini";
   import { fieldOf, fieldsFor } from "$lib/filterFields.js";
   import { fetchQuery, request } from "$lib/graphql.js";
-  import { radioChoices, screaming, treeFromStored } from "$lib/musicBrowse.js";
+  import { radioChoices, screaming, treeFromStored } from "$music/browse";
   import { attempt } from "$lib/ui.svelte.js";
   import { newGroup, newRule, pruned, ruleValues } from "$lib/workFilters.js";
   import RuleGroup from "$components/filters/RuleGroup.svelte";

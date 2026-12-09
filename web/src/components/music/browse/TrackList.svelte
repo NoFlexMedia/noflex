@@ -3,7 +3,7 @@
   import DotsThreeVertical from "phosphor-svelte/lib/DotsThreeVertical";
   import { timecode } from "$format";
   import { music } from "$lib/music/player.svelte.js";
-  import { discs, featured } from "$lib/musicBrowse.js";
+  import { discs, featured } from "$music/browse";
   import { openWorkMenu, pointAnchor } from "$lib/workMenu.svelte.js";
   import Cover from "./Cover.svelte";
   import EqGlyph from "./EqGlyph.svelte";

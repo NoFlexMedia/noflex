@@ -4,7 +4,7 @@
   import { MusicRadioChoicesStore } from "$houdini";
   import { fetchQuery } from "$lib/graphql.js";
   import { startRadio } from "$lib/music/player.svelte.js";
-  import { radioChoices } from "$lib/musicBrowse.js";
+  import { radioChoices } from "$music/browse";
   import Chip from "$components/ui/Chip.svelte";
 
   /**

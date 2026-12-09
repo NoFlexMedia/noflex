@@ -4,7 +4,7 @@
   import Play from "phosphor-svelte/lib/Play";
   import { tilt } from "$lib/actions/index.js";
   import { music, playMusic } from "$lib/music/player.svelte.js";
-  import { albumTypeLabel } from "$lib/musicBrowse.js";
+  import { albumTypeLabel } from "$music/browse";
   import { markMorph } from "$lib/transition.js";
   import { openWorkMenu, pointAnchor, workMenu } from "$lib/workMenu.svelte.js";
   import Cover from "./Cover.svelte";

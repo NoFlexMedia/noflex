@@ -17,6 +17,7 @@ noflex-transcoder = { workspace = true }
 noflex-photos = { workspace = true }
 noflex-vision = { workspace = true }
 anyhow = { workspace = true }
+regex = { workspace = true }
 url = { workspace = true }
 async-graphql = { workspace = true }
 async-stream = { workspace = true }

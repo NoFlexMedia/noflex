@@ -314,13 +314,82 @@ fn seeds_of(work: &Work) -> Vec<WorkId> {
     seeds
 }
 
+/// How many tracks near a sound a station considers.
+const NEAREST: u32 = 200;
+
+/// Tracks that sound like `seeds` together (tracks, albums or artists):
+/// the nearest to the direction of their sonic vectors, weighed by how near
+/// and how loved. `None` when none of them has been heard yet.
+pub(crate) async fn sounds_like(
+    storage: &dyn Storage,
+    user: RequestUser,
+    seeds: &[WorkId],
+) -> async_graphql::Result<Option<Vec<Candidate>>> {
+    let mut library = None;
+    let mut namespace = None;
+    let mut vectors = Vec::new();
+    for seed in seeds.iter().take(16) {
+        if let Some((lib, ns, vector)) = storage.sonic_vector(*seed).await.map_err(internal)? {
+            // Vectors from different models can't be averaged.
+            if namespace.as_ref().is_some_and(|n| *n != ns) {
+                continue;
+            }
+            library.get_or_insert(lib);
+            namespace.get_or_insert(ns);
+            vectors.push(vector);
+        }
+    }
+    let (Some(library), Some(namespace)) = (library, namespace) else {
+        return Ok(None);
+    };
+    let Some(direction) =
+        noflex_storage::music_sonic::mean_direction(vectors.iter().map(Vec::as_slice))
+    else {
+        return Ok(None);
+    };
+    near(storage, user, library, &namespace, &direction)
+        .await
+        .map(Some)
+}
+
+/// Tracks of `library` nearest `direction`, weighed by how near and how
+/// loved.
+pub(crate) async fn near(
+    storage: &dyn Storage,
+    user: RequestUser,
+    library: noflex_core::LibraryId,
+    namespace: &str,
+    direction: &[f32],
+) -> async_graphql::Result<Vec<Candidate>> {
+    let scored = storage
+        .sonic_search(&[library], namespace, direction, user.user_id, NEAREST)
+        .await
+        .map_err(internal)?;
+    let closeness: HashMap<WorkId, f64> = scored
+        .iter()
+        .map(|(work, cos)| (work.id, ((f64::from(*cos) + 1.0) / 2.0).powi(6)))
+        .collect();
+    let tracks = scored.into_iter().map(|(work, _)| work).collect();
+    let mut candidates = weighed(storage, user, tracks, 1.0).await?;
+    for c in &mut candidates {
+        c.weight *= closeness.get(&c.track.id).copied().unwrap_or(0.0);
+    }
+    Ok(candidates)
+}
+
 /// Tracks like `seeds` (tracks, albums or artists), weighed by how alike
-/// and how loved.
+/// and how loved: by their sound once it's been heard, else by the genre,
+/// style and mood tags they share.
 pub(crate) async fn similar_tracks(
     storage: &dyn Storage,
     user: RequestUser,
     seeds: &[WorkId],
 ) -> async_graphql::Result<Vec<Candidate>> {
+    if let Some(candidates) = sounds_like(storage, user, seeds).await?
+        && !candidates.is_empty()
+    {
+        return Ok(candidates);
+    }
     let mut seed_ids = Vec::new();
     for work in storage.get_works(seeds).await.map_err(internal)? {
         seed_ids.extend(seeds_of(&work));

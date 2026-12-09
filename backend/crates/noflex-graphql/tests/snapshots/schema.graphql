@@ -448,6 +448,19 @@ enum ActivityKind {
 }
 
 """
+A journey from one track to another.
+"""
+input AdventureInput {
+	from: ID!
+	to: ID!
+	"""
+	How many tracks it takes, both ends included: 3 to 50, 12 unless
+	said.
+	"""
+	steps: Int
+}
+
+"""
 The reader's standing in an album.
 """
 enum AlbumAccess {
@@ -8035,6 +8048,14 @@ input PlayQueueSourceInput @oneOf {
 	A station that never ends: the server adds more as it plays.
 	"""
 	radio: RadioInput
+	"""
+	A journey from one track to another through the music between them.
+	"""
+	adventure: AdventureInput
+	"""
+	Tracks for a description, like "late-night 90s trip hop".
+	"""
+	sage: String
 }
 
 """

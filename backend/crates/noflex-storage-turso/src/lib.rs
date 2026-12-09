@@ -3552,6 +3552,15 @@ impl Storage for TursoStore {
         repo::music_sonic::works_in_order(&conn, &ids).await
     }
 
+    async fn sonic_vector(
+        &self,
+        work: WorkId,
+    ) -> StorageResult<Option<(LibraryId, String, Vec<f32>)>> {
+        let (_schema, conn) = self.reader().await?;
+        Ok(repo::music_sonic::vector_of(&conn, work)
+            .await?
+            .map(|(library, _, namespace, vector)| (library, namespace, vector)))
+    }
     async fn sonic_search(
         &self,
         libraries: &[LibraryId],

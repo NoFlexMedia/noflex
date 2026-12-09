@@ -65,6 +65,10 @@ pub enum PlayQueueSourceInput {
     Works(Vec<WorkId>),
     /// A station that never ends: the server adds more as it plays.
     Radio(RadioInput),
+    /// A journey from one track to another through the music between them.
+    Adventure(crate::sonic::AdventureInput),
+    /// Tracks for a description, like "late-night 90s trip hop".
+    Sage(String),
 }
 
 /// One track in a queue.
@@ -308,25 +312,59 @@ async fn expand(
 /// to show for it.
 async fn resolve(
     storage: &dyn Storage,
+    registry: Option<&Arc<noflex_plugin_host::PluginRegistry>>,
     user: RequestUser,
     source: &PlayQueueSourceInput,
 ) -> async_graphql::Result<(Vec<WorkId>, String)> {
     let works = match source {
+        PlayQueueSourceInput::Adventure(input) => {
+            let path = crate::sonic::adventure(storage, user, input).await?;
+            let names = storage
+                .get_works(&[input.from, input.to])
+                .await
+                .map_err(internal)?
+                .into_iter()
+                .map(|w| w.title)
+                .collect::<Vec<_>>();
+            return Ok((path, names.join(" to ")));
+        }
+        PlayQueueSourceInput::Sage(prompt) => {
+            let prompt = prompt.trim();
+            if prompt.is_empty() || prompt.chars().count() > 300 {
+                return Err(async_graphql::Error::new(
+                    "a description is 1 to 300 characters",
+                ));
+            }
+            let tracks = crate::sonic::sage(storage, registry, user, prompt).await?;
+            return Ok((tracks, prompt.to_string()));
+        }
         PlayQueueSourceInput::Radio(input) => {
             let mut station = Station {
                 radio: input.clone(),
                 progress: Default::default(),
             };
-            let tracks = radio::next(
-                storage,
-                user,
-                &mut station,
-                radio::BATCH,
-                &Default::default(),
-                &[],
-                &mut Dice::new(seed()),
-            )
-            .await?;
+            // A track's radio starts with the track itself.
+            let lead: Vec<WorkId> = match (input.kind, input.seed) {
+                (radio::RadioKind::Track, Some(seed)) => storage
+                    .accessible_work_ids(user.user_id, &[seed])
+                    .await
+                    .map_err(internal)?,
+                _ => Vec::new(),
+            };
+            let exclude: HashSet<WorkId> = lead.iter().copied().collect();
+            let mut tracks = lead;
+            tracks.extend(
+                radio::next(
+                    storage,
+                    user,
+                    &mut station,
+                    radio::BATCH,
+                    &exclude,
+                    &[],
+                    &mut Dice::new(seed()),
+                )
+                .await?,
+            );
             return Ok((tracks, radio::title(storage, input).await?));
         }
         PlayQueueSourceInput::Album(id) | PlayQueueSourceInput::Artist(id) => vec![*id],
@@ -520,7 +558,8 @@ impl PlayQueueMutation {
     ) -> async_graphql::Result<PlayQueue> {
         let user = access::request_user(ctx)?;
         let storage = storage(ctx)?;
-        let (tracks, title) = resolve(storage.as_ref(), user, &source).await?;
+        let registry = ctx.data_opt::<Arc<noflex_plugin_host::PluginRegistry>>();
+        let (tracks, title) = resolve(storage.as_ref(), registry, user, &source).await?;
         let start = start_work_id
             .and_then(|w| tracks.iter().position(|t| *t == w))
             .or(start_index.map(|i| i as usize))
@@ -569,7 +608,8 @@ impl PlayQueueMutation {
         version: Option<i64>,
     ) -> async_graphql::Result<PlayQueue> {
         let user = access::request_user(ctx)?;
-        let (tracks, _) = resolve(storage(ctx)?.as_ref(), user, &source).await?;
+        let registry = ctx.data_opt::<Arc<noflex_plugin_host::PluginRegistry>>();
+        let (tracks, _) = resolve(storage(ctx)?.as_ref(), registry, user, &source).await?;
         change(ctx, id, user.user_id, version, |_, items| {
             items.add(&tracks, placement, QueueOrigin::Added);
             Ok(())
@@ -773,6 +813,10 @@ fn source_json(source: &PlayQueueSourceInput) -> serde_json::Value {
         PlayQueueSourceInput::Works(ids) => serde_json::json!({
             "works": ids.iter().map(ToString::to_string).collect::<Vec<_>>()
         }),
+        PlayQueueSourceInput::Adventure(input) => serde_json::json!({
+            "adventure": { "from": input.from.to_string(), "to": input.to.to_string() }
+        }),
+        PlayQueueSourceInput::Sage(prompt) => serde_json::json!({ "sage": prompt }),
         PlayQueueSourceInput::Radio(input) => Station {
             radio: input.clone(),
             progress: Default::default(),

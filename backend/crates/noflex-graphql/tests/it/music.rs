@@ -830,3 +830,75 @@ async fn similar_tracks_are_only_those_the_caller_may_see() {
     let (tracks_seen, _) = similar(users[1]).await;
     assert_eq!(tracks_seen, ["Near"]);
 }
+
+#[tokio::test]
+async fn a_sonic_adventure_walks_between_two_sounds_and_radios_follow_the_sound() {
+    let f = fixture().await;
+    // Opener and Closer sit a quarter turn apart; Hit halfway between them,
+    // the guest's track off to one side.
+    heard(&f.store, f.opener, [1.0, 0.0, 0.0]).await;
+    heard(&f.store, f.hit, [0.7, 0.7, 0.05]).await;
+    heard(&f.store, f.closer, [0.0, 1.0, 0.0]).await;
+    let guest_spot = f
+        .store
+        .list_works(&noflex_storage::query::ListWorksQuery {
+            kinds: vec![WorkKind::Track],
+            recursive: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|w| w.title == "Guest Spot")
+        .unwrap();
+    heard(&f.store, guest_spot.id, [0.0, 0.0, 1.0]).await;
+
+    let journey = run(
+        &f,
+        "mutation($a: ID!, $b: ID!) {
+            createPlayQueue(source: { adventure: { from: $a, to: $b, steps: 3 } }) {
+                title items(offset: 0) { track { title } }
+            }
+        }",
+        json!({ "a": f.opener.to_string(), "b": f.closer.to_string() }),
+    )
+    .await["createPlayQueue"]
+        .clone();
+    assert_eq!(journey["title"], json!("Opener to Closer"));
+    assert_eq!(
+        journey["items"],
+        json!([
+            { "track": { "title": "Opener" } },
+            { "track": { "title": "Hit" } },
+            { "track": { "title": "Closer" } },
+        ])
+    );
+
+    // A track radio starts with its track, then what sounds like it.
+    let radio = run(
+        &f,
+        "mutation($seed: ID!) {
+            createPlayQueue(source: { radio: { kind: TRACK, seed: $seed } }) {
+                items(offset: 0) { track { title } }
+            }
+        }",
+        json!({ "seed": f.opener.to_string() }),
+    )
+    .await["createPlayQueue"]["items"]
+        .clone();
+    let titles: Vec<_> = radio
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["track"]["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles[0], "Opener");
+    assert!(titles.contains(&"Hit"), "{titles:?}");
+    assert_eq!(
+        titles.iter().filter(|t| **t == "Opener").count(),
+        1,
+        "the seed plays once"
+    );
+}

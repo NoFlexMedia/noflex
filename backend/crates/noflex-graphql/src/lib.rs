@@ -95,6 +95,7 @@ mod segments;
 mod sessions;
 pub mod smart;
 mod smart_marks;
+mod sonic;
 mod stats;
 pub mod storage_locations;
 pub mod subscriptions;

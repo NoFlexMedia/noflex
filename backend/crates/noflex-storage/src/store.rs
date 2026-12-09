@@ -2585,6 +2585,13 @@ pub trait Storage: Send + Sync + 'static {
         limit: u32,
     ) -> StorageResult<Vec<Work>>;
 
+    /// `work`'s sonic vector, with its library and the model's namespace;
+    /// `None` until the analysis has heard it.
+    async fn sonic_vector(
+        &self,
+        work: WorkId,
+    ) -> StorageResult<Option<(LibraryId, String, Vec<f32>)>>;
+
     /// Tracks in `libraries` nearest `vector` under `namespace` (a sound
     /// model's), best first, with their cosine similarity, that `user` can
     /// see.

@@ -1044,5 +1044,5 @@ registerAudio("music", { pause: () => { if (wanted || music.playing) pause(); },
 
 // The decks and graph, for checking joins and fades from a dev server's console; left out of builds.
 if (import.meta.env.DEV && typeof window !== "undefined") {
-  Object.assign(window, { __music: { decks: () => decks, output: () => output, live: () => live, music, playMusic, enqueue, seek, next, previous, pause, resume, playItem, setVolume, moveItem, removeItems } });
+  Object.assign(window, { __music: { decks: () => decks, output: () => output, live: () => live, music, settings: musicSettings, applySettings, playMusic, enqueue, seek, next, previous, pause, resume, playItem, setVolume, moveItem, removeItems } });
 }

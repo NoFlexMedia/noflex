@@ -20,6 +20,7 @@
   import ReportsTab from "$components/account/ReportsTab.svelte";
   import RequestsTab from "$components/account/RequestsTab.svelte";
   import ProfileTab from "$components/account/ProfileTab.svelte";
+  import MusicTab from "$components/account/MusicTab.svelte";
   import ServersTab from "$components/account/ServersTab.svelte";
   import SmartTranscodingTab from "$components/account/SmartTranscodingTab.svelte";
   import SidebarEditor from "$components/SidebarEditor.svelte";
@@ -31,7 +32,9 @@
   let requests = $derived(discovery.enabled || page.url.searchParams.get("tab") === "requests");
   // Reports are there for anyone who may report, and for a notification about one.
   let reports = $derived(reporting.allowed || page.url.searchParams.get("tab") === "reports");
-  let tabs = $derived(["profile", ...(requests ? ["requests"] : []), ...(reports ? ["reports"] : []), "devices", "smart", ...(photos ? ["photos"] : []), "sidebar", "servers", "integrations", "downloads", "history"]);
+  // Music's playback settings are there for anyone with music to play.
+  let musicTab = $derived(app.categories.some((row) => row.category === "MUSIC") || page.url.searchParams.get("tab") === "music");
+  let tabs = $derived(["profile", ...(requests ? ["requests"] : []), ...(reports ? ["reports"] : []), "devices", "smart", ...(musicTab ? ["music"] : []), ...(photos ? ["photos"] : []), "sidebar", "servers", "integrations", "downloads", "history"]);
   let tab = $derived(tabs.includes(page.url.searchParams.get("tab") ?? "") ? page.url.searchParams.get("tab") : "profile");
 
   let { data: route } = $props();
@@ -44,6 +47,7 @@
     ...(reports ? [{ value: "reports", label: "Reports" }] : []),
     { value: "devices", label: "Devices & keys", count: data ? data.mySessions.length : null },
     { value: "smart", label: "Smart transcoding" },
+    ...(musicTab ? [{ value: "music", label: "Music" }] : []),
     ...(photos ? [{ value: "photos", label: "Photos" }] : []),
     { value: "sidebar", label: "Sidebar" },
     { value: "servers", label: "Servers" },
@@ -83,6 +87,7 @@
       {#if reports}<BitsTabs.Content value="reports" class="panel-body">{#if tab === "reports"}<ReportsTab />{/if}</BitsTabs.Content>{/if}
       <BitsTabs.Content value="devices" class="panel-body"><DevicesTab {account} /></BitsTabs.Content>
       <BitsTabs.Content value="smart" class="panel-body"><SmartTranscodingTab /></BitsTabs.Content>
+      {#if musicTab}<BitsTabs.Content value="music" class="panel-body"><MusicTab /></BitsTabs.Content>{/if}
       <!-- Read only while it shows: it asks after several things, and follows a conversion. -->
       {#if photos}<BitsTabs.Content value="photos" class="panel-body">{#if tab === "photos"}<PhotosTab />{/if}</BitsTabs.Content>{/if}
       <BitsTabs.Content value="sidebar" class="panel-body"><SidebarEditor /></BitsTabs.Content>

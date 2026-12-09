@@ -10,6 +10,7 @@
   import { expoOut } from "svelte/easing";
   import CaretDown from "phosphor-svelte/lib/CaretDown";
   import DotsThree from "phosphor-svelte/lib/DotsThree";
+  import GearSix from "phosphor-svelte/lib/GearSix";
   import Devices from "phosphor-svelte/lib/Devices";
   import Microphone from "phosphor-svelte/lib/MicrophoneStage";
   import Pause from "phosphor-svelte/lib/Pause";
@@ -104,6 +105,7 @@
       <button class="icon-btn" aria-label="Minimize" onclick={collapse}><CaretDown size={22} /></button>
       <p class="from"><span class="eyebrow">Playing from</span><strong>{music.queue?.title ?? ""}</strong></p>
       <span class="head-actions">
+        <a class="icon-btn" href="/account?tab=music" aria-label="Music settings" title="Music settings" onclick={collapse}><GearSix size={20} /></a>
         <button class="icon-btn" aria-label="More for {track.title}" onclick={trackMenu}><DotsThree size={22} weight="bold" /></button>
         <button class="icon-btn" aria-label="Stop and close" onclick={() => stopMusic()}><X size={20} /></button>
       </span>

@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 query MusicRadioFacets {
-  workFacets(category: MUSIC) { facet values { value label workCount } truncated }
+  workFacets(category: MUSIC, kinds: [TRACK]) { facet values { value label workCount } truncated }
 }

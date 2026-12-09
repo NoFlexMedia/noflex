@@ -186,8 +186,8 @@
 
   .stage { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; overflow-y: auto; padding: 8px 20px 32px; }
   .with-panel .stage { grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); gap: 28px; align-items: start; }
-  .now { display: grid; justify-items: center; gap: 20px; width: min(100%, 500px); padding-top: clamp(4px, 3vh, 40px); }
-  .art { position: relative; width: min(100%, 46vh, 440px); aspect-ratio: 1; border-radius: var(--r-l); overflow: hidden; background: var(--surface-2); box-shadow: 0 50px 100px -30px rgb(0 0 0 / 0.95), 0 0 0 1px rgb(255 255 255 / 0.08); transform: scale(0.94); transition: transform 700ms var(--ease-spring), width var(--t) var(--ease-out); }
+  .now { display: grid; justify-items: center; gap: clamp(12px, 2.2vh, 20px); width: min(100%, 500px); padding-top: clamp(4px, 2vh, 32px); }
+  .art { position: relative; width: min(100%, 40vh, 440px); aspect-ratio: 1; border-radius: var(--r-l); overflow: hidden; background: var(--surface-2); box-shadow: 0 50px 100px -30px rgb(0 0 0 / 0.95), 0 0 0 1px rgb(255 255 255 / 0.08); transform: scale(0.94); transition: transform 700ms var(--ease-spring), width var(--t) var(--ease-out); }
   .art.playing { transform: none; }
   .layer { position: absolute; inset: 0; }
   .titles { display: grid; width: 100%; min-height: 5.2em; }

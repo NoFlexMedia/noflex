@@ -32,6 +32,7 @@ use crate::{
         VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, WatchedWork, Work, WorkFeatures,
     },
     error::StorageResult,
+    music::{MusicAlbum, MusicTrack, TrackArtist},
     photo_edits::{EditRender, PhotoEdit, PhotoEditRecipe},
     photo_imports::{
         AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive,
@@ -178,6 +179,19 @@ pub trait Storage: Send + Sync + 'static {
     /// Record `book` as what `edition` says of itself, replacing what was.
     /// An unknown edition is a [`StorageError::Constraint`].
     async fn set_edition_book(&self, edition: EditionId, book: &EditionBook) -> StorageResult<()>;
+    // ---- Music ------------------------------------------------------------
+    /// What each of `albums`' tags say of its release, for those that have a
+    /// record; anything but an album has none.
+    async fn music_albums(&self, albums: &[WorkId]) -> StorageResult<HashMap<WorkId, MusicAlbum>>;
+    /// What each of `tracks`' tags say beyond its work, for those that have
+    /// a record; anything but a track has none.
+    async fn music_tracks(&self, tracks: &[WorkId]) -> StorageResult<HashMap<WorkId, MusicTrack>>;
+    /// Each of `tracks`' performers in credit order; a track with none is
+    /// absent.
+    async fn track_artists(
+        &self,
+        tracks: &[WorkId],
+    ) -> StorageResult<HashMap<WorkId, Vec<TrackArtist>>>;
     /// Replace `edition`'s chapters with `chapters`, from `source`, but only
     /// while what it has came from one of `replacing`: the check and the
     /// write are one, so an administrator's chapters saved meanwhile stay.
@@ -3117,6 +3131,22 @@ pub trait Transaction: Send {
         edition: EditionId,
         book: &EditionBook,
     ) -> StorageResult<()>;
+    /// Record `info` as `album`'s release, replacing what was. An unknown
+    /// work is a [`StorageError::Constraint`](crate::StorageError::Constraint).
+    async fn set_music_album(&mut self, album: WorkId, info: &MusicAlbum) -> StorageResult<()>;
+    /// Record `track` and its performers in credit order, replacing what
+    /// was. An artist it no longer credits that's left with no album, no
+    /// track and no other credit is deleted; those deleted are returned.
+    async fn set_music_track(
+        &mut self,
+        track: &MusicTrack,
+        artists: &[TrackArtist],
+    ) -> StorageResult<Vec<WorkId>>;
+    /// Delete `work` if it has no editions, children or credits, then its
+    /// ancestry left empty the same way, as
+    /// [`Transaction::prune_edition`] does above an edition. A work still in
+    /// use is left alone and yields an empty removal.
+    async fn prune_work(&mut self, work: WorkId) -> StorageResult<crate::domain::MediaRemoval>;
     async fn upsert_tag(&mut self, tag: &Tag) -> StorageResult<TagId>;
     async fn assign_tag(
         &mut self,

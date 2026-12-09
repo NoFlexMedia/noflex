@@ -142,6 +142,59 @@ CREATE TABLE IF NOT EXISTS edition_books (
     format         TEXT
 );
 
+-- The `works` subtype of a music album: what its tracks' tags say of the
+-- release beyond the work's own columns. The album's artist is its parent.
+CREATE TABLE IF NOT EXISTS music_albums (
+    work_id        BLOB PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+    -- The album artist as the tags credit it, like "Simon & Garfunkel".
+    artist_credit  TEXT NOT NULL,
+    -- `album`, `ep`, `single`, `compilation`, `live`, `soundtrack`, `remix`, `other`.
+    album_type     TEXT NOT NULL DEFAULT 'album',
+    compilation    INTEGER NOT NULL DEFAULT 0,
+    -- When the release first came out, where a reissue's `year` is later.
+    original_year  INTEGER,
+    label          TEXT,
+    catalog_number TEXT
+);
+
+CREATE INDEX IF NOT EXISTS music_albums_type ON music_albums(album_type);
+
+-- The `works` subtype of a music track: its file's tags beyond the work's
+-- own columns. The disc is `works.parent_index`, the track `index_number`.
+CREATE TABLE IF NOT EXISTS music_tracks (
+    work_id         BLOB PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+    -- The performers as the tags credit them, like "Daft Punk feat. Pharrell Williams".
+    artist_credit   TEXT NOT NULL,
+    disc_total      INTEGER,
+    track_total     INTEGER,
+    composer        TEXT,
+    isrc            TEXT,
+    bpm             REAL,
+    -- Musical key as tagged, like `Am` or `8A`.
+    musical_key     TEXT,
+    -- ReplayGain from the tags, in dB; the server's own loudness analysis
+    -- outranks it where present.
+    rg_track_gain   REAL,
+    rg_track_peak   REAL,
+    rg_album_gain   REAL,
+    rg_album_peak   REAL,
+    -- Lyrics embedded in the file or in a sidecar `.lrc`/`.txt` beside it.
+    has_lyrics      INTEGER NOT NULL DEFAULT 0
+);
+
+-- Who performs a track, in credit order: each an `artist` work of the same
+-- library, which may hold no albums of its own.
+CREATE TABLE IF NOT EXISTS music_track_artists (
+    track_id    BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL,
+    artist_id   BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    -- `main` or `featured`.
+    role        TEXT NOT NULL DEFAULT 'main',
+    PRIMARY KEY (track_id, position)
+);
+
+CREATE INDEX IF NOT EXISTS music_track_artists_artist ON music_track_artists(artist_id);
+
 CREATE TABLE IF NOT EXISTS media_files (
     id          BLOB PRIMARY KEY,
     edition_id  BLOB NOT NULL REFERENCES editions(id) ON DELETE CASCADE,
@@ -1643,9 +1696,15 @@ CREATE INDEX IF NOT EXISTS video_streams_resolution ON video_streams(resolution)
 CREATE INDEX IF NOT EXISTS video_streams_dynamic_range ON video_streams(dynamic_range);
 
 CREATE TABLE IF NOT EXISTS audio_streams (
-    stream_id BLOB PRIMARY KEY REFERENCES media_streams(id) ON DELETE CASCADE,
-    channels  INTEGER NOT NULL,
-    layout    TEXT NOT NULL
+    stream_id   BLOB PRIMARY KEY REFERENCES media_streams(id) ON DELETE CASCADE,
+    channels    INTEGER NOT NULL,
+    layout      TEXT NOT NULL,
+    sample_rate INTEGER,
+    -- Bits per sample of a lossless stream; null for a lossy one, which has none.
+    bit_depth   INTEGER,
+    -- The file's bit rate, for an audio-only file; a video file's is the picture's.
+    bit_rate    INTEGER,
+    lossless    INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS audio_streams_layout ON audio_streams(layout);

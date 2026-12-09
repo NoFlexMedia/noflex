@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use noflex_core::{WorkId, WorkKind};
+
+use super::{Storage, make_edition, make_media, make_work_of_kind, test_library};
+use crate::{
+    music::{AlbumType, CreditRole, MusicAlbum, MusicTrack, ReplayGainTags, TrackArtist},
+    store::atomic,
+};
+
+pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
+    subtype_rows_round_trip(store).await;
+    credited_only_artists_go_with_their_tracks(store).await;
+    recrediting_prunes_the_artist_left_behind(store).await;
+    prune_work_walks_up_an_emptied_album(store).await;
+}
+
+struct Catalog {
+    library: noflex_core::LibraryId,
+    artist: WorkId,
+    album: WorkId,
+    track: WorkId,
+    file: noflex_core::MediaFileId,
+}
+
+/// Artist → album → track with one file, stored.
+async fn catalog<S: Storage + ?Sized>(store: &S, name: &str) -> Catalog {
+    let now = time::OffsetDateTime::now_utc();
+    let mut library = test_library(name);
+    library.kind = crate::domain::LibraryKind::Music;
+    store.upsert_library(&library).await.unwrap();
+    let artist = make_work_of_kind(library.id, WorkKind::Artist, "Artist", now);
+    let mut album = make_work_of_kind(library.id, WorkKind::Album, "Album", now);
+    album.parent_id = Some(artist.id);
+    let mut track = make_work_of_kind(library.id, WorkKind::Track, "Track", now);
+    track.parent_id = Some(album.id);
+    for work in [&artist, &album, &track] {
+        store.upsert_work(work).await.unwrap();
+    }
+    let edition = make_edition(track.id, "Default");
+    store.upsert_edition(&edition).await.unwrap();
+    let file = make_media(edition.id, &format!("/srv/tx/{name}.flac"), now);
+    store.upsert_media_file(&file).await.unwrap();
+    Catalog {
+        library: library.id,
+        artist: artist.id,
+        album: album.id,
+        track: track.id,
+        file: file.id,
+    }
+}
+
+async fn guest<S: Storage + ?Sized>(store: &S, of: WorkId, name: &str) -> WorkId {
+    let library = store.get_work(of).await.unwrap().unwrap().library_id;
+    let now = time::OffsetDateTime::now_utc();
+    let artist = make_work_of_kind(library, WorkKind::Artist, name, now);
+    store.upsert_work(&artist).await.unwrap();
+    artist.id
+}
+
+async fn set_track<S: Storage + ?Sized>(
+    store: &S,
+    track: MusicTrack,
+    artists: Vec<TrackArtist>,
+) -> Vec<WorkId> {
+    atomic(store, |tx| {
+        Box::pin(async move { tx.set_music_track(&track, &artists).await })
+    })
+    .await
+    .unwrap()
+}
+
+async fn subtype_rows_round_trip<S: Storage + ?Sized>(store: &S) {
+    let c = catalog(store, "music-round-trip").await;
+    let featured = guest(store, c.track, "Guest").await;
+    let album = MusicAlbum {
+        artist_credit: "Artist".into(),
+        album_type: AlbumType::Live,
+        compilation: false,
+        original_year: Some(1969),
+        label: Some("Label".into()),
+        catalog_number: Some("CAT-1".into()),
+    };
+    let stored_album = album.clone();
+    atomic(store, |tx| {
+        Box::pin(async move { tx.set_music_album(c.album, &stored_album).await })
+    })
+    .await
+    .unwrap();
+    let track = MusicTrack {
+        work_id: c.track,
+        artist_credit: "Artist feat. Guest".into(),
+        disc_total: Some(2),
+        track_total: Some(12),
+        composer: Some("Composer".into()),
+        isrc: Some("USRC17607839".into()),
+        bpm: Some(120.5),
+        musical_key: Some("Am".into()),
+        replay_gain: ReplayGainTags {
+            track_gain_db: Some(-6.5),
+            track_peak: Some(0.98),
+            album_gain_db: Some(-7.0),
+            album_peak: None,
+        },
+        has_lyrics: true,
+    };
+    let credits = vec![
+        TrackArtist {
+            artist: c.artist,
+            role: CreditRole::Main,
+        },
+        TrackArtist {
+            artist: featured,
+            role: CreditRole::Featured,
+        },
+    ];
+    assert!(
+        set_track(store, track.clone(), credits.clone())
+            .await
+            .is_empty()
+    );
+
+    assert_eq!(
+        store.music_albums(&[c.album, c.track]).await.unwrap(),
+        [(c.album, album)].into()
+    );
+    assert_eq!(
+        store.music_tracks(&[c.track, c.album]).await.unwrap(),
+        [(c.track, track)].into()
+    );
+    assert_eq!(
+        store.track_artists(&[c.track]).await.unwrap(),
+        [(c.track, credits)].into()
+    );
+    store.delete_library(c.library).await.unwrap();
+}
+
+async fn credited_only_artists_go_with_their_tracks<S: Storage + ?Sized>(store: &S) {
+    let c = catalog(store, "music-credit-prune").await;
+    let featured = guest(store, c.track, "Only Here").await;
+    let track = MusicTrack {
+        work_id: c.track,
+        artist_credit: "Artist feat. Only Here".into(),
+        ..Default::default()
+    };
+    let credits = vec![
+        TrackArtist {
+            artist: c.artist,
+            role: CreditRole::Main,
+        },
+        TrackArtist {
+            artist: featured,
+            role: CreditRole::Featured,
+        },
+    ];
+    set_track(store, track, credits).await;
+
+    let removal = store.remove_media_file_and_prune(c.file).await.unwrap();
+    for gone in [c.track, c.album, c.artist, featured] {
+        assert!(removal.removed_works.contains(&gone), "{gone} pruned");
+        assert!(store.get_work(gone).await.unwrap().is_none());
+    }
+    store.delete_library(c.library).await.unwrap();
+}
+
+async fn recrediting_prunes_the_artist_left_behind<S: Storage + ?Sized>(store: &S) {
+    let c = catalog(store, "music-recredit").await;
+    let before = guest(store, c.track, "Before").await;
+    let after = guest(store, c.track, "After").await;
+    let track = MusicTrack {
+        work_id: c.track,
+        artist_credit: "Before".into(),
+        ..Default::default()
+    };
+    let credit = |artist| TrackArtist {
+        artist,
+        role: CreditRole::Main,
+    };
+    set_track(store, track.clone(), vec![credit(before)]).await;
+    let removed = set_track(store, track, vec![credit(after), credit(after)]).await;
+
+    assert_eq!(removed, vec![before]);
+    assert!(store.get_work(before).await.unwrap().is_none());
+    // The album artist holds an album, so it stays without a credit.
+    assert!(store.get_work(c.artist).await.unwrap().is_some());
+    assert_eq!(
+        store.track_artists(&[c.track]).await.unwrap()[&c.track],
+        vec![credit(after)],
+        "a repeated credit is kept once"
+    );
+    store.delete_library(c.library).await.unwrap();
+}
+
+async fn prune_work_walks_up_an_emptied_album<S: Storage + ?Sized>(store: &S) {
+    let c = catalog(store, "music-prune-work").await;
+    // The track moves to another album: its old one is left empty.
+    let now = time::OffsetDateTime::now_utc();
+    let library = store.get_work(c.track).await.unwrap().unwrap().library_id;
+    let mut other = make_work_of_kind(library, WorkKind::Album, "Other", now);
+    let new_artist = guest(store, c.track, "New Artist").await;
+    other.parent_id = Some(new_artist);
+    store.upsert_work(&other).await.unwrap();
+    let mut track = store.get_work(c.track).await.unwrap().unwrap();
+    track.parent_id = Some(other.id);
+    store.upsert_work(&track).await.unwrap();
+
+    let removal = atomic(store, |tx| {
+        Box::pin(async move { tx.prune_work(c.album).await })
+    })
+    .await
+    .unwrap();
+    assert_eq!(removal.removed_works, vec![c.album, c.artist]);
+    let kept = atomic(store, |tx| {
+        Box::pin(async move { tx.prune_work(other.id).await })
+    })
+    .await
+    .unwrap();
+    assert!(kept.removed_works.is_empty(), "an album in use stays");
+    store.delete_library(c.library).await.unwrap();
+}

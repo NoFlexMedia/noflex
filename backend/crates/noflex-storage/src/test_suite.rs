@@ -12,6 +12,7 @@ use time::OffsetDateTime;
 
 mod device_series_subscriptions;
 mod discover_titles;
+mod music;
 mod photo_edits;
 
 use crate::{
@@ -89,6 +90,7 @@ where
     user_preferences_user_delete_cascade(store).await;
     plugin_kv::run(store).await;
     plugin_analysis::run(store).await;
+    music::run(store).await;
     plugin_events::run(store).await;
     plugin_grants::run(store).await;
     plugin_webhooks::run(store).await;

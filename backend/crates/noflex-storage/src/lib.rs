@@ -14,6 +14,7 @@ pub mod connection;
 pub mod domain;
 pub mod error;
 pub mod indexing;
+pub mod music;
 pub mod photo_edits;
 pub mod photo_encryption;
 pub mod photo_imports;
@@ -46,6 +47,9 @@ pub use domain::{
 };
 pub use error::{StorageError, StorageResult};
 pub use indexing::{IndexingProgress, IndexingStage};
+pub use music::{
+    AlbumType, ArtistCredit, CreditRole, MusicAlbum, MusicTrack, ReplayGainTags, TrackArtist,
+};
 pub use photo_edits::{
     EditRender, PhotoAdjustments, PhotoCrop, PhotoEdit, PhotoEditRecipe, PhotoEditState,
     PhotoRendition, PhotoTrim, rendition_file,

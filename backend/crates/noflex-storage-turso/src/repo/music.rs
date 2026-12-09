@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// `music_albums`, `music_tracks` and `music_track_artists`: the subtype rows
+// of a music library's works.
+
+use std::collections::HashMap;
+
+use noflex_core::WorkId;
+use noflex_storage::{
+    error::StorageResult,
+    music::{AlbumType, CreditRole, MusicAlbum, MusicTrack, ReplayGainTags, TrackArtist},
+};
+use turso::{Connection, Value};
+
+use crate::{
+    convert::{blob_to_uuid, col_blob, col_int, col_int_opt, col_text, col_text_opt, uuid_to_blob},
+    error::{backend_msg, map_turso},
+};
+
+const SET_ALBUM: &str = "INSERT INTO music_albums (\
+    work_id, artist_credit, album_type, compilation, original_year, label, catalog_number\
+) VALUES (?1,?2,?3,?4,?5,?6,?7) \
+ON CONFLICT(work_id) DO UPDATE SET \
+    artist_credit = excluded.artist_credit, \
+    album_type = excluded.album_type, \
+    compilation = excluded.compilation, \
+    original_year = excluded.original_year, \
+    label = excluded.label, \
+    catalog_number = excluded.catalog_number";
+
+const SET_TRACK: &str = "INSERT INTO music_tracks (\
+    work_id, artist_credit, disc_total, track_total, composer, isrc, bpm, musical_key, \
+    rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, has_lyrics\
+) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) \
+ON CONFLICT(work_id) DO UPDATE SET \
+    artist_credit = excluded.artist_credit, \
+    disc_total = excluded.disc_total, \
+    track_total = excluded.track_total, \
+    composer = excluded.composer, \
+    isrc = excluded.isrc, \
+    bpm = excluded.bpm, \
+    musical_key = excluded.musical_key, \
+    rg_track_gain = excluded.rg_track_gain, \
+    rg_track_peak = excluded.rg_track_peak, \
+    rg_album_gain = excluded.rg_album_gain, \
+    rg_album_peak = excluded.rg_album_peak, \
+    has_lyrics = excluded.has_lyrics";
+
+fn ids_in(column: &str, ids: &[WorkId]) -> (String, Vec<Value>) {
+    let placeholders = (1..=ids.len())
+        .map(|index| format!("?{index}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let params = ids
+        .iter()
+        .map(|id| Value::Blob(uuid_to_blob(id.into_uuid())))
+        .collect();
+    (format!("{column} IN ({placeholders})"), params)
+}
+
+fn work_id(value: &Value) -> StorageResult<WorkId> {
+    Ok(WorkId::from_uuid(blob_to_uuid(col_blob(value)?)?))
+}
+
+fn real_opt(value: &Value) -> Option<f64> {
+    match value {
+        Value::Real(r) => Some(*r),
+        Value::Integer(i) => Some(*i as f64),
+        _ => None,
+    }
+}
+
+fn opt_real(value: Option<f64>) -> Value {
+    value
+        .filter(|v| v.is_finite())
+        .map_or(Value::Null, Value::Real)
+}
+
+fn opt_text(value: Option<&str>) -> Value {
+    value.map_or(Value::Null, |t| Value::Text(t.to_string()))
+}
+
+fn opt_int(value: Option<impl Into<i64>>) -> Value {
+    value.map_or(Value::Null, |v| Value::Integer(v.into()))
+}
+
+fn u32_opt(value: &Value) -> StorageResult<Option<u32>> {
+    Ok(col_int_opt(value)?.and_then(|v| u32::try_from(v).ok()))
+}
+
+pub(crate) async fn albums(
+    conn: &Connection,
+    ids: &[WorkId],
+) -> StorageResult<HashMap<WorkId, MusicAlbum>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (filter, params) = ids_in("work_id", ids);
+    let sql = format!(
+        "SELECT work_id, artist_credit, album_type, compilation, original_year, label, \
+         catalog_number FROM music_albums WHERE {filter}"
+    );
+    let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+    let mut out = HashMap::with_capacity(ids.len());
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let get = |i| row.get_value(i).map_err(map_turso);
+        out.insert(
+            work_id(&get(0)?)?,
+            MusicAlbum {
+                artist_credit: col_text(&get(1)?)?.to_string(),
+                album_type: AlbumType::parse(col_text(&get(2)?)?),
+                compilation: col_int(&get(3)?)? != 0,
+                original_year: col_int_opt(&get(4)?)?.and_then(|y| i32::try_from(y).ok()),
+                label: col_text_opt(&get(5)?)?,
+                catalog_number: col_text_opt(&get(6)?)?,
+            },
+        );
+    }
+    Ok(out)
+}
+
+pub(crate) async fn tracks(
+    conn: &Connection,
+    ids: &[WorkId],
+) -> StorageResult<HashMap<WorkId, MusicTrack>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (filter, params) = ids_in("work_id", ids);
+    let sql = format!(
+        "SELECT work_id, artist_credit, disc_total, track_total, composer, isrc, bpm, \
+         musical_key, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, has_lyrics \
+         FROM music_tracks WHERE {filter}"
+    );
+    let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+    let mut out = HashMap::with_capacity(ids.len());
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let get = |i| row.get_value(i).map_err(map_turso);
+        let id = work_id(&get(0)?)?;
+        out.insert(
+            id,
+            MusicTrack {
+                work_id: id,
+                artist_credit: col_text(&get(1)?)?.to_string(),
+                disc_total: u32_opt(&get(2)?)?,
+                track_total: u32_opt(&get(3)?)?,
+                composer: col_text_opt(&get(4)?)?,
+                isrc: col_text_opt(&get(5)?)?,
+                bpm: real_opt(&get(6)?),
+                musical_key: col_text_opt(&get(7)?)?,
+                replay_gain: ReplayGainTags {
+                    track_gain_db: real_opt(&get(8)?),
+                    track_peak: real_opt(&get(9)?),
+                    album_gain_db: real_opt(&get(10)?),
+                    album_peak: real_opt(&get(11)?),
+                },
+                has_lyrics: col_int(&get(12)?)? != 0,
+            },
+        );
+    }
+    Ok(out)
+}
+
+pub(crate) async fn track_artists(
+    conn: &Connection,
+    ids: &[WorkId],
+) -> StorageResult<HashMap<WorkId, Vec<TrackArtist>>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (filter, params) = ids_in("track_id", ids);
+    let sql = format!(
+        "SELECT track_id, artist_id, role FROM music_track_artists WHERE {filter} \
+         ORDER BY track_id, position"
+    );
+    let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+    let mut out: HashMap<WorkId, Vec<TrackArtist>> = HashMap::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let get = |i| row.get_value(i).map_err(map_turso);
+        out.entry(work_id(&get(0)?)?)
+            .or_default()
+            .push(TrackArtist {
+                artist: work_id(&get(1)?)?,
+                role: CreditRole::parse(col_text(&get(2)?)?),
+            });
+    }
+    Ok(out)
+}
+
+pub(crate) async fn set_album(
+    conn: &Connection,
+    album: WorkId,
+    info: &MusicAlbum,
+) -> StorageResult<()> {
+    conn.execute(
+        SET_ALBUM,
+        vec![
+            Value::Blob(uuid_to_blob(album.into_uuid())),
+            Value::Text(info.artist_credit.clone()),
+            Value::Text(info.album_type.as_str().to_string()),
+            Value::Integer(info.compilation.into()),
+            opt_int(info.original_year),
+            opt_text(info.label.as_deref()),
+            opt_text(info.catalog_number.as_deref()),
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
+/// Writes `track`'s row and credits, then deletes the artists it stopped
+/// crediting that nothing else holds. Returns those deleted.
+pub(crate) async fn set_track(
+    conn: &Connection,
+    track: &MusicTrack,
+    artists: &[TrackArtist],
+) -> StorageResult<Vec<WorkId>> {
+    let id = uuid_to_blob(track.work_id.into_uuid());
+    let rg = &track.replay_gain;
+    conn.execute(
+        SET_TRACK,
+        vec![
+            Value::Blob(id.clone()),
+            Value::Text(track.artist_credit.clone()),
+            opt_int(track.disc_total),
+            opt_int(track.track_total),
+            opt_text(track.composer.as_deref()),
+            opt_text(track.isrc.as_deref()),
+            opt_real(track.bpm),
+            opt_text(track.musical_key.as_deref()),
+            opt_real(rg.track_gain_db),
+            opt_real(rg.track_peak),
+            opt_real(rg.album_gain_db),
+            opt_real(rg.album_peak),
+            Value::Integer(track.has_lyrics.into()),
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+
+    let before = credited_artists(conn, &id).await?;
+    conn.execute(
+        "DELETE FROM music_track_artists WHERE track_id = ?1",
+        vec![Value::Blob(id.clone())],
+    )
+    .await
+    .map_err(map_turso)?;
+    let mut seen = Vec::with_capacity(artists.len());
+    for credit in artists {
+        // One artist credited twice ("A & A") keeps their first role.
+        if seen.contains(&credit.artist) {
+            continue;
+        }
+        seen.push(credit.artist);
+        conn.execute(
+            "INSERT INTO music_track_artists (track_id, position, artist_id, role) \
+             VALUES (?1, ?2, ?3, ?4)",
+            vec![
+                Value::Blob(id.clone()),
+                Value::Integer(i64::try_from(seen.len() - 1).unwrap_or(i64::MAX)),
+                Value::Blob(uuid_to_blob(credit.artist.into_uuid())),
+                Value::Text(credit.role.as_str().to_string()),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    }
+
+    let mut removed = Vec::new();
+    for artist in before {
+        let artist_id = WorkId::from_uuid(blob_to_uuid(&artist)?);
+        if seen.contains(&artist_id) {
+            continue;
+        }
+        removed.extend(crate::repo::media_files::prune_upwards(conn, artist).await?);
+    }
+    Ok(removed)
+}
+
+/// The artists `track` credits, as blobs, in credit order.
+pub(crate) async fn credited_artists(
+    conn: &Connection,
+    track: &[u8],
+) -> StorageResult<Vec<Vec<u8>>> {
+    let mut rows = conn
+        .query(
+            "SELECT artist_id FROM music_track_artists WHERE track_id = ?1 ORDER BY position",
+            vec![Value::Blob(track.to_vec())],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        match row.get_value(0).map_err(map_turso)? {
+            Value::Blob(id) => out.push(id),
+            _ => return Err(backend_msg("music_track_artists.artist_id is not a blob")),
+        }
+    }
+    Ok(out)
+}

@@ -217,11 +217,11 @@ pub(crate) async fn prune_edition(
 }
 
 /// Deletes the edition unless media files still reference it, then walks
-/// up from `work_id` deleting works left with no editions or children.
+/// up from `work_id` as [`prune_upwards`] does.
 async fn prune_edition_rows(
     conn: &Connection,
     edition_id: Vec<u8>,
-    mut work_id: Vec<u8>,
+    work_id: Vec<u8>,
 ) -> StorageResult<MediaRemoval> {
     if exists(
         conn,
@@ -240,29 +240,70 @@ async fn prune_edition_rows(
     .await
     .map_err(map_turso)?;
 
+    Ok(MediaRemoval {
+        removed_works: prune_upwards(conn, work_id).await?,
+    })
+}
+
+/// Deletes `work_id` and then each ancestor while it has no editions,
+/// children or track credits, and the artists the deleted tracks credited
+/// that are left the same way. Returns what it deleted.
+pub(crate) async fn prune_upwards(
+    conn: &Connection,
+    mut work_id: Vec<u8>,
+) -> StorageResult<Vec<WorkId>> {
     let mut removed_works = Vec::new();
+    let mut credited = Vec::new();
     loop {
-        if exists(conn, "SELECT 1 FROM editions WHERE work_id = ?1", &work_id).await?
-            || exists(conn, "SELECT 1 FROM works WHERE parent_id = ?1", &work_id).await?
-        {
+        if in_use(conn, &work_id).await? {
             break;
         }
+        credited.extend(crate::repo::music::credited_artists(conn, &work_id).await?);
         let parent = optional_parent(conn, &work_id).await?;
-        delete_target_rows(conn, "work", &work_id).await?;
-        conn.execute(
-            "DELETE FROM works WHERE id = ?1",
-            vec![Value::Blob(work_id.clone())],
-        )
-        .await
-        .map_err(map_turso)?;
+        delete_work_row(conn, &work_id).await?;
         removed_works.push(WorkId::from_uuid(blob_to_uuid(&work_id)?));
         let Some(parent) = parent else {
             break;
         };
         work_id = parent;
     }
+    // A performer who only appeared on the deleted tracks goes with them;
+    // their own parent chain never holds anything, as an artist is top-level.
+    for artist in credited {
+        if exists(conn, "SELECT 1 FROM works WHERE id = ?1", &artist).await?
+            && !in_use(conn, &artist).await?
+        {
+            delete_work_row(conn, &artist).await?;
+            removed_works.push(WorkId::from_uuid(blob_to_uuid(&artist)?));
+        }
+    }
+    Ok(removed_works)
+}
 
-    Ok(MediaRemoval { removed_works })
+/// Whether anything still hangs off `work`: an edition, a child, or a
+/// track crediting it.
+async fn in_use(conn: &Connection, work: &[u8]) -> StorageResult<bool> {
+    Ok(
+        exists(conn, "SELECT 1 FROM editions WHERE work_id = ?1", work).await?
+            || exists(conn, "SELECT 1 FROM works WHERE parent_id = ?1", work).await?
+            || exists(
+                conn,
+                "SELECT 1 FROM music_track_artists WHERE artist_id = ?1",
+                work,
+            )
+            .await?,
+    )
+}
+
+async fn delete_work_row(conn: &Connection, work: &[u8]) -> StorageResult<()> {
+    delete_target_rows(conn, "work", work).await?;
+    conn.execute(
+        "DELETE FROM works WHERE id = ?1",
+        vec![Value::Blob(work.to_vec())],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
 }
 
 async fn exists(conn: &Connection, sql: &str, id: &[u8]) -> StorageResult<bool> {

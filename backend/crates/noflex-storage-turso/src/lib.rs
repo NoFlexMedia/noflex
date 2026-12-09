@@ -385,6 +385,27 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::editions::book(&conn, edition).await
     }
+    async fn music_albums(
+        &self,
+        albums: &[WorkId],
+    ) -> StorageResult<HashMap<WorkId, noflex_storage::MusicAlbum>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music::albums(&conn, albums).await
+    }
+    async fn music_tracks(
+        &self,
+        tracks: &[WorkId],
+    ) -> StorageResult<HashMap<WorkId, noflex_storage::MusicTrack>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music::tracks(&conn, tracks).await
+    }
+    async fn track_artists(
+        &self,
+        tracks: &[WorkId],
+    ) -> StorageResult<HashMap<WorkId, Vec<noflex_storage::TrackArtist>>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music::track_artists(&conn, tracks).await
+    }
     async fn set_edition_book(&self, edition: EditionId, book: &EditionBook) -> StorageResult<()> {
         transact!(self, Lane::Concurrent, |conn| repo::editions::set_book(
             conn, edition, book

@@ -18,6 +18,7 @@ struct Probe {
     video: Option<ProbedVideo>,
     audio: Vec<ProbedAudio>,
     subtitle: Vec<ProbedSubtitle>,
+    format_bit_rate: Option<u64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -38,6 +39,8 @@ struct ProbedAudio {
     channels: u32,
     channel_layout: Option<String>,
     audio_object_type: Option<String>,
+    sample_rate: Option<u32>,
+    bit_depth: Option<u8>,
 }
 
 #[derive(Default, Deserialize)]
@@ -80,6 +83,20 @@ impl ProbedVideo {
 }
 
 impl ProbedAudio {
+    /// Whether the codec keeps every sample: these decode bit for bit to
+    /// what was encoded, so a lossless tier can play them as they are.
+    fn lossless(&self) -> bool {
+        let Some(codec) = self.codec.as_deref() else {
+            return false;
+        };
+        codec.starts_with("pcm_")
+            || codec.starts_with("dsd_")
+            || matches!(
+                codec,
+                "flac" | "alac" | "wavpack" | "ape" | "tta" | "truehd" | "mlp" | "wmalossless"
+            )
+    }
+
     fn layout(&self) -> String {
         let object_based = matches!(self.audio_object_type.as_deref(), Some("joc" | "atmos"))
             || self.channel_layout.as_deref() == Some("object_based");
@@ -177,6 +194,9 @@ pub(crate) async fn replace(
     .await
     .map_err(map_turso)?;
     let probe = Probe::deserialize(probe).unwrap_or_default();
+    let file_bit_rate = probe
+        .format_bit_rate
+        .filter(|_| probe.video.as_ref().is_none_or(|v| v.height == 0));
     let mut position = 0;
     if let Some(video) = probe.video.filter(|video| video.height > 0) {
         let id = insert_stream(
@@ -214,12 +234,28 @@ pub(crate) async fn replace(
             language,
         )
         .await?;
+        let lossless = audio.lossless();
+        // Only a lossless stream's depth is its own; a lossy decoder reports
+        // whatever format it decodes into.
+        let bit_depth = audio.bit_depth.filter(|_| lossless);
+        // Without a picture, the file's rate is the sound's.
+        let bit_rate = file_bit_rate.filter(|_| probe.audio.len() == 1);
         conn.execute(
-            "INSERT INTO audio_streams (stream_id, channels, layout) VALUES (?1, ?2, ?3)",
+            "INSERT INTO audio_streams \
+             (stream_id, channels, layout, sample_rate, bit_depth, bit_rate, lossless) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             vec![
                 id,
                 Value::Integer(audio.channels.into()),
                 Value::Text(audio.layout()),
+                audio
+                    .sample_rate
+                    .map_or(Value::Null, |r| Value::Integer(r.into())),
+                bit_depth.map_or(Value::Null, |d| Value::Integer(d.into())),
+                bit_rate.map_or(Value::Null, |r| {
+                    Value::Integer(i64::try_from(r).unwrap_or(i64::MAX))
+                }),
+                Value::Integer(lossless.into()),
             ],
         )
         .await

@@ -6,7 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use noflex_core::{EditionId, LibraryId, MediaFileId, TagId, TagTarget};
+use noflex_core::{EditionId, LibraryId, MediaFileId, TagId, TagTarget, WorkId};
 use noflex_storage::{
     domain::{
         Edition, EditionBook, Image, MediaFile, MediaRemoval, PluginEventId, ProviderTag,
@@ -209,6 +209,29 @@ impl Transaction for TursoTransaction {
         book: &EditionBook,
     ) -> StorageResult<()> {
         crate::repo::editions::set_book(self.connection(), edition, book).await
+    }
+
+    async fn set_music_album(
+        &mut self,
+        album: WorkId,
+        info: &noflex_storage::MusicAlbum,
+    ) -> StorageResult<()> {
+        crate::repo::music::set_album(self.connection(), album, info).await
+    }
+
+    async fn set_music_track(
+        &mut self,
+        track: &noflex_storage::MusicTrack,
+        artists: &[noflex_storage::TrackArtist],
+    ) -> StorageResult<Vec<WorkId>> {
+        crate::repo::music::set_track(self.connection(), track, artists).await
+    }
+
+    async fn prune_work(&mut self, work: WorkId) -> StorageResult<MediaRemoval> {
+        let id = crate::convert::uuid_to_blob(work.into_uuid());
+        Ok(MediaRemoval {
+            removed_works: crate::repo::media_files::prune_upwards(self.connection(), id).await?,
+        })
     }
 
     async fn replace_provider_tags(

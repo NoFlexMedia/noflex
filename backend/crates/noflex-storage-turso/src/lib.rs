@@ -130,6 +130,7 @@ mod photo_scale_tests;
 mod photo_vectors;
 #[cfg(test)]
 mod shelf_scale_tests;
+mod vector_index;
 
 #[derive(Clone, Debug)]
 pub struct TursoOptions {

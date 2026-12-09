@@ -47,6 +47,7 @@ class WatchData {
     this.positionMs,
     this.favorite = false,
     this.bookProgress,
+    this.rating,
   });
 
   factory WatchData.fromJson(Map<String, dynamic> json) => WatchData(
@@ -54,6 +55,7 @@ class WatchData {
     positionMs: json['positionMs'] as int?,
     favorite: json['favorite'] as bool? ?? false,
     bookProgress: (json['bookProgress'] as num?)?.toDouble(),
+    rating: (json['rating'] as num?)?.toDouble(),
   );
 
   final bool played;
@@ -63,16 +65,21 @@ class WatchData {
   /// How far through an ebook the reader is, 0 to 1.
   final double? bookProgress;
 
+  /// The viewer's own rating, out of 10.
+  final double? rating;
+
   WatchData copyWith({
     bool? played,
     int? positionMs,
     bool? favorite,
     double? bookProgress,
+    double? Function()? rating,
   }) => WatchData(
     played: played ?? this.played,
     positionMs: positionMs ?? this.positionMs,
     favorite: favorite ?? this.favorite,
     bookProgress: bookProgress ?? this.bookProgress,
+    rating: rating == null ? this.rating : rating(),
   );
 
   Map<String, dynamic> toJson() => {
@@ -80,6 +87,7 @@ class WatchData {
     'positionMs': positionMs,
     'favorite': favorite,
     'bookProgress': bookProgress,
+    'rating': rating,
   };
 }
 
@@ -156,6 +164,7 @@ class WorkSummary {
             positionMs: card.userData!.positionMs,
             favorite: card.userData!.favorite,
             bookProgress: card.userData!.bookProgress,
+            rating: card.userData!.rating,
           ),
     seriesTitle: seriesTitle,
     overview: overview,

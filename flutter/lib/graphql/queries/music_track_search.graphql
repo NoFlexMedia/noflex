@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/music_track_fields.graphql'
+query MusicTrackSearch($rules: WorkRuleGroupInput!) {
+  works(filter: { kinds: [TRACK], rules: $rules }, sort: TITLE_ASC, first: 30) {
+    nodes { ...MusicTrackFields }
+  }
+}

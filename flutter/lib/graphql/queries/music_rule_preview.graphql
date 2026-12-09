@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/music_track_fields.graphql'
+# A smart playlist's tracks as its rules stand, before it's saved.
+query MusicRulePreview($rules: WorkRuleGroupInput!, $sort: SortOrder, $first: Int = 50) {
+  works(filter: { kinds: [TRACK], rules: $rules }, sort: $sort, first: $first) {
+    nodes { ...MusicTrackFields }
+  }
+}

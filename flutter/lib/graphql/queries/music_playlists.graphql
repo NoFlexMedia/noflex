@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/work_card.graphql'
+# One cover a playlist, from its first item: a deeper page multiplies
+# against the request budget.
+query MusicPlaylists($after: String) {
+  playlists(first: 30, after: $after) {
+    nodes { id title overview smart items(first: 1) { nodes { kind work { ...WorkCard } } } }
+    pageInfo { hasNextPage endCursor }
+  }
+}

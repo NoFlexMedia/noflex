@@ -26,6 +26,7 @@ import '../../../widgets/nf_button.dart';
 import '../../../widgets/nf_state.dart';
 import '../music_models.dart';
 import '../music_service.dart';
+import 'music_discovery.dart';
 import 'music_menu.dart';
 import 'music_widgets.dart';
 import 'track_row.dart';
@@ -135,6 +136,15 @@ class _ArtistPageState extends State<ArtistPage> {
                           onPressed: () => unawaited(music.playWork(artist)),
                         ),
                         NfButton(
+                          label: 'Radio',
+                          busy: music.preparing.value == 'radio:${artist.id}',
+                          icon: const Icon(
+                            PhosphorIconsRegular.radio,
+                            size: 16,
+                          ),
+                          onPressed: () => unawaited(music.startRadio(artist)),
+                        ),
+                        NfButton(
                           label: 'Shuffle',
                           icon: const Icon(
                             PhosphorIconsRegular.shuffle,
@@ -142,6 +152,10 @@ class _ArtistPageState extends State<ArtistPage> {
                           ),
                           onPressed: () =>
                               unawaited(music.playWork(artist, shuffle: true)),
+                        ),
+                        DownloadButton(
+                          work: artist,
+                          label: 'Download discography',
                         ),
                         NfIconButton(
                           icon: PhosphorIconsRegular.dotsThree,
@@ -184,6 +198,11 @@ class _ArtistPageState extends State<ArtistPage> {
                   const MusicSectionHead('Appears on'),
                   _AlbumGrid(albums: appears),
                 ],
+                SimilarRail(
+                  workId: artist.id,
+                  title: 'Similar artists',
+                  inset: 0,
+                ),
               ],
             ),
           ],

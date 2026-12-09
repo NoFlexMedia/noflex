@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/work_card.graphql'
+# Read apart from the rest of Home: mixes are made as it opens, and the
+# rails shouldn't wait for them.
+query MusicMixes {
+  musicMixes {
+    key
+    title
+    subtitle
+    artwork { ...WorkCard }
+    radio { kind seed value seeds }
+    tracks
+  }
+}

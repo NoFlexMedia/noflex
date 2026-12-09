@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/music_album_fields.graphql'
+# Apart from the page, which shouldn't wait on the sound analysis.
+query MusicSimilar($id: ID!, $first: Int = 18) {
+  work(id: $id) { id similar(first: $first) { ...MusicAlbumFields } }
+}

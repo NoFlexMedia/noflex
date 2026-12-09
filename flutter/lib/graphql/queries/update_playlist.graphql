@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation UpdatePlaylist($id: ID!, $title: String, $overview: String) {
+  updatePlaylist(id: $id, title: $title, overview: $overview) { id title overview }
+}

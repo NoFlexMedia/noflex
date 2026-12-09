@@ -16,5 +16,5 @@ fragment WorkCard on Work {
   indexing
   externalIds { ...ExternalIdFields }
   images { kind url }
-  userData { played positionMs bookProgress favorite }
+  userData { played positionMs bookProgress favorite rating }
 }

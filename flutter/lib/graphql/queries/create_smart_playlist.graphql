@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation CreateSmartPlaylist($title: String!, $rules: WorkRuleGroupInput!, $sort: SortOrder, $limit: Int) {
+  createSmartPlaylist(title: $title, rules: $rules, sort: $sort, limit: $limit) { id title }
+}

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/music_track_fields.graphql'
+query MusicPlaylistPage($id: ID!, $after: String) {
+  playlist(id: $id) {
+    id
+    title
+    overview
+    smart
+    smartRules
+    items(first: 100, after: $after) {
+      nodes { id kind work { ...MusicTrackFields } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}

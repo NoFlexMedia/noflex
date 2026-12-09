@@ -18,7 +18,6 @@ import '../../../graphql/queries/__generated__/music_home.data.gql.dart';
 import '../../../graphql/queries/__generated__/music_home.req.gql.dart';
 import '../../../graphql/queries/__generated__/music_home.var.gql.dart';
 import '../../../graphql/queries/__generated__/music_tracks.req.gql.dart';
-import '../../../graphql/queries/__generated__/playlist_shelves.req.gql.dart';
 import '../../../graphql/query.dart';
 import '../../../layout/window.dart';
 import '../../../models/work.dart';
@@ -31,6 +30,10 @@ import '../../../widgets/nf_state.dart';
 import '../../browse/work_browser.dart';
 import '../music_models.dart';
 import '../music_service.dart';
+import '../offline/music_offline.dart';
+import 'music_discovery.dart';
+import 'music_playlists.dart';
+import 'offline_music.dart';
 import 'music_widgets.dart';
 import 'track_row.dart';
 
@@ -64,6 +67,9 @@ class MusicScreen extends StatefulWidget {
 
 class _MusicScreenState extends State<MusicScreen> {
   final _sort = signal(GSortOrder.TITLE_ASC);
+
+  /// Showing only what's downloaded.
+  final _downloaded = signal(false);
   late final _home = Query<GMusicHomeData, GMusicHomeVars>(
     getIt<GraphqlService>().client,
     GMusicHomeReq((b) => b..fetchPolicy = FetchPolicy.CacheAndNetwork),
@@ -113,34 +119,7 @@ class _MusicScreenState extends State<MusicScreen> {
       info.hasNextPage ? info.endCursor : null,
     );
   });
-  late final _playlists = Pager<_Playlist>((after) async {
-    final data = await getIt<GraphqlService>().run(
-      GPlaylistShelvesReq(
-        (b) => b
-          ..fetchPolicy = FetchPolicy.NetworkOnly
-          ..vars.after = after,
-      ),
-    );
-    final info = data.playlists.pageInfo;
-    return (
-      [
-        for (final list in data.playlists.nodes)
-          if ([
-                for (final item in list.items.nodes)
-                  if (item.work case final work?
-                      when isMusicKind(work.kind.name))
-                    work,
-              ]
-              case final music when music.isNotEmpty)
-            _Playlist(
-              id: list.id,
-              title: list.title,
-              cover: WorkSummary.fromCard(music.first),
-            ),
-      ],
-      info.hasNextPage ? info.endCursor : null,
-    );
-  });
+  late final _playlists = musicPlaylistPager();
 
   Pager<Object>? _pagerOf(MusicTab tab) => switch (tab) {
     MusicTab.home => null,
@@ -201,8 +180,18 @@ class _MusicScreenState extends State<MusicScreen> {
     appBar: NfPageBar(title: widget.title),
     body: SignalBuilder(
       builder: (context) {
+        final offline = getIt<MusicOffline>();
+        // With the server away, Music is what's on the device.
+        if (!offline.online.value) return const OfflineMusicView();
+        if (_downloaded.value) {
+          return Column(
+            children: [
+              _tabRow(context, MusicTab.home, sortable: false),
+              const Expanded(child: OfflineMusicView(away: false)),
+            ],
+          );
+        }
         final tab = _lastTab.value;
-        final gutter = context.gutter;
         final sortable =
             tab == MusicTab.artists ||
             tab == MusicTab.albums ||
@@ -223,34 +212,7 @@ class _MusicScreenState extends State<MusicScreen> {
             child: CustomScrollView(
               slivers: [
                 SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: 52,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 8),
-                      children: [
-                        for (final choice in MusicTab.values)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: NfChip(
-                              _tabLabels[choice]!,
-                              selected: tab == choice,
-                              onTap: () => _show(choice),
-                              size: NfChipSize.regular,
-                            ),
-                          ),
-                        if (sortable) ...[
-                          const SizedBox(width: 8),
-                          NfChip(
-                            _sorts[_sort.value]!,
-                            icon: PhosphorIconsRegular.sortAscending,
-                            onTap: _chooseSort,
-                            size: NfChipSize.regular,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+                  child: _tabRow(context, tab, sortable: sortable),
                 ),
                 ...switch (tab) {
                   MusicTab.home => _homeSlivers(context),
@@ -267,13 +229,23 @@ class _MusicScreenState extends State<MusicScreen> {
                     'No albums yet.',
                   ),
                   MusicTab.tracks => _trackSlivers(context),
-                  MusicTab.playlists => _gridSlivers(
-                    context,
-                    _playlists,
-                    (list) => _PlaylistCard(list: list),
-                    'No playlists with music yet. Add tracks to one from '
-                    'their menu.',
-                  ),
+                  MusicTab.playlists => [
+                    SliverToBoxAdapter(
+                      child: PlaylistActions(
+                        onChanged: () => unawaited(_playlists.refresh()),
+                      ),
+                    ),
+                    ..._gridSlivers(
+                      context,
+                      _playlists,
+                      (list) => MusicPlaylistCard(
+                        list: list,
+                        onChanged: () => unawaited(_playlists.refresh()),
+                      ),
+                      'No playlists yet. Make one here, or add tracks to '
+                      'one from their menu.',
+                    ),
+                  ],
                 },
                 const SliverToBoxAdapter(child: SizedBox(height: 120)),
               ],
@@ -283,6 +255,51 @@ class _MusicScreenState extends State<MusicScreen> {
       },
     ),
   );
+
+  /// The tabs, the Downloaded filter, and the order where there is one.
+  Widget _tabRow(BuildContext context, MusicTab tab, {required bool sortable}) {
+    final gutter = context.gutter;
+    final downloaded = _downloaded.value;
+    return SizedBox(
+      height: 52,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 8),
+        children: [
+          for (final choice in MusicTab.values)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: NfChip(
+                _tabLabels[choice]!,
+                selected: !downloaded && tab == choice,
+                onTap: () {
+                  _downloaded.value = false;
+                  _show(choice);
+                },
+                size: NfChipSize.regular,
+              ),
+            ),
+          const SizedBox(width: 8),
+          NfChip(
+            'Downloaded',
+            icon: PhosphorIconsRegular.downloadSimple,
+            selected: downloaded,
+            onTap: () => _downloaded.value = !downloaded,
+            size: NfChipSize.regular,
+          ),
+          if (sortable && !downloaded) ...[
+            const SizedBox(width: 8),
+            NfChip(
+              _sorts[_sort.value]!,
+              icon: PhosphorIconsRegular.sortAscending,
+              onTap: _chooseSort,
+              size: NfChipSize.regular,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   List<Widget> _gridSlivers<T extends Object>(
     BuildContext context,
@@ -392,6 +409,8 @@ class _MusicScreenState extends State<MusicScreen> {
     return [
       if (queues.isNotEmpty)
         SliverToBoxAdapter(child: _ResumeRow(queues: queues)),
+      const SliverToBoxAdapter(child: MixesRail()),
+      const SliverToBoxAdapter(child: RadioSection()),
       if (played.isNotEmpty)
         SliverToBoxAdapter(
           child: MusicRail(
@@ -453,38 +472,6 @@ class _ResumeRow extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _Playlist {
-  const _Playlist({required this.id, required this.title, this.cover});
-  final String id;
-  final String title;
-  final WorkSummary? cover;
-}
-
-class _PlaylistCard extends StatelessWidget {
-  const _PlaylistCard({required this.list});
-  final _Playlist list;
-
-  @override
-  Widget build(BuildContext context) {
-    final cover = list.cover;
-    final music = getIt<MusicService>();
-    void play() =>
-        unawaited(music.playSource(playlistSource(list.id), label: list.id));
-    if (cover == null) {
-      return InkWell(
-        onTap: play,
-        child: Center(child: Text(list.title, style: NfType.label)),
-      );
-    }
-    return MusicCard(
-      work: cover,
-      title: list.title,
-      subtitle: 'Playlist',
-      onTap: play,
     );
   }
 }

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation UpdateSmartPlaylist($id: ID!, $rules: WorkRuleGroupInput, $sort: SortOrder, $limit: Int, $clearLimit: Boolean! = false) {
+  updateSmartPlaylist(id: $id, rules: $rules, sort: $sort, limit: $limit, clearLimit: $clearLimit) { id title smartRules }
+}

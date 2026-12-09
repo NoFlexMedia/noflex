@@ -11,12 +11,26 @@ import '../../../graphql/__generated__/schema.schema.gql.dart';
 import '../../../models/work.dart';
 import '../../../services/watch_state.dart';
 import '../../../widgets/nf_overlays.dart';
-import '../../detail/work_actions.dart';
+import '../offline/music_offline.dart';
+import 'music_playlists.dart';
 import '../music_models.dart';
 import '../music_service.dart';
 import 'music_widgets.dart';
 
-enum _Act { play, shuffle, next, queue, album, artist, favorite, playlist }
+enum _Act {
+  play,
+  shuffle,
+  next,
+  queue,
+  radio,
+  album,
+  artist,
+  download,
+  undownload,
+  rate,
+  favorite,
+  playlist,
+}
 
 GPlayQueueSourceInput sourceOf(WorkSummary work) => switch (work.kind) {
   'ALBUM' => albumSource(work.id),
@@ -35,6 +49,9 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
       ? null
       : work.parentId;
   Icon icon(IconData data) => Icon(data, size: 18);
+  final offline = getIt<MusicOffline>();
+  final kept = offline.sourceFor(work.id) != null;
+  final online = offline.online.peek();
   final choice = await pickOption<_Act>(
     title: work.title,
     subtitle: track?.artistCredit,
@@ -56,6 +73,12 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
         'Add to queue',
         leading: icon(PhosphorIconsRegular.listPlus),
       ),
+      if (online)
+        NfOption(
+          _Act.radio,
+          'Start radio',
+          leading: icon(PhosphorIconsRegular.radio),
+        ),
       if (isTrack && work.parentId != null)
         NfOption(
           _Act.album,
@@ -68,6 +91,24 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
           'Go to artist',
           leading: icon(PhosphorIconsRegular.userSound),
         ),
+      if (kept)
+        NfOption(
+          _Act.undownload,
+          'Remove download',
+          leading: icon(PhosphorIconsRegular.trash),
+        )
+      else if (online)
+        NfOption(
+          _Act.download,
+          isArtist ? 'Download discography' : 'Download',
+          leading: icon(PhosphorIconsRegular.downloadSimple),
+        ),
+      if (!isArtist)
+        NfOption(
+          _Act.rate,
+          watch.rating == null ? 'Rate' : 'Rated ${stars(watch.rating!)}',
+          leading: icon(PhosphorIconsRegular.star),
+        ),
       NfOption(
         _Act.favorite,
         watch.favorite ? 'Remove from favorites' : 'Add to favorites',
@@ -75,11 +116,12 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
           watch.favorite ? PhosphorIconsFill.heart : PhosphorIconsRegular.heart,
         ),
       ),
-      NfOption(
-        _Act.playlist,
-        'Add to playlist',
-        leading: icon(PhosphorIconsRegular.cardsThree),
-      ),
+      if (online)
+        NfOption(
+          _Act.playlist,
+          'Add to playlist',
+          leading: icon(PhosphorIconsRegular.cardsThree),
+        ),
     ],
   );
   final music = getIt<MusicService>();
@@ -94,13 +136,46 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
       await music.add(sourceOf(work), next: true);
     case _Act.queue:
       await music.add(sourceOf(work), next: false);
+    case _Act.radio:
+      await music.startRadio(work);
+    case _Act.download:
+      await offline.keepWork(work, track: track);
+    case _Act.undownload:
+      await offline.removeWork(work.id);
+    case _Act.rate:
+      await rateWork(work);
     case _Act.album:
       openAlbum(work.parentId!);
     case _Act.artist:
       openArtist(artist!);
     case _Act.favorite:
-      await setFavorite(work, !watch.favorite);
+      await offline.setFavorite(work, !watch.favorite);
     case _Act.playlist:
-      await addToPlaylist(work);
+      await addToMusicPlaylist([work]);
   }
+}
+
+/// Five stars out of a rating of ten.
+String stars(double rating) {
+  final whole = (rating / 2).round().clamp(0, 5);
+  return '★' * whole + '☆' * (5 - whole);
+}
+
+/// Asks for one to five stars, or none.
+Future<void> rateWork(WorkSummary work) async {
+  final watch = getIt<WatchStateService>().of(work);
+  final current = watch.rating == null ? null : (watch.rating! / 2).round();
+  final choice = await pickOption<int>(
+    title: 'Rate “${work.title}”',
+    selected: current ?? 0,
+    options: [
+      for (var n = 5; n >= 1; n--) NfOption(n, stars(n * 2.0)),
+      const NfOption(0, 'No rating'),
+    ],
+  );
+  if (choice == null) return;
+  final rating = choice == 0 ? null : choice * 2.0;
+  final service = getIt<WatchStateService>();
+  service.set(work.id, service.of(work).copyWith(rating: () => rating));
+  await getIt<MusicOffline>().rate(work, rating);
 }

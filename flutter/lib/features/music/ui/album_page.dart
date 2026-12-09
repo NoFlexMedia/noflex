@@ -31,6 +31,7 @@ import '../../../widgets/nf_state.dart';
 import '../music_format.dart';
 import '../music_models.dart';
 import '../music_service.dart';
+import 'music_discovery.dart';
 import 'music_menu.dart';
 import 'music_widgets.dart';
 import 'track_row.dart';
@@ -279,6 +280,7 @@ class _Head extends StatelessWidget {
                   onPressed: () =>
                       unawaited(music.playWork(work, shuffle: true)),
                 ),
+                DownloadButton(work: work),
                 NfIconButton(
                   icon: PhosphorIconsRegular.dotsThree,
                   label: 'More for ${work.title}',
@@ -338,6 +340,7 @@ class _Tracks extends StatelessWidget {
           const SizedBox(height: 18),
           Text([?label, ...genres].join(' · '), style: NfType.caption),
         ],
+        SimilarRail(workId: album.work.id, title: 'More like this', inset: 0),
       ],
     );
   }

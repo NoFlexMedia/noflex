@@ -314,15 +314,14 @@ async function start(key: number, offsetMs = 0): Promise<void> {
     target.run = run;
     run.append(key, done.stream.delivery, (signal) => source().bytes(done.stream, signal), { knownS: knownSeconds(done), skip: offsetMs / 1000 });
     target.starts.set(key, 0);
-    element.currentTime = offsetMs / 1000;
   } else {
     const playable = await playableUrl(done.stream);
     if (token !== generation) { playable.release(); return; }
     target.file = { key, release: playable.release };
     target.starts.set(key, 0);
     element.src = playable.url;
-    if (offsetMs) element.currentTime = offsetMs / 1000;
   }
+  if (offsetMs) startAtOnceLoaded(element, offsetMs / 1000);
   delivered = done.stream.delivery;
   applyLevel(target, done);
   describe();
@@ -332,6 +331,16 @@ async function start(key: number, offsetMs = 0): Promise<void> {
 }
 
 const knownSeconds = (done: Lined): number | null => (done.file.runtimeMs ? done.file.runtimeMs / 1000 : null);
+
+/**
+ * Chrome forgets a position set on a MediaSource before its metadata is in,
+ * and again one set while `loadedmetadata` is dispatched, so it's set just
+ * after.
+ */
+function startAtOnceLoaded(element: HTMLAudioElement, seconds: number): void {
+  if (element.readyState >= HTMLMediaElement.HAVE_METADATA) { element.currentTime = seconds; return; }
+  element.addEventListener("loadedmetadata", () => setTimeout(() => { element.currentTime = seconds; }), { once: true });
+}
 
 async function play(element: HTMLAudioElement, out: Output): Promise<void> {
   await out.resume();
@@ -459,7 +468,7 @@ async function scheduleHandover(outgoing: Lined, incoming: Lined, plan: Transiti
     element.src = playable.url;
   }
   to.starts.set(key, 0);
-  element.currentTime = effective.incomingStartMs / 1000;
+  if (effective.incomingStartMs) startAtOnceLoaded(element, effective.incomingStartMs / 1000);
   applyLevel(to, incoming);
   if (token !== generation) return;
   const position = from.chain.element.currentTime - (from.starts.get(outgoing.item.itemId) ?? 0);

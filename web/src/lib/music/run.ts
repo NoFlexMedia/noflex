@@ -203,6 +203,9 @@ export class MseRun {
       }
     }
     const placement = segment.placement;
+    // With no duration a MediaSource has nothing seekable, and a seek ahead of
+    // what's buffered (starting a track partway) is silently dropped.
+    if (Number.isFinite(placement.end) && !(this.#source.duration >= placement.end)) this.#source.duration = placement.end;
     // Windows move forward: widen the end first, so start never passes it.
     buffer.appendWindowEnd = placement.appendWindowEnd;
     buffer.appendWindowStart = placement.appendWindowStart;

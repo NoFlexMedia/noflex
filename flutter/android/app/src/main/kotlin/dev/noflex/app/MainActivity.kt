@@ -29,8 +29,8 @@ import kotlin.math.roundToInt
 
 /**
  * Picture-in-picture, which Flutter has no API for. See services/pip_service.dart.
- * An AudioServiceActivity, so an audiobook's notification and the activity share
- * one engine (features/books/audiobook_session.dart).
+ * An AudioServiceActivity, so the playing notification and the activity share
+ * one engine (services/media_session.dart).
  */
 class MainActivity : AudioServiceActivity() {
     private var channel: MethodChannel? = null
@@ -137,6 +137,7 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         turn = DeviceTurn(this, flutterEngine.dartExecutor.binaryMessenger)
+        UsbAudio(this, flutterEngine.dartExecutor.binaryMessenger)
         shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.noflex.app/share").also {
             it.setMethodCallHandler { call, result ->
                 if (call.method == "take") {

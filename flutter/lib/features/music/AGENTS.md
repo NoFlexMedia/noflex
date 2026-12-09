@@ -18,6 +18,7 @@
 - afade reads a duration of 0 as a second: a fade of nothing is left out of the chain, never written as `d=0`.
 - **AAC is asked for bare (ADTS), never in M4A**: mpv drops an extra 1024 samples from an M4A's edit list. `gaplessTrim` cuts bare AAC's priming and padding from the session's counts; mpv trims FLAC, Ogg, MP3 and ALAC itself.
 - Bit-perfect and exclusive output allow one player only, so they join tracks gaplessly and never fade. Bit-perfect also drops every filter and asks for `ORIGINAL`.
+- Android's bit-perfect is the platform's USB mixer mode (`engine/usb_bit_perfect.dart`, `UsbAudio.kt`): the preferred mixer attributes must match the stream, so they're set again whenever the track's rate changes. iOS has none.
 
 ## Sources
 

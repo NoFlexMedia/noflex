@@ -42,6 +42,7 @@ import '../../utils/images.dart';
 import 'engine/audio_chain.dart';
 import 'engine/music_engine.dart';
 import 'engine/mpv_music_engine.dart';
+import 'engine/usb_bit_perfect.dart';
 import 'music_models.dart';
 import 'music_settings.dart';
 import 'track_sources.dart';
@@ -338,6 +339,19 @@ class MusicService implements MediaSessionSource {
       effect(() {
         final now = engine.fading.value;
         untracked(() => fading.value = now);
+      }),
+      // A USB DAC on Android takes the music untouched only at the track's
+      // own rate, so the mixer is asked for each rate as it changes.
+      effect(() {
+        final bitPerfect = settings.prefs.value.output.bitPerfect;
+        final rate = engine.output.value?.sourceRate;
+        untracked(() {
+          if (!bitPerfect) {
+            unawaited(clearBitPerfect());
+          } else if (rate != null) {
+            unawaited(applyBitPerfect(rate));
+          }
+        });
       }),
       effect(() {
         final now = engine.output.value;
@@ -691,6 +705,9 @@ class MusicService implements MediaSessionSource {
     }
     await _startAt(entry, play: _wanted || playing.peek());
   }
+
+  /// The devices libmpv can play to here, for Settings.
+  Future<List<AudioOutput>> outputDevices() => _ensureEngine().outputs();
 
   Future<void> setVolume(double value) async {
     volume.value = value.clamp(0, 1);

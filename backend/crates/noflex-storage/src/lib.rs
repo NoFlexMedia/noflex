@@ -48,7 +48,8 @@ pub use domain::{
 pub use error::{StorageError, StorageResult};
 pub use indexing::{IndexingProgress, IndexingStage};
 pub use music::{
-    AlbumType, ArtistCredit, CreditRole, MusicAlbum, MusicTrack, ReplayGainTags, TrackArtist,
+    AlbumType, ArtistCredit, CreditRole, MusicAlbum, MusicLoader, MusicTrack, ReplayGainTags,
+    TrackArtist,
 };
 pub use photo_edits::{
     EditRender, PhotoAdjustments, PhotoCrop, PhotoEdit, PhotoEditRecipe, PhotoEditState,

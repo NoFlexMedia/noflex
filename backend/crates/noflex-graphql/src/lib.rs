@@ -1115,6 +1115,10 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
                 tokio::spawn,
             ))
             .data(DataLoader::new(
+                noflex_storage::MusicLoader::new(storage.clone()),
+                tokio::spawn,
+            ))
+            .data(DataLoader::new(
                 noflex_storage::photo_versions::PhotoVersionLoader::new(storage.clone()),
                 tokio::spawn,
             ))

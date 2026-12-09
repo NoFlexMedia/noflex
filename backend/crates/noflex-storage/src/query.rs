@@ -142,6 +142,9 @@ pub enum SortOrder {
     /// Books and audiobooks by series name, then position in it and title;
     /// books in no series last, by title. Lists only books and audiobooks.
     SeriesAsc,
+    /// By place among siblings: disc then track for an album's tracks,
+    /// season then episode for a series' episodes. Unnumbered works first.
+    IndexAsc,
 }
 
 /// Works of a listing that share a first letter or a decade, in the
@@ -324,6 +327,9 @@ pub struct ListWorksQuery {
     /// Inclusive bounds on `Work.added_at`.
     pub added_after: Option<OffsetDateTime>,
     pub added_before: Option<OffsetDateTime>,
+    /// Only works with children (`true`), or without (`false`): album
+    /// artists rather than performers credited only on others' tracks.
+    pub has_children: Option<bool>,
     /// Boolean conditions, combined with everything above by AND.
     pub rules: Option<WorkRules>,
     /// Whose watch state and favorites `rules` mean. A rule that needs one

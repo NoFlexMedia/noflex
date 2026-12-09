@@ -593,6 +593,22 @@ enum AlbumRole {
 }
 
 """
+What sort of release an album is, from MusicBrainz's release types as
+taggers write them. A secondary type (live, compilation, soundtrack,
+remix) outranks the primary one, since that's what a listener sorts by.
+"""
+enum AlbumType {
+	ALBUM
+	EP
+	SINGLE
+	COMPILATION
+	LIVE
+	SOUNDTRACK
+	REMIX
+	OTHER
+}
+
+"""
 What's new in an album for one of its people.
 """
 type AlbumUnread {
@@ -626,6 +642,14 @@ type ApiKey {
 	`None` while the key is active; `Some` stamps the revocation.
 	"""
 	revokedAt: DateTime
+}
+
+"""
+A performer credit as clients see it.
+"""
+type ArtistCredit {
+	artist: Work!
+	role: CreditRole!
 }
 
 """
@@ -1546,6 +1570,17 @@ type Credit {
 	one is fetched, or when it has none.
 	"""
 	photo: Image
+}
+
+"""
+How a performer is credited on a track.
+"""
+enum CreditRole {
+	MAIN
+	"""
+	Credited after "feat." or "with".
+	"""
+	FEATURED
 }
 
 """
@@ -3992,6 +4027,62 @@ type ModelFolder {
 	"""
 	tokenizerFile: String
 	sizeBytes: Int!
+}
+
+"""
+An album's release, as its tracks' tags give it.
+"""
+type MusicAlbum {
+	"""
+	The album artist as credited, like "Simon & Garfunkel"; the album's
+	parent work is that artist.
+	"""
+	artistCredit: String!
+	albumType: AlbumType!
+	"""
+	Various artists, under the "Various Artists" artist.
+	"""
+	compilation: Boolean!
+	"""
+	When the release first came out, where the album's `year` is a
+	reissue's.
+	"""
+	originalYear: Int
+	label: String
+	catalogNumber: String
+}
+
+"""
+A track's tags beyond its work's columns. Its disc is the work's
+`parent_index`, its number `index_number`.
+"""
+type MusicTrack {
+	"""
+	The performers as credited, like "Daft Punk feat. Pharrell Williams".
+	"""
+	artistCredit: String!
+	discTotal: Int
+	trackTotal: Int
+	composer: String
+	isrc: String
+	bpm: Float
+	"""
+	As tagged, like `Am` or `8A`.
+	"""
+	musicalKey: String
+	"""
+	From the file's tags; the server's own analysis outranks it.
+	"""
+	replayGain: ReplayGainTags!
+	"""
+	Lyrics are embedded in the file or kept beside it.
+	"""
+	hasLyrics: Boolean!
+	"""
+	Who performs the track, in credit order. Artists the caller can't see
+	are left out.
+	"""
+	artists: [ArtistCredit!]!
 }
 
 type Mutation {
@@ -9527,6 +9618,17 @@ type RememberedProfile {
 	avatarUrl: String
 }
 
+"""
+ReplayGain as a file's tags carry it: gains in dB, peaks as linear
+amplitude (1.0 is full scale).
+"""
+type ReplayGainTags {
+	trackGainDb: Float
+	trackPeak: Float
+	albumGainDb: Float
+	albumPeak: Float
+}
+
 input ReportProblemInput {
 	"""
 	A film, a series, or an episode.
@@ -10728,6 +10830,11 @@ enum SortOrder {
 	books in no series last, by title. Lists only books and audiobooks.
 	"""
 	SERIES_ASC
+	"""
+	By place among siblings: disc then track for an album's tracks,
+	season then episode for a series' episodes. Unnumbered works first.
+	"""
+	INDEX_ASC
 }
 
 enum StatsBucket {
@@ -12230,6 +12337,27 @@ type Work {
 	"""
 	attributions: [ProviderAttribution!]!
 	"""
+	What a track's tags say beyond its work: its performers, totals,
+	ReplayGain and more. Null for anything but a track.
+	"""
+	musicTrack: MusicTrack
+	"""
+	What an album's tracks say of its release. Null for anything but an
+	album.
+	"""
+	musicAlbum: MusicAlbum
+	"""
+	Other artists' albums this artist performs on, newest first. Empty
+	for anything but an artist. `first` defaults to 20, max 100.
+	"""
+	appearsOn(first: Int): [Work!]!
+	"""
+	An artist's most played tracks, their own and those they're credited
+	on, by everyone's plays. Empty for anything but an artist. `first`
+	defaults to 10, max 100.
+	"""
+	topTracks(first: Int): [Work!]!
+	"""
 	The series this book belongs to, each with the book's place in it;
 	a series' `works` are its books, whose own places order them. Empty
 	for anything else.
@@ -12566,6 +12694,12 @@ input WorkFilterInput {
 	"""
 	addedAfter: DateTime
 	addedBefore: DateTime
+	"""
+	Only works with children, or without: `true` with `kinds: [ARTIST]`
+	lists album artists, leaving out performers credited only on others'
+	tracks.
+	"""
+	hasChildren: Boolean
 	"""
 	Conditions on what a work is and how the caller has watched it. Unlike
 	the fields above, their values mean the same on every server.

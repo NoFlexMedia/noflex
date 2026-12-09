@@ -392,6 +392,24 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::music::albums(&conn, albums).await
     }
+    async fn artist_appearances(
+        &self,
+        artist: WorkId,
+        user: UserId,
+        limit: u32,
+    ) -> StorageResult<Vec<Work>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music::appearances(&conn, artist, user, limit).await
+    }
+    async fn artist_top_tracks(
+        &self,
+        artist: WorkId,
+        user: UserId,
+        limit: u32,
+    ) -> StorageResult<Vec<Work>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music::top_tracks(&conn, artist, user, limit).await
+    }
     async fn music_tracks(
         &self,
         tracks: &[WorkId],

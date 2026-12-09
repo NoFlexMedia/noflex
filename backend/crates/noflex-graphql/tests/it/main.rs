@@ -29,6 +29,7 @@ mod library_crud;
 mod metadata_manage;
 mod metadata_search;
 mod multi_server;
+mod music;
 mod photo_delight;
 mod photo_intelligence;
 mod photo_map;

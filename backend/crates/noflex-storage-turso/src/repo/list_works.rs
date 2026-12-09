@@ -19,7 +19,7 @@ use crate::{
     repo::{restrictions::outside_photo_libraries, work_filters, works::row_to_work},
 };
 
-const SELECT_BASE: &str = "SELECT id, kind, parent_id, library_id, title, sort_title, \
+pub(crate) const SELECT_BASE: &str = "SELECT id, kind, parent_id, library_id, title, sort_title, \
     year, release_date, overview, external_ids_json, index_number, index_end, \
     parent_index, metadata_status, added_at, updated_at, tagline, original_title, \
     community_rating, locked_fields_json, metadata_provider, scan_key FROM works";
@@ -129,6 +129,11 @@ pub(crate) async fn list(conn: &Connection, q: &ListWorksQuery) -> StorageResult
                 | SortOrder::SeriesAsc => keys.get(i).cloned(),
                 SortOrder::YearAsc | SortOrder::YearDesc => work.year.map(|y| y.to_string()),
                 SortOrder::DateReleasedDesc => work.release_date.clone(),
+                SortOrder::IndexAsc => Some(format!(
+                    "{}.{}",
+                    work.parent_index.unwrap_or(0),
+                    work.index_number.unwrap_or(0)
+                )),
                 SortOrder::Random => None,
             };
             Ok(mint_cursor(q.sort, key.as_deref(), work.id))
@@ -298,6 +303,12 @@ async fn push_conditions(
     if let Some(before) = q.added_before {
         clauses.push(format!("added_at <= ?{}", params.len() + 1));
         params.push(Value::Text(dt_to_text(before)?));
+    }
+    if let Some(has) = q.has_children {
+        let not = if has { "" } else { "NOT " };
+        clauses.push(format!(
+            "{not}EXISTS (SELECT 1 FROM works c WHERE c.parent_id = works.id)"
+        ));
     }
     if !q.recursive && q.parent.is_none() {
         clauses.push("parent_id IS NULL".to_string());
@@ -527,6 +538,7 @@ fn order_by_clause(sort: SortOrder) -> &'static str {
         SortOrder::Random => " ORDER BY RANDOM()",
         SortOrder::AuthorAsc => " ORDER BY author_key ASC, id ASC",
         SortOrder::SeriesAsc => " ORDER BY series_key ASC, id ASC",
+        SortOrder::IndexAsc => " ORDER BY ifnull(parent_index, 0), ifnull(index_number, 0), id",
     }
 }
 
@@ -541,6 +553,7 @@ fn sort_tag(sort: SortOrder) -> Option<&'static str> {
         SortOrder::Random => None,
         SortOrder::AuthorAsc => Some("w"),
         SortOrder::SeriesAsc => Some("s"),
+        SortOrder::IndexAsc => Some("i"),
     }
 }
 
@@ -549,6 +562,8 @@ fn sort_tag(sort: SortOrder) -> Option<&'static str> {
 enum CursorKey {
     Text(String),
     Int(i64),
+    /// Disc and track, or season and episode.
+    Pair(i64, i64),
     Null,
 }
 
@@ -591,6 +606,10 @@ fn parse_cursor(c: &PageCursor, sort: SortOrder) -> Option<Keyset> {
         let text = String::from_utf8(decode_hex(hexkey)?).ok()?;
         match sort {
             SortOrder::YearAsc | SortOrder::YearDesc => CursorKey::Int(text.parse().ok()?),
+            SortOrder::IndexAsc => {
+                let (outer, inner) = text.split_once('.')?;
+                CursorKey::Pair(outer.parse().ok()?, inner.parse().ok()?)
+            }
             _ => CursorKey::Text(text),
         }
     };
@@ -607,6 +626,15 @@ fn push_cursor_clause(
     // Placeholders are numbered off the live param count, so each arm
     // pushes its values in the same order the clause references them.
     match (sort, ks.key) {
+        (SortOrder::IndexAsc, CursorKey::Pair(outer, inner)) => {
+            clauses.push(format!(
+                "(ifnull(parent_index, 0), ifnull(index_number, 0), id) > (?{}, ?{}, ?{})",
+                params.len() + 1,
+                params.len() + 2,
+                params.len() + 3
+            ));
+            params.extend([Value::Integer(outer), Value::Integer(inner), id]);
+        }
         (SortOrder::DateAddedDesc, CursorKey::Text(key)) => {
             clauses.push(format!(
                 "(added_at, id) < (?{}, ?{})",

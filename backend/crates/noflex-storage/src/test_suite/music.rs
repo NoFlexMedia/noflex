@@ -13,6 +13,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     credited_only_artists_go_with_their_tracks(store).await;
     recrediting_prunes_the_artist_left_behind(store).await;
     prune_work_walks_up_an_emptied_album(store).await;
+    album_tracks_list_by_disc_then_number(store).await;
 }
 
 struct Catalog {
@@ -216,5 +217,45 @@ async fn prune_work_walks_up_an_emptied_album<S: Storage + ?Sized>(store: &S) {
     .await
     .unwrap();
     assert!(kept.removed_works.is_empty(), "an album in use stays");
+    store.delete_library(c.library).await.unwrap();
+}
+
+async fn album_tracks_list_by_disc_then_number<S: Storage + ?Sized>(store: &S) {
+    use crate::query::{ListWorksQuery, SortOrder};
+
+    let c = catalog(store, "music-index-order").await;
+    let library = store.get_work(c.track).await.unwrap().unwrap().library_id;
+    let now = time::OffsetDateTime::now_utc();
+    // Added out of order: disc 2 track 1, then disc 1 track 2; the
+    // catalog's own track has no numbers and so leads.
+    let mut placed = Vec::new();
+    for (disc, number) in [(2, 1), (1, 2), (1, 10)] {
+        let mut track = make_work_of_kind(library, WorkKind::Track, "T", now);
+        track.parent_id = Some(c.album);
+        track.parent_index = Some(disc);
+        track.index_number = Some(number);
+        store.upsert_work(&track).await.unwrap();
+        placed.push(track.id);
+    }
+    let page = |cursor| ListWorksQuery {
+        parent: Some(c.album),
+        sort: SortOrder::IndexAsc,
+        limit: 2,
+        cursor,
+        ..Default::default()
+    };
+    let first = store.list_works(&page(None)).await.unwrap();
+    let second = store
+        .list_works(&page(first.end_cursor.clone()))
+        .await
+        .unwrap();
+    let order: Vec<_> = first
+        .items
+        .iter()
+        .chain(&second.items)
+        .map(|w| w.id)
+        .collect();
+    assert_eq!(order, vec![c.track, placed[1], placed[2], placed[0]]);
+    assert!(!second.has_next);
     store.delete_library(c.library).await.unwrap();
 }

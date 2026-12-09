@@ -5,8 +5,9 @@
 
 use std::collections::HashMap;
 
-use noflex_core::WorkId;
+use noflex_core::{UserId, WorkId};
 use noflex_storage::{
+    domain::Work,
     error::StorageResult,
     music::{AlbumType, CreditRole, MusicAlbum, MusicTrack, ReplayGainTags, TrackArtist},
 };
@@ -298,4 +299,93 @@ pub(crate) async fn credited_artists(
         }
     }
     Ok(out)
+}
+
+/// Visible albums with a track crediting `artist` under another album
+/// artist, newest first.
+pub(crate) async fn appearances(
+    conn: &Connection,
+    artist: WorkId,
+    user: UserId,
+    limit: u32,
+) -> StorageResult<Vec<Work>> {
+    let artist = Value::Blob(uuid_to_blob(artist.into_uuid()));
+    let mut clauses = vec![
+        "kind = 'album'".to_string(),
+        "id IN (SELECT t.parent_id FROM music_track_artists a \
+         JOIN works t ON t.id = a.track_id WHERE a.artist_id = ?1)"
+            .to_string(),
+        "(parent_id IS NULL OR parent_id != ?1)".to_string(),
+    ];
+    let mut params = vec![artist];
+    crate::repo::list_works::push_access_filter(&mut clauses, &mut params, user);
+    let sql = format!(
+        "{} WHERE {} ORDER BY year DESC, id DESC LIMIT {}",
+        crate::repo::list_works::SELECT_BASE,
+        clauses.join(" AND "),
+        limit.max(1)
+    );
+    let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        out.push(crate::repo::works::row_to_work(&row)?);
+    }
+    Ok(out)
+}
+
+/// How many of an artist's tracks are ranked at most: past a few hundred,
+/// "top tracks" is a catalog, not a highlight.
+const TOP_TRACK_CANDIDATES: u32 = 2000;
+
+/// Visible tracks of `artist`'s albums or crediting them, most played by
+/// everyone first. Plays are summed in a grouped read of their own and
+/// merged here, as a correlated count per row would scan per track.
+pub(crate) async fn top_tracks(
+    conn: &Connection,
+    artist: WorkId,
+    user: UserId,
+    limit: u32,
+) -> StorageResult<Vec<Work>> {
+    let artist = Value::Blob(uuid_to_blob(artist.into_uuid()));
+    let mut clauses = vec![
+        "kind = 'track'".to_string(),
+        "(root_id = ?1 OR id IN (SELECT track_id FROM music_track_artists \
+         WHERE artist_id = ?1))"
+            .to_string(),
+    ];
+    let mut params = vec![artist];
+    crate::repo::list_works::push_access_filter(&mut clauses, &mut params, user);
+    let sql = format!(
+        "{} WHERE {} LIMIT {TOP_TRACK_CANDIDATES}",
+        crate::repo::list_works::SELECT_BASE,
+        clauses.join(" AND "),
+    );
+    let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+    let mut tracks = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        tracks.push(crate::repo::works::row_to_work(&row)?);
+    }
+    if tracks.is_empty() {
+        return Ok(tracks);
+    }
+    let ids: Vec<WorkId> = tracks.iter().map(|t| t.id).collect();
+    let (filter, params) = ids_in("target_id", &ids);
+    let sql = format!(
+        "SELECT target_id, sum(play_count) FROM user_data \
+         WHERE target_kind = 'work' AND {filter} GROUP BY target_id"
+    );
+    let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+    let mut plays: HashMap<WorkId, i64> = HashMap::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let get = |i| row.get_value(i).map_err(map_turso);
+        plays.insert(work_id(&get(0)?)?, col_int_opt(&get(1)?)?.unwrap_or(0));
+    }
+    tracks.sort_by(|a, b| {
+        let count = |w: &Work| plays.get(&w.id).copied().unwrap_or(0);
+        count(b)
+            .cmp(&count(a))
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+    tracks.truncate(limit as usize);
+    Ok(tracks)
 }

@@ -186,6 +186,22 @@ pub trait Storage: Send + Sync + 'static {
     /// What each of `tracks`' tags say beyond its work, for those that have
     /// a record; anything but a track has none.
     async fn music_tracks(&self, tracks: &[WorkId]) -> StorageResult<HashMap<WorkId, MusicTrack>>;
+    /// Albums holding a track that credits `artist` but filed under another
+    /// album artist, that `user` can see, newest first.
+    async fn artist_appearances(
+        &self,
+        artist: WorkId,
+        user: UserId,
+        limit: u32,
+    ) -> StorageResult<Vec<Work>>;
+    /// Tracks of `artist`'s albums or crediting them, that `user` can see,
+    /// most played by everyone first, then by title.
+    async fn artist_top_tracks(
+        &self,
+        artist: WorkId,
+        user: UserId,
+        limit: u32,
+    ) -> StorageResult<Vec<Work>>;
     /// Each of `tracks`' performers in credit order; a track with none is
     /// absent.
     async fn track_artists(

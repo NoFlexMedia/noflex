@@ -5,9 +5,16 @@
 //! are [`crate::Work`]s (`Artist` → `Album` → `Track`); these are their
 //! subtype rows.
 
-use async_graphql::{Enum, SimpleObject};
+use std::{collections::HashMap, sync::Arc};
+
+use async_graphql::{
+    Enum, SimpleObject,
+    dataloader::{DataLoader, Loader},
+};
 use noflex_core::WorkId;
 use serde::{Deserialize, Serialize};
+
+use crate::{Storage, StorageError};
 
 /// What sort of release an album is, from MusicBrainz's release types as
 /// taggers write them. A secondary type (live, compilation, soundtrack,
@@ -201,19 +208,17 @@ impl MusicTrack {
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Vec<ArtistCredit>> {
         let user = crate::access::request_user(ctx)?;
+        let credits = MusicLoader::from_context(ctx)?
+            .load_one(TrackArtistsKey(self.work_id))
+            .await?
+            .unwrap_or_default();
         let storage = ctx
-            .data::<std::sync::Arc<dyn crate::Storage>>()
+            .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
-        let internal = |e: crate::StorageError| {
+        let internal = |e: StorageError| {
             tracing::error!(track = %self.work_id, error = %e, "track artists lookup failed");
             async_graphql::Error::new("storage error")
         };
-        let credits = storage
-            .track_artists(&[self.work_id])
-            .await
-            .map_err(internal)?
-            .remove(&self.work_id)
-            .unwrap_or_default();
         let ids: Vec<WorkId> = credits.iter().map(|c| c.artist).collect();
         let visible = storage
             .accessible_work_ids(user.user_id, &ids)
@@ -231,6 +236,104 @@ impl MusicTrack {
                         role: credit.role,
                     })
             })
+            .collect())
+    }
+}
+
+/// A track's subtype row.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct MusicTrackKey(pub(crate) WorkId);
+
+/// An album's subtype row.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct MusicAlbumKey(pub(crate) WorkId);
+
+/// A track's credits.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct TrackArtistsKey(pub(crate) WorkId);
+
+/// Batches an album's worth of tracks' music rows into one read each.
+pub struct MusicLoader {
+    storage: Arc<dyn Storage>,
+}
+
+impl MusicLoader {
+    /// Loads through `storage`; install with [`DataLoader::new`].
+    pub fn new(storage: Arc<dyn Storage>) -> Self {
+        Self { storage }
+    }
+
+    pub(crate) fn from_context<'a>(
+        ctx: &'a async_graphql::Context<'_>,
+    ) -> async_graphql::Result<&'a DataLoader<Self>> {
+        ctx.data::<DataLoader<Self>>()
+            .map_err(|_| async_graphql::Error::new("music loader not configured"))
+    }
+}
+
+fn batch_error(field: &str, error: StorageError) -> async_graphql::Error {
+    use async_graphql::ErrorExtensions;
+    tracing::error!(field, %error, "music batch failed");
+    async_graphql::Error::new("internal server error")
+        .extend_with(|_, ext| ext.set("code", "INTERNAL"))
+}
+
+impl Loader<MusicTrackKey> for MusicLoader {
+    type Value = MusicTrack;
+    type Error = async_graphql::Error;
+
+    async fn load(
+        &self,
+        keys: &[MusicTrackKey],
+    ) -> Result<HashMap<MusicTrackKey, Self::Value>, Self::Error> {
+        let ids: Vec<_> = keys.iter().map(|k| k.0).collect();
+        Ok(self
+            .storage
+            .music_tracks(&ids)
+            .await
+            .map_err(|e| batch_error("musicTrack", e))?
+            .into_iter()
+            .map(|(id, track)| (MusicTrackKey(id), track))
+            .collect())
+    }
+}
+
+impl Loader<MusicAlbumKey> for MusicLoader {
+    type Value = MusicAlbum;
+    type Error = async_graphql::Error;
+
+    async fn load(
+        &self,
+        keys: &[MusicAlbumKey],
+    ) -> Result<HashMap<MusicAlbumKey, Self::Value>, Self::Error> {
+        let ids: Vec<_> = keys.iter().map(|k| k.0).collect();
+        Ok(self
+            .storage
+            .music_albums(&ids)
+            .await
+            .map_err(|e| batch_error("musicAlbum", e))?
+            .into_iter()
+            .map(|(id, album)| (MusicAlbumKey(id), album))
+            .collect())
+    }
+}
+
+impl Loader<TrackArtistsKey> for MusicLoader {
+    type Value = Vec<TrackArtist>;
+    type Error = async_graphql::Error;
+
+    async fn load(
+        &self,
+        keys: &[TrackArtistsKey],
+    ) -> Result<HashMap<TrackArtistsKey, Self::Value>, Self::Error> {
+        let ids: Vec<_> = keys.iter().map(|k| k.0).collect();
+        Ok(self
+            .storage
+            .track_artists(&ids)
+            .await
+            .map_err(|e| batch_error("artists", e))?
+            .into_iter()
+            .map(|(id, credits)| (TrackArtistsKey(id), credits))
             .collect())
     }
 }

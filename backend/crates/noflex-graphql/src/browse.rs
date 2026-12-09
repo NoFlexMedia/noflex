@@ -66,6 +66,7 @@ fn works_query(
         rating_max: filter.rating_max,
         added_after: filter.added_after,
         added_before: filter.added_before,
+        has_children: filter.has_children,
         rules: filter.rules.map(WorkRules::from),
         viewer: Some(request_user.user_id),
         recursive: filter.recursive.unwrap_or(true),
@@ -128,6 +129,10 @@ pub struct WorkFilterInput {
     /// Inclusive bounds on when the work was added to the library.
     pub added_after: Option<OffsetDateTime>,
     pub added_before: Option<OffsetDateTime>,
+    /// Only works with children, or without: `true` with `kinds: [ARTIST]`
+    /// lists album artists, leaving out performers credited only on others'
+    /// tracks.
+    pub has_children: Option<bool>,
     /// Conditions on what a work is and how the caller has watched it. Unlike
     /// the fields above, their values mean the same on every server.
     pub rules: Option<WorkRuleGroupInput>,

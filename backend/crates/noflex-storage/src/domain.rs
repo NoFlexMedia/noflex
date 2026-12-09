@@ -3224,6 +3224,79 @@ impl Work {
             .collect())
     }
 
+    /// What a track's tags say beyond its work: its performers, totals,
+    /// ReplayGain and more. Null for anything but a track.
+    async fn music_track(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<crate::music::MusicTrack>> {
+        if self.kind != WorkKind::Track {
+            return Ok(None);
+        }
+        crate::music::MusicLoader::from_context(ctx)?
+            .load_one(crate::music::MusicTrackKey(self.id))
+            .await
+    }
+
+    /// What an album's tracks say of its release. Null for anything but an
+    /// album.
+    async fn music_album(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<crate::music::MusicAlbum>> {
+        if self.kind != WorkKind::Album {
+            return Ok(None);
+        }
+        crate::music::MusicLoader::from_context(ctx)?
+            .load_one(crate::music::MusicAlbumKey(self.id))
+            .await
+    }
+
+    /// Other artists' albums this artist performs on, newest first. Empty
+    /// for anything but an artist. `first` defaults to 20, max 100.
+    #[graphql(complexity = "5 + first.unwrap_or(20).clamp(1, 100) as usize * child_complexity")]
+    async fn appears_on(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        first: Option<i32>,
+    ) -> async_graphql::Result<Vec<Work>> {
+        let user = crate::access::request_user(ctx)?;
+        if self.kind != WorkKind::Artist {
+            return Ok(Vec::new());
+        }
+        let limit = first.unwrap_or(20).clamp(1, 100) as u32;
+        complex_storage(ctx)?
+            .artist_appearances(self.id, user.user_id, limit)
+            .await
+            .map_err(|e| {
+                tracing::error!(work = %self.id, error = %e, "artist appearances failed");
+                async_graphql::Error::new("storage error")
+            })
+    }
+
+    /// An artist's most played tracks, their own and those they're credited
+    /// on, by everyone's plays. Empty for anything but an artist. `first`
+    /// defaults to 10, max 100.
+    #[graphql(complexity = "5 + first.unwrap_or(10).clamp(1, 100) as usize * child_complexity")]
+    async fn top_tracks(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        first: Option<i32>,
+    ) -> async_graphql::Result<Vec<Work>> {
+        let user = crate::access::request_user(ctx)?;
+        if self.kind != WorkKind::Artist {
+            return Ok(Vec::new());
+        }
+        let limit = first.unwrap_or(10).clamp(1, 100) as u32;
+        complex_storage(ctx)?
+            .artist_top_tracks(self.id, user.user_id, limit)
+            .await
+            .map_err(|e| {
+                tracing::error!(work = %self.id, error = %e, "artist top tracks failed");
+                async_graphql::Error::new("storage error")
+            })
+    }
+
     /// The series this book belongs to, each with the book's place in it;
     /// a series' `works` are its books, whose own places order them. Empty
     /// for anything else.

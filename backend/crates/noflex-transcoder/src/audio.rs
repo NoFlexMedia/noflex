@@ -618,6 +618,13 @@ impl AudioDeliveryPlan {
             "-v",
             "error",
             "-y",
+            // One thread to decode, filter and encode: the server runs many
+            // of these at once, and a burst of them must leave the
+            // processor to video.
+            "-threads",
+            "1",
+            "-filter_threads",
+            "1",
             "-protocol_whitelist",
             input.protocol_whitelist(),
             "-i",
@@ -638,6 +645,8 @@ impl AudioDeliveryPlan {
                 "-1",
                 "-map_chapters",
                 "-1",
+                "-threads",
+                "1",
             ]
             .map(str::to_string),
         );
@@ -970,6 +979,13 @@ mod tests {
         let argv = args(&plan, &probe);
         assert_eq!(after(&argv, "-c:a"), "libmp3lame");
         assert_eq!(after(&argv, "-f"), "mp3");
+        let threads: Vec<_> = argv
+            .iter()
+            .enumerate()
+            .filter(|(_, arg)| *arg == "-threads")
+            .map(|(at, _)| argv[at + 1].as_str())
+            .collect();
+        assert_eq!(threads, ["1", "1"], "decoder and encoder alike");
     }
 
     #[test]

@@ -30,10 +30,19 @@ use tokio::{
 use super::lock;
 use crate::file_serve::{RootCapability, ServeOpts, serve_file};
 
-/// Remuxes and encodes running at once, server-wide. Each is one ffmpeg
-/// thread or two for a second or so a track; a queue's prefetches wait
-/// their turn rather than crowd out video.
-const CONCURRENT_ENCODES: usize = 4;
+/// Remuxes and encodes running at once, server-wide: half the processor's
+/// threads, at least 8 and at most 32. Each is one ffmpeg thread
+/// (`-threads 1`) for about a second a track, as audio encodes at 50 to 200
+/// times realtime, and every player prepares the two tracks after the one
+/// playing, so a few listeners starting at once want 8 or more. Half the
+/// threads leaves the rest to video; below 16 threads the floor of 8 can
+/// take more than half, but only for the second or so a burst lasts, which
+/// video's buffered segments ride over. Past 32, more waiting is cheaper
+/// than more at once.
+fn concurrent_encodes() -> usize {
+    let threads = std::thread::available_parallelism().map_or(8, std::num::NonZero::get);
+    (threads / 2).clamp(8, 32)
+}
 /// How often a file being written is looked at for what's new. A reader
 /// sees new bytes this much after ffmpeg writes them, at most.
 const GROWTH_POLL: Duration = Duration::from_millis(25);
@@ -96,7 +105,7 @@ impl AudioCache {
             dir,
             max_bytes,
             ffmpeg,
-            encodes: Arc::new(Semaphore::new(CONCURRENT_ENCODES)),
+            encodes: Arc::new(Semaphore::new(concurrent_encodes())),
             variants: Mutex::new(HashMap::new()),
         });
         let (dir, max_bytes) = (cache.dir.clone(), cache.max_bytes);

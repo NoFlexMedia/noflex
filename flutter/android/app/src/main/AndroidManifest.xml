@@ -17,6 +17,9 @@
     <!-- Audiobooks keep playing with the screen off, from a media notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <!-- Voice input in search and other text fields, asked for at the first
+         press of a field's microphone. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- Self-hosted servers usually live on a LAN address over plain HTTP. -->
     <application
         android:label="NoFlex"
@@ -89,6 +92,10 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- The device's speech recognizer, for voice input. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

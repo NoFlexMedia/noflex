@@ -203,6 +203,7 @@ class _MixBuilderPageState extends State<MixBuilderPage> {
             const SizedBox(height: 22),
             NfField(
               controller: _search,
+              voice: true,
               hint: 'Search artists, albums and tracks',
               textInputAction: TextInputAction.search,
               prefixIcon: const Icon(

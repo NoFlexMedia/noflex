@@ -100,6 +100,12 @@ dependencies:
   # A phone's shake extends the sleep timer, where the viewer turns it on.
   sensors_plus: ^7.1.1
 
+  # Voice input in text fields, through the platform's own recognizer
+  # (SpeechRecognizer, SFSpeechRecognizer); see widgets/voice_input.dart. Its
+  # Apple side links CwlCatchException, which Swift Package Manager fetches,
+  # so that's recorded in packaging/third-party.
+  speech_to_text: ^7.5.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

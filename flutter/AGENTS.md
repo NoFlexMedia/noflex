@@ -127,7 +127,7 @@ The design is in [`DESIGN.md`](../DESIGN.md); the app's pieces are named there.
 You → About lists every license in the build: Flutter's registry plus `assets/licenses/manifest.json` (`services/licenses.dart`).
 
 - **`assets/licenses/` is generated** by `cargo xtask third-party sync` from `packaging/third-party/apps.toml`. Change the record, never the assets ([`packaging/AGENTS.md`](../packaging/AGENTS.md)).
-- The record covers what Flutter can't see: each platform's libmpv and what it links, Windows' ANGLE, PDFium (pdfrx downloads it as the app builds) and Inter. A new Dart package needs nothing, unless it fetches native code of its own.
+- The record covers what Flutter can't see: each platform's libmpv and what it links, Windows' ANGLE, PDFium (pdfrx downloads it as the app builds), CwlCatchException (Swift Package Manager fetches it for speech_to_text on iOS and macOS) and Inter. A new Dart package needs nothing, unless it fetches native code of its own.
 
 ## Test devices
 
@@ -155,5 +155,6 @@ adb exec-out screencap -d <display id> -p > shot.png           # foldables have 
 - Only provider credits (`features/detail/attributions.dart`) open a browser, as TheTVDB's terms ask; other links are shown to copy.
 - Wrap user-triggered mutations in `ToastService.attempt`.
 - A title's actions live in `features/detail/work_actions.dart`, shared by its page and its cards' menu (`openWorkMenu`). Add an action there.
+- **A search or free-text field takes `NfField(voice: true)`** (DESIGN.md's Voice input); only `widgets/voice_input.dart` reaches `speech_to_text`, and `test/voice_input_test.dart` fails on a Music or Search field without `voice:`.
 - Every source file starts with an SPDX header, generated platform boilerplate included.
 - Put Unicode (`’`, `·`, `–`) directly in strings.

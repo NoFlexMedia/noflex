@@ -443,6 +443,7 @@ class _SearchScreenState extends State<SearchScreen>
               builder: (_) => NfField(
                 controller: _controller,
                 focusNode: _focus,
+                voice: true,
                 hint: _inPhotos.value
                     ? 'Search your photos'
                     : 'Titles, people, or what it’s about',

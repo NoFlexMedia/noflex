@@ -304,6 +304,7 @@ class _PromptSheetState extends State<_PromptSheet> {
             const SizedBox(height: 16),
             NfField(
               controller: _text,
+              voice: true,
               label: widget.label,
               hint: widget.hint,
               autofocus: true,

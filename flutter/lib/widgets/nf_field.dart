@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../theme.dart';
+import 'voice_input.dart';
 
 class NfField extends StatelessWidget {
   const NfField({
@@ -26,6 +27,7 @@ class NfField extends StatelessWidget {
     this.autocorrect = true,
     this.maxLines = 1,
     this.inputFormatters,
+    this.voice = false,
   });
 
   final TextEditingController controller;
@@ -48,6 +50,11 @@ class NfField extends StatelessWidget {
   final bool autocorrect;
   final int maxLines;
   final List<TextInputFormatter>? inputFormatters;
+
+  /// A microphone at the end that fills the field by voice, where the
+  /// platform can (DESIGN.md, Voice input): for free text, never a
+  /// password or a number.
+  final bool voice;
 
   @override
   Widget build(BuildContext context) {
@@ -102,7 +109,19 @@ class NfField extends StatelessWidget {
             filled: true,
             fillColor: NfColors.surface,
             prefixIcon: prefixIcon,
-            suffixIcon: suffix,
+            suffixIcon: voice && VoiceInputButton.engine.supported
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ?suffix,
+                      VoiceInputButton(
+                        controller: controller,
+                        onChanged: onChanged,
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                  )
+                : suffix,
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 14,
               vertical: 13,

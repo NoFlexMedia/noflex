@@ -261,6 +261,14 @@ Music is a listening room, not a shelf of films: square art, the queue always on
 - **Music loads in its own shapes**: square cards in rails and grids, track rows with their number, cover, two lines and length, and an album's or artist's head, shimmering. On web these are `SquareSkeleton` and `TrackSkeleton`; in the app `music_motion.dart`'s pieces and `HeartButton`, with `test/music_motion_test.dart` holding music to skeletons and reduced motion.
 - **Audio settings** (Settings → Playback → Music) hold quality on Wi-Fi and on mobile data, downloads' quality, sweet fades and their longest overlap, loudness leveling (off, by track, by album, or automatic: album when an album plays in order), the equalizer with its preamp and presets, and, where the platform allows, exclusive and bit-perfect output and sample-rate matching. The equalizer is ten sliders on a curve with a preamp beside them; dragging a slider bends the curve live, and a preset or reset morphs the curve into its shape while each handle springs to its gain. Behind the curve the spectrum of what's playing moves, only while it plays and is on screen, and only where the player can measure it cheaply (web, not the app): nothing moves there that isn't measured.
 
+### Voice input
+
+Wherever the platform has a recognizer (Android, iOS, macOS), a search or free-text field ends in a microphone, so what's wanted can be said rather than typed: the app's search, Music's searches, Sonic Sage, the mix builder, and playlist and rule names. A press starts listening: the microphone fills with the accent and an accent disc behind it swells with how loud the room is (with reduced motion it brightens instead), and the words appear in the field as they're heard, searching as typing would. A second press stops and keeps them, as does a pause; the ✕ beside it cancels and puts back what the field said before. Where there's no recognizer (Linux, Windows for now) no microphone is drawn, and a refused microphone says where to allow it. Passwords and numbers never get one.
+
+| Client | Built by |
+| --- | --- |
+| App | `VoiceInputButton` in `widgets/voice_input.dart`, through `NfField(voice: true)`; `test/voice_input_test.dart` holds Music's and Search's fields to it |
+
 ### Arrivals and departures
 
 - Toasts rise in on the spring and drift out.

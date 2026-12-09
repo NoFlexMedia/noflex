@@ -36,6 +36,10 @@
 		<string>_googlecast._tcp</string>
 		<string>_noflex-tv._tcp</string>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>NoFlex listens when you press the microphone in a search or text field, so you can say what to find or play.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>NoFlex turns what you say into text when you use the microphone in a search or text field.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>NoFlex connects to your media server on your local network, finds Cast devices to play on, and finds TVs to set up.</string>
 	<key>NSMainNibFile</key>

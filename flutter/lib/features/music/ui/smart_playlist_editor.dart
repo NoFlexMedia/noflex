@@ -487,6 +487,7 @@ class _SmartPlaylistEditorState extends State<SmartPlaylistEditor> {
               if (widget.playlistId == null) ...[
                 NfField(
                   controller: _title,
+                  voice: true,
                   label: 'Title',
                   hint: 'Late-night favorites',
                   autofocus: true,
@@ -709,6 +710,7 @@ class _RuleRowState extends State<_RuleRow> {
                         width: 180,
                         child: NfField(
                           controller: _text,
+                          voice: spec.input != RuleInput.number,
                           hint: spec.hint,
                           keyboardType: spec.input == RuleInput.number
                               ? TextInputType.number

@@ -65,10 +65,14 @@
 				</array>
 			</dict>
 		</dict>
+		<key>NSMicrophoneUsageDescription</key>
+		<string>NoFlex listens when you press the microphone in a search or text field, so you can say what to find or play.</string>
 		<key>NSPhotoLibraryAddUsageDescription</key>
 		<string>NoFlex saves the photos and videos you choose from your library to this iPhone.</string>
 		<key>NSPhotoLibraryUsageDescription</key>
 		<string>NoFlex backs up your photos and videos to your own server, and can free up space by removing the ones already backed up.</string>
+		<key>NSSpeechRecognitionUsageDescription</key>
+		<string>NoFlex turns what you say into text when you use the microphone in a search or text field.</string>
 		<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 		<true/>
 		<key>UIApplicationSupportsIndirectInputEvents</key>

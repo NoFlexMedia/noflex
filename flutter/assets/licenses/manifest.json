@@ -277,6 +277,13 @@
         "files": [
           "pdfium.txt"
         ]
+      },
+      {
+        "name": "CwlCatchException",
+        "version": "2.2.1",
+        "files": [
+          "cwlcatchexception.txt"
+        ]
       }
     ],
     "linux": [
@@ -554,6 +561,13 @@
         "version": "chromium/8125",
         "files": [
           "pdfium.txt"
+        ]
+      },
+      {
+        "name": "CwlCatchException",
+        "version": "2.2.1",
+        "files": [
+          "cwlcatchexception.txt"
         ]
       }
     ],

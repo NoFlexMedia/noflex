@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Third-party code the apps ship that their package managers don't track: each
-# platform's libmpv, Windows' ANGLE, PDFium, and the bundled font. Kept by reading each
+# platform's libmpv, Windows' ANGLE, PDFium, CwlCatchException, and the bundled
+# font. Kept by reading each
 # build, not generated from it; AGENTS.md here says how.
 # `cargo xtask third-party sync` turns it into flutter/assets/licenses/.
 
@@ -188,6 +189,13 @@ notice = "inter.txt"
 # PDFium and what its builds link (Abseil, AGG, FreeType, HarfBuzz, ICU, Little
 # CMS, libjpeg-turbo, OpenJPEG, libpng, zlib and others), each license as the
 # build ships it, gathered in one notice.
+# Voice input's Apple side: speech_to_text links it to catch Objective-C
+# exceptions from the recognizer.
+[library.cwlcatchexception]
+name = "CwlCatchException"
+license = "ISC"
+files = ["LICENSE.txt"]
+
 [library.pdfium]
 name = "PDFium"
 license = "BSD-3-Clause AND Apache-2.0 AND MIT AND BSD-2-Clause AND BSL-1.0 AND FTL AND IJG AND Zlib AND libpng-2.0 AND Unicode-3.0"
@@ -801,3 +809,17 @@ platforms = ["android", "ios", "macos", "windows", "linux"]
 [[build.pdfium.library]]
 id = "pdfium"
 version = "chromium/8125"
+
+# Voice input on iOS and macOS: speech_to_text's Swift package depends on
+# CwlCatchException from 2.0.0, which Swift Package Manager fetches as the app
+# builds; 2.2.1 is the newest release, and the one the plugin's own
+# Package.resolved names. Android and Windows use the platform's recognizer
+# alone, and Linux has no voice input.
+[build.speech]
+platforms = ["ios", "macos"]
+
+[[build.speech.library]]
+id = "cwlcatchexception"
+version = "2.2.1"
+url = "https://github.com/mattgallagher/CwlCatchException/archive/refs/tags/2.2.1.tar.gz"
+sha256 = "3e980158a5ebc18ae58652d5531ba24d896ce3cd7ff66e69b3703329e9f40e3c"

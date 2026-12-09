@@ -536,6 +536,7 @@ class _SageSheetState extends State<_SageSheet> {
             const SizedBox(height: 16),
             NfField(
               controller: _text,
+              voice: true,
               hint: 'Describe what you want to hear',
               autofocus: true,
               maxLines: 2,
@@ -767,6 +768,7 @@ class _AdventureSheetState extends State<_AdventureSheet> {
                   const SizedBox(height: 12),
                   NfField(
                     controller: _search,
+                    voice: true,
                     autofocus: true,
                     hint: picking == _End.from
                         ? 'Find the first track'

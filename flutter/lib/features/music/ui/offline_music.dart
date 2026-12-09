@@ -154,6 +154,7 @@ class _OfflineMusicViewState extends State<OfflineMusicView> {
               padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 4),
               child: NfField(
                 controller: _search,
+                voice: true,
                 hint: 'Search downloaded music',
                 prefixIcon: const Icon(
                   PhosphorIconsRegular.magnifyingGlass,

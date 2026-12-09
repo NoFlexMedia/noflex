@@ -114,6 +114,7 @@ where
     set_favorite_roundtrip(store).await;
     set_rating_roundtrip(store).await;
     continue_watching_resumes_unfinished_works(store).await;
+    continue_watching_leaves_music_to_its_queue(store).await;
     continue_watching_suggests_the_next_episode(store).await;
     continue_watching_handles_multi_episode_files(store).await;
     continue_watching_decays_until_new_episodes_arrive(store).await;
@@ -3943,6 +3944,34 @@ async fn continue_watching_resumes_unfinished_works<S: Storage + ?Sized>(store: 
 
     store.delete_user(user.id).await.ok();
     store.delete_user(other.id).await.ok();
+    store.delete_library(library.id).await.ok();
+}
+
+async fn continue_watching_leaves_music_to_its_queue<S: Storage + ?Sized>(store: &S) {
+    let library = test_library("Music Resume Lib");
+    store.upsert_library(&library).await.expect("library");
+    let user = make_user("music-resume-user", false);
+    store.upsert_user(&user).await.expect("user");
+
+    let now = OffsetDateTime::now_utc();
+    let film = make_work(library.id, "Half Watched", now);
+    let track = make_work_of_kind(library.id, WorkKind::Track, "Half Heard", now);
+    for work in [&film, &track] {
+        store.upsert_work(work).await.expect("work");
+        store
+            .record_playback_progress(user.id, PlayTarget::Work(work.id), 60_000)
+            .await
+            .expect("progress");
+        tick().await;
+    }
+
+    assert_eq!(
+        continuing(store, user.id).await,
+        [film.id],
+        "a track stopped partway resumes from its play queue, not Home"
+    );
+
+    store.delete_user(user.id).await.ok();
     store.delete_library(library.id).await.ok();
 }
 

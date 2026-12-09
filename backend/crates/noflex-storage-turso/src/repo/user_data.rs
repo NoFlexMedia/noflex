@@ -47,10 +47,13 @@ ON CONFLICT(user_id, target_kind, target_id) DO UPDATE SET \
 const GET: &str = "SELECT played, position_ms, play_count, rating, favorite, last_played, played_at, \
     book_locator, book_progress, playback_speed FROM user_data WHERE user_id = ?1 AND target_kind = ?2 AND target_id = ?3";
 
+// A track stopped partway isn't something to resume from Home: music picks up
+// from its play queue.
 const RESUMABLE_NON_EPISODES: &str = "SELECT ud.target_id, ud.last_played \
     FROM user_data ud JOIN works w ON w.id = ud.target_id \
     WHERE ud.user_id = ?1 AND ud.target_kind = 'work' AND ud.played = 0 \
-        AND (ud.position_ms > 0 OR ud.book_progress > 0) AND ud.last_played IS NOT NULL AND w.kind <> 'episode'";
+        AND (ud.position_ms > 0 OR ud.book_progress > 0) AND ud.last_played IS NOT NULL \
+        AND w.kind NOT IN ('episode', 'track')";
 
 const EPISODE_ACTIVITY: &str = "SELECT e.id, season.parent_id, e.parent_index, e.index_number, \
     e.index_end, ud.played, ud.last_played \

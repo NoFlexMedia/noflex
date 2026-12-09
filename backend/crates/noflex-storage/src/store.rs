@@ -2007,7 +2007,8 @@ pub trait Storage: Send + Sync + 'static {
     ) -> StorageResult<()>;
     /// What `user` would pick back up, most recent activity first, at most
     /// `limit` entries: unfinished works with a saved position, plus the
-    /// next episode of each series.
+    /// next episode of each series. Music tracks are left out: music picks up
+    /// from its play queue.
     ///
     /// A series contributes one entry, decided by its latest episode
     /// activity: that episode when unfinished, otherwise the first unplayed

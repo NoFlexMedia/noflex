@@ -55,6 +55,7 @@ use crate::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
         PhotoLibrary, PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
     },
+    play_queue::{PlayQueue, QueueItem, QueueItems},
     query::{
         BookGroupsQuery, HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor,
         PlaySessionQuery, SearchFilters, TagQuery, WorkFacetValues, WorkFacetsQuery, WorkSection,
@@ -202,6 +203,48 @@ pub trait Storage: Send + Sync + 'static {
         user: UserId,
         limit: u32,
     ) -> StorageResult<Vec<Work>>;
+    /// The queue `id`, if `owner` owns it.
+    async fn play_queue(
+        &self,
+        id: noflex_core::PlayQueueId,
+        owner: UserId,
+    ) -> StorageResult<Option<PlayQueue>>;
+    /// Up to `limit` of queue `id`'s items in play order, from `offset`.
+    async fn play_queue_items(
+        &self,
+        id: noflex_core::PlayQueueId,
+        offset: u32,
+        limit: u32,
+    ) -> StorageResult<Vec<QueueItem>>;
+    /// Write `queue`, with `items` replacing its items when given, as
+    /// `queue.version + 1`, unless it's stored at a version other than
+    /// `expected` (`None` for a new queue): then `None`, and nothing is
+    /// written. Past the owner's newest [`KEPT_QUEUES`](crate::play_queue::KEPT_QUEUES),
+    /// older queues are deleted.
+    async fn save_play_queue(
+        &self,
+        queue: &PlayQueue,
+        items: Option<&QueueItems>,
+        expected: Option<i64>,
+    ) -> StorageResult<Option<PlayQueue>>;
+    /// Record that `owner` is `position_ms` into item `item` of queue `id`.
+    /// Moving to another item is a change (the version goes up); moving
+    /// within one isn't. `None` when it isn't theirs or has no such item.
+    async fn set_play_queue_position(
+        &self,
+        id: noflex_core::PlayQueueId,
+        owner: UserId,
+        item: u32,
+        position_ms: i64,
+    ) -> StorageResult<Option<PlayQueue>>;
+    /// `owner`'s queues, most recently changed first.
+    async fn list_play_queues(&self, owner: UserId, limit: u32) -> StorageResult<Vec<PlayQueue>>;
+    /// Delete `owner`'s queue `id`, returning it if there was one.
+    async fn delete_play_queue(
+        &self,
+        id: noflex_core::PlayQueueId,
+        owner: UserId,
+    ) -> StorageResult<Option<PlayQueue>>;
     /// Each of `tracks`' performers in credit order; a track with none is
     /// absent.
     async fn track_artists(

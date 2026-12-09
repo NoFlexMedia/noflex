@@ -410,6 +410,61 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::music::top_tracks(&conn, artist, user, limit).await
     }
+    async fn play_queue(
+        &self,
+        id: noflex_core::PlayQueueId,
+        owner: UserId,
+    ) -> StorageResult<Option<noflex_storage::play_queue::PlayQueue>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::play_queues::get(&conn, id, owner).await
+    }
+    async fn play_queue_items(
+        &self,
+        id: noflex_core::PlayQueueId,
+        offset: u32,
+        limit: u32,
+    ) -> StorageResult<Vec<noflex_storage::play_queue::QueueItem>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::play_queues::items(&conn, id, offset, limit).await
+    }
+    async fn save_play_queue(
+        &self,
+        queue: &noflex_storage::play_queue::PlayQueue,
+        items: Option<&noflex_storage::play_queue::QueueItems>,
+        expected: Option<i64>,
+    ) -> StorageResult<Option<noflex_storage::play_queue::PlayQueue>> {
+        transact!(self, Lane::Concurrent, |conn| repo::play_queues::save(
+            conn, queue, items, expected
+        ))
+    }
+    async fn set_play_queue_position(
+        &self,
+        id: noflex_core::PlayQueueId,
+        owner: UserId,
+        item: u32,
+        position_ms: i64,
+    ) -> StorageResult<Option<noflex_storage::play_queue::PlayQueue>> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::play_queues::set_position(conn, id, owner, item, position_ms)
+        })
+    }
+    async fn list_play_queues(
+        &self,
+        owner: UserId,
+        limit: u32,
+    ) -> StorageResult<Vec<noflex_storage::play_queue::PlayQueue>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::play_queues::list(&conn, owner, limit).await
+    }
+    async fn delete_play_queue(
+        &self,
+        id: noflex_core::PlayQueueId,
+        owner: UserId,
+    ) -> StorageResult<Option<noflex_storage::play_queue::PlayQueue>> {
+        transact!(self, Lane::Serial, |conn| repo::play_queues::delete(
+            conn, id, owner
+        ))
+    }
     async fn music_tracks(
         &self,
         tracks: &[WorkId],

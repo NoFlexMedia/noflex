@@ -28,8 +28,8 @@ pub use ids::{
     AlbumCommentId, AlbumId, ApiKeyId, CollectionId, DeviceCodeId, DeviceId, DownloadedSubtitleId,
     EditionId, ExportJobId, InviteId, LibraryId, LinkedServerId, MediaFileId, MediaRequestId,
     NotificationId, OptimizedVersionId, PhotoClusterId, PhotoDetectionId, PhotoFolderId,
-    PhotoImportId, PlaySessionId, PlaylistId, ProblemReportId, SessionId, ShareLinkId, TagId,
-    UserId, WatchRoomId, WorkId,
+    PhotoImportId, PlayQueueId, PlaySessionId, PlaylistId, ProblemReportId, SessionId, ShareLinkId,
+    TagId, UserId, WatchRoomId, WorkId,
 };
 pub use model::{
     AudioCodec, AudioObjectType, ChannelLayout, ColorPrimaries, DolbyVisionProfile,

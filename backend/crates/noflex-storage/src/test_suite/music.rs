@@ -14,6 +14,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     recrediting_prunes_the_artist_left_behind(store).await;
     prune_work_walks_up_an_emptied_album(store).await;
     album_tracks_list_by_disc_then_number(store).await;
+    play_queues_round_trip_and_refuse_stale_writes(store).await;
 }
 
 struct Catalog {
@@ -258,4 +259,134 @@ async fn album_tracks_list_by_disc_then_number<S: Storage + ?Sized>(store: &S) {
     assert_eq!(order, vec![c.track, placed[1], placed[2], placed[0]]);
     assert!(!second.has_next);
     store.delete_library(c.library).await.unwrap();
+}
+
+async fn play_queues_round_trip_and_refuse_stale_writes<S: Storage + ?Sized>(store: &S) {
+    use crate::play_queue::{KEPT_QUEUES, PlayQueue, QueueItems, RepeatMode};
+
+    let c = catalog(store, "music-queue").await;
+    let owner = super::make_user("queue-owner", false);
+    store.upsert_user(&owner).await.unwrap();
+    let now = time::OffsetDateTime::now_utc();
+    let library = store.get_work(c.track).await.unwrap().unwrap().library_id;
+    let mut tracks = vec![c.track];
+    for title in ["Two", "Three"] {
+        let mut t = make_work_of_kind(library, WorkKind::Track, title, now);
+        t.parent_id = Some(c.album);
+        store.upsert_work(&t).await.unwrap();
+        tracks.push(t.id);
+    }
+    let items = QueueItems::build(&tracks, 1, false, 0);
+    let queue = PlayQueue {
+        id: noflex_core::PlayQueueId::new(),
+        owner: owner.id,
+        source: serde_json::json!({ "album": c.album.to_string() }),
+        title: "Album".into(),
+        shuffle: false,
+        repeat: RepeatMode::All,
+        current: None,
+        position_ms: 0,
+        version: 0,
+        next_item_id: 0,
+        length: 0,
+        created_at: now,
+        updated_at: now,
+    };
+    let saved = store
+        .save_play_queue(&queue, Some(&items), None)
+        .await
+        .unwrap()
+        .expect("new queue");
+    assert_eq!(
+        (saved.version, saved.length, saved.current),
+        (1, 3, Some(1))
+    );
+    assert_eq!(saved.repeat, RepeatMode::All);
+    assert_eq!(saved.next_item_id, 3);
+    let read: Vec<_> = store
+        .play_queue_items(queue.id, 1, 10)
+        .await
+        .unwrap()
+        .iter()
+        .map(|i| i.track)
+        .collect();
+    assert_eq!(read, tracks[1..]);
+
+    // A write against an old version is refused.
+    let mut shuffled = saved.clone();
+    shuffled.shuffle = true;
+    assert!(
+        store
+            .save_play_queue(&shuffled, None, Some(0))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let saved = store
+        .save_play_queue(&shuffled, None, Some(saved.version))
+        .await
+        .unwrap()
+        .expect("current version");
+    assert!(saved.shuffle);
+    assert_eq!(saved.version, 2);
+
+    // Moving within a track isn't a change; moving to another is.
+    let same = store
+        .set_play_queue_position(queue.id, owner.id, 1, 30_000)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((same.version, same.position_ms), (2, 30_000));
+    let moved = store
+        .set_play_queue_position(queue.id, owner.id, 2, 0)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((moved.version, moved.current), (3, Some(2)));
+    assert!(
+        store
+            .set_play_queue_position(queue.id, owner.id, 99, 0)
+            .await
+            .unwrap()
+            .is_none(),
+        "no such item"
+    );
+
+    // Someone else's queue is no one's to them.
+    let stranger = noflex_core::UserId::new();
+    assert!(
+        store
+            .play_queue(queue.id, stranger)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .delete_play_queue(queue.id, stranger)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // Only the newest few are kept.
+    for _ in 0..KEPT_QUEUES {
+        let mut extra = queue.clone();
+        extra.id = noflex_core::PlayQueueId::new();
+        store.save_play_queue(&extra, None, None).await.unwrap();
+    }
+    assert_eq!(
+        store.list_play_queues(owner.id, 100).await.unwrap().len(),
+        KEPT_QUEUES as usize
+    );
+    assert!(
+        store
+            .play_queue(queue.id, owner.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    store.delete_library(c.library).await.unwrap();
+    store.delete_user(owner.id).await.unwrap();
 }

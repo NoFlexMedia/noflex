@@ -195,6 +195,41 @@ CREATE TABLE IF NOT EXISTS music_track_artists (
 
 CREATE INDEX IF NOT EXISTS music_track_artists_artist ON music_track_artists(artist_id);
 
+-- A listener's play queue (`noflex_storage::play_queue`): the tracks a
+-- player works through, kept so another device can pick it up or steer it.
+CREATE TABLE IF NOT EXISTS play_queues (
+    id            BLOB PRIMARY KEY,
+    owner_id      BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- What the queue was made from, as the client named it.
+    source_json   TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    shuffle       INTEGER NOT NULL DEFAULT 0,
+    repeat_mode   TEXT NOT NULL DEFAULT 'off',
+    current_item  INTEGER,
+    position_ms   INTEGER NOT NULL DEFAULT 0,
+    version       INTEGER NOT NULL DEFAULT 0,
+    next_item_id  INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS play_queues_owner ON play_queues(owner_id, updated_at);
+
+-- A queue's tracks in play order. A track deleted from the library leaves
+-- its queues with it.
+CREATE TABLE IF NOT EXISTS play_queue_items (
+    queue_id  BLOB NOT NULL REFERENCES play_queues(id) ON DELETE CASCADE,
+    position  INTEGER NOT NULL,
+    item_id   INTEGER NOT NULL,
+    track_id  BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    origin    TEXT NOT NULL DEFAULT 'source',
+    -- Place in the unshuffled order.
+    original  INTEGER NOT NULL,
+    PRIMARY KEY (queue_id, position)
+);
+
+CREATE INDEX IF NOT EXISTS play_queue_items_track ON play_queue_items(track_id);
+
 CREATE TABLE IF NOT EXISTS media_files (
     id          BLOB PRIMARY KEY,
     edition_id  BLOB NOT NULL REFERENCES editions(id) ON DELETE CASCADE,

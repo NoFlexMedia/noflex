@@ -36,6 +36,7 @@ pub(crate) mod photo_social;
 pub(crate) mod photo_versions;
 pub(crate) mod photo_video;
 pub(crate) mod photos;
+pub(crate) mod play_queues;
 pub(crate) mod play_sessions;
 pub(crate) mod playlists;
 pub(crate) mod plugin_analysis;

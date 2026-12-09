@@ -96,6 +96,7 @@ typed_id!(
     "Identifier for a curated collection of works within a library."
 );
 typed_id!(PlaylistId, "Identifier for a user-owned ordered playlist.");
+typed_id!(PlayQueueId, "Identifier for a listener's play queue.");
 typed_id!(
     ApiKeyId,
     "Identifier for an API key (a long-lived programmatic credential)."

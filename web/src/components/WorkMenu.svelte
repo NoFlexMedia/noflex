@@ -29,10 +29,12 @@
   import ListPlus from "phosphor-svelte/lib/ListPlus";
   import Queue from "phosphor-svelte/lib/Queue";
   import Radio from "phosphor-svelte/lib/Radio";
+  import IntersectThree from "phosphor-svelte/lib/IntersectThree";
   import Shuffle from "phosphor-svelte/lib/Shuffle";
   import Disc from "phosphor-svelte/lib/Disc";
   import MicrophoneStage from "phosphor-svelte/lib/MicrophoneStage";
   import { addToQueue, goToAlbum, goToArtist, playNext, radioFrom, shuffle } from "$lib/music/actions.js";
+  import { addToMix, mix } from "$lib/music/mix.svelte.js";
   import { isMusic } from "$lib/music/player.svelte.js";
   import { canKeep, keptLine, keptState, removeKept } from "$lib/music/offline/actions.svelte.js";
   import { offline } from "$lib/music/offline/offline.svelte.js";
@@ -250,6 +252,7 @@
       list.push({ icon: ListPlus, label: "Add to queue", run: () => addToQueue(work) });
       // A station is the server's to make.
       if (!offline.away) list.push({ icon: Radio, label: "Start radio", run: () => radioFrom(work) });
+      if (!offline.away) list.push({ icon: IntersectThree, label: "Add to mix", detail: mix.seeds.some((seed) => seed.id === work.id) ? "In your mix" : null, run: () => addToMix(work) });
       list.push({ sep: true });
       if (work.kind === "TRACK" && work.parentId) list.push({ icon: Disc, label: "Go to album", run: () => goToAlbum(work) });
       if (work.kind !== "ARTIST") list.push({ icon: MicrophoneStage, label: "Go to artist", run: () => goToArtist(work) });

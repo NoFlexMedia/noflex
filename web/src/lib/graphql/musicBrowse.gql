@@ -129,3 +129,10 @@ query MusicTrackSearch($text: String!) @dedupe(cancelFirst: true, match: Operati
     edges { node { id work { ...MusicTrackRow } } }
   }
 }
+
+# The mix builder's seeds: artists, albums and tracks by name.
+query MusicSeedSearch($text: String!) @dedupe(cancelFirst: true, match: Operation) @cache(policy: NoCache) {
+  search(text: $text, mode: LEXICAL, kinds: [ARTIST, ALBUM, TRACK], first: 18) {
+    edges { node { id work { ...MusicTrackRow musicAlbum { artistCredit } } } }
+  }
+}

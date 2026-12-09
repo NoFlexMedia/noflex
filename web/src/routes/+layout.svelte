@@ -31,6 +31,7 @@
   import { musicSettings } from "$lib/music/settings.svelte.js";
   import MusicBar from "$components/music/player/MusicBar.svelte";
   import NowPlaying from "$components/music/player/NowPlaying.svelte";
+  import MixBuilder from "$components/music/browse/MixBuilder.svelte";
   import Sidebar from "$components/Sidebar.svelte";
   import State from "$components/State.svelte";
   import { navigating, page } from "$app/state";
@@ -167,6 +168,7 @@
     {#if player.current}<Player playback={player.current} />{/if}
     <AudiobookPlayer />
     <NowPlaying />
+    <MixBuilder />
   {/if}
   <NavProgress />
   <Toaster />

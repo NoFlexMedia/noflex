@@ -2,7 +2,10 @@
 <script>
   import ArrowRight from "phosphor-svelte/lib/ArrowRight";
   import Path from "phosphor-svelte/lib/Path";
+  import IntersectThree from "phosphor-svelte/lib/IntersectThree";
   import { playMusic } from "$lib/music/player.svelte.js";
+  import { mix, openMix } from "$lib/music/mix.svelte.js";
+  import Badge from "$components/ui/Badge.svelte";
   import SonicAdventure from "./SonicAdventure.svelte";
   import VoiceButton from "$components/ui/VoiceButton.svelte";
 
@@ -32,6 +35,7 @@
     <button class="btn primary" type="submit" disabled={!text.trim() || busy}>{#if busy}<span class="spinner sm"></span>{:else}<ArrowRight size={17} weight="bold" />{/if}Play</button>
   </form>
   <button class="btn outline" onclick={() => (adventure = true)}><Path size={17} />Sonic Adventure</button>
+  <button class="btn outline" onclick={openMix}><IntersectThree size={17} />Mix builder{#if mix.seeds.length}<Badge count={mix.seeds.length} label="{mix.seeds.length} in your mix" />{/if}</button>
 </div>
 
 <SonicAdventure bind:open={adventure} />

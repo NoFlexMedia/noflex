@@ -7,7 +7,7 @@
   import { showActions } from "$lib/actionSheet.svelte.js";
   import { host } from "$lib/host.js";
   import { sized } from "$lib/images.js";
-  import { coverOf, cycleRepeat, music, next, previous, seek, setAutoplay, setDj, setShuffle, stopMusic, toggle } from "$lib/music/engine.svelte.js";
+  import { albumTitleOf, coverOf, cycleRepeat, music, next, previous, seek, setAutoplay, setDj, setShuffle, stopMusic, toggle } from "$lib/music/engine.svelte.js";
   import { GUEST_DJS } from "$lib/music/types.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
   import Icon from "$components/Icon.svelte";
@@ -141,7 +141,7 @@
         <ScriptText width={INFO_WIDTH} text={track.title} alternatives={[track.originalTitle]} maxLines={wide ? 2 : 1}
           lineHeight={wide ? 80 : 64} fontSize={wide ? 68 : 52} fontWeight={weight.bold} />
         <ScriptText width={INFO_WIDTH} text={track.musicTrack?.artistCredit ?? ""} fontSize={type.lead} color={color.text2} />
-        <ScriptText width={INFO_WIDTH} text={music.queue?.title ?? ""} fontSize={type.caption} color={color.text3} />
+        <ScriptText width={INFO_WIDTH} text={albumTitleOf(track) || music.queue?.title || ""} fontSize={type.caption} color={color.text3} />
       {/if}
     </view>
     <View x={INFO_X} y={BAR_Y} width={INFO_WIDTH} height={100} alpha={drifting ? 0 : 1} transition={richMotion() ? fade : undefined} skipFocus>

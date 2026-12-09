@@ -57,6 +57,8 @@ class MusicState {
   volume = $state(1);
   /** The album covers the queue's tracks show, by album id. */
   covers = $state.raw<Record<string, string | null>>({});
+  /** Their albums' titles, by album id. */
+  albums = $state.raw<Record<string, string>>({});
 }
 
 export const music = new MusicState();
@@ -445,9 +447,13 @@ function readCovers(items: readonly QueueItem[]): void {
   request(MUSIC_ALBUMS_BY_ID, { ids: missing }, { policy: CachePolicy.CacheOrNetwork }).then((data) => {
     const found = Object.fromEntries(data.worksById.map((album) => [album.id, pickImage(album.images, "poster")]));
     music.covers = { ...music.covers, ...found };
+    music.albums = { ...music.albums, ...Object.fromEntries(data.worksById.map((album) => [album.id, album.title])) };
     updateNowPlaying();
   }, () => {});
 }
+
+/** The album a queued track is on, by title, once it's read. */
+export const albumTitleOf = (track: QueueItem["track"] | null | undefined): string => (track?.parentId ? music.albums[track.parentId] ?? "" : "");
 
 /** A queued track's cover: its own art, else its album's. */
 export function coverOf(track: QueueItem["track"] | null | undefined): string | null {
@@ -732,7 +738,7 @@ function updateNowPlaying(): void {
   decks.nowPlaying({
     title: track.title,
     artist: track.musicTrack?.artistCredit ?? "",
-    album: music.queue.title,
+    album: albumTitleOf(track) || music.queue.title,
     art: art ? sized(art, 512, 512) : null,
     durationMs: music.durationMs,
     positionMs: music.positionMs,

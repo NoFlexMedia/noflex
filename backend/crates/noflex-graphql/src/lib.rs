@@ -38,6 +38,7 @@ use crate::error::gql_err;
 mod metadata;
 mod multi_server;
 mod music;
+mod music_api;
 mod photo_admin;
 mod photo_analysis;
 mod photo_devices;
@@ -109,11 +110,13 @@ pub use devices::SmartTranscodingDefaults;
 pub use erasure::Erasure;
 pub use external_auth::{ExternalAuthChallenge, ExternalAuthError, ExternalAuthService};
 pub use local_urls::{LocalUrlSettings, local_url_error};
+pub use music_api::MusicApi;
 pub use photos::{
     edits::PhotoEditWake,
     encryption::PhotoConversionWake,
     events::{PhotoEventsBus, PhotoLibraryConversion, PhotoLibraryUpdate, PhotoLibraryUpdateKind},
 };
+pub use play_queue::PlayQueueHub;
 pub use playback_session::{
     ActiveStream, ActiveStreamRecord, AudioDelivery, AudioSource, PhotoPlaybackStart, PhotoViewer,
     PlaybackError, PlaybackProgress, PlaybackRouteKind, PlaybackSession, PlaybackSessionService,
@@ -1076,6 +1079,12 @@ pub struct SchemaContext {
     /// Where external services reach the server. Absent → webhook URLs are
     /// paths, for the client to resolve.
     pub public_url: Option<PublicUrl>,
+    /// Told of every change to a play queue, so its subscribers hear of one
+    /// made outside GraphQL too. Defaults to a fresh one when absent.
+    pub play_queue_hub: Option<Arc<PlayQueueHub>>,
+    /// Counts wrong credentials, shared with whatever else checks them.
+    /// Defaults to a fresh one when absent.
+    pub login_throttle: Option<Arc<noflex_auth::LoginThrottle>>,
 }
 
 impl SchemaContext {
@@ -1097,9 +1106,9 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
         .data(ctx.export_events.unwrap_or_default())
         .data(ctx.watch_room_bus.unwrap_or_default())
         .data(ctx.connect_hub.unwrap_or_default())
-        .data(Arc::new(play_queue::PlayQueueHub::default()))
+        .data(ctx.play_queue_hub.unwrap_or_default())
         .data(ctx.cast_sdk.unwrap_or_default())
-        .data(Arc::new(noflex_auth::LoginThrottle::default()))
+        .data(ctx.login_throttle.unwrap_or_default())
         .data(Arc::new(live::LiveFeeds::default()))
         .data(Arc::new(photos::AlbumBus::default()))
         .data(ctx.photo_events.unwrap_or_default());

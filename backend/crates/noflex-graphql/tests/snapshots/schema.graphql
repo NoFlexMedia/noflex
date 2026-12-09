@@ -3101,6 +3101,10 @@ enum HookKind {
 	"""
 	MUSIC_PLANNER
 	HTTP_ROUTES
+	"""
+	An API for apps outside NoFlex at the server's root.
+	"""
+	API_MOUNT
 	PROVIDER_OPERATIONS
 	"""
 	Background media analysis with a scoped source.
@@ -5241,6 +5245,11 @@ type Mutation {
 	only.
 	"""
 	setPluginPublicRoutes(pluginId: String!, routes: [String!]!): Plugin
+	"""
+	Serve the plugin's `[api_mount]` at the server's root, or stop
+	serving it. Apps outside NoFlex reach it with an API key. Admin only.
+	"""
+	setPluginApiMount(pluginId: String!, granted: Boolean!): Plugin
 	"""
 	The topics delivered to the plugin from the durable outbox, retried
 	and replayed after downtime, rather than live. Admin only.
@@ -8596,10 +8605,23 @@ type PluginAccess {
 	"""
 	publicRoutes: [PluginPublicRoute!]!
 	"""
+	Its `[api_mount]`, served at the server's root only when granted.
+	"""
+	apiMount: PluginApiMount
+	"""
 	The topics it consumes that can be delivered from the durable outbox,
 	retried and replayed after downtime, rather than live.
 	"""
 	durableEvents: [PluginDurableTopic!]!
+}
+
+"""
+An API a plugin serves at the server's `/{prefix}/` for apps outside
+NoFlex.
+"""
+type PluginApiMount {
+	prefix: String!
+	granted: Boolean!
 }
 
 """

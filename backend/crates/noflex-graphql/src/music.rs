@@ -158,6 +158,37 @@ fn embedded(probe: &serde_json::Value) -> Option<String> {
         .map(|(_, value)| value.clone())
 }
 
+/// Track `id`'s lyrics: a `.lrc` or `.txt` beside its file first, else
+/// what the file embeds. `None` for anything but a track, and for a track
+/// with none. The caller checks who may see it.
+pub(crate) async fn lyrics_of(
+    storage: &dyn Storage,
+    id: WorkId,
+) -> Result<Option<Lyrics>, noflex_storage::StorageError> {
+    let Some(work) = storage.get_work(id).await? else {
+        return Ok(None);
+    };
+    if work.kind != WorkKind::Track {
+        return Ok(None);
+    }
+    for edition in storage.editions_for_work(id).await? {
+        for file in storage.media_files_for_edition(edition.id).await? {
+            if let Some(lyrics) = sidecar(Path::new(&file.path))
+                .await
+                .and_then(|text| lyrics_from(&text, LyricsSource::Sidecar))
+            {
+                return Ok(Some(lyrics));
+            }
+            if let Some(lyrics) =
+                embedded(&file.probe.0).and_then(|text| lyrics_from(&text, LyricsSource::Embedded))
+            {
+                return Ok(Some(lyrics));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// A file's track, if the caller can see it, and its loudness where
 /// measured.
 async fn measured(
@@ -269,32 +300,7 @@ impl MusicQuery {
         {
             return Ok(None);
         }
-        let Some(work) = storage.get_work(id).await.map_err(internal)? else {
-            return Ok(None);
-        };
-        if work.kind != WorkKind::Track {
-            return Ok(None);
-        }
-        for edition in storage.editions_for_work(id).await.map_err(internal)? {
-            for file in storage
-                .media_files_for_edition(edition.id)
-                .await
-                .map_err(internal)?
-            {
-                if let Some(lyrics) = sidecar(Path::new(&file.path))
-                    .await
-                    .and_then(|text| lyrics_from(&text, LyricsSource::Sidecar))
-                {
-                    return Ok(Some(lyrics));
-                }
-                if let Some(lyrics) = embedded(&file.probe.0)
-                    .and_then(|text| lyrics_from(&text, LyricsSource::Embedded))
-                {
-                    return Ok(Some(lyrics));
-                }
-            }
-        }
-        Ok(None)
+        lyrics_of(storage.as_ref(), id).await.map_err(internal)
     }
 
     /// Tracks that sound as `text` describes them ("dreamy synth pop with a

@@ -134,6 +134,34 @@ impl PluginGrantsMutation {
         set(ctx, plugin_id, PluginGrant::PublicRoutes { routes }).await
     }
 
+    /// Serve the plugin's `[api_mount]` at the server's root, or stop
+    /// serving it. Apps outside NoFlex reach it with an API key. Admin only.
+    async fn set_plugin_api_mount(
+        &self,
+        ctx: &Context<'_>,
+        plugin_id: String,
+        granted: bool,
+    ) -> async_graphql::Result<Option<Plugin>> {
+        access::require_admin(ctx)?;
+        let prefixes = if granted {
+            let registry = ctx
+                .data::<Arc<PluginRegistry>>()
+                .map_err(|_| async_graphql::Error::new("plugins not configured"))?;
+            let plugin = registry
+                .get_plugin(&PluginId(plugin_id.clone()))
+                .ok_or_else(|| gql_err(noflex_plugin_host::GrantError::NotLoaded))?;
+            let mount = plugin.manifest.api_mount.as_ref().ok_or_else(|| {
+                gql_err(noflex_plugin_host::GrantError::Invalid(
+                    "the plugin doesn't mount an API".into(),
+                ))
+            })?;
+            vec![mount.prefix.clone()]
+        } else {
+            Vec::new()
+        };
+        set(ctx, plugin_id, PluginGrant::ApiMounts { prefixes }).await
+    }
+
     /// The topics delivered to the plugin from the durable outbox, retried
     /// and replayed after downtime, rather than live. Admin only.
     async fn set_plugin_durable_events(

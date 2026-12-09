@@ -86,7 +86,7 @@ async fn authorize_target(
 }
 
 /// Append an activity row for a playback event.
-async fn log_play_activity(
+pub(crate) async fn log_play_activity(
     storage: &Arc<dyn Storage>,
     kind: ActivityKind,
     user: UserId,
@@ -119,7 +119,7 @@ fn event_bus(ctx: &Context<'_>) -> Option<Arc<DomainEventBus>> {
 /// targets read the work directly, edition targets hop edition → work.
 /// Best-effort — a dangling target or storage hiccup downgrades to a
 /// warn and a skipped event, never a failed mutation.
-async fn resolve_event_work(
+pub(crate) async fn resolve_event_work(
     storage: &Arc<dyn Storage>,
     target: PlayTarget,
 ) -> Option<(WorkId, String)> {

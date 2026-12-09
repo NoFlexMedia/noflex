@@ -45,7 +45,7 @@ impl Default for PlayQueueHub {
 }
 
 impl PlayQueueHub {
-    fn changed(&self, id: PlayQueueId) {
+    pub(crate) fn changed(&self, id: PlayQueueId) {
         // Nobody listening is fine.
         let _ = self.changes.send(id);
     }
@@ -221,7 +221,7 @@ fn conflict() -> async_graphql::Error {
 }
 
 /// A fresh shuffle seed: the random bits of a v7 UUID.
-fn seed() -> u64 {
+pub(crate) fn seed() -> u64 {
     uuid::Uuid::now_v7().as_u128() as u64
 }
 

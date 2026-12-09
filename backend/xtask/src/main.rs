@@ -15,8 +15,8 @@
 //   - `ffmpeg-fetch <target> <out>` — download the ffmpeg build the lock pins.
 //   - `ffmpeg-verify <target> <dir>` — check an ffmpeg has what we require.
 //   - `ffmpeg-lock [<tag> | --check]` — pin an ffmpeg-builds release.
-//   - `model-fetch <assets_dir>` — download the pinned embedding model and
-//     Photos' models and gazetteer.
+//   - `model-fetch <assets_dir>` — download the pinned embedding model,
+//     Photos' models and gazetteer, and music's models.
 //   - `bundle <target>` — assemble a release bundle under `dist/`.
 //   - `third-party check|sync|source <out>` — the third-party code the apps
 //     ship, as `packaging/third-party/apps.toml` records it.
@@ -96,8 +96,9 @@ COMMANDS:
                                Check the ffmpeg in <dir> has every encoder,
                                filter and muxer that target requires.
     model-fetch <assets_dir>   Download the embedding model pinned in
-                               packaging/model.toml and Photos' models in
-                               packaging/photo-models.toml, checking their
+                               packaging/model.toml, Photos' models in
+                               packaging/photo-models.toml and music's in
+                               packaging/music-models.toml, checking their
                                hashes, and derive Photos' gazetteer.
     bundle <target> [--ffmpeg <dir>] [--web <dir>] [--profile <profile>]
                                Assemble dist/noflex-<target>/ and its archive:

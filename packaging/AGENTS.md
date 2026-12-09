@@ -16,6 +16,7 @@ smoke/           # what every bundle must pass on its own platform
 third-party/     # apps.toml and notices/: third-party code the apps ship — see third-party/AGENTS.md
 model.toml, onnxruntime.toml  # what a server bundle downloads, by hash
 photo-models.toml # Photos' models and GeoNames, by hash; geonames/derive.awk makes places.tsv
+music-models.toml # music's sound model, by hash
 ```
 
 ## Rules
@@ -25,8 +26,9 @@ photo-models.toml # Photos' models and GeoNames, by hash; geonames/derive.awk ma
 - Linux bundles install to `/opt/noflex`; the unit, the packages and the docs all assume it.
 - Port 28793 is in the installer, the container and each config: change them together with the server's default.
 - **Photos' models are pinned one `[[model]]` per dir in `photo-models.toml`**, each with its license. The dir name is the model's name in the analysis worker, so a new export gets a new dir. Never change a pinned file's hash under the same dir: a server trusts a file it downloaded by the hash it was stamped with.
-- **The server compiles `photo-models.toml` and `model.toml` in and downloads their models when first needed** (`noflex-server/src/models/`), so release bundles and the flake's `assets` carry only the embedding model and the gazetteer. `build.rs` reads them from here, or from `NOFLEX_MODEL_PINS` in the Nix build, which sees only `backend/`. Every `base_url` is on a host `models/fetch.rs`'s `PINNED_HOSTS` allows; a test fails otherwise.
-- `redistribute = false` (KP-RPE, whose weights follow WebFace12M's research-only terms) means the server downloads the model only once an administrator accepts its terms; `model-fetch` and the flake's `photos-face-model` still fetch it for an operator. `photos-models` and `assets-offline` (the module's `offlineModels`) are the redistributable ones, for servers that can't download.
+- **Music's models are pinned the same way in `music-models.toml`**: the dir is the namespace every sonic vector is stored under, so a new export gets a new dir and every track is heard again.
+- **The server compiles `photo-models.toml`, `music-models.toml` and `model.toml` in and downloads their models when first needed** (`noflex-server/src/models/`), so release bundles and the flake's `assets` carry only the embedding model and the gazetteer. `build.rs` reads them from here, or from `NOFLEX_MODEL_PINS` in the Nix build, which sees only `backend/`. Every `base_url` is on a host `models/fetch.rs`'s `PINNED_HOSTS` allows; a test fails otherwise.
+- `redistribute = false` (KP-RPE, whose weights follow WebFace12M's research-only terms) means the server downloads the model only once an administrator accepts its terms; `model-fetch` and the flake's `photos-face-model` still fetch it for an operator. `photos-models`, `music-models` and `assets-offline` (the module's `offlineModels`) are the redistributable ones, for servers that can't download.
 - **GeoNames republishes at fixed URLs, so its pin is an Internet Archive snapshot.** `geonames/derive.awk` turns it into `places.tsv` for both `model-fetch` and the flake, under `LC_ALL=C`; a change to the script changes `places_sha256`, which is also the flake's fixed-output hash.
 - Windows has no Nix: its release build uses rustup and MSVC. `docs/PACKAGING.md` says how to check a change with zig and Wine.
 

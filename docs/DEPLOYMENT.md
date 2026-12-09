@@ -233,6 +233,7 @@ Photos finds faces, pets, text and what's in a picture with models of about 900 
 - **The face model's weights are for research only**, so it downloads only after an administrator reads its terms there and accepts them. Until then People finds no faces.
 - `models.download = false` stops downloads the server starts by itself; an administrator can still start one from the Models list. `models.mirror` fetches from your own server instead ([`CONFIGURATION.md`](CONFIGURATION.md#models)).
 - The works' search model, already in the bundle, downloads the same way when it's missing.
+- **Music's sound model downloads once a music library exists**: LAION's CLAP, about 780 MB from [`packaging/music-models.toml`](../packaging/music-models.toml), the same way. It finds tracks, albums and artists that sound alike, searches music by a description of its sound, and tags moods and styles. It isn't in the Models list, so with `models.download = false` place it by hand.
 
 #### Without internet access
 

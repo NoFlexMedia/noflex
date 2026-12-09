@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The pinned models the server runs, downloaded the first time something
-//! needs them: Photos' analysis once a Photos library exists, or a plugin
-//! reading one of their files.
+//! needs them: Photos' analysis once a Photos library exists, music's once a
+//! music library does, or a plugin reading one of their files.
 //!
 //! A model is in place when every file of it is in `<assets>/<dir>/` with
 //! its pinned hash (a Nix deployment, or an operator placing them by hand),
@@ -31,7 +31,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-pub use catalog::{Model, ModelFile, catalog};
+pub use catalog::{Feature, Model, ModelFile, catalog};
 use noflex_plugin_host::{AssetError, AssetSource, resolve_under};
 use noflex_storage::Storage;
 use tokio::sync::watch;
@@ -254,9 +254,9 @@ impl ModelStore {
         }
     }
 
-    /// Photos needs its models: each downloads if the settings allow.
-    pub fn want_photos(self: &Arc<Self>) {
-        for model in self.catalog.iter().filter(|m| m.slot.is_some()) {
+    /// `feature` needs its models: each downloads if the settings allow.
+    pub fn want_all(self: &Arc<Self>, feature: Feature) {
+        for model in self.catalog.iter().filter(|m| m.feature == feature) {
             self.ask(model, Ask::Need);
         }
     }
@@ -740,6 +740,7 @@ mod tests {
     fn model(base: &str, body: &[u8], redistribute: bool) -> Model {
         Model {
             dir: "test-model".into(),
+            feature: Feature::Photos,
             slot: Some("semantic".into()),
             license: "MIT".into(),
             source: "https://example.com".into(),
@@ -892,7 +893,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = store(model(&fx.base, &body, true), None, dir.path(), false);
         store.want("test-model");
-        store.want_photos();
+        store.want_all(Feature::Photos);
         assert_eq!(store.settled("test-model").await, ModelState::Missing);
         let refused = PluginAssets(store.clone())
             .resolve("test-model/model.onnx")
@@ -915,7 +916,7 @@ mod tests {
         let fx = fixture(body.clone(), Vec::new()).await;
         let dir = tempfile::tempdir().expect("tempdir");
         let store = store(model(&fx.base, &body, false), None, dir.path(), true);
-        store.want_photos();
+        store.want_all(Feature::Photos);
         assert_eq!(store.settled("test-model").await, ModelState::Missing);
         assert_eq!(fx.gets.load(Ordering::SeqCst), 0);
 
@@ -942,7 +943,7 @@ mod tests {
         );
 
         let store = store(model(&fx.base, &body, false), None, dir.path(), true);
-        store.want_photos();
+        store.want_all(Feature::Photos);
         assert_eq!(store.settled("test-model").await, ModelState::Missing);
         assert_eq!(store.path("test-model/model.onnx"), None);
         let refused = PluginAssets(store.clone())

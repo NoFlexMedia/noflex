@@ -113,7 +113,7 @@ fn model_pins() {
         .map(PathBuf::from)
         .unwrap_or_else(|| manifest_dir.join("../../../packaging"));
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("build output directory"));
-    for name in ["photo-models.toml", "model.toml"] {
+    for name in ["photo-models.toml", "music-models.toml", "model.toml"] {
         let pin = pins.join(name);
         println!("cargo:rerun-if-changed={}", pin.display());
         fs::copy(&pin, output.join(name)).unwrap_or_else(|e| {

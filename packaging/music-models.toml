@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Music's models, read by `cargo xtask model-fetch`, the flake, and the
+# server, which compiles them in and downloads each the first time a music
+# library exists (`noflex-server/src/models/`). Each `[[model]]` lands in
+# `<assets>/<dir>/` under each file's basename. The dir names the model: the
+# sonic analysis stores every vector under it, so a pin with a new dir
+# analyses every track again. Pinned to revisions, as these are community
+# exports.
+
+# LAION's larger CLAP trained on music, speech and AudioSet: an HTSAT-base
+# audio tower and a RoBERTa-base text tower in one 512-wide space,
+# Apache-2.0. `laion/larger_clap_music`'s published weights are untrained
+# (every LayerNorm 1, every bias 0, and any two inputs embed at cosine 0.99;
+# its discussion #6 says so), so this is its trained sibling. Xenova's
+# transformers.js export: every weight byte for byte LAION's
+# `pytorch_model.bin` at 195c3a3, but for the Swin attention bias tables,
+# folded into constants. The audio tower reads CLAP's log-mel features,
+# `[batch, 1, 1001, 64]`, which the server computes; the text tower, which
+# the `noflex-clap-text` plugin runs, reads `input_ids` alone. Both fp32:
+# the int8 audio tower keeps 0.999 cosine, but the int8 text tower only
+# 0.96–0.99, which reorders zero-shot tags.
+[[model]]
+dir = "clap-music-speech"
+license = "Apache-2.0"
+source = "https://huggingface.co/laion/larger_clap_music_and_speech"
+base_url = "https://huggingface.co/Xenova/larger_clap_music_and_speech/resolve/e9fd5ac1dbf3280936a7fc3ec8a020453ff184db"
+
+[[model.file]]
+source = "onnx/audio_model.onnx"
+sha256 = "3ecc72d27740e2a09ced20cf22fd6244122e5e506008763a0f368b3b4ff6eac8"
+
+[[model.file]]
+source = "onnx/text_model.onnx"
+sha256 = "96c0f248bfaabe5d467958245beb0243e387ed628251e3b407b856848379e89c"
+
+[[model.file]]
+source = "tokenizer.json"
+sha256 = "dc239041d98de27ffc3975473a1a23e3db4c937b23c138c38bbc66588bd247e5"

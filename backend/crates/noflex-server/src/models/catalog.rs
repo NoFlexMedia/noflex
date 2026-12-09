@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The models the server knows by hash, compiled in from
-//! `packaging/photo-models.toml` and `packaging/model.toml` (see `build.rs`).
+//! `packaging/photo-models.toml`, `packaging/music-models.toml` and
+//! `packaging/model.toml` (see `build.rs`).
 
 use std::sync::LazyLock;
 
@@ -12,7 +13,9 @@ use serde::Deserialize;
 pub struct Model {
     /// The pin's directory, which names the model.
     pub dir: String,
-    /// The Photos analysis slot it fills; `None` for the works' embedder.
+    /// What needs it, which says when it's downloaded.
+    pub feature: Feature,
+    /// The Photos analysis slot it fills; `None` for any other feature's.
     pub slot: Option<String>,
     pub license: String,
     /// Where the model comes from, for people to read.
@@ -33,6 +36,17 @@ impl Model {
     pub fn file(&self, name: &str) -> Option<&ModelFile> {
         self.files.iter().find(|file| file.name == name)
     }
+}
+
+/// What a [`Model`] is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feature {
+    /// Photos' analysis, wanted once a Photos library exists.
+    Photos,
+    /// Music's sonic analysis, wanted once a music library exists.
+    Music,
+    /// The works' search embedder, wanted when its plugin asks.
+    Works,
 }
 
 /// One file of a [`Model`], landing as `<dir>/<name>`.
@@ -67,6 +81,20 @@ struct PhotoPin {
 }
 
 #[derive(Deserialize)]
+struct MusicPins {
+    model: Vec<MusicPin>,
+}
+
+#[derive(Deserialize)]
+struct MusicPin {
+    dir: String,
+    license: String,
+    source: String,
+    base_url: String,
+    file: Vec<FilePin>,
+}
+
+#[derive(Deserialize)]
 struct EmbeddingPin {
     dir: String,
     license: String,
@@ -86,6 +114,7 @@ fn yes() -> bool {
 }
 
 const PHOTO_PINS: &str = include_str!(concat!(env!("OUT_DIR"), "/photo-models.toml"));
+const MUSIC_PINS: &str = include_str!(concat!(env!("OUT_DIR"), "/music-models.toml"));
 const EMBEDDING_PIN: &str = include_str!(concat!(env!("OUT_DIR"), "/model.toml"));
 
 fn files(base_url: &str, files: Vec<FilePin>) -> Vec<ModelFile> {
@@ -104,8 +133,9 @@ fn files(base_url: &str, files: Vec<FilePin>) -> Vec<ModelFile> {
         .collect()
 }
 
-fn parse(photos: &str, embedding: &str) -> Result<Vec<Model>, toml::de::Error> {
+fn parse(photos: &str, music: &str, embedding: &str) -> Result<Vec<Model>, toml::de::Error> {
     let photos: PhotoPins = toml::from_str(photos)?;
+    let music: MusicPins = toml::from_str(music)?;
     let embedding: EmbeddingPin = toml::from_str(embedding)?;
     let mut models: Vec<Model> = photos
         .model
@@ -122,6 +152,7 @@ fn parse(photos: &str, embedding: &str) -> Result<Vec<Model>, toml::de::Error> {
             };
             Model {
                 dir: pin.dir,
+                feature: Feature::Photos,
                 slot: Some(pin.slot),
                 license: pin.license,
                 source: pin.source,
@@ -130,9 +161,19 @@ fn parse(photos: &str, embedding: &str) -> Result<Vec<Model>, toml::de::Error> {
             }
         })
         .collect();
+    models.extend(music.model.into_iter().map(|pin| Model {
+        files: files(&pin.base_url, pin.file),
+        dir: pin.dir,
+        feature: Feature::Music,
+        slot: None,
+        license: pin.license,
+        source: pin.source,
+        redistribute: true,
+    }));
     models.push(Model {
         files: files(&embedding.base_url, embedding.file),
         dir: embedding.dir,
+        feature: Feature::Works,
         slot: None,
         license: embedding.license,
         source: embedding.source,
@@ -143,10 +184,11 @@ fn parse(photos: &str, embedding: &str) -> Result<Vec<Model>, toml::de::Error> {
 
 static CATALOG: LazyLock<Vec<Model>> = LazyLock::new(|| {
     // The pins are compiled in, and a test parses them.
-    parse(PHOTO_PINS, EMBEDDING_PIN).expect("packaging's model pins parse")
+    parse(PHOTO_PINS, MUSIC_PINS, EMBEDDING_PIN).expect("packaging's model pins parse")
 });
 
-/// Every pinned model, Photos' in pin order, then the works' embedder.
+/// Every pinned model, Photos' in pin order, then music's, then the works'
+/// embedder.
 pub fn catalog() -> &'static [Model] {
     &CATALOG
 }
@@ -157,9 +199,10 @@ mod tests {
 
     #[test]
     fn the_pins_parse_and_every_fetched_file_is_on_a_pinned_host() {
-        let models = parse(PHOTO_PINS, EMBEDDING_PIN).expect("parse");
+        let models = parse(PHOTO_PINS, MUSIC_PINS, EMBEDDING_PIN).expect("parse");
         assert!(models.iter().any(|m| m.dir == "siglip2-base-p16-224"));
-        assert!(models.iter().any(|m| m.slot.is_none()));
+        assert!(models.iter().any(|m| m.feature == Feature::Music));
+        assert!(models.iter().any(|m| m.feature == Feature::Works));
         for model in &models {
             assert!(!model.files.is_empty(), "{} has no files", model.dir);
             for file in &model.files {

@@ -254,6 +254,7 @@
               fileset = pkgs.lib.fileset.unions [
                 ./packaging/accelerators.toml
                 ./packaging/model.toml
+                ./packaging/music-models.toml
                 ./packaging/photo-models.toml
               ];
             };
@@ -373,6 +374,18 @@
               '')
               model.file)
           (builtins.filter keep photoPins));
+        # Music's models from packaging/music-models.toml, for the same
+        # servers: the server downloads them once a music library exists.
+        musicPins = (builtins.fromTOML (builtins.readFile ./packaging/music-models.toml)).model;
+        musicModels = pkgs.runCommand "noflex-music-models" {} (pkgs.lib.concatMapStrings (model:
+          pkgs.lib.concatMapStrings (file: ''
+            install -Dm444 ${pkgs.fetchurl {
+              url = "${model.base_url}/${file.source}";
+              inherit (file) sha256;
+            }} $out/${model.dir}/${baseNameOf file.source}
+          '')
+          model.file)
+        musicPins);
         isPlaces = model: (model.derive or "") == "geonames";
         photosModels = photosModelsWith (model: (model.redistribute or true) && !(isPlaces model));
         photosPlaces = photosModelsWith isPlaces;
@@ -384,10 +397,11 @@
           mkdir -p $out
           cp -r --no-preserve=mode ${embeddingsModel}/. ${photosPlaces}/. $out/
         '';
-        # The same, with Photos' redistributable models, so nothing downloads.
+        # The same, with Photos' redistributable models and music's, so
+        # nothing downloads.
         assetsOffline = pkgs.runCommand "noflex-assets-offline" {} ''
           mkdir -p $out
-          cp -r --no-preserve=mode ${assets}/. ${photosModels}/. $out/
+          cp -r --no-preserve=mode ${assets}/. ${photosModels}/. ${musicModels}/. $out/
         '';
 
         # ---------------------------------------------------------------
@@ -604,6 +618,7 @@
             embeddings-model = embeddingsModel;
             photos-models = photosModels;
             photos-face-model = photosFaceModel;
+            music-models = musicModels;
             inherit assets;
             assets-offline = assetsOffline;
             # Every first-party plugin in one directory, for a plugin search path.

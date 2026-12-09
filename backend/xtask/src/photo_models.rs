@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Photos' models and gazetteer, pinned in `packaging/photo-models.toml`.
+// Photos' models and gazetteer, pinned in `packaging/photo-models.toml`, and
+// music's, pinned in `packaging/music-models.toml` the same way.
 
 use std::{
     path::Path,
@@ -37,10 +38,11 @@ struct File {
 /// Downloads every pinned model into `assets/<dir>/`, and derives the
 /// gazetteer from GeoNames' files, which wait in `cache`. A release bundle
 /// carries only the gazetteer: the server downloads the models the first
-/// time Photos needs them, and can't derive the gazetteer itself.
+/// time Photos or music needs them, and can't derive the gazetteer itself.
 pub fn fetch_all(root: &Path, assets: &Path, cache: &Path, for_bundle: bool) -> Result<()> {
-    let pins: Pins = read_toml(&root.join("packaging/photo-models.toml"))?;
-    for pin in &pins.model {
+    let photos: Pins = read_toml(&root.join("packaging/photo-models.toml"))?;
+    let music: Pins = read_toml(&root.join("packaging/music-models.toml"))?;
+    for pin in photos.model.iter().chain(&music.model) {
         if for_bundle && pin.derive.is_none() {
             continue;
         }

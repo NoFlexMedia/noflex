@@ -352,7 +352,7 @@ impl PhotoAnalysisWorker {
             }
             self.needed.store(true, Ordering::Relaxed);
         }
-        self.models.want_photos();
+        self.models.want_all(crate::models::Feature::Photos);
     }
 
     fn slots(&self) -> Slots {
@@ -444,7 +444,7 @@ impl PhotoAnalysisWorker {
         self.models
             .statuses()
             .into_iter()
-            .filter(|status| status.model.slot.is_some())
+            .filter(|status| status.model.feature == crate::models::Feature::Photos)
             .map(|status| {
                 let model = status.model;
                 let (state, bytes, total, error) = match status.state {

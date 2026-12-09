@@ -373,11 +373,13 @@ async fn run(
     // where an administrator wants each kind of model to run, and which model.
     let inference = plugin_registry.inference();
     inference.register_workload(noflex_plugin_host::SEARCH_WORKLOAD, Some(cfg.search.device));
-    // Photos' models, each on the CPU until an administrator moves it.
-    for workload in noflex_server::photos::workloads::ALL
-        .into_iter()
-        .chain([noflex_plugin_host::PHOTO_SEARCH_WORKLOAD])
-    {
+    // Photos' and music's models, each on the CPU until an administrator
+    // moves it.
+    for workload in noflex_server::photos::workloads::ALL.into_iter().chain([
+        noflex_plugin_host::PHOTO_SEARCH_WORKLOAD,
+        noflex_server::music_sonic::workloads::AUDIO,
+        noflex_plugin_host::MUSIC_SEARCH_WORKLOAD,
+    ]) {
         inference.register_workload(workload, None);
     }
     match storage.workload_devices().await {
@@ -603,6 +605,26 @@ async fn run(
         )
         .with_pressure(pressure.clone())
         .with_task(task(noflex_plugin_host::BackgroundTaskKind::MusicLoudness)),
+    )
+    .spawn(&event_bus);
+    // Every music track heard by CLAP: music that sounds alike, searching it
+    // by its sound, and its moods and styles.
+    let _music_sonic_worker = Arc::new(
+        noflex_server::music_sonic::MusicSonicWorker::new(
+            storage.clone(),
+            Arc::new(noflex_server::music_sonic::PinnedModels(models.clone())),
+            Arc::new(noflex_server::music_sonic::PluginText(
+                plugin_registry.clone(),
+            )),
+            Arc::new(noflex_server::photos::InferenceRunner::new(
+                plugin_engine_cfg.inference.clone(),
+                noflex_server::music_sonic::workloads::AUDIO,
+            )),
+            ffmpeg_path.clone(),
+        )
+        .with_pressure(pressure.clone())
+        .with_turns(media_turns.clone())
+        .with_task(task(noflex_plugin_host::BackgroundTaskKind::MusicSonic)),
     )
     .spawn(&event_bus);
     let trickplay_worker = Arc::new(

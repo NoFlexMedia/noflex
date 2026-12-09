@@ -100,6 +100,14 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 - **The map is served from this server** (`src/photos/map.rs`): `/photos/map/{*path}` answers any signed-in user from `cache_dir/maptiles`, or asks the `map-tiles` plugin once and keeps the answer as long as it says, trimmed to 2 GB. Clients never reach the map's host; `photoMap` is null without a map plugin or while it's off.
 - **Analysis reads the JPEG preview when one was kept**, otherwise the photo decoded as the deriver decodes it (`Pictures::upright`), under `Ingest::work_key`.
 
+## Music's sonic analysis
+
+- **The audio tower runs in the server, the text tower in the `clap-text` plugin** (`src/music_sonic/`): a track's vector and the mood and style captions must be one pinned model's, so the sweep waits until the audio tower is in place and the plugin's `[embedding] namespace` is its dir. Both are workloads an administrator places: `music.audio` and `music.search`.
+- **`clap::log_mel` is `transformers`' `ClapFeatureExtractor` for an unfused model, value for value** (`features_match_the_reference_extractor`; within 1e-5 dB of it on real recordings). Change it only against that extractor, and keep CLAP's `repeatpad` for a clip under 10 s.
+- **A track is heard from up to four non-overlapping 10 s windows between its first and last tenths**, silent ones dropped, each decoded by ffmpeg as stereo and averaged to mono as `librosa` does; their unit vectors' mean direction is the track's. A track with nothing to hear is recorded so and tried again after a week.
+- **Mood and style thresholds belong to the pinned model** (`src/music_sonic/prompts.rs` says how they were set); measure again when the pin changes.
+- One track at a time within a turn at reading media, its windows' decodes two at a time and the model at most four windows a run; albums and artists are averaged again after every page.
+
 ## Models
 
 - **Pinned models are downloaded when first needed, never bundled** (`src/models/`): Photos' once a Photos library exists, music's once a music library does (`ModelStore::want_all` with the model's `Feature`), and any pinned file a plugin reads through `host-assets` or `host-inference` (`PluginAssets`), which answers `unavailable` while it comes. The pins are `packaging/photo-models.toml`, `packaging/music-models.toml` and `packaging/model.toml`, compiled in by `build.rs`.

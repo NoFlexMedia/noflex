@@ -43,6 +43,9 @@ pub enum BackgroundTaskKind {
     /// Measuring music tracks' loudness, for leveling and crossfades,
     /// through the media analysis queue.
     MusicLoudness,
+    /// Hearing music tracks with a sound model, for music that sounds
+    /// alike, searching music by its sound, and moods and styles.
+    MusicSonic,
     /// Bringing Google Takeouts and attached folders into Photos libraries.
     PhotoImports,
     /// Making thumbnails and previews for Photos libraries.
@@ -125,6 +128,8 @@ pub enum BackgroundStep {
     AnalysingMedia,
     /// Measuring music tracks' loudness.
     MeasuringLoudness,
+    /// Hearing music tracks with the sound model.
+    AnalysingMusic,
     /// Reading what an import holds and pairing Takeout's sidecars.
     ListingPhotos,
     /// Sealing and adding an import's photos and videos.

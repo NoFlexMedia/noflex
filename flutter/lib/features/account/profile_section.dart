@@ -22,6 +22,7 @@ import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_step_selector.dart';
 import '../../widgets/user_avatar.dart';
 import '../books/listening.dart';
+import '../music/ui/music_settings_panel.dart';
 import '../player/decoder_probe.dart';
 import '../player/decoders.dart';
 import '../player/dialogue_boost.dart';
@@ -44,6 +45,7 @@ class ProfileSection extends StatelessWidget {
       _BrowsingPanel(controller: controller),
       _PlaybackPanel(controller: controller),
       _ThisDevicePanel(controller: controller),
+      const MusicSettingsPanel(),
       _PasswordPanel(controller: controller),
       DeleteAccountPanel(controller: controller),
     ],

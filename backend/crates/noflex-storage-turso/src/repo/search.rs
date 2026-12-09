@@ -32,8 +32,10 @@ const NAMED: &str = "(SELECT n.id FROM works n WHERE fts_match(n.title, n.sort_t
 
 // Works crediting someone whose name matches ?1. Each FTS lookup sits alone
 // in its own subquery: the engine only consults the index for a single table.
+// The unary `+` keeps Turso from walking every work's assignments down
+// `tag_assignments_target` (100 ms for 130k) instead of seeking each matched tag.
 const CREDITED: &str = "(SELECT ta.target_id FROM tag_assignments ta \
-    WHERE ta.target_kind = 'work' AND ta.tag_id IN \
+    WHERE +ta.target_kind = 'work' AND ta.tag_id IN \
         (SELECT t.id FROM tags t WHERE fts_match(t.display, ?1) AND t.namespace = 'person'))";
 
 /// N-gram scores can't tell where in a name a match falls. ?2 is the query as

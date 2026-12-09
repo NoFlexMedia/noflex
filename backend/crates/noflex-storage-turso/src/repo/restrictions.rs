@@ -156,6 +156,10 @@ pub(crate) fn outside_photo_libraries(work_alias: &str) -> String {
 /// else its parent's, else its root's (parents nest two levels at most, so
 /// the root is the grandparent). Every check is a correlated subquery, so an
 /// FTS query this is appended to still reads a single table.
+///
+/// The branches are `AND`/`OR`, never `CASE`: Turso short-circuits a
+/// subquery only where it's a condition, so inside a `CASE` arm every parental
+/// lookup runs for every row, 2 s over 16k works for an administrator.
 pub(crate) fn accessible_work_predicate(work_alias: &str, user_param: usize) -> String {
     let u = user_param;
     let rated = |target: &str| {
@@ -172,23 +176,34 @@ pub(crate) fn accessible_work_predicate(work_alias: &str, user_param: usize) -> 
              AND NOT EXISTS (SELECT 1 FROM user_restriction_ratings urr WHERE urr.user_id = ?{u} AND urr.tag_id = ta.tag_id)))"
         )
     };
-    let nearest_rated = ["id", "parent_id", "root_id"]
-        .map(|column| {
-            let target = format!("{work_alias}.{column}");
-            format!("WHEN {} THEN {} ", rated(&target), allowed(&target))
-        })
-        .concat();
+    let unrated_allowed = format!(
+        "EXISTS (SELECT 1 FROM user_restrictions ur WHERE ur.user_id = ?{u} AND ur.allow_unrated = 1)"
+    );
+    // The work's own rating if it has one, else its parent's, else its root's.
+    let nearest_rated =
+        ["root_id", "parent_id", "id"]
+            .into_iter()
+            .fold(unrated_allowed, |otherwise, column| {
+                let target = format!("{work_alias}.{column}");
+                let rated = rated(&target);
+                format!(
+                    "(({rated} AND {}) OR (NOT {rated} AND {otherwise}))",
+                    allowed(&target)
+                )
+            });
+    let in_photos = format!(
+        "EXISTS (SELECT 1 FROM photo_libraries pl WHERE pl.library_id = {work_alias}.library_id)"
+    );
     let shared = crate::repo::photo_sharing::shared_photo_predicate(work_alias, u);
     format!(
-        "(CASE WHEN EXISTS (SELECT 1 FROM photo_libraries pl WHERE pl.library_id = {work_alias}.library_id) \
-         THEN NOT EXISTS (SELECT 1 FROM photo_assets pa WHERE pa.work_id = {work_alias}.id AND pa.locked = 1) \
-         AND (EXISTS (SELECT 1 FROM photo_libraries pl WHERE pl.library_id = {work_alias}.library_id AND pl.owner_id = ?{u}) \
-             OR {shared}) \
-         ELSE (EXISTS (SELECT 1 FROM users u WHERE u.id = ?{u} AND u.is_admin = 1) OR (\
+        "((NOT {in_photos} AND (\
+         EXISTS (SELECT 1 FROM users u WHERE u.id = ?{u} AND u.is_admin = 1) OR (\
          EXISTS (SELECT 1 FROM user_library_access ula WHERE ula.user_id = ?{u} AND ula.library_id = {work_alias}.library_id) AND (\
-         NOT EXISTS (SELECT 1 FROM user_restrictions ur WHERE ur.user_id = ?{u}) OR \
-         CASE {nearest_rated}\
-         ELSE EXISTS (SELECT 1 FROM user_restrictions ur WHERE ur.user_id = ?{u} AND ur.allow_unrated = 1) END))) END)"
+         NOT EXISTS (SELECT 1 FROM user_restrictions ur WHERE ur.user_id = ?{u}) OR {nearest_rated})))) \
+         OR ({in_photos} \
+         AND NOT EXISTS (SELECT 1 FROM photo_assets pa WHERE pa.work_id = {work_alias}.id AND pa.locked = 1) \
+         AND (EXISTS (SELECT 1 FROM photo_libraries pl WHERE pl.library_id = {work_alias}.library_id AND pl.owner_id = ?{u}) \
+             OR {shared})))"
     )
 }
 

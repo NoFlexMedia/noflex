@@ -3597,6 +3597,44 @@ type LoginResult {
 }
 
 """
+One line of lyrics.
+"""
+type LyricLine {
+	"""
+	When the line is sung, from the start of the track; null for
+	lyrics without timing.
+	"""
+	startMs: Int
+	text: String!
+}
+
+"""
+A track's lyrics, as lines in the order they're sung.
+"""
+type Lyrics {
+	"""
+	Every line has a time, so a player can follow along.
+	"""
+	synced: Boolean!
+	lines: [LyricLine!]!
+	source: LyricsSource!
+}
+
+"""
+Where a track's lyrics came from.
+"""
+enum LyricsSource {
+	"""
+	A `.lrc` or `.txt` file beside the track.
+	"""
+	SIDECAR
+	"""
+	A lyrics tag inside the file.
+	"""
+	EMBEDDED
+}
+
+"""
 How several things combine.
 """
 enum MatchMode {
@@ -9549,6 +9587,12 @@ type Query {
 	`photoAnalysisModels` subscribes to. Administrator only.
 	"""
 	photoAnalysisModels: [PhotoAnalysisModel!]!
+	"""
+	A track's lyrics: a `.lrc` or `.txt` beside its file first, else
+	what the file embeds. Null when it has none, or the caller can't see
+	it.
+	"""
+	trackLyrics(id: ID!): Lyrics
 }
 
 """

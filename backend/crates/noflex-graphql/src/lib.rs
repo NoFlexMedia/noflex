@@ -37,6 +37,7 @@ use crate::error::gql_err;
 
 mod metadata;
 mod multi_server;
+mod music;
 mod photo_admin;
 mod photo_analysis;
 mod photo_devices;
@@ -186,6 +187,7 @@ pub struct Query(
     photos::memories::PhotoMemoriesQuery,
     photo_intelligence::PhotoIntelligenceQuery,
     photo_analysis::PhotoAnalysisQuery,
+    music::MusicQuery,
 );
 
 #[derive(MergedObject, Default)]

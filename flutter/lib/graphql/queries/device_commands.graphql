@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+subscription DeviceCommands($device: ID!) {
+  deviceCommands(deviceId: $device) { kind workId positionMs queueId queueItemId volume issuedAt }
+}

@@ -6,6 +6,7 @@ import 'features/books/audiobook_expansion.dart';
 import 'features/books/audiobook_service.dart';
 import 'features/cast/cast_service.dart';
 import 'features/connect/connect_service.dart';
+import 'features/connect/receiver_service.dart';
 import 'features/discover/discover_filter.dart';
 import 'features/discover/requests.dart';
 import 'features/downloads/downloads_service.dart';
@@ -77,7 +78,12 @@ void configureDependencies() {
       dispose: (service) => service.dispose(),
     )
     ..registerLazySingleton(AudiobookExpansion.new)
-    ..registerLazySingleton(MusicService.new)
+    // A queue started while a device is chosen in Connect plays there.
+    ..registerLazySingleton(
+      () => MusicService()
+        ..castHandler = (queue, positionMs) =>
+            getIt<ConnectService>().castQueue(queue, positionMs: positionMs),
+    )
     ..registerLazySingleton(DiscoverChoices.new)
     ..registerLazySingleton(HomeService.new)
     ..registerLazySingleton(ProviderCredits.new)
@@ -125,5 +131,13 @@ void configureDependencies() {
         tokens: getIt<TokenStore>(),
         toasts: getIt<ToastService>(),
       ),
+    )
+    ..registerSingleton(
+      ConnectReceiver(
+        session: getIt<SessionService>(),
+        graphql: getIt<GraphqlService>(),
+        identity: getIt<DeviceIdentity>(),
+      ),
+      dispose: (receiver) => receiver.dispose(),
     );
 }

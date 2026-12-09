@@ -42,6 +42,7 @@ tool/make_decoder_probes.sh # regenerates assets/decoder-probes/
 - [`lib/features/auth/AGENTS.md`](lib/features/auth/AGENTS.md): signing in, profiles, PINs, deleting an account.
 - [`lib/features/downloads/AGENTS.md`](lib/features/downloads/AGENTS.md): transfers, accounts, offline copies, iOS background rules.
 - [`lib/features/cast/AGENTS.md`](lib/features/cast/AGENTS.md): Google Cast sender.
+- [`lib/features/connect/AGENTS.md`](lib/features/connect/AGENTS.md): NoFlex Connect, steering other devices and receiving music.
 - [`lib/features/admin/AGENTS.md`](lib/features/admin/AGENTS.md): Administration.
 - [`lib/features/setup/AGENTS.md`](lib/features/setup/AGENTS.md): the setup guide, first run included.
 - [`lib/features/photos/AGENTS.md`](lib/features/photos/AGENTS.md): the viewer's Photos library, its timeline and viewer, uploads and camera-roll backup.
@@ -101,10 +102,10 @@ Ferry, against `lib/graphql/schema.graphql`, a symlink to `backend/crates/noflex
 
 ## NoFlex Connect
 
-`features/connect/` makes this app a remote for the viewer's other devices, not a receiver.
+`features/connect/` steers the viewer's other devices, and lets music be sent here; see [`lib/features/connect/AGENTS.md`](lib/features/connect/AGENTS.md).
 
-- `ConnectService` holds where Play goes; `PlaybackService.playWork` hands the title to `ConnectService.cast` while a device is chosen. A watch room's title still plays here.
-- A command names the title, not a file: the device picks its own version.
+- `ConnectService` holds where Play goes; `PlaybackService.playWork` hands the title to `ConnectService.cast` while a device is chosen, and music hands over its whole queue (`castQueue`). A watch room's title still plays here.
+- A command names the title or the queue, not a file: the device picks its own version.
 
 ## Motion and loading
 

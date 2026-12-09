@@ -16,6 +16,7 @@
   import HandOff from "$components/HandOff.svelte";
   import HeroRails, { RAIL_INSET, RAILS_TOP } from "$components/HeroRails.svelte";
   import CatalogSkeleton from "./CatalogSkeleton.svelte";
+  import SkeletonPulse from "$components/SkeletonPulse.svelte";
   import { color, PAGE_WIDTH, PAGE_X, RAIL_HEADING, SCREEN, WIDE } from "$theme";
 
   let { isAlive, location }: RouteProps = $props();
@@ -76,13 +77,13 @@
     {#if home.error()}
       <CatalogState y={380} error title="Home is out of reach" detail={home.error()} action={home.refetch} />
     {:else}
-      <view skipFocus>
+      <SkeletonPulse>
         <view y={HERO_TEXT.top + 80} width={620} height={100} color={color.surface2} />
         <view y={HERO_TEXT.top + 200} width={540} height={28} color={color.surface2} />
         <view y={HERO_TEXT.top + 256} width={1040} height={28} color={color.surface2} />
         <view y={HERO_TEXT.top + 298} width={860} height={28} color={color.surface2} />
-        <CatalogSkeleton columns={4} rows={1} width={WIDE.width} height={WIDE.height} gap={32} y={RAILS_TOP + RAIL_INSET + RAIL_HEADING} captions={false} />
-      </view>
+        <CatalogSkeleton columns={4} rows={1} width={WIDE.width} height={WIDE.height} gap={32} y={RAILS_TOP + RAIL_INSET + RAIL_HEADING} captions={false} pulse={false} />
+      </SkeletonPulse>
     {/if}
   {:else if empty}
     {#if app.viewer?.isAdmin && !app.libraries.length}

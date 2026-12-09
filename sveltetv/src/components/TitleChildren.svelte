@@ -17,6 +17,7 @@
   import { setUserData, userDataOf } from "$lib/watch.svelte.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
   import SeasonRail from "$components/SeasonRail.svelte";
+  import SkeletonPulse from "$components/SkeletonPulse.svelte";
   import WorkRail from "$components/WorkRail.svelte";
   import { color, PAGE_WIDTH, POSTER, RAIL_GAP, RAIL_HEADING, railHeight, radius, WIDE } from "../theme.js";
 
@@ -143,12 +144,14 @@
 {#snippet skeleton(wide: boolean)}
   {@const size = wide ? WIDE : POSTER}
   <view width={PAGE_WIDTH} height={railHeight(wide)} skipFocus>
-    <view width={210} height={30} y={10} borderRadius={radius.xs} color={color.surface2} />
-    <view y={RAIL_HEADING} display="flex" gap={RAIL_GAP}>
-      {#each Array(wide ? 4 : 7) as _}
-        <view width={size.width} height={size.height} borderRadius={radius.m} color={color.surface2} />
-      {/each}
-    </view>
+    <SkeletonPulse>
+      <view width={210} height={30} y={10} borderRadius={radius.xs} color={color.surface2} />
+      <view y={RAIL_HEADING} display="flex" gap={RAIL_GAP}>
+        {#each Array(wide ? 4 : 7) as _}
+          <view width={size.width} height={size.height} borderRadius={radius.m} color={color.surface2} />
+        {/each}
+      </view>
+    </SkeletonPulse>
   </view>
 {/snippet}
 

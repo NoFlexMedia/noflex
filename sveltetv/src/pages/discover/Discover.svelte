@@ -9,6 +9,7 @@
   import { app } from "$lib/session.svelte.js";
   import Button from "$components/Button.svelte";
   import CatalogState from "$components/CatalogState.svelte";
+  import SkeletonPulse from "$components/SkeletonPulse.svelte";
   import ChoiceRail from "$components/discover/ChoiceRail.svelte";
   import DiscoverRail from "$components/discover/DiscoverRail.svelte";
   import CatalogSkeleton from "../CatalogSkeleton.svelte";
@@ -47,10 +48,10 @@
   {:else if !data && home.error()}
     <CatalogState y={380} error title="Discover couldn’t load" detail={home.error()} action={home.refetch} />
   {:else if !data}
-    <view skipFocus>
+    <SkeletonPulse>
       <view y={64} width={420} height={72} color={color.surface2} />
-      <CatalogSkeleton y={330} rows={1} columns={7} />
-    </view>
+      <CatalogSkeleton y={330} rows={1} columns={7} pulse={false} />
+    </SkeletonPulse>
   {:else}
     <Column id="discover-rails" width={PAGE_WIDTH} height={SCREEN.height * 3} scroll="always" gap={8}>
       <view width={PAGE_WIDTH} height={300} forwardFocus={0}>

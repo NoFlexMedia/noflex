@@ -34,7 +34,7 @@ NoFlex must never look like a template or something generated. Avoid:
 
 - **Ease out by default; spring for physical response** (a press, a toast arriving, the seek bubble). Durations, easings, the rollout's step and the rise are shared tokens, never local values.
 - **Honour reduced motion everywhere.** What rolls in is simply there; what grows simply appears.
-- **The TV moves less.** Old TV engines can't hold the frame rate, so rich motion there is gated (`richMotion()`), and nothing animates for decoration: no shimmer on skeletons, no spinning rings while something loads.
+- **The TV moves less.** Old TV engines can't hold the frame rate, so rich motion there is gated (`richMotion()`) and nothing animates for decoration. Loading still shows it's alive, cheaply: skeletons breathe in alpha (`SkeletonPulse`) rather than shimmer, since a moving gradient is another full layer for a fill-bound GPU, and the spinner turns (`Spinner`); both hold still without `richMotion()`.
 
 ### Loading rarely looks like loading
 

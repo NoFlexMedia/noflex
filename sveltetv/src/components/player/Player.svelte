@@ -31,6 +31,7 @@
   import { endsAtNow } from "$lib/clock.svelte.js";
   import Icon from "$components/Icon.svelte";
   import Sheet from "$components/Sheet.svelte";
+  import Spinner from "$components/Spinner.svelte";
   import { chip, color, duration, gradient, GUTTER, motion, radius, richMotion, SCREEN, SHEET_PAD, SHEET_WIDTH, theater, toward, type, weight } from "$theme";
   import ChapterRail, { CHAPTER_HEIGHT } from "./ChapterRail.svelte";
   import type { MenuChoice } from "./ChoiceSheet.svelte";
@@ -921,9 +922,7 @@
       </view>
     {/if}
     {#if showBuffer && !error}
-      <view x={SCREEN.width / 2 - 36} y={SCREEN.height / 2 - 36} width={72} height={72} skipFocus>
-        <Icon name="circle-notch" size={72} color={color.text} />
-      </view>
+      <Spinner x={SCREEN.width / 2 - 36} y={SCREEN.height / 2 - 36} size={72} />
     {/if}
     {#if error}
       <view x={SCREEN.width / 2 - 460} y={SCREEN.height / 2 - 120} width={920} height={240} borderRadius={radius.l} color={0x16181ef2} skipFocus>

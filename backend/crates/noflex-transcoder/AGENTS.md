@@ -22,6 +22,11 @@ The ffmpeg subprocess manager: playback decisions, HLS planning, hardware detect
 - **Profile 7 is `DOVI_WITH_EL`, and goes out over HLS as its HDR10 base**, stripped: `dvh1.07` isn't a valid HLS codec, and the pinned ffmpeg can't convert 7 to 8.1.
 - Profile 10 (AV1) isn't recognised from probes, so those files play as their base layer.
 
+## Audio delivery
+
+- **Gapless numbers are the delivered codec's, counted from its first packet** (`src/audio.rs`, `Gapless`): Opus pre-skip, AAC priming, MP3 delay, whatever a container's edit list or header also says. A copy keeps the source's, read from its probe (`AudioTiming`, `iTunSMPB`); an encode's length is the source's at the new rate, rounded up as swr flushes. `tests/it/audio_delivery.rs` in the server checks them against ffprobe; change both together.
+- **Fragmented MP4 is written with `delay_moov`**, or its edit list can't skip the priming.
+
 ## Hardware
 
 - **The GPU does only what it proved.** Decode on it only what `hwdecode::probe` proved at startup, as ffmpeg fails outright on AV1 it can't decode; a run that fails while leaning on the GPU runs again on the CPU (`fall_back_to_cpu`).

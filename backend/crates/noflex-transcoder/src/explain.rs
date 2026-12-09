@@ -9,6 +9,7 @@ use noflex_core::{VideoCodec, VideoProfile};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    audio::{AudioDeliveryPlan, AudioRoute},
     decision::{AudioPlan, PlaybackDecision, PlaybackRoute, TranscodePlan, VideoPlan, VideoRange},
     encoder::Encoder,
     ffmpeg_argv::audio_encoder_flag,
@@ -204,6 +205,62 @@ impl PlaybackDecisionInfo {
             audio_encoder,
             hardware,
             tonemap,
+        }
+    }
+}
+
+impl PlaybackDecisionInfo {
+    /// Explain an audio session's `plan` for `probe`, as the admin view and
+    /// `PlaybackSession.decision` show any other: a remux or encode is the
+    /// transcode route, copying or encoding the audio.
+    pub fn for_audio(probe: &ProbeReport, plan: &AudioDeliveryPlan) -> Self {
+        let source = source_summary(probe, Some(plan.stream));
+        let (route, kind, audio_encoder) = match plan.route {
+            AudioRoute::Direct => (
+                PlaybackRouteKind::Direct,
+                PlaybackPlanKind::DirectPlay,
+                None,
+            ),
+            AudioRoute::Remux => (
+                PlaybackRouteKind::Transcode,
+                PlaybackPlanKind::Remux,
+                Some("copy".to_string()),
+            ),
+            AudioRoute::Transcode => (
+                PlaybackRouteKind::Transcode,
+                PlaybackPlanKind::TranscodeAudio,
+                Some(plan.encoder().to_string()),
+            ),
+        };
+        let target = match plan.route {
+            AudioRoute::Direct => source.clone(),
+            _ => StreamSummary {
+                container: Some(plan.container.extension().to_string()),
+                audio_codec: Some(plan.codec.as_str().to_string()),
+                audio_channels: Some(plan.channels),
+                bit_depth: plan.bit_depth,
+                bitrate_bps: plan.bitrate_bps,
+                ..Default::default()
+            },
+        };
+        Self {
+            route,
+            plan: kind,
+            reasons: plan
+                .reasons
+                .codes()
+                .into_iter()
+                .map(|code| PlaybackReason {
+                    code,
+                    description: code.description().to_string(),
+                })
+                .collect(),
+            source,
+            target,
+            encoder: None,
+            audio_encoder,
+            hardware: false,
+            tonemap: false,
         }
     }
 }

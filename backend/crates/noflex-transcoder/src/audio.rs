@@ -536,11 +536,11 @@ fn source_gapless(probe: &ProbeReport, source: &AudioStreamProbe) -> Gapless {
 
 /// The gapless numbers of `codec` encoded from `real` samples of audio at
 /// `from` Hz, resampled to `to`: the encoder's priming, its last frame's
-/// fill, and the length at the new rate.
+/// fill, and the length at the new rate, which swr rounds up as it flushes.
 fn encoded_gapless(codec: AudioCodec, real: Option<u64>, from: u32, to: u32) -> Gapless {
     let duration = real.map(|samples| {
         let scaled = u128::from(samples) * u128::from(to);
-        ((scaled * 2 + u128::from(from)) / (u128::from(from) * 2)) as u64
+        scaled.div_ceil(u128::from(from.max(1))) as u64
     });
     let (delay, frame) = match codec {
         AudioCodec::Opus => (OPUS_PRE_SKIP, 960),
@@ -704,14 +704,7 @@ impl AudioDeliveryPlan {
             argv.extend(["-ac".to_string(), self.channels.to_string()]);
         }
         argv.extend(["-ar".to_string(), self.sample_rate.to_string()]);
-        let encoder = match self.codec {
-            AudioCodec::Opus => "libopus",
-            AudioCodec::Mp3 => "libmp3lame",
-            AudioCodec::Flac => "flac",
-            AudioCodec::Alac => "alac",
-            _ => "aac",
-        };
-        argv.extend(["-c:a".to_string(), encoder.to_string()]);
+        argv.extend(["-c:a".to_string(), self.encoder().to_string()]);
         if let Some(format) = sample_format {
             argv.extend(["-sample_fmt".to_string(), format.to_string()]);
         }
@@ -720,6 +713,17 @@ impl AudioDeliveryPlan {
         }
         if let Some(bps) = self.bitrate_bps {
             argv.extend(["-b:a".to_string(), bps.to_string()]);
+        }
+    }
+
+    /// The ffmpeg encoder a transcode runs.
+    pub fn encoder(&self) -> &'static str {
+        match self.codec {
+            AudioCodec::Opus => "libopus",
+            AudioCodec::Mp3 => "libmp3lame",
+            AudioCodec::Flac => "flac",
+            AudioCodec::Alac => "alac",
+            _ => "aac",
         }
     }
 

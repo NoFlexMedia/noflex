@@ -1,16 +1,21 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Settings → Playback → Music (DESIGN.md Music): quality on Wi-Fi and on
-     mobile data, sweet fades and their longest overlap, loudness leveling, the
+     mobile data, downloads (their quality, the playback cache, what they take
+     of this browser's storage), sweet fades and their longest overlap, loudness leveling, the
      equalizer, and autoplay. They're this browser's, for these speakers. A
      browser mixes everything at one rate through its own output, so exclusive
      and bit-perfect output and rate matching aren't offered here. -->
 <script>
+  import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import Faders from "phosphor-svelte/lib/Faders";
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import WifiHigh from "phosphor-svelte/lib/WifiHigh";
   import { QUALITIES } from "$music/delivery";
   import { applySettings } from "$lib/music/player.svelte.js";
-  import { musicSettings, OVERLAP_RANGE } from "$lib/music/settings.svelte.js";
+  import { CACHE_SIZES, musicSettings, OVERLAP_RANGE } from "$lib/music/settings.svelte.js";
+  import { offline } from "$lib/music/offline/offline.svelte.js";
+  import { bytes } from "$lib/format.js";
+  import { confirmAction } from "$lib/ui.svelte.js";
   import Segmented from "$components/ui/Segmented.svelte";
   import Select from "$components/ui/Select.svelte";
   import Equalizer from "$components/music/player/Equalizer.svelte";
@@ -34,6 +39,27 @@
   function update(patch) {
     musicSettings.update(patch);
     applySettings();
+    if ("cacheMb" in patch) void offline.trimCache().then(measure);
+  }
+
+  // ---- what downloads take ----------------------------------------------------------
+  const size = (value) => (value ? bytes(value) : "0 B");
+  const cacheSizes = CACHE_SIZES.map((mb) => ({ value: String(mb), label: mb === 0 ? "Off" : mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB` }));
+  let kept = $derived(Object.values(offline.tracks).reduce((sum, track) => sum + (track.state === "done" ? track.bytes : 0), 0));
+  let keptTracks = $derived(Object.values(offline.tracks).filter((track) => track.state === "done").length);
+  let storage = $state(null);
+  async function measure() {
+    try {
+      const [estimate, persisted] = await Promise.all([navigator.storage.estimate(), navigator.storage.persisted?.() ?? false]);
+      storage = { usage: estimate.usage ?? 0, quota: estimate.quota ?? 0, persisted };
+    } catch { storage = null; }
+  }
+  $effect(() => { kept; offline.cachedBytes; void measure(); });
+  async function removeAll() {
+    if (await confirmAction({ title: "Remove every download?", message: "Everything kept on this device goes. It all stays on your server.", confirmLabel: "Remove all", danger: true })) {
+      await offline.removeAll();
+      void measure();
+    }
   }
 </script>
 
@@ -48,6 +74,31 @@
       <label class="field" for="music-cellular">On mobile data<Select id="music-cellular" value={settings.qualityCellular} items={qualities} label="Quality on mobile data" onchange={(value) => update({ qualityCellular: value })} />
         <small>{knowsConnection ? "Used on mobile data and with Data Saver on." : "This browser doesn’t say what it’s connected by, so the Wi-Fi quality applies."}</small>
       </label>
+    </div>
+  </section>
+
+  <section class="panel">
+    <header class="panel-head">
+      <span class="panel-icon"><DownloadSimple size={19} /></span>
+      <div><h2>Downloads</h2><p>Music kept in this browser plays without your server, and goes when you sign out. Listens, favorites and ratings made without the server reach it once it’s back.</p></div>
+    </header>
+    <div class="form-grid">
+      <label class="field" for="music-downloads">Download quality<Select id="music-downloads" value={settings.downloadQuality} items={qualities} label="Download quality" onchange={(value) => update({ downloadQuality: value })} />
+        <small>For what you download from now on; apart from streaming quality.</small>
+      </label>
+      <label class="field" for="music-cache">Keep what you stream<Select id="music-cache" value={String(settings.cacheMb)} items={cacheSizes} label="Playback cache size" onchange={(value) => update({ cacheMb: Number(value) })} />
+        <small>Tracks you’ve played, to play again without fetching them; the least recently played go first.</small>
+      </label>
+    </div>
+    <dl class="usage">
+      <div><dt>Downloaded</dt><dd>{keptTracks} {keptTracks === 1 ? "track" : "tracks"} · {size(kept)}</dd></div>
+      <div><dt>Played and kept</dt><dd>{size(offline.cachedBytes)}</dd></div>
+      {#if storage}<div><dt>This browser’s storage</dt><dd>{size(storage.usage)} of {bytes(storage.quota)} used{storage.persisted ? " · kept until you remove it" : " · the browser may clear it when space runs low"}</dd></div>{/if}
+      {#if offline.waiting}<div><dt>Waiting for your server</dt><dd>{offline.waiting} {offline.waiting === 1 ? "listen or change" : "listens and changes"}</dd></div>{/if}
+    </dl>
+    <div class="row-actions">
+      <button class="btn sm" disabled={!offline.cachedBytes} onclick={() => offline.clearCache().then(measure)}>Clear played tracks</button>
+      <button class="btn sm danger" disabled={!offline.any} onclick={removeAll}>Remove all downloads</button>
     </div>
   </section>
 
@@ -90,4 +141,8 @@
   .overlap input { width: 100%; accent-color: var(--accent); }
   .dim { opacity: 0.5; }
   .note { color: var(--text-3); font-size: 0.84rem; }
+  .usage { display: grid; gap: 6px; margin-top: 16px; font-size: 0.88rem; }
+  .usage div { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .usage dt { color: var(--text-3); min-width: 170px; }
+  .row-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 </style>

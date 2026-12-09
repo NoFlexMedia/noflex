@@ -79,6 +79,8 @@
   import Artwork from "$components/Artwork.svelte";
   import BookDetail from "$components/books/BookDetail.svelte";
   import AlbumPage from "$components/music/AlbumPage.svelte";
+  import OfflinePage from "$components/music/offline/OfflinePage.svelte";
+  import { offline } from "$lib/music/offline/offline.svelte.js";
   import ArtistPage from "$components/music/ArtistPage.svelte";
   import State from "$components/State.svelte";
   import AdminSheet from "$components/detail/AdminSheet.svelte";
@@ -102,6 +104,9 @@
 
   let detail = $derived(route.detail);
   let work = $derived($detail.data?.work);
+  // With the server away, an album or artist kept here opens from the device.
+  let keptAlbum = $derived(offline.away ? offline.library.albums.find((album) => album.id === page.params.id) : null);
+  let keptArtist = $derived(offline.away && !keptAlbum ? offline.library.artists.find((artist) => artist.id === page.params.id) : null);
   // A match brings cast and tags as well as the card's fields.
   let wasIndexing = false;
   $effect(() => {
@@ -307,9 +312,11 @@
   }
 </script>
 
-<svelte:head><title>{work?.title ?? "Loading"} · NoFlex</title></svelte:head>
+<svelte:head><title>{work?.title ?? keptAlbum?.title ?? keptArtist?.name ?? "Loading"} · NoFlex</title></svelte:head>
 
-{#if $detail.fetching && !$detail.data}
+{#if keptAlbum || keptArtist}
+  <OfflinePage album={keptAlbum} artist={keptArtist} />
+{:else if $detail.fetching && !$detail.data}
   <div class="page detail">
     <div class="layout" aria-hidden="true">
       <div class="poster-col"><div class="poster skeleton"></div></div>

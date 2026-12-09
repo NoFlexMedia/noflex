@@ -6,15 +6,19 @@
   import { music, playMusic } from "$lib/music/player.svelte.js";
   import Cover from "./Cover.svelte";
 
-  /** A playlist (`MusicPlaylistCard`) as a card: its first four tracks' art, its name, and Play. */
-  let { playlist } = $props();
+  /**
+   * A playlist (`MusicPlaylistCard`) as a card: its first four tracks' art, its
+   * name, and Play. Music kept on the device passes its own `href`, `kind`
+   * line and `onplay`, for a station or mix that has no page on the server.
+   */
+  let { playlist, href = `/music/playlists/${playlist.id}`, kind = null, onplay = () => playMusic({ playlist: playlist.id }) } = $props();
 
   let art = $derived(playlist.items.nodes.map((item) => item.work).filter(Boolean).slice(0, 4));
   let busy = $derived(music.preparing === playlist.id);
 </script>
 
 <div class="playlist">
-  <a class="hit" href="/music/playlists/{playlist.id}" aria-label={playlist.smart ? `${playlist.title}, smart playlist` : playlist.title}>
+  <a class="hit" {href} aria-label={playlist.smart ? `${playlist.title}, smart playlist` : playlist.title}>
     <span class="art" class:quad={art.length >= 4}>
       {#if art.length >= 4}
         {#each art as work (work.id)}<Cover {work} width={96} round={false} />{/each}
@@ -24,10 +28,10 @@
         <span class="blank"><Playlist size={34} weight="light" /></span>
       {/if}
     </span>
-    <span class="caption"><strong>{playlist.title}</strong><small>{#if playlist.smart}<Sparkle size={12} weight="fill" /> Smart playlist{:else}Playlist{/if}</small></span>
+    <span class="caption"><strong>{playlist.title}</strong><small>{#if kind}{kind}{:else if playlist.smart}<Sparkle size={12} weight="fill" /> Smart playlist{:else}Playlist{/if}</small></span>
   </a>
   {#if art.length}
-    <button class="go" class:busy aria-label="Play {playlist.title}" onclick={() => playMusic({ playlist: playlist.id })} disabled={busy}>{#if busy}<span class="spinner sm"></span>{:else}<Play size={16} weight="fill" />{/if}</button>
+    <button class="go" class:busy aria-label="Play {playlist.title}" onclick={onplay} disabled={busy}>{#if busy}<span class="spinner sm"></span>{:else}<Play size={16} weight="fill" />{/if}</button>
   {/if}
 </div>
 

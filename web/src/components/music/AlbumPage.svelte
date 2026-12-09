@@ -17,6 +17,7 @@
   import Cover from "./browse/Cover.svelte";
   import MusicRail from "./browse/MusicRail.svelte";
   import TrackList from "./browse/TrackList.svelte";
+  import DownloadButton from "./offline/DownloadButton.svelte";
 
   /** An album's page (DESIGN.md Music). `work` is the title page's `WorkFull`. */
   let { work } = $props();
@@ -86,6 +87,7 @@
       <div class="actions">
         <button class="btn primary lg" disabled={!tracks.length || busy} onclick={() => playMusic({ album: work.id })}>{#if busy}<span class="spinner sm"></span>{:else}<Play size={19} weight="fill" />{/if}Play</button>
         <button class="btn lg" disabled={!tracks.length || busy} onclick={() => playMusic({ album: work.id }, { shuffle: true })}><Shuffle size={19} />Shuffle</button>
+        <DownloadButton {work} />
         <button class="icon-btn glass" bind:this={menuButton} aria-label="More for {work.title}" aria-haspopup="menu" onclick={menu}><DotsThree size={22} weight="bold" /></button>
       </div>
     </div>

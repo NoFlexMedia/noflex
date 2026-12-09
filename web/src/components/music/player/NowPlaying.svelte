@@ -10,6 +10,7 @@
   import { expoOut } from "svelte/easing";
   import CaretDown from "phosphor-svelte/lib/CaretDown";
   import DotsThree from "phosphor-svelte/lib/DotsThree";
+  import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import GearSix from "phosphor-svelte/lib/GearSix";
   import Devices from "phosphor-svelte/lib/Devices";
   import Microphone from "phosphor-svelte/lib/MicrophoneStage";
@@ -32,6 +33,11 @@
   import { player } from "$lib/playback.svelte.js";
   import { motionMs } from "$lib/ui.svelte.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
+  import { canKeep } from "$lib/music/offline/actions.svelte.js";
+  import { stationInput } from "$lib/music/offline/plan.js";
+  import { offline, STATION_HOURS } from "$lib/music/offline/offline.svelte.js";
+  import Menu from "$components/ui/Menu.svelte";
+  import MenuItem from "$components/ui/MenuItem.svelte";
   import Art from "./Art.svelte";
   import DevicesPanel from "./DevicesPanel.svelte";
   import LyricsPanel from "./LyricsPanel.svelte";
@@ -74,6 +80,10 @@
   }
 
   function collapse() { music.expanded = false; }
+
+  // A station never ends, so it's kept as hours of it, made now (as Flutter keeps one).
+  let station = $derived(music.queue?.radio && music.queue.id && !music.remote ? stationInput(music.queue.source) : null);
+  let root = $state();
   function trackMenu(event) {
     if (!track) return;
     openWorkMenu({ work: track, heading: track.title, line: track.musicTrack?.artistCredit ?? "", key: null, card: null, anchor: event.currentTarget, returnTo: event.currentTarget, sheet: matchMedia("(pointer: coarse)").matches });
@@ -97,7 +107,7 @@
 <svelte:window onkeydown={keys} />
 
 {#if music.expanded && track}
-  <div class="full" class:with-panel={!!panel} role="dialog" aria-modal="true" aria-label="Now playing: {track.title}" use:modal transition:fly={{ y: 60, duration: motionMs(420), easing: expoOut }} style:--tint={tint ?? undefined}>
+  <div class="full" class:with-panel={!!panel} role="dialog" aria-modal="true" aria-label="Now playing: {track.title}" bind:this={root} use:modal transition:fly={{ y: 60, duration: motionMs(420), easing: expoOut }} style:--tint={tint ?? undefined}>
     <div class="glow" aria-hidden="true">
       {#key cover}{#if cover}<img src={sized(cover, 200)} alt="" transition:fade={{ duration: motionMs(600) }} />{/if}{/key}
     </div>
@@ -153,6 +163,14 @@
           {#if hasLyrics}<button class="tool" class:on={panel === "lyrics"} aria-pressed={panel === "lyrics"} onclick={() => togglePanel("lyrics")}><Microphone size={18} />Lyrics</button>{/if}
           <button class="tool" class:on={panel === "queue"} aria-pressed={panel === "queue"} onclick={() => togglePanel("queue")}><Queue size={18} />Queue</button>
           <button class="tool" class:on={panel === "devices" || !!music.remote} aria-pressed={panel === "devices"} onclick={() => togglePanel("devices")}><Devices size={18} />Devices</button>
+          {#if station && canKeep()}
+            <Menu width={220} portal={root}>
+              {#snippet trigger(props)}<button {...props} class="tool"><DownloadSimple size={18} />Download</button>{/snippet}
+              {#each STATION_HOURS as hours (hours)}
+                <MenuItem onSelect={() => offline.keepStation(station, music.queue?.title ?? "Radio", hours)}>{hours === 1 ? "An hour" : `${hours} hours`} of this station</MenuItem>
+              {/each}
+            </Menu>
+          {/if}
           <span class="volume">
             <button class="icon-btn sm" aria-label={music.volume ? "Mute" : "Unmute"} onclick={toggleMute}>{#if music.volume}<SpeakerHigh size={18} />{:else}<SpeakerX size={18} />{/if}</button>
             <input type="range" min="0" max="1" step="0.02" value={music.volume} oninput={(event) => { muted = null; setVolume(Number(event.currentTarget.value)); }} aria-label="Volume" />

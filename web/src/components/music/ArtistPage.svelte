@@ -15,6 +15,7 @@
   import MusicCard from "./browse/MusicCard.svelte";
   import MusicRail from "./browse/MusicRail.svelte";
   import TrackList from "./browse/TrackList.svelte";
+  import DownloadButton from "./offline/DownloadButton.svelte";
 
   /** An artist's page (DESIGN.md Music). `work` is the title page's `WorkFull`. */
   let { work } = $props();
@@ -62,6 +63,7 @@
       <div class="actions">
         <button class="btn primary lg" disabled={busy} onclick={() => playMusic({ artist: work.id })}>{#if busy}<span class="spinner sm"></span>{:else}<Play size={19} weight="fill" />{/if}Play</button>
         <button class="btn lg" onclick={() => startRadio({ kind: "ARTIST", seed: work.id })}><Radio size={19} />Radio</button>
+        <DownloadButton {work} />
         <button class="icon-btn glass" bind:this={menuButton} aria-label="More for {work.title}" aria-haspopup="menu" onclick={menu}><DotsThree size={22} weight="bold" /></button>
       </div>
     </div>

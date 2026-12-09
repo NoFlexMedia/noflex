@@ -20,6 +20,11 @@
   import MusicCard from "$components/music/browse/MusicCard.svelte";
   import SmartPlaylistEditor from "$components/music/browse/SmartPlaylistEditor.svelte";
   import TrackList from "$components/music/browse/TrackList.svelte";
+  import DownloadButton from "$components/music/offline/DownloadButton.svelte";
+  import OfflinePage from "$components/music/offline/OfflinePage.svelte";
+  import { keptList } from "$lib/music/offline/actions.svelte.js";
+  import { offline } from "$lib/music/offline/offline.svelte.js";
+  import { page } from "$app/state";
 
   let { data: route } = $props();
   let store = $derived(route.playlist);
@@ -31,6 +36,9 @@
   let art = $derived(works.slice(0, 4));
   let mine = $derived(!!playlist && (playlist.ownerId === app.viewer?.id || app.viewer?.isAdmin));
   let busy = $derived(!!playlist && music.preparing === playlist.id);
+  // A kept station or mix has no page on the server; a kept playlist opens from the device while it's away.
+  let kept = $derived(keptList(decodeURIComponent(page.params.id)));
+  let local = $derived(kept && (offline.away || kept.kind !== "playlist") ? kept : null);
 
   let more = $state(false);
   async function loadMore() {
@@ -56,9 +64,11 @@
   }
 </script>
 
-<svelte:head><title>{playlist?.title ?? "Playlist"} · Music · NoFlex</title></svelte:head>
+<svelte:head><title>{playlist?.title ?? local?.title ?? "Playlist"} · Music · NoFlex</title></svelte:head>
 
-{#if failure($store) && !playlist}
+{#if local}
+  <OfflinePage list={local} />
+{:else if failure($store) && !playlist}
   <State kind="error" title="This playlist didn’t load" message={failure($store)} action={() => refetch(store)} />
 {:else if $store.fetching && !playlist}
   <div class="head" aria-hidden="true"><div class="skeleton art"></div><div class="skeleton line"></div></div>
@@ -79,6 +89,7 @@
       <div class="actions">
         <button class="btn primary" disabled={!works.length || busy} onclick={() => play()}>{#if busy}<span class="spinner sm"></span>{:else}<Play size={18} weight="fill" />{/if}Play</button>
         <button class="btn" disabled={!works.length || busy} onclick={() => play({ shuffle: true })}><Shuffle size={18} />Shuffle</button>
+        <DownloadButton playlist={{ id: playlist.id, title: playlist.title, smart: playlist.smart }} />
         {#if mine}
           {#if playlist.smart}<button class="btn ghost" onclick={() => (editing = true)}><Sliders size={18} />Edit rules</button>{/if}
           <button class="icon-btn" aria-label="Rename" title="Rename" onclick={() => { title = playlist.title; renaming = true; }}><PencilSimple size={19} /></button>

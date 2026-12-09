@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use noflex_core::{TagId, UserId, WorkId, WorkKind};
 use noflex_storage::{
@@ -373,25 +373,44 @@ pub(crate) async fn work_features(
         .map(|index| format!("?{index}"))
         .collect::<Vec<_>>()
         .join(",");
+    let mut rows = conn
+        .query(
+            &format!("SELECT id FROM tags WHERE namespace IN ({placeholders})"),
+            tag_namespaces
+                .iter()
+                .map(|namespace| Value::Text((*namespace).to_string()))
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut wanted = HashSet::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        wanted.insert(col_blob(&row.get_value(0).map_err(map_turso)?)?.to_vec());
+    }
+    // Reads the assignments of the top-level works alone, not every episode's
+    // credits, and keeps the namespaces in Rust: probing a list of every
+    // person's tag for each row took three times as long (130k assignments).
+    let mut clauses = vec!["w.parent_id IS NULL".to_string()];
+    let mut params = Vec::new();
+    push_kind_filter(&mut clauses, &mut params, kinds);
     let sql = format!(
-        "SELECT ta.target_id, ta.tag_id FROM tag_assignments ta \
-         JOIN tags t ON t.id = ta.tag_id \
-         WHERE ta.target_kind = 'work' AND t.namespace IN ({placeholders})"
+        "SELECT ta.target_id, ta.tag_id FROM works w CROSS JOIN tag_assignments ta \
+         WHERE {} AND ta.target_kind = 'work' AND ta.target_id = w.id",
+        clauses.join(" AND ")
     );
-    let params = tag_namespaces
-        .iter()
-        .map(|namespace| Value::Text((*namespace).to_string()))
-        .collect::<Vec<_>>();
     let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
     while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let tag = row.get_value(1).map_err(map_turso)?;
+        if !wanted.contains(col_blob(&tag)?) {
+            continue;
+        }
         let work = WorkId::from_uuid(blob_to_uuid(col_blob(
             &row.get_value(0).map_err(map_turso)?,
         )?)?);
         if let Some(position) = positions.get(&work) {
-            let tag = TagId::from_uuid(blob_to_uuid(col_blob(
-                &row.get_value(1).map_err(map_turso)?,
-            )?)?);
-            out[*position].tags.push(tag);
+            out[*position]
+                .tags
+                .push(TagId::from_uuid(blob_to_uuid(col_blob(&tag)?)?));
         }
     }
     Ok(out)

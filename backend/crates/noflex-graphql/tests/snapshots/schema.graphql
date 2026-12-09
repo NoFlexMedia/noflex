@@ -3967,6 +3967,12 @@ type MediaFile {
 	"""
 	fileUrl: String
 	"""
+	A music track's loudness, for leveling and crossfades: null until
+	the loudness sweep has measured these bytes, and for anything but a
+	track.
+	"""
+	loudness: MusicLoudness
+	"""
 	Every subtitle track there is to pick: muxed in, sidecars beside the
 	file, then those downloaded from a provider, oldest first. A track's
 	position here is the index `burnSubtitle` and `subtitles` use.
@@ -4287,6 +4293,70 @@ type MusicAlbum {
 	originalYear: Int
 	label: String
 	catalogNumber: String
+}
+
+"""
+A music track's loudness for leveling (ReplayGain 2.0 gains at -18 LUFS)
+and for crossfades that follow how one track ends and the next begins.
+"""
+type MusicLoudness {
+	"""
+	Gated integrated loudness, LUFS (EBU R128); -120 for silence.
+	"""
+	integratedLufs: Float!
+	"""
+	Highest level of the signal oversampled four times, dBTP.
+	"""
+	truePeakDb: Float!
+	"""
+	The same as a linear amplitude, 1.0 at full scale: ReplayGain's peak.
+	"""
+	truePeak: Float!
+	"""
+	Loudness range, LU (EBU Tech 3342).
+	"""
+	rangeLu: Float!
+	"""
+	The gain that brings the track to -18 LUFS, dB; 0 for silence.
+	"""
+	trackGainDb: Float!
+	"""
+	The gain that brings the whole album to -18 LUFS, dB. Null until
+	every track on the album is measured, and for a track on no album.
+	"""
+	albumGainDb: Float
+	"""
+	The album's highest true peak, dBTP, when `albumGainDb` is known.
+	"""
+	albumTruePeakDb: Float
+	"""
+	Audio measured, which can end before the container's duration.
+	"""
+	durationMs: Int!
+	"""
+	Time before the first 100 ms louder than silence: 30 LU under the
+	integrated loudness, and never louder than -70 LUFS.
+	"""
+	leadSilenceMs: Int!
+	"""
+	Time after the last 100 ms louder than silence.
+	"""
+	trailSilenceMs: Int!
+	"""
+	Short-term loudness (a 3 s window), LUFS, every `envelopeStepMs` over
+	the first 30 s: value i for the window ending (i + 1) steps in, which
+	before 3 s holds only the audio so far.
+	"""
+	intro: [Float!]!
+	"""
+	The same over the last 30 s: the last value is for the window ending
+	at the last whole step of `durationMs`.
+	"""
+	outro: [Float!]!
+	"""
+	Milliseconds between envelope values.
+	"""
+	envelopeStepMs: Int!
 }
 
 """

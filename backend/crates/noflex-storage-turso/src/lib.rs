@@ -3346,6 +3346,53 @@ impl Storage for TursoStore {
         })
     }
 
+    async fn music_files_missing_loudness(
+        &self,
+        libraries: &[LibraryId],
+        provider: &str,
+        model: &str,
+        unmeasurable_since: OffsetDateTime,
+        after: Option<MediaFileId>,
+        limit: u32,
+    ) -> StorageResult<Vec<noflex_storage::loudness::LoudnessCandidate>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::loudness::missing(
+            &conn,
+            libraries,
+            (provider, model),
+            unmeasurable_since,
+            after,
+            limit,
+        )
+        .await
+    }
+
+    async fn keep_media_loudness(
+        &self,
+        loudness: &noflex_storage::loudness::MediaLoudness,
+        job: Option<noflex_storage::plugin_analysis::AnalysisJobId>,
+    ) -> StorageResult<bool> {
+        transact!(self, Lane::Serial, |conn| repo::loudness::keep(
+            conn, loudness, job
+        ))
+    }
+
+    async fn media_loudness(
+        &self,
+        file: MediaFileId,
+    ) -> StorageResult<Option<noflex_storage::loudness::MediaLoudness>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::loudness::get(&conn, file).await
+    }
+
+    async fn album_loudness(
+        &self,
+        file: MediaFileId,
+    ) -> StorageResult<Option<noflex_storage::loudness::AlbumLoudness>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::loudness::album(&conn, file).await
+    }
+
     async fn plugin_task_state(
         &self,
         plugin_id: &str,

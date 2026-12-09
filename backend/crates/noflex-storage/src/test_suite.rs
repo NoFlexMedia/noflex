@@ -283,6 +283,8 @@ where
     watch_room_lifecycle(store).await;
     lookup_and_cleanup_operations(store).await;
     account_deletion_queues_a_purge_and_spares_others(store).await;
+    // Adds a film other checks' library listings would count.
+    loudness::run(store).await;
     // Empties the store, so it runs last.
     server_reset_erases_back_to_first_run(store).await;
 }

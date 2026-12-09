@@ -758,6 +758,16 @@ impl MediaFile {
         )))
     }
 
+    /// A music track's loudness, for leveling and crossfades: null until
+    /// the loudness sweep has measured these bytes, and for anything but a
+    /// track.
+    async fn loudness(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<crate::loudness::MusicLoudness>> {
+        crate::loudness::MusicLoudness::for_file(ctx, self).await
+    }
+
     /// Every subtitle track there is to pick: muxed in, sidecars beside the
     /// file, then those downloaded from a provider, oldest first. A track's
     /// position here is the index `burnSubtitle` and `subtitles` use.

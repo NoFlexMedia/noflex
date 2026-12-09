@@ -425,7 +425,7 @@ pub(crate) async fn path_span(
     Ok(first.zip(last))
 }
 
-fn row_to_mf(row: &turso::Row) -> StorageResult<MediaFile> {
+pub(crate) fn row_to_mf(row: &turso::Row) -> StorageResult<MediaFile> {
     let id = row.get_value(0).map_err(map_turso)?;
     let edition_id = row.get_value(1).map_err(map_turso)?;
     let path = row.get_value(2).map_err(map_turso)?;

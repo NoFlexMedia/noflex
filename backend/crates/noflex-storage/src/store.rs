@@ -2440,6 +2440,49 @@ pub trait Storage: Send + Sync + 'static {
         expected: crate::plugin_analysis::AnalysisRevision,
     ) -> StorageResult<Option<crate::plugin_analysis::AnalysisRevision>>;
 
+    // ---- Music loudness ---------------------------------------------------
+
+    /// Up to `limit` music tracks' files in `libraries`, in id order after
+    /// `after`, with no current measurement by `provider`'s `model`: none
+    /// kept, one kept for other bytes (size or modification time), by
+    /// another provider or model, or found unmeasurable before
+    /// `unmeasurable_since`. Server-internal and unfiltered.
+    async fn music_files_missing_loudness(
+        &self,
+        libraries: &[LibraryId],
+        provider: &str,
+        model: &str,
+        unmeasurable_since: OffsetDateTime,
+        after: Option<MediaFileId>,
+        limit: u32,
+    ) -> StorageResult<Vec<crate::loudness::LoudnessCandidate>>;
+
+    /// Keep `loudness` for its file in place of what was kept, if the file
+    /// still has the size and modification time it records, and in the same
+    /// transaction delete analysis job `job`, whose result it is, either way.
+    /// Returns whether it was kept.
+    async fn keep_media_loudness(
+        &self,
+        loudness: &crate::loudness::MediaLoudness,
+        job: Option<crate::plugin_analysis::AnalysisJobId>,
+    ) -> StorageResult<bool>;
+
+    /// `file`'s kept measurement, if it was of the bytes the file has now.
+    async fn media_loudness(
+        &self,
+        file: MediaFileId,
+    ) -> StorageResult<Option<crate::loudness::MediaLoudness>>;
+
+    /// One current measurement for each track on the album `file`'s track
+    /// is on, and how many tracks are still waiting for one. A track whose
+    /// files were all found unmeasurable counts as neither. `None` when
+    /// `file` isn't a track's on an album. Unfiltered: check the caller
+    /// may see `file`'s work first.
+    async fn album_loudness(
+        &self,
+        file: MediaFileId,
+    ) -> StorageResult<Option<crate::loudness::AlbumLoudness>>;
+
     // ---- Plugin background tasks ---------------------------------------
     /// Current cursor + health row for one plugin background task.
     /// `None` when the (plugin, task) pair has never checkpointed.

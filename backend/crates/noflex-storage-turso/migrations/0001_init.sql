@@ -1123,6 +1123,20 @@ CREATE INDEX IF NOT EXISTS plugin_analysis_owner ON plugin_analysis_jobs(user_id
 CREATE INDEX IF NOT EXISTS plugin_analysis_queued ON plugin_analysis_jobs(queued, expires_at);
 CREATE INDEX IF NOT EXISTS plugin_analysis_file ON plugin_analysis_jobs(file_id);
 
+-- What the loudness sweep measured of each music track's file
+-- (`noflex_storage::loudness`): `value_json` is the `noflex/loudness` result,
+-- NULL where the provider couldn't measure the file. It holds only while the
+-- file still has the `size_bytes` and `mtime` it was measured at.
+CREATE TABLE IF NOT EXISTS media_loudness (
+    file_id     BLOB PRIMARY KEY REFERENCES media_files(id) ON DELETE CASCADE,
+    size_bytes  INTEGER NOT NULL,
+    mtime       TEXT NOT NULL,
+    provider    TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    value_json  TEXT,
+    measured_at TEXT NOT NULL
+);
+
 -- The durable outbox plugins replay: scan completions and scanned file
 -- changes, in commit order per topic.
 CREATE TABLE IF NOT EXISTS plugin_events (

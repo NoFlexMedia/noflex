@@ -2,7 +2,7 @@
 <script module>
   /** Whether the plugin's manifest declares anything an admin can grant. */
   export function offersAccess(access) {
-    return Boolean(access && (access.userEvents.length || access.mediaRead || access.photoPreviews || access.analysis || access.providerRoutes.length || access.publicRoutes.length || access.durableEvents.length));
+    return Boolean(access && (access.userEvents.length || access.mediaRead || access.photoPreviews || access.analysis || access.providerRoutes.length || access.publicRoutes.length || access.apiMount || access.durableEvents.length));
   }
 </script>
 
@@ -52,6 +52,11 @@
       setPluginPublicRoutes(pluginId: $plugin, routes: $routes) { id access { ...PluginAccessFields } }
     }
   `);
+  const setApiMount = graphql(`
+    mutation SetPluginApiMount($plugin: String!, $granted: Boolean!) {
+      setPluginApiMount(pluginId: $plugin, granted: $granted) { id access { ...PluginAccessFields } }
+    }
+  `);
   const setDurableEvents = graphql(`
     mutation SetPluginDurableEvents($plugin: String!, $topics: [String!]!) {
       setPluginDurableEvents(pluginId: $plugin, topics: $topics) { id access { ...PluginAccessFields } }
@@ -88,6 +93,7 @@
       previews: known(access.photoPreviews?.owners ?? [], people),
       routes: Object.fromEntries(access.providerRoutes.map((route) => [route.contract, [...new Set(route.providers)]])),
       publicRoutes: access.publicRoutes.filter((route) => route.granted).map((route) => route.key),
+      apiMount: Boolean(access.apiMount?.granted),
       durable: access.durableEvents.filter((topic) => topic.granted).map((topic) => topic.topic),
     };
   }
@@ -125,6 +131,7 @@
       if (was.routes[contract] && !sameList(providers, was.routes[contract])) jobs.push(() => setProviderRoute.mutate({ plugin: id, contract, providers }));
     }
     if (!sameSet(draft.publicRoutes, was.publicRoutes)) jobs.push(() => setPublicRoutes.mutate({ plugin: id, routes: draft.publicRoutes }));
+    if (access.apiMount && draft.apiMount !== was.apiMount) jobs.push(() => setApiMount.mutate({ plugin: id, granted: draft.apiMount }));
     if (!sameSet(draft.durable, was.durable)) jobs.push(() => setDurableEvents.mutate({ plugin: id, topics: draft.durable }));
     return jobs;
   });
@@ -278,6 +285,17 @@
               <input type="checkbox" class="switch" checked={draft.publicRoutes.includes(route.key)} onchange={() => (draft.publicRoutes = toggle(draft.publicRoutes, route.key))} />
             </label>
           {/each}
+        </fieldset>
+      {/if}
+
+      {#if access.apiMount}
+        <fieldset>
+          <legend>Apps outside NoFlex</legend>
+          <p class="hint">An API other apps speak, at the server’s own address. People sign those apps in with an API key they make in their account.</p>
+          <label class="toggle">
+            <span class="what"><strong>Serve it</strong><small class="mono">/{access.apiMount.prefix}/</small></span>
+            <input type="checkbox" class="switch" bind:checked={draft.apiMount} />
+          </label>
         </fieldset>
       {/if}
 

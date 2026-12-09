@@ -96,6 +96,7 @@
     USER_LINK: "Account link",
     MAP_TILES: "Map tiles",
     HTTP_ROUTES: "HTTP routes",
+    API_MOUNT: "API for other apps",
     PROVIDER_OPERATIONS: "Provider operations",
     ANALYSIS_PROVIDER: "Analysis provider",
     SEGMENTS: "Skip markers",

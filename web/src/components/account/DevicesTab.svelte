@@ -53,8 +53,8 @@
     mutation RevokeSession($id: ID!) { revokeSession(id: $id) { id @Session_delete } }
   `);
   const createApiKey = graphql(`
-    mutation CreateApiKey($name: String!) {
-      createApiKey(name: $name) { key apiKey { id userId name createdAt revokedAt ...ApiKeys_upsert } }
+    mutation CreateApiKey($name: String!, $scope: ApiKeyScope!) {
+      createApiKey(name: $name, scope: $scope) { key apiKey { id userId name scope createdAt revokedAt lastUsedAt ...ApiKeys_upsert } }
     }
   `);
   const revokeApiKey = graphql(`
@@ -91,13 +91,19 @@
 
   // ---- API keys ----
   let keyName = $state("");
+  // A music key opens only music apps' APIs (Subsonic), never GraphQL.
+  const SCOPES = [
+    { value: "FULL", label: "Full access", hint: "Scripts and trusted apps" },
+    { value: "MUSIC", label: "Music apps only", hint: "Subsonic apps" },
+  ];
+  let keyScope = $state("FULL");
   let creating = $state(false);
   let secret = $state({ open: false, key: "", name: "", copied: false });
 
   async function createKey(event) {
     event.preventDefault();
     creating = true;
-    const result = (await attempt(() => createApiKey.mutate({ name: keyName.trim() })))?.data;
+    const result = (await attempt(() => createApiKey.mutate({ name: keyName.trim(), scope: keyScope })))?.data;
     creating = false;
     if (!result) return;
     secret = { open: true, key: result.createApiKey.key, name: result.createApiKey.apiKey.name, copied: false };
@@ -200,7 +206,7 @@
         <ul class="list keys">
           {#each keys as key (key.id)}
             <li>
-              <span class="what"><strong>{key.name}</strong><small>Created {date(key.createdAt)}</small></span>
+              <span class="what"><strong>{key.name}</strong><small>{key.scope === "MUSIC" ? "Music apps · " : ""}Created {date(key.createdAt)}{key.lastUsedAt ? ` · last used ${date(key.lastUsedAt)}` : ""}</small></span>
               <button class="btn ghost sm" onclick={() => revokeKey(key)} aria-label="Revoke {key.name}">Revoke</button>
             </li>
           {/each}
@@ -210,6 +216,7 @@
       {/if}
       <form class="inline-form" onsubmit={createKey}>
         <label class="field grow">New key name<input bind:value={keyName} required maxlength="80" placeholder="Home Assistant" autocomplete="off" /></label>
+        <label class="field" for="key-scope">Opens<Select id="key-scope" bind:value={keyScope} items={SCOPES} label="What the key opens" /></label>
         <button class="btn sm" disabled={creating || !keyName.trim()}>{#if creating}<span class="spinner sm"></span>{:else}<Plus size={15} />{/if}Create</button>
       </form>
     </section>

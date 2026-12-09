@@ -2,7 +2,7 @@
 
 query Account {
   preferences @list(name: "Preferences") { userId key value updatedAt }
-  apiKeys @list(name: "ApiKeys") { id userId name createdAt revokedAt }
+  apiKeys @list(name: "ApiKeys") { id userId name scope createdAt revokedAt lastUsedAt }
   myDevices @list(name: "MyDevices") { id name smartTranscode maxBitrateBps lastSeenAt }
   mySessions @list(name: "MySessions") { id userId client device deviceId appVersion remoteAddr createdAt lastSeenAt expiresAt lockedAt }
   myRestrictions { userId allowedParentalRatingIds allowUnrated maxStreamBitrateBps maxConcurrentTranscodes }

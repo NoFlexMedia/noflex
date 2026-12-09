@@ -179,6 +179,8 @@ class _Engine implements MusicEngine {
   @override
   final buffering = signal(false);
   @override
+  final bufferedMs = signal(0);
+  @override
   final fading = signal(false);
   @override
   final ended = signal(false);

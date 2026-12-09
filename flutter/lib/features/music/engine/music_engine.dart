@@ -143,6 +143,10 @@ abstract interface class MusicEngine {
   ReadonlySignal<bool> get playing;
   ReadonlySignal<bool> get buffering;
 
+  /// How far into [currentKey] the bytes have been read ahead, in the
+  /// track's own time; 0 when the engine can't say.
+  ReadonlySignal<int> get bufferedMs;
+
   /// A sweet fade is sounding: both tracks at once.
   ReadonlySignal<bool> get fading;
 

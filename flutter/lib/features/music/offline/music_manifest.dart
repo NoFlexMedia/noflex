@@ -9,6 +9,7 @@
 
 import '../../../models/work.dart';
 import '../music_models.dart';
+import '../waveform.dart';
 
 /// What a kept source is made from.
 enum SourceKind { album, artist, playlist, station, works }
@@ -111,6 +112,7 @@ class StoredTrack {
     this.albumArtist = '',
     this.albumArtistId,
     this.albumYear,
+    this.waveform,
   });
 
   factory StoredTrack.fromJson(Map<String, dynamic> json) => StoredTrack(
@@ -126,6 +128,7 @@ class StoredTrack {
     albumArtist: json['albumArtist'] as String? ?? '',
     albumArtistId: json['albumArtistId'] as String?,
     albumYear: json['albumYear'] as int?,
+    waveform: Waveform.tryParse(json['waveform']),
   );
 
   final MusicTrack track;
@@ -146,7 +149,26 @@ class StoredTrack {
   final String? albumArtistId;
   final int? albumYear;
 
+  /// The seek bar's waveform, so a kept track draws it offline too.
+  final Waveform? waveform;
+
   String get id => track.id;
+
+  StoredTrack withWaveform(Waveform waveform) => StoredTrack(
+    track: track,
+    mediaFileId: mediaFileId,
+    quality: quality,
+    delivery: delivery,
+    trackGainDb: trackGainDb,
+    albumGainDb: albumGainDb,
+    truePeakDb: truePeakDb,
+    albumTruePeakDb: albumTruePeakDb,
+    albumTitle: albumTitle,
+    albumArtist: albumArtist,
+    albumArtistId: albumArtistId,
+    albumYear: albumYear,
+    waveform: waveform,
+  );
 
   Map<String, dynamic> toJson() => {
     'track': musicTrackToJson(track),
@@ -161,6 +183,7 @@ class StoredTrack {
     'albumArtist': albumArtist,
     'albumArtistId': albumArtistId,
     'albumYear': albumYear,
+    'waveform': ?waveform?.toJson(),
   };
 }
 

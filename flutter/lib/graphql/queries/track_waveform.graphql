@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Asking starts the server's read of any file not read yet, so this is only
+# for the track playing and one being downloaded, never for a list.
+query TrackWaveform($edition: ID!) {
+  mediaFiles(editionId: $edition) {
+    id
+    waveform { peaks rms durationMs }
+  }
+}

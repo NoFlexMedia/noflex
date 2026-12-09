@@ -29,6 +29,11 @@
 - **Every playback URL comes from `TrackSources`** (`track_sources.dart`). `OfflineTrackSources` (`offline/music_offline.dart`) answers from a download, then the cache, then the server; nothing else opens a track's file.
 - The current track and the next two have sessions open, so the server's encodes are under way; their bytes are copied to the device as they come and stand in for the URL once whole.
 
+## Waveform
+
+- **Ask for `waveform` only for the track playing and a track being downloaded** (`TrackWaveforms`, `askWaveform` in `waveform.dart`): the server decodes every file it's asked about and hasn't read, so it never goes in `TrackMedia`, a fragment or a list.
+- The first ask of an unread file returns null and starts the read; it's asked once more after `waveformReadTime`, then the bar stays plain.
+
 ## Offline
 
 `offline/` keeps music on the device (`MusicOffline`), PlexAmp's way.

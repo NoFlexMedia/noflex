@@ -8,6 +8,7 @@
 // and simply swaps them at a gapless join.
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -31,10 +32,12 @@ import '../../connect/connect_service.dart';
 import '../music_format.dart';
 import '../music_models.dart';
 import '../music_service.dart';
+import '../waveform.dart';
 import 'lyrics_view.dart';
 import 'music_menu.dart';
 import 'music_widgets.dart';
 import 'queue_view.dart';
+import 'waveform_bar.dart';
 
 enum _Pane { lyrics, queue }
 
@@ -428,62 +431,35 @@ class _Scrubber extends StatefulWidget {
 }
 
 class _ScrubberState extends State<_Scrubber> {
-  final _drag = signal<double?>(null);
+  /// Where a scrub is, for the times beneath to follow.
+  final _scrub = signal<int?>(null);
 
   @override
   Widget build(BuildContext context) => SignalBuilder(
     builder: (context) {
       final music = getIt<MusicService>();
       final length = music.duration.value;
-      final at = _drag.value ?? music.position.value.toDouble();
-      final max = length > 0 ? length.toDouble() : 1.0;
-      final shown = at.clamp(0.0, max);
+      final position = math.min(math.max(music.position.value, 0), length);
+      final shown = _scrub.value ?? position;
+      final time = nfText(12, color: NfColors.text2, features: NfType.tabular);
       return Column(
         children: [
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 4,
-              activeTrackColor: NfColors.text,
-              inactiveTrackColor: NfColors.surface3,
-              thumbColor: NfColors.text,
-              overlayColor: NfColors.surface2,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-            ),
-            child: Slider(
-              value: shown,
-              max: max,
-              onChanged: length > 0 ? (value) => _drag.value = value : null,
-              onChangeEnd: (value) {
-                _drag.value = null;
-                unawaited(music.seek(value.round()));
-              },
-              semanticFormatterCallback: (value) =>
-                  '${timecode(value.round())} of ${timecode(length)}',
-            ),
+          WaveformBar(
+            waveform: getIt<TrackWaveforms>().current.value,
+            positionMs: position,
+            durationMs: length,
+            bufferedMs: music.bufferedMs.value,
+            height: 52,
+            onSeek: (ms) => unawaited(music.seek(ms)),
+            onScrub: (ms) => _scrub.value = ms,
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 22),
-            child: Row(
-              children: [
-                Text(
-                  timecode(shown.round()),
-                  style: nfText(
-                    12,
-                    color: NfColors.text2,
-                    features: NfType.tabular,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  '−${timecode((max - shown).round())}',
-                  style: nfText(
-                    12,
-                    color: NfColors.text2,
-                    features: NfType.tabular,
-                  ),
-                ),
-              ],
-            ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Text(timecode(shown), style: time),
+              const Spacer(),
+              Text('−${timecode(math.max(length - shown, 0))}', style: time),
+            ],
           ),
         ],
       );

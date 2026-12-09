@@ -20,6 +20,7 @@ const pillsAllowed = {
   'lib/features/photos/scrubber.dart': 'the month bubble that follows a drag',
   'lib/features/browse/jump_rail.dart':
       'the section bubble that follows a drag',
+  'lib/features/music/ui/waveform_bar.dart': 'the time bubble over a scrub',
   'lib/features/books/reader/reader_screen.dart':
       'the search field and the find bar',
   'lib/features/detail/manage_sheet.dart': 'a field’s lock toggle',

@@ -49,6 +49,7 @@ import '../music_models.dart';
 import '../music_service.dart';
 import '../music_settings.dart';
 import '../track_sources.dart';
+import '../waveform.dart';
 import 'music_cache.dart';
 import 'music_manifest.dart';
 
@@ -563,6 +564,67 @@ class MusicOffline {
 
     await Future.wait([for (var i = 0; i < 4; i++) worker()]);
     unawaited(_planTransitions(tracks));
+    unawaited(_readWaveforms(wanted));
+  }
+
+  Future<Waveform?> _waveformOf(
+    String editionId,
+    String mediaFileId,
+    ServerRef? server,
+  ) async {
+    try {
+      return await askWaveform(editionId, mediaFileId, server: server);
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// The waveforms the first ask found unread: the server has read them
+  /// since, so they're asked for once more and kept with their tracks.
+  Future<void> _readWaveforms(List<MusicTrack> tracks) async {
+    final missing = [
+      for (final track in tracks)
+        if (manifest.peek().tracks[track.id] case final stored?
+            when stored.waveform == null)
+          track,
+    ];
+    if (missing.isEmpty) return;
+    await Future<void>.delayed(waveformReadTime);
+    for (final track in missing) {
+      final stored = manifest.peek().tracks[track.id];
+      if (stored == null || stored.waveform != null) continue;
+      try {
+        final editions = await _graphql.run(
+          GTrackEditionsReq(
+            (b) => b
+              ..fetchPolicy = FetchPolicy.CacheFirst
+              ..vars.id = track.id,
+          ),
+          server: track.work.server,
+        );
+        final edition = editions.editions.firstOrNull;
+        if (edition == null) continue;
+        final waveform = await _waveformOf(
+          edition.id,
+          stored.mediaFileId,
+          track.work.server,
+        );
+        if (waveform != null) keepWaveform(track.id, waveform);
+      } on Exception {
+        // The bar draws plain without one.
+      }
+    }
+  }
+
+  /// Keeps [waveform] with [trackId], if it's kept without one.
+  void keepWaveform(String trackId, Waveform waveform) {
+    final stored = manifest.peek().tracks[trackId];
+    if (stored == null || stored.waveform != null) return;
+    _downloads.editMusic(
+      (music) => music.copyWith(
+        tracks: {...music.tracks, trackId: stored.withWaveform(waveform)},
+      ),
+    );
   }
 
   Future<_AlbumFacts?> _albumFacts(String albumId) async {
@@ -661,6 +723,8 @@ class MusicOffline {
       albumArtist: album?.artist ?? '',
       albumArtistId: album?.artistId,
       albumYear: album?.year,
+      // The first ask sets the server reading it; _readWaveforms asks again.
+      waveform: await _waveformOf(edition.id, file.id, server),
     );
     _downloads.editMusic(
       (music) => music.copyWith(tracks: {...music.tracks, track.id: stored}),
@@ -1250,3 +1314,9 @@ MusicService musicWithOffline(MusicOffline offline) {
   offline.start();
   return music;
 }
+
+/// The playing track's waveform, from its download when it's kept, and
+/// kept with it when it's read.
+TrackWaveforms waveformsWithOffline(MusicOffline offline) => TrackWaveforms()
+  ..stored = ((trackId) => offline.manifest.peek().tracks[trackId]?.waveform)
+  ..onRead = offline.keepWaveform;

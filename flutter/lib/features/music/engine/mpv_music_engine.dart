@@ -51,6 +51,7 @@ class MpvMusicEngine implements MusicEngine {
   final _position = signal(0);
   final _playing = signal(false);
   final _buffering = signal(false);
+  final _buffered = signal(0);
   final _fading = signal(false);
   final _ended = signal(false);
   final _output = signal<OutputParams?>(null);
@@ -64,6 +65,8 @@ class MpvMusicEngine implements MusicEngine {
   ReadonlySignal<bool> get playing => _playing;
   @override
   ReadonlySignal<bool> get buffering => _buffering;
+  @override
+  ReadonlySignal<int> get bufferedMs => _buffered;
   @override
   ReadonlySignal<bool> get fading => _fading;
   @override
@@ -179,6 +182,12 @@ class MpvMusicEngine implements MusicEngine {
         }
         _playing.value = !deck.paused && deck.loaded;
         _buffering.value = deck.cachePaused;
+        _buffered.value = entry == null || deck.cacheSec == null
+            ? 0
+            : ((deck.cacheSec! - entry.track.offsetSec) * 1000).round().clamp(
+                0,
+                entry.track.durationMs,
+              );
         _ended.value =
             deck.eof &&
             deck.playingIndex >= deck.entries.length - 1 &&
@@ -306,6 +315,7 @@ class MpvMusicEngine implements MusicEngine {
       _position.value = 0;
       _playing.value = false;
       _buffering.value = false;
+      _buffered.value = 0;
       _fading.value = false;
       _ended.value = false;
       _output.value = null;
@@ -344,6 +354,9 @@ class _Deck {
   var paused = true;
   var eof = false;
   var cachePaused = false;
+
+  /// Where the read-ahead reaches in the file, in seconds.
+  double? cacheSec;
   var loaded = false;
   int? _inRate;
   String? _inFormat;
@@ -423,6 +436,10 @@ class _Deck {
     });
     await native.observeProperty('eof-reached', (value) async {
       eof = value == 'yes';
+      _engine._changed(this);
+    });
+    await native.observeProperty('demuxer-cache-time', (value) async {
+      cacheSec = double.tryParse(value);
       _engine._changed(this);
     });
     await native.observeProperty('paused-for-cache', (value) async {

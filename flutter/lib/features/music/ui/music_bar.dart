@@ -2,8 +2,8 @@
 //
 // The music playing, docked above the navigation (the phone bar, or under
 // the content beside the rail and sidebar), never the floating video card:
-// art, title and artist, play or pause, next, and a hairline of progress
-// along its top edge. A tap or a swipe up opens Now playing.
+// art, title and artist, play or pause, next, and the track's waveform of
+// progress along its foot. A tap or a swipe up opens Now playing.
 
 import 'dart:async';
 
@@ -15,8 +15,10 @@ import '../../../di.dart';
 import '../../../theme.dart';
 import '../../../widgets/nf_button.dart';
 import '../music_service.dart';
+import '../waveform.dart';
 import 'music_widgets.dart';
 import 'now_playing.dart';
+import 'waveform_bar.dart';
 
 class MusicBar extends SignalWidget {
   const MusicBar({super.key});
@@ -27,9 +29,6 @@ class MusicBar extends SignalWidget {
     final track = music.currentTrack.value;
     if (!music.active.value || track == null) return const SizedBox.shrink();
     final length = music.duration.value;
-    final fraction = length > 0
-        ? (music.position.value / length).clamp(0.0, 1.0)
-        : 0.0;
     final playing = music.playing.value;
     final compact = MediaQuery.sizeOf(context).width < 560;
     return Semantics(
@@ -51,10 +50,11 @@ class MusicBar extends SignalWidget {
             type: MaterialType.transparency,
             child: InkWell(
               onTap: openNowPlaying,
-              child: Stack(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 8, 4, 8),
+                    padding: const EdgeInsets.fromLTRB(8, 8, 4, 2),
                     child: Row(
                       children: [
                         AnimatedSwitcher(
@@ -135,17 +135,18 @@ class MusicBar extends SignalWidget {
                       ],
                     ),
                   ),
-                  // The hairline of progress along the top edge.
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: 0,
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: FractionallySizedBox(
-                        widthFactor: fraction,
-                        child: Container(height: 2, color: NfColors.accent),
-                      ),
+                  // The waveform of progress along its foot: a drag scrubs,
+                  // a tap still opens Now playing.
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                    child: WaveformBar(
+                      waveform: getIt<TrackWaveforms>().current.value,
+                      positionMs: music.position.value,
+                      durationMs: length,
+                      bufferedMs: music.bufferedMs.value,
+                      height: 16,
+                      compact: true,
+                      onSeek: (ms) => unawaited(music.seek(ms)),
                     ),
                   ),
                 ],

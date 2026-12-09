@@ -182,6 +182,10 @@ class MusicService implements MediaSessionSource {
   final position = signal(0);
   final playing = signal(false);
   final buffering = signal(false);
+
+  /// How far into the current track its bytes are here: all of it for a
+  /// file on the device.
+  final bufferedMs = signal(0);
   final fading = signal(false);
 
   /// Something is being started, for the button that started it.
@@ -448,6 +452,16 @@ class MusicService implements MediaSessionSource {
       effect(() {
         final now = engine.buffering.value;
         untracked(() => buffering.value = now);
+      }),
+      effect(() {
+        final read = engine.bufferedMs.value;
+        final ready = prepared.value;
+        untracked(
+          () =>
+              bufferedMs.value = ready != null && !ready.url.startsWith('http')
+              ? ready.durationMs
+              : read,
+        );
       }),
       effect(() {
         final now = engine.fading.value;
@@ -1266,6 +1280,7 @@ class MusicService implements MediaSessionSource {
       prepared.value = null;
       playing.value = false;
       buffering.value = false;
+      bufferedMs.value = 0;
       fading.value = false;
       position.value = 0;
       output.value = null;

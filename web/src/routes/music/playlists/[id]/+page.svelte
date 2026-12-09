@@ -25,6 +25,7 @@
   import { keptList } from "$lib/music/offline/actions.svelte.js";
   import { offline } from "$lib/music/offline/offline.svelte.js";
   import { page } from "$app/state";
+  import VoiceButton from "$components/ui/VoiceButton.svelte";
 
   let { data: route } = $props();
   let store = $derived(route.playlist);
@@ -115,7 +116,7 @@
 
   {#if playlist.smart}<SmartPlaylistEditor bind:open={editing} {playlist} onsaved={() => refetch(store)} />{/if}
   <Dialog bind:open={renaming} title="Rename playlist" width={440}>
-    <form id="rename-playlist" onsubmit={rename}><input class="input wide" bind:value={title} aria-label="Name" maxlength="120" required /></form>
+    <form id="rename-playlist" onsubmit={rename}><span class="with-voice"><input class="input wide" bind:value={title} aria-label="Name" maxlength="120" required /><VoiceButton bind:value={title} label="Name" /></span></form>
     {#snippet footer()}
       <button class="btn ghost" type="button" onclick={() => (renaming = false)}>Cancel</button>
       <button class="btn primary" type="submit" form="rename-playlist" disabled={!title.trim()}>Rename</button>

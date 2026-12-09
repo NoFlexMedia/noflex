@@ -34,6 +34,7 @@
   import Badge from "$components/ui/Badge.svelte";
   import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
+  import VoiceButton from "$components/ui/VoiceButton.svelte";
 
   const MODES = [["HYBRID", "Balanced"], ["LEXICAL", "Exact words"], ["VECTOR", "Meaning"]];
   const KINDS = ["MOVIE", "SERIES", "EPISODE", "ALBUM", "TRACK", "ARTIST", "BOOK", "AUDIO_BOOK", "PHOTO"];
@@ -341,6 +342,7 @@
         <MagnifyingGlass size={24} />
         <input bind:this={input} value={text} oninput={(event) => change({ text: event.currentTarget.value })} aria-label="Search your libraries" placeholder="Titles, people, moods — or describe what you remember" autocomplete="off" spellcheck="false" enterkeyhint="search" />
         {#if text}<button class="icon-btn sm" type="button" aria-label="Clear search" onclick={() => { change({ text: "" }); input.focus(); }}><X size={16} /></button>{/if}
+        <VoiceButton value={text} ontext={(next) => change({ text: next })} label="Search your libraries" />
       </div>
       <div class="options">
         <ToggleGroup.Root type="single" value={mode} onValueChange={(next) => { if (next) change({ mode: next }); }} class="modes" aria-label="Search method">

@@ -12,6 +12,7 @@
   import PlaylistCard from "$components/music/browse/PlaylistCard.svelte";
   import SmartPlaylistEditor from "$components/music/browse/SmartPlaylistEditor.svelte";
   import SquareSkeleton from "$components/music/browse/SquareSkeleton.svelte";
+  import VoiceButton from "$components/ui/VoiceButton.svelte";
 
   let { data: route } = $props();
   let store = $derived(route.playlists);
@@ -58,7 +59,7 @@
 <SmartPlaylistEditor bind:open={smartOpen} />
 
 <Dialog bind:open={newOpen} title="New playlist" description="Add tracks, albums and artists to it from their menus." width={440}>
-  <form id="new-playlist" onsubmit={create}><input class="input wide" bind:value={title} placeholder="Name" aria-label="Name" maxlength="120" required /></form>
+  <form id="new-playlist" onsubmit={create}><span class="with-voice"><input class="input wide" bind:value={title} placeholder="Name" aria-label="Name" maxlength="120" required /><VoiceButton bind:value={title} label="Name" /></span></form>
   {#snippet footer()}
     <button class="btn ghost" type="button" onclick={() => (newOpen = false)}>Cancel</button>
     <button class="btn primary" type="submit" form="new-playlist" disabled={!title.trim()}>Make playlist</button>

@@ -4,6 +4,7 @@
   import Path from "phosphor-svelte/lib/Path";
   import { playMusic } from "$lib/music/player.svelte.js";
   import SonicAdventure from "./SonicAdventure.svelte";
+  import VoiceButton from "$components/ui/VoiceButton.svelte";
 
   /**
    * Sonic Sage: a line describing what to hear, played as a queue of what
@@ -14,7 +15,7 @@
   let busy = $state(false);
 
   async function submit(event) {
-    event.preventDefault();
+    event?.preventDefault();
     const wanted = text.trim();
     if (!wanted || busy) return;
     busy = true;
@@ -26,7 +27,7 @@
   <form class="sage" onsubmit={submit}>
     <label class="field">
       <span class="sr-only">Describe what you want to hear</span>
-      <input type="text" bind:value={text} placeholder="Describe what you want to hear…" autocomplete="off" enterkeyhint="go" maxlength="200" />
+      <span class="with-voice"><input type="text" bind:value={text} placeholder="Describe what you want to hear…" autocomplete="off" enterkeyhint="go" maxlength="200" /><VoiceButton bind:value={text} label="Describe what you want to hear" onfinal={(said) => { text = said; submit(); }} /></span>
     </label>
     <button class="btn primary" type="submit" disabled={!text.trim() || busy}>{#if busy}<span class="spinner sm"></span>{:else}<ArrowRight size={17} weight="bold" />{/if}Play</button>
   </form>

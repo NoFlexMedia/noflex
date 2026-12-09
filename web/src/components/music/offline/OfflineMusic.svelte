@@ -22,6 +22,7 @@
   import MusicCard from "$components/music/browse/MusicCard.svelte";
   import PlaylistCard from "$components/music/browse/PlaylistCard.svelte";
   import TrackList from "$components/music/browse/TrackList.svelte";
+  import VoiceButton from "$components/ui/VoiceButton.svelte";
 
   /** `home`, `artists`, `albums`, `tracks` or `playlists`. */
   let { tab = "home" } = $props();
@@ -50,6 +51,7 @@
       <label class="find">
         <MagnifyingGlass size={18} />
         <input type="search" bind:value={search.text} placeholder="Search downloads" aria-label="Search downloaded music" />
+        <VoiceButton bind:value={search.text} label="Search downloads" />
       </label>
     {/if}
   </div>

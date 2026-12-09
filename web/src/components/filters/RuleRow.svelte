@@ -8,6 +8,7 @@
   import { prefersReducedMotion } from "$lib/ui.svelte.js";
   import Select from "$components/ui/Select.svelte";
   import FacetPicker from "./FacetPicker.svelte";
+  import VoiceButton from "$components/ui/VoiceButton.svelte";
 
   /** One condition: field, operator, value. `editor` owns the tree; `fields` are the ones it may pick. */
   let { rule, editor, facets, loading, fields = fieldsFor("video") } = $props();
@@ -43,7 +44,7 @@
           </Popover.Portal>
         </Popover.Root>
       {:else if operator.input === "text"}
-        <input class="input" value={rule.inputs[0] ?? ""} placeholder={field.placeholder ?? "Words in the title"} aria-label={field.placeholder ?? "Words in the title"} onchange={(event) => editor.setInputs(rule, [event.currentTarget.value])} />
+        <span class="with-voice"><input class="input" value={rule.inputs[0] ?? ""} placeholder={field.placeholder ?? "Words in the title"} aria-label={field.placeholder ?? "Words in the title"} onchange={(event) => editor.setInputs(rule, [event.currentTarget.value])} /><VoiceButton value={rule.inputs[0] ?? ""} ontext={(said) => editor.setInputs(rule, [said])} label={field.placeholder ?? "Words in the title"} /></span>
       {:else if operator.input === "number"}
         <input class="input" type="number" min="0" max={field.max ?? 10} step={field.max ? 1 : 0.5} value={rule.inputs[0] ?? ""} placeholder={field.placeholder ?? "0–10"} aria-label={field.placeholder ?? "Rating out of 10"} onchange={(event) => editor.setInputs(rule, [event.currentTarget.value])} />
       {:else if operator.input === "days"}

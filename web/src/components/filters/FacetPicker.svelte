@@ -2,6 +2,7 @@
 <script>
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import { valueLabel } from "$lib/filterFields.js";
+  import VoiceButton from "$components/ui/VoiceButton.svelte";
 
   /**
    * The values one field can take, as a checklist. `options` is what the server
@@ -30,6 +31,7 @@
       <MagnifyingGlass size={15} />
       <!-- svelte-ignore a11y_autofocus -->
       <input type="search" bind:value={search} placeholder="Find a {field.label.toLowerCase()}" aria-label="Find a {field.label.toLowerCase()}" autofocus />
+      <VoiceButton bind:value={search} label="Find a {field.label.toLowerCase()}" />
     </label>
   {/if}
   {#if loading && !rows.length}

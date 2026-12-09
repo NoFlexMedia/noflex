@@ -124,6 +124,19 @@ Count badges are 18 tall on the web and in the app (type 0.66rem/10.5, weight 75
 - **Icons** lead the label, at the size's icon size and gap, in the tone's ink (on a solid chip too).
 - **States.** Only filter chips (and a chip that is a link) respond. Hover strengthens the outline and the ink; a press sinks to `--press-small` on the spring; keyboard focus draws the `--focus` ring outside the chip, as an outline that takes no space. On the TV, focus fills the chip white with `--light-ink` ink, unscaled, so a row of chips never shifts.
 
+## Voice input
+
+Where the platform recognises speech, every free-text field the viewer might rather say than type takes dictation: search, Sonic Sage's description, the mix builder's search, names and the words in a smart playlist's rules. Where it can't (Firefox has no speech recognition), nothing about it shows.
+
+- **A microphone at the field's end**, an icon button inside the field's edge, quiet until hovered. A press listens for one phrase; pressing again (it's a stop now) ends it.
+- **Listening is the accent**: the button fills with it, and a ring behind it swells with the voice's level and breathes while it's quiet. Under reduced motion the ring holds still.
+- **Words land as they're heard**, after whatever was typed, so the viewer sees it working; a finished phrase acts where acting is the point (Sonic Sage plays it; a search just searches).
+- Failures say what to fix ("Microphone access is off for this site.") as a toast; silence and a stop aren't failures.
+
+| Client | Built by |
+| --- | --- |
+| Web | `components/ui/VoiceButton.svelte` over `lib/speech.svelte.ts`, in a `.with-voice` field; `tests/voice.test.mjs` fails on dictation anywhere else, or a field in Music or search without it |
+
 ## Moments
 
 The signature interactions every client has. Each names the pieces that build it, so a change lands in all of them.

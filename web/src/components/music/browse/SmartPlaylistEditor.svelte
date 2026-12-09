@@ -11,6 +11,7 @@
   import { RuleEditor } from "$components/filters/ruleEditor.svelte.js";
   import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
+  import VoiceButton from "$components/ui/VoiceButton.svelte";
 
   /**
    * A smart playlist's title and rules: the tracks matching them, found as it's
@@ -97,7 +98,7 @@
   <form class="form" id="smart-playlist" onsubmit={save}>
     <label class="field">
       <span>Name</span>
-      <input class="input" bind:value={title} placeholder="Late-night ambient" maxlength="120" required />
+      <span class="with-voice"><input class="input" bind:value={title} placeholder="Late-night ambient" maxlength="120" required /><VoiceButton bind:value={title} label="Name" /></span>
     </label>
     <div class="rules">
       <RuleGroup group={editor.tree} {editor} {facets} loading={$facetValues.fetching || $choices.fetching} fields={FIELDS} />

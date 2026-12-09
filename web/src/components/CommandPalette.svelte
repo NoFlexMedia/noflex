@@ -28,6 +28,7 @@
   import { titleCase } from "$format";
   import Artwork from "$components/Artwork.svelte";
   import FaceCover from "$components/photos/FaceCover.svelte";
+  import VoiceButton from "$components/ui/VoiceButton.svelte";
 
   let { open = $bindable(false) } = $props();
   let text = $state("");
@@ -147,6 +148,7 @@
               <MagnifyingGlass size={20} />
               <!-- svelte-ignore a11y_autofocus -->
               <input bind:value={text} onkeydown={key} placeholder={photoFirst ? "Search your photos — or jump anywhere" : "Search titles, people, moods — or jump anywhere"} autocomplete="off" spellcheck="false" autofocus aria-controls="palette-list" aria-activedescendant={active >= 0 ? `palette-${active}` : undefined} role="combobox" aria-expanded="true" />
+              <VoiceButton bind:value={text} label="Search" />
               {#if loading || (withPhotos && query.length >= 2 && finder.loading)}<span class="spinner sm"></span>{:else}<kbd>esc</kbd>{/if}
             </div>
             <ul id="palette-list" role="listbox" bind:this={list}>

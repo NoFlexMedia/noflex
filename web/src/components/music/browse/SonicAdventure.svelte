@@ -9,6 +9,7 @@
   import { playMusic } from "$lib/music/player.svelte.js";
   import Dialog from "$components/ui/Dialog.svelte";
   import Cover from "./Cover.svelte";
+  import VoiceButton from "$components/ui/VoiceButton.svelte";
 
   /**
    * Sonic Adventure: pick two tracks, and the queue walks from one to the
@@ -88,6 +89,7 @@
       <!-- svelte-ignore a11y_autofocus -->
       <input type="search" bind:value={text} placeholder="Find a track…" autocomplete="off" autofocus />
       {#if searching}<span class="spinner sm"></span>{/if}
+      <VoiceButton bind:value={text} label="Find a track" />
     </label>
     <div class="results" role="listbox" aria-label="Tracks">
       {#each results as track (track.id)}

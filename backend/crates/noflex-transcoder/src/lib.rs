@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 use noflex_core::ids::MediaFileId;
 
+pub mod audio;
 pub mod decision;
 pub mod encoder;
 pub mod explain;
@@ -31,6 +32,10 @@ pub mod segmented;
 pub mod spawn;
 pub mod subtitles;
 
+pub use audio::{
+    AudioContainer, AudioDecisionError, AudioDeliveryPlan, AudioFormatSupport,
+    AudioPlaybackOptions, AudioQuality, AudioRoute, Gapless, decide_audio,
+};
 pub use decision::{
     AudioCodecSupport, AudioPlan, ClientCapabilities, DecideOptions, DirectPlayProfile, HlsProfile,
     HlsSegmentContainer, PlaybackDecision, PlaybackRoute, TranscodePlan, VersionRank,

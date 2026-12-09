@@ -30,6 +30,10 @@ bitflags! {
         /// The viewer turned dialogue boost on, for a device that can't
         /// shape the sound itself, so the server filters it.
         const DialogueBoost                = 1 << 13;
+        const AudioSampleRateNotSupported  = 1 << 14;
+        const AudioBitDepthNotSupported    = 1 << 15;
+        /// The audio is above the quality the client asked for.
+        const AudioBitrateExceedsLimit     = 1 << 16;
 
         /// Reasons that force the video stream to be re-encoded.
         const VIDEO = Self::VideoCodecNotSupported.bits()
@@ -45,7 +49,10 @@ bitflags! {
         /// Reasons that force the audio stream to be re-encoded.
         const AUDIO = Self::AudioCodecNotSupported.bits()
             | Self::AudioChannelsNotSupported.bits()
-            | Self::DialogueBoost.bits();
+            | Self::DialogueBoost.bits()
+            | Self::AudioSampleRateNotSupported.bits()
+            | Self::AudioBitDepthNotSupported.bits()
+            | Self::AudioBitrateExceedsLimit.bits();
     }
 }
 
@@ -66,6 +73,9 @@ pub enum TranscodeReason {
     SubtitleBurnIn,
     AudioTrackChosen,
     DialogueBoost,
+    AudioSampleRateNotSupported,
+    AudioBitDepthNotSupported,
+    AudioBitrateExceedsLimit,
 }
 
 /// Bit order is the order `codes()`/`describe()` report in.
@@ -139,6 +149,21 @@ const TABLE: &[(TranscodeReasons, TranscodeReason, &str)] = &[
         TranscodeReasons::DialogueBoost,
         TranscodeReason::DialogueBoost,
         "dialogue boost is on",
+    ),
+    (
+        TranscodeReasons::AudioSampleRateNotSupported,
+        TranscodeReason::AudioSampleRateNotSupported,
+        "audio sample rate exceeds client max",
+    ),
+    (
+        TranscodeReasons::AudioBitDepthNotSupported,
+        TranscodeReason::AudioBitDepthNotSupported,
+        "audio bit depth exceeds client max",
+    ),
+    (
+        TranscodeReasons::AudioBitrateExceedsLimit,
+        TranscodeReason::AudioBitrateExceedsLimit,
+        "audio above the quality chosen",
     ),
 ];
 

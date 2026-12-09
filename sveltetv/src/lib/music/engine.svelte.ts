@@ -12,7 +12,7 @@
 // out on whatever plays sound here.
 
 import type { ClientCapabilities } from "$codecs";
-import { formatLabel, outputLine, type AudioFormatSupport } from "$music/delivery";
+import { formatLabel, formatsFor, gaplessPossible, outputLine, type AudioFormatSupport } from "$music/delivery";
 import { maxBoostDb } from "$music/eq";
 import type { TransitionPlan } from "$music/fades";
 import { gainLabel, inAlbumOrder, level, needsLimiter, type Level } from "$music/leveling";
@@ -82,7 +82,7 @@ function ensureDecks(): Promise<{ decks: Decks; formats: () => AudioFormatSuppor
   platform ??= (async () => {
     const made = __TARGET__ === "android" && (globalThis as any).NoFlexHost?.musicStart
       ? await import("./exoDecks.js").then(({ ExoDecks, EXO_FORMATS }) => ({ decks: new ExoDecks() as Decks, formats: () => EXO_FORMATS }))
-      : await Promise.all([import("./htmlDecks.js"), import("$music/support"), import("$music/delivery")]).then(([{ HtmlDecks }, { probeSupport }, { formatsFor, gaplessPossible }]) => ({
+      : await Promise.all([import("./htmlDecks.js"), import("$music/support")]).then(([{ HtmlDecks }, { probeSupport }]) => ({
         decks: new HtmlDecks() as Decks,
         formats: () => { const support = probeSupport(); return formatsFor(support, gaplessPossible(support)); },
       }));

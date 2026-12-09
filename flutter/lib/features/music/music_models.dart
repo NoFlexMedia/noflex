@@ -314,6 +314,14 @@ List<QueueEntry> renumbered(List<QueueEntry> items) => [
     ),
 ];
 
+/// The guest DJs to choose from, in the picker's order.
+final guestDjs = [
+  GGuestDj.FRIENDLY,
+  GGuestDj.DEEP_CUTS,
+  GGuestDj.ECLECTIC,
+  GGuestDj.TIME_MACHINE,
+];
+
 /// Who a guest DJ is, as the picker names them.
 String djLabel(GGuestDj dj) => switch (dj) {
   GGuestDj.FRIENDLY => 'Friendly',

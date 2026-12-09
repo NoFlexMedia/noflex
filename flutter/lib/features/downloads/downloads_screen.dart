@@ -24,6 +24,11 @@ import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../browse/work_browser.dart';
 import '../player/playback_service.dart';
+import '../../widgets/nf_chip.dart';
+import '../music/music_service.dart';
+import '../music/ui/kept_music.dart';
+import '../music/ui/music_bar.dart';
+import '../music/ui/offline_music.dart';
 import 'download_models.dart';
 import 'downloads_service.dart';
 import 'leave_account.dart';
@@ -38,8 +43,12 @@ class DownloadsScreen extends SignalWidget {
   @override
   Widget build(BuildContext context) {
     final downloads = getIt<DownloadsService>();
-    final items = [...downloads.items.value]
-      ..sort((a, b) => b.addedAt.compareTo(a.addedAt));
+    // Music's tracks are listed by what was kept: an album, a playlist.
+    final items = [
+      for (final item in downloads.items.value)
+        if (item.work.kind != 'TRACK') item,
+    ]..sort((a, b) => b.addedAt.compareTo(a.addedAt));
+    final music = downloads.music.value.sources;
     final session = getIt<SessionService>();
     final recommendationsOn = session.device.value?.smartDownloads ?? false;
     final usedBytes = downloads.usedBytes.value;
@@ -151,7 +160,7 @@ class DownloadsScreen extends SignalWidget {
               ),
             ),
           ],
-          if (items.isEmpty && followed.isEmpty)
+          if (items.isEmpty && followed.isEmpty && music.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
               child: NfState(
@@ -174,6 +183,10 @@ class DownloadsScreen extends SignalWidget {
             if (active.isNotEmpty) ...[
               _Heading('In progress', gutter),
               _ItemList(items: active, allowKeep: !offline),
+            ],
+            if (music.isNotEmpty) ...[
+              _Heading('Music', gutter),
+              const SliverToBoxAdapter(child: KeptMusicList()),
             ],
             // Each kind under its own words: ready to watch, read or listen.
             for (final use in OfflineUse.values)
@@ -656,12 +669,68 @@ class DownloadSettingsScreen extends SignalWidget {
 }
 
 /// The app without the server: what's downloaded, and a way back.
-class OfflineShell extends StatelessWidget {
+/// With the server away from the start: downloads, and the music on the
+/// device, which plays here as anywhere.
+class OfflineShell extends StatefulWidget {
   const OfflineShell({super.key});
 
   @override
-  Widget build(BuildContext context) =>
-      const Scaffold(body: DownloadsScreen(offline: true));
+  State<OfflineShell> createState() => _OfflineShellState();
+}
+
+class _OfflineShellState extends State<OfflineShell> {
+  final _music = signal(false);
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: SignalBuilder(
+        builder: (context) {
+          // Without music kept, there's only Downloads to show.
+          if (getIt<DownloadsService>().music.value.sources.isEmpty) {
+            return const DownloadsScreen(offline: true);
+          }
+          return Column(
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  context.gutter,
+                  8,
+                  context.gutter,
+                  0,
+                ),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    NfChip(
+                      'Downloads',
+                      size: NfChipSize.regular,
+                      selected: !_music.value,
+                      onTap: () => _music.value = false,
+                    ),
+                    NfChip(
+                      'Music',
+                      icon: PhosphorIconsRegular.musicNotes,
+                      size: NfChipSize.regular,
+                      selected: _music.value,
+                      onTap: () => _music.value = true,
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: _music.value
+                    ? const OfflineMusicView()
+                    : const DownloadsScreen(offline: true),
+              ),
+              if (getIt.isRegistered<MusicService>()) const MusicBar(),
+            ],
+          );
+        },
+      ),
+    ),
+  );
 }
 
 class OfflineServerBanner extends StatelessWidget {

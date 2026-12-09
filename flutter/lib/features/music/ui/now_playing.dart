@@ -590,7 +590,7 @@ class _QueueModes extends SignalWidget {
       subtitle: 'Slips picks in between your tracks',
       selected: current?.name ?? off,
       options: [
-        for (final dj in GGuestDj.values)
+        for (final dj in guestDjs)
           NfOption(dj.name, djLabel(dj), detail: djDetail(dj)),
         const NfOption(off, 'No DJ'),
       ],

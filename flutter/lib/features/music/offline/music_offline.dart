@@ -27,6 +27,7 @@ import '../../../graphql/queries/__generated__/music_transition.req.gql.dart';
 import '../../../graphql/queries/__generated__/play_queue.req.gql.dart';
 import '../../../graphql/queries/__generated__/play_queue_position.req.gql.dart';
 import '../../../graphql/queries/__generated__/report_progress.req.gql.dart';
+import '../../../graphql/queries/__generated__/server_info.req.gql.dart';
 import '../../../graphql/queries/__generated__/set_favorite.req.gql.dart';
 import '../../../graphql/queries/__generated__/set_rating.req.gql.dart';
 import '../../../graphql/queries/__generated__/start_audio_session.req.gql.dart';
@@ -110,13 +111,56 @@ class MusicOffline {
     };
   });
 
+  /// The server stopped answering while the app was open; probed until it
+  /// does again.
+  final away = signal(false);
+
   /// Whether the server can be reached, as far as the app knows.
   late final online = computed(
     () =>
         _network.online.value &&
         _session.reachable.value &&
-        _session.phase.value == AppPhase.app,
+        _session.phase.value == AppPhase.app &&
+        !away.value,
   );
+
+  Timer? _probe;
+
+  /// The socket dropping is the first sign the server went away; a request
+  /// that can't reach it settles it, and one that can brings music back.
+  void _watchServer() {
+    _stops.add(
+      effect(() {
+        final open = _graphql.socketOpen.value;
+        final phase = _session.phase.value;
+        untracked(() {
+          _probe?.cancel();
+          if (open || phase != AppPhase.app) {
+            away.value = false;
+            return;
+          }
+          _probe = Timer.periodic(const Duration(seconds: 8), (_) {
+            unawaited(_ask());
+          });
+          unawaited(_ask());
+        });
+      }),
+    );
+  }
+
+  Future<void> _ask() async {
+    try {
+      await _graphql.run(
+        GServerInfoReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
+      );
+      away.value = false;
+    } on ServerUnreachable {
+      away.value = true;
+    } on Exception {
+      // Answered, if not well: it's there.
+      away.value = false;
+    }
+  }
 
   /// Works kept as a whole (albums, artists, playlists, a track on its
   /// own), by id: what a Download button reflects.
@@ -145,6 +189,7 @@ class MusicOffline {
   void start() {
     if (_started) return;
     _started = true;
+    _watchServer();
     _stops.add(
       effect(() {
         final now = online.value;
@@ -169,6 +214,7 @@ class MusicOffline {
       stop();
     }
     _timer?.cancel();
+    _probe?.cancel();
   }
 
   // ---- keeping ----------------------------------------------------------------
@@ -367,9 +413,7 @@ class MusicOffline {
   Future<({String title, List<MusicTrack> tracks})> _tracksOf(
     GPlayQueueSourceInput source,
   ) async {
-    final made = await _graphql.run(
-      GCreatePlayQueueReq((b) => b.vars.source.replace(source)),
-    );
+    final made = await _graphql.run(_queueOf(source));
     final queue = made.createPlayQueue;
     try {
       return (title: queue.title, tracks: await _readQueue(queue.id));
@@ -377,6 +421,15 @@ class MusicOffline {
       unawaited(_forget(queue.id));
     }
   }
+
+  GCreatePlayQueueReq _queueOf(GPlayQueueSourceInput source) =>
+      GCreatePlayQueueReq(
+        (b) => b.vars
+          ..source.replace(source)
+          ..shuffle = false
+          ..repeat = GRepeatMode.OFF
+          ..autoplay = false,
+      );
 
   Future<List<MusicTrack>> _readQueue(String id) async {
     final tracks = <MusicTrack>[];
@@ -417,9 +470,7 @@ class MusicOffline {
     GPlayQueueSourceInput station,
     int targetMs,
   ) async {
-    final made = await _graphql.run(
-      GCreatePlayQueueReq((b) => b.vars.source.replace(station)),
-    );
+    final made = await _graphql.run(_queueOf(station));
     final queue = made.createPlayQueue;
     try {
       var tracks = await _readQueue(queue.id);
@@ -799,6 +850,8 @@ class MusicOffline {
         return;
       } on SessionExpired {
         return;
+      } on ServerUnreachable {
+        away.value = true;
       } on Exception {
         // Kept below.
       }

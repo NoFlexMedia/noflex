@@ -9,6 +9,7 @@ import 'package:noflex/app.dart';
 import 'package:noflex/di.dart';
 import 'package:noflex/features/downloads/download_models.dart';
 import 'package:noflex/features/downloads/downloads_service.dart';
+import 'package:noflex/features/music/offline/music_manifest.dart';
 import 'package:noflex/features/home/home_service.dart';
 import 'package:noflex/features/setup/library_setup.dart';
 import 'package:noflex/features/photos/locked/locked_folder.dart';
@@ -43,6 +44,9 @@ const _account = StoredAccount(
 );
 
 class _Downloads extends Fake implements DownloadsService {
+  @override
+  final music = signal(MusicManifest.empty);
+
   @override
   final items = signal([
     OfflineItem(

@@ -7,6 +7,7 @@ import 'package:noflex/features/detail/work_actions.dart';
 import 'package:noflex/features/downloads/download_models.dart';
 import 'package:noflex/features/downloads/downloads_screen.dart';
 import 'package:noflex/features/downloads/downloads_service.dart';
+import 'package:noflex/features/music/offline/music_manifest.dart';
 import 'package:noflex/graphql/queries/fragments/__generated__/device_fields.data.gql.dart';
 import 'package:noflex/models/work.dart';
 import 'package:noflex/services/nav_service.dart';
@@ -31,6 +32,9 @@ const _followed = DownloadSeriesSubscription(
 );
 
 class _Downloads extends Fake implements DownloadsService {
+  @override
+  final music = signal(MusicManifest.empty);
+
   _Downloads(
     List<OfflineItem> kept, [
     List<DownloadSeriesSubscription> followed = const [],

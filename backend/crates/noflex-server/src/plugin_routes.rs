@@ -452,7 +452,12 @@ mod tests {
         };
         let key = generate_api_key().unwrap();
         storage
-            .create_api_key(user.id, "ingress", &hash_api_key(&key))
+            .create_api_key(
+                user.id,
+                "ingress",
+                &hash_api_key(&key),
+                noflex_storage::domain::ApiKeyScope::Full,
+            )
             .await
             .unwrap();
         let jwt = test_jwt();
@@ -518,7 +523,12 @@ mod tests {
         };
         let key = generate_api_key().unwrap();
         storage
-            .create_api_key(user.id, "ingress", &hash_api_key(&key))
+            .create_api_key(
+                user.id,
+                "ingress",
+                &hash_api_key(&key),
+                noflex_storage::domain::ApiKeyScope::Full,
+            )
             .await
             .unwrap();
         let request = |with_credentials: bool| {
@@ -695,7 +705,12 @@ mod tests {
         };
         let key = generate_api_key().unwrap();
         let key_id = storage
-            .create_api_key(user.id, "ingress", &hash_api_key(&key))
+            .create_api_key(
+                user.id,
+                "ingress",
+                &hash_api_key(&key),
+                noflex_storage::domain::ApiKeyScope::Full,
+            )
             .await
             .unwrap()
             .id;
@@ -738,7 +753,12 @@ mod tests {
         };
         let key = generate_api_key().unwrap();
         storage
-            .create_api_key(user.id, "ingress", &hash_api_key(&key))
+            .create_api_key(
+                user.id,
+                "ingress",
+                &hash_api_key(&key),
+                noflex_storage::domain::ApiKeyScope::Full,
+            )
             .await
             .unwrap();
         let app = routes(registry, test_jwt(), storage);
@@ -789,7 +809,12 @@ mod tests {
         };
         let key = generate_api_key().unwrap();
         storage
-            .create_api_key(user.id, "ingress", &hash_api_key(&key))
+            .create_api_key(
+                user.id,
+                "ingress",
+                &hash_api_key(&key),
+                noflex_storage::domain::ApiKeyScope::Full,
+            )
             .await
             .unwrap();
         let app = routes(registry.clone(), test_jwt(), storage.clone());

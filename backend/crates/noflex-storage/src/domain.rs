@@ -2668,6 +2668,43 @@ pub struct ApiKey {
     pub created_at: OffsetDateTime,
     /// `None` while the key is active; `Some` stamps the revocation.
     pub revoked_at: Option<OffsetDateTime>,
+    pub scope: ApiKeyScope,
+    /// When it last let something in, to the minute; `None` if never.
+    pub last_used_at: Option<OffsetDateTime>,
+}
+
+/// What an API key opens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ApiKeyScope {
+    /// Everything its owner may do.
+    #[default]
+    Full,
+    /// Only a music client's API (OpenSubsonic): browsing and playing
+    /// music and the owner's own listening. GraphQL and every other route
+    /// refuse it, so a key typed into a music app opens nothing else.
+    Music,
+}
+
+impl ApiKeyScope {
+    /// The stored spelling.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Music => "music",
+        }
+    }
+
+    /// The scope a stored spelling names; anything unknown is the narrower
+    /// [`Self::Music`].
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        match text {
+            "full" => Self::Full,
+            _ => Self::Music,
+        }
+    }
 }
 
 /// A pending device-linking request (Plex-PIN-style). `user_id` is

@@ -2505,9 +2505,15 @@ impl Storage for TursoStore {
         user_id: UserId,
         name: &str,
         key_hash: &str,
+        scope: noflex_storage::domain::ApiKeyScope,
     ) -> StorageResult<ApiKey> {
         transact!(self, Lane::Concurrent, |conn| repo::api_keys::create(
-            conn, user_id, name, key_hash
+            conn, user_id, name, key_hash, scope
+        ))
+    }
+    async fn touch_api_key(&self, id: ApiKeyId, at: OffsetDateTime) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| repo::api_keys::touch(
+            conn, id, at
         ))
     }
     async fn api_key_by_hash(&self, key_hash: &str) -> StorageResult<Option<ApiKey>> {

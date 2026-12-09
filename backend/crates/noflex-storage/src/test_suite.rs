@@ -3280,7 +3280,12 @@ async fn api_key_lifecycle<S: Storage + ?Sized>(store: &S) {
     store.upsert_user(&user).await.expect("upsert user");
 
     let key = store
-        .create_api_key(user.id, "automation", "hash-api-key-lifecycle")
+        .create_api_key(
+            user.id,
+            "automation",
+            "hash-api-key-lifecycle",
+            crate::domain::ApiKeyScope::Full,
+        )
         .await
         .expect("create api key");
     assert_eq!(key.user_id, user.id);
@@ -3368,7 +3373,12 @@ async fn user_delete_cascades_api_keys<S: Storage + ?Sized>(store: &S) {
     store.upsert_user(&user).await.expect("upsert user");
 
     store
-        .create_api_key(user.id, "doomed", "hash-api-key-cascade")
+        .create_api_key(
+            user.id,
+            "doomed",
+            "hash-api-key-cascade",
+            crate::domain::ApiKeyScope::Full,
+        )
         .await
         .expect("create api key");
 

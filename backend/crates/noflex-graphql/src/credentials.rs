@@ -110,6 +110,7 @@ impl CredentialsMutation {
         &self,
         ctx: &Context<'_>,
         name: String,
+        #[graphql(default)] scope: noflex_storage::domain::ApiKeyScope,
     ) -> async_graphql::Result<CreatedApiKey> {
         let principal = authed_principal(ctx)?;
         if name.trim().is_empty() {
@@ -119,7 +120,7 @@ impl CredentialsMutation {
         let key = noflex_auth::generate_api_key().map_err(gql_err)?;
         let key_hash = noflex_auth::hash_api_key(&key);
         let api_key = storage
-            .create_api_key(principal.user_id, &name, &key_hash)
+            .create_api_key(principal.user_id, &name, &key_hash, scope)
             .await
             .map_err(gql_err)?;
         Ok(CreatedApiKey { key, api_key })

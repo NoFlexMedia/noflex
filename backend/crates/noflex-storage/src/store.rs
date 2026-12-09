@@ -1876,7 +1876,12 @@ pub trait Storage: Send + Sync + 'static {
         user_id: UserId,
         name: &str,
         key_hash: &str,
+        scope: crate::domain::ApiKeyScope,
     ) -> StorageResult<ApiKey>;
+
+    /// Record that key `id` let something in at `at`. Writes at most once a
+    /// minute per key, so a busy client costs no write per request.
+    async fn touch_api_key(&self, id: ApiKeyId, at: OffsetDateTime) -> StorageResult<()>;
 
     /// Resolve a key by its SHA-256 hex hash. Revoked keys ARE returned
     /// — keeping the revocation check in exactly one place (the caller

@@ -655,6 +655,27 @@ type ApiKey {
 	`None` while the key is active; `Some` stamps the revocation.
 	"""
 	revokedAt: DateTime
+	scope: ApiKeyScope!
+	"""
+	When it last let something in, to the minute; `None` if never.
+	"""
+	lastUsedAt: DateTime
+}
+
+"""
+What an API key opens.
+"""
+enum ApiKeyScope {
+	"""
+	Everything its owner may do.
+	"""
+	FULL
+	"""
+	Only a music client's API (OpenSubsonic): browsing and playing
+	music and the owner's own listening. GraphQL and every other route
+	refuse it, so a key typed into a music app opens nothing else.
+	"""
+	MUSIC
 }
 
 """
@@ -5044,7 +5065,7 @@ type Mutation {
 	Mint an API key for the calling user. The plaintext `key`
 	appears in this response and nowhere else, ever.
 	"""
-	createApiKey(name: String!): CreatedApiKey!
+	createApiKey(name: String!, scope: ApiKeyScope! = FULL): CreatedApiKey!
 	"""
 	Revoke an API key. Returns it, stamped with `revokedAt`, or null
 	when the id was unknown or already revoked. Non-admins can only

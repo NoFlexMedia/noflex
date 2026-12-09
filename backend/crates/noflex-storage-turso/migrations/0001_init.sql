@@ -763,7 +763,12 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created_at TEXT NOT NULL,
     -- NULL = active. Revocation keeps the row for audit; callers check
     -- revoked_at on a hash hit.
-    revoked_at TEXT
+    revoked_at TEXT,
+    -- `full` for the whole API, `music` for a music client's API alone
+    -- (`noflex_storage::domain::ApiKeyScope`).
+    scope      TEXT NOT NULL DEFAULT 'full',
+    -- When it last let something in, to the minute.
+    last_used_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS api_keys_user ON api_keys(user_id);

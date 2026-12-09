@@ -20,7 +20,7 @@ use noflex_core::{
     SessionId, UserId,
     providers::{AuthCredentials, AuthProvider, AuthVerdict},
 };
-use noflex_storage::Storage;
+use noflex_storage::{Storage, domain::ApiKeyScope};
 use sha2::Digest;
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -444,6 +444,47 @@ pub fn generate_api_key() -> Result<String, AuthError> {
 }
 
 /// SHA-256 hex of an API key — the lookup key stored on the key row.
+/// Why a key didn't let a music client in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MusicKeyRefusal {
+    /// Unknown, revoked, or its owner is gone.
+    Invalid,
+}
+
+/// The user `key` lets into a music client's API: any active key, full or
+/// music-scoped. Records the use.
+///
+/// # Errors
+/// [`MusicKeyRefusal::Invalid`] for an unknown or revoked key, or one whose
+/// owner no longer exists. A storage failure reads the same, so a client
+/// can't tell a fault from a wrong key.
+pub async fn user_for_music_key(
+    storage: &dyn Storage,
+    key: &str,
+) -> Result<noflex_storage::User, MusicKeyRefusal> {
+    let Ok(Some(api_key)) = storage.api_key_by_hash(&hash_api_key(key)).await else {
+        return Err(MusicKeyRefusal::Invalid);
+    };
+    if api_key.revoked_at.is_some() {
+        return Err(MusicKeyRefusal::Invalid);
+    }
+    let Ok(Some(user)) = storage.get_user(api_key.user_id).await else {
+        return Err(MusicKeyRefusal::Invalid);
+    };
+    touch(storage, &api_key).await;
+    Ok(user)
+}
+
+/// Stamp a key's use; a failure only loses the stamp.
+async fn touch(storage: &dyn Storage, key: &noflex_storage::domain::ApiKey) {
+    if let Err(error) = storage
+        .touch_api_key(key.id, OffsetDateTime::now_utc())
+        .await
+    {
+        tracing::debug!(key = %key.id, %error, "api key use not recorded");
+    }
+}
+
 pub fn hash_api_key(key: &str) -> String {
     sha256_hex(key)
 }
@@ -674,9 +715,11 @@ async fn principal_from_api_key(storage: &dyn Storage, key: &str) -> Principal {
     let Ok(Some(api_key)) = storage.api_key_by_hash(&hash).await else {
         return Principal::default();
     };
-    if api_key.revoked_at.is_some() {
+    // A music-only key opens a music client's API and nothing else.
+    if api_key.revoked_at.is_some() || api_key.scope != ApiKeyScope::Full {
         return Principal::default();
     }
+    touch(storage, &api_key).await;
     let Ok(Some(user)) = storage.get_user(api_key.user_id).await else {
         return Principal::default();
     };
@@ -854,7 +897,12 @@ mod tests {
     async fn make_api_key(store: &TursoStore, user_id: UserId) -> (String, ApiKey) {
         let key = generate_api_key().unwrap();
         let row = store
-            .create_api_key(user_id, "test", &hash_api_key(&key))
+            .create_api_key(
+                user_id,
+                "test",
+                &hash_api_key(&key),
+                noflex_storage::domain::ApiKeyScope::Full,
+            )
             .await
             .expect("create api key");
         (key, row)
@@ -1272,6 +1320,45 @@ mod tests {
         headers.insert("X-Api-Key", key.parse().unwrap());
         let p = principal_from_headers(&headers, &cfg, &store).await;
         assert!(!p.is_authenticated());
+    }
+
+    #[tokio::test]
+    async fn a_music_key_opens_only_a_music_client_s_api() {
+        let store = temp_storage().await;
+        let cfg = JwtConfig::dev(TEST_SECRET).expect("JWT config");
+        let user = test_user("listener", false);
+        store.upsert_user(&user).await.expect("upsert user");
+        let key = generate_api_key().unwrap();
+        let row = store
+            .create_api_key(
+                user.id,
+                "phone",
+                &hash_api_key(&key),
+                noflex_storage::domain::ApiKeyScope::Music,
+            )
+            .await
+            .expect("create");
+
+        let mut headers = HeaderMap::new();
+        headers.insert("X-Api-Key", key.parse().unwrap());
+        let p = principal_from_headers(&headers, &cfg, &store).await;
+        assert!(!p.is_authenticated(), "GraphQL and the rest refuse it");
+
+        let opened = user_for_music_key(&store, &key).await.expect("music opens");
+        assert_eq!(opened.id, user.id);
+        let used = store.get_api_key(row.id).await.unwrap().unwrap();
+        assert!(used.last_used_at.is_some(), "its use is recorded");
+
+        // A full key works there too; a revoked or unknown one never does.
+        let (full, _) = make_api_key(&store, user.id).await;
+        assert!(user_for_music_key(&store, &full).await.is_ok());
+        assert!(store.revoke_api_key(row.id).await.unwrap());
+        assert_eq!(
+            user_for_music_key(&store, &key).await.unwrap_err(),
+            MusicKeyRefusal::Invalid
+        );
+        let unknown = generate_api_key().unwrap();
+        assert!(user_for_music_key(&store, &unknown).await.is_err());
     }
 
     #[tokio::test]

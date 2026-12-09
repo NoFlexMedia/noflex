@@ -32,7 +32,7 @@ members = [
 [workspace.dependencies]
 # Same single-wit-bindgen rule as the shipped plugins: a second copy in
 # the dep tree would duplicate `cabi_realloc_wit_bindgen_*` symbols.
-wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async", "async-spawn"] }
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc", "bitflags", "async", "async-spawn"] }
 
 [profile.release]
 debug = true

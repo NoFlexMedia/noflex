@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 # See noflex-metadata-tmdb for why this must stay a single direct
 # wit-bindgen dep with exactly these features.
-wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }
 
 # The `[embedding_model]` table of the plugin's config; pure Rust, and also
 # behind the host-runnable unit tests in `spec.rs`.

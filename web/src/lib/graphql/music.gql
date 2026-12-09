@@ -124,6 +124,13 @@ query TrackFiles($edition: ID!) @cache(policy: NetworkOnly) {
   }
 }
 
+# A track's waveform, asked for only where one is drawn (what's playing, a
+# download being kept): the first ask has the server start reading it, and
+# answers null until it has.
+query TrackWaveform($edition: ID!) @cache(policy: NetworkOnly) {
+  mediaFiles(editionId: $edition) { id waveform { peaks rms durationMs } }
+}
+
 query TrackTags($work: ID!) @cache(policy: CacheOrNetwork) {
   work(id: $work) {
     id

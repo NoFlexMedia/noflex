@@ -45,6 +45,8 @@ export interface StoredTrack {
   delivery: any;
   loudness: any;
   tags: any;
+  /** Its `MusicWaveform`, for the seek bar; null where the server had none. */
+  waveform?: { peaks: number[]; rms: number[]; durationMs: number } | null;
   runtimeMs: number | null;
   state: TrackState;
   bytes: number;

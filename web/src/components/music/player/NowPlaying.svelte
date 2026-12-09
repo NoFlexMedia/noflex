@@ -37,6 +37,7 @@
   import Heart from "$components/music/Heart.svelte";
   import Art from "./Art.svelte";
   import TransportButton from "./TransportButton.svelte";
+  import WaveformBar from "./WaveformBar.svelte";
   import DevicesPanel from "./DevicesPanel.svelte";
   import LyricsPanel from "./LyricsPanel.svelte";
   import QueuePanel from "./QueuePanel.svelte";
@@ -64,11 +65,6 @@
     return () => { stale = true; };
   });
 
-  // ---- the scrubber ----------------------------------------------------------------
-  let dragging = $state(null);
-  let shown = $derived(dragging ?? music.positionMs);
-  function scrub(event) { dragging = Number(event.currentTarget.value); }
-  function release(event) { seek(Number(event.currentTarget.value)); dragging = null; }
 
   // ---- panels ------------------------------------------------------------------------
   let panel = $state(null);
@@ -144,8 +140,8 @@
         </div>
 
         <div class="scrub">
-          <input type="range" min="0" max={Math.max(1, music.durationMs)} step="1000" value={shown} oninput={scrub} onchange={release} aria-label="Position" aria-valuetext="{timecode(shown)} of {timecode(music.durationMs)}" />
-          <div class="times tabular"><span>{timecode(shown)}</span><span>−{timecode(Math.max(0, music.durationMs - shown))}</span></div>
+          <WaveformBar />
+          <div class="times tabular"><span>{timecode(music.positionMs)}</span><span>−{timecode(Math.max(0, music.durationMs - music.positionMs))}</span></div>
         </div>
 
         <div class="transport">

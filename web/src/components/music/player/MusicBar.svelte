@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- The docked music bar (DESIGN.md Music): the art, title and artist, play or
-     pause and next, with a hairline of progress along its top edge. It sits at
+     pause and next, with the track's waveform filling along its top edge. It sits at
      the foot of the sidebar's column, or above the phone bar; a tap (or a swipe
      up) opens Now playing. The sidebar collapsed to a rail keeps just the art. -->
 <script>
@@ -11,12 +11,12 @@
   import { motionMs, sidebar } from "$lib/ui.svelte.js";
   import Art from "./Art.svelte";
   import TransportButton from "./TransportButton.svelte";
+  import WaveformBar from "./WaveformBar.svelte";
 
   /** `sidebar`: in the sidebar's column; `phone`: over the phone bar. */
   let { placement = "sidebar" } = $props();
 
   let track = $derived(music.current?.track);
-  let progress = $derived(music.durationMs ? Math.min(1, music.positionMs / music.durationMs) : 0);
   let rail = $derived(placement === "sidebar" && sidebar.collapsed);
   let artist = $derived(track?.musicTrack?.artistCredit ?? "");
 
@@ -34,7 +34,7 @@
 
 {#if track}
   <div class="bar {placement}" class:rail class:hidden={music.expanded} role="region" aria-label="Music: {track.title}" onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
-    <span class="line" aria-hidden="true"><span style:transform="scaleX({progress})"></span></span>
+    <span class="line"><WaveformBar compact /></span>
     <button class="who" onclick={open} aria-label="Open Now playing: {track.title}{artist ? ` by ${artist}` : ''}">
       <span class="thumb">
         {#key music.current?.itemId}<span class="cover" transition:fade={{ duration: motionMs(320) }}><Art work={track} size={rail ? 44 : 40} /></span>{/key}
@@ -59,8 +59,8 @@
 <style>
   .bar { position: relative; display: flex; align-items: center; gap: 6px; padding: 8px 6px 8px 8px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--line); overflow: hidden; transition: opacity var(--t), transform var(--t) var(--ease-out); touch-action: pan-x; }
   .bar.hidden { opacity: 0; pointer-events: none; transform: translateY(10px); }
-  .line { position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--surface-2); }
-  .line span { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform 300ms linear; }
+  .line { position: absolute; left: 0; right: 0; top: 0; z-index: 1; }
+  .rail .line { display: none; }
   .who { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; border-radius: var(--r-s); transition: transform var(--t-release) var(--ease-spring); }
   .who:active { transform: scale(var(--press)); transition-duration: var(--t-press); }
   .thumb { position: relative; flex: none; width: 40px; height: 40px; border-radius: var(--r-xs); overflow: hidden; box-shadow: var(--shadow-1); }

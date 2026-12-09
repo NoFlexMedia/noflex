@@ -6,7 +6,7 @@
 // listens. All of it goes through `source`, one object an offline copy
 // replaces wholesale (`useTrackSource`) to play from what's on the device.
 
-import { CachePolicy, MusicTransitionStore, ReportProgressStore, StartMusicSessionStore, TrackEditionsStore, TrackFilesStore, TrackTagsStore } from "$houdini";
+import { CachePolicy, MusicTransitionStore, ReportProgressStore, StartMusicSessionStore, TrackEditionsStore, TrackFilesStore, TrackTagsStore, TrackWaveformStore } from "$houdini";
 import { clientCapabilities } from "$codecs";
 import { request } from "$lib/graphql.js";
 import { stopSession } from "$lib/playback.svelte.js";
@@ -28,6 +28,12 @@ export interface TrackFile {
   local?: { kind: "download" | "cache"; quality: AudioQuality } | null;
 }
 
+/** A track's amplitude along its length (`MusicWaveform`): 200 bins of peak and RMS, 0 to 255. */
+export interface Waveform { peaks: number[]; rms: number[]; durationMs: number }
+
+/** How long the server takes to read a waveform it hadn't: well under this for a five-minute track. */
+const WAVEFORM_RETRY_MS = 1_500;
+
 /** A track ready to play: what's delivered, where from, and the session holding it. */
 export interface Stream {
   sessionId: string | null;
@@ -48,6 +54,8 @@ export interface TrackSource {
   transition(from: string, to: string, maxOverlapMs: number): Promise<TransitionPlan | null>;
   /** A track's progress, as every player reports it; resolves the viewer's data on it when the server answered. */
   report(workId: string, positionMs: number, state: "PLAYING" | "PAUSED" | "STOPPED"): Promise<Record<string, unknown> | null>;
+  /** A track's waveform, or null where there's none yet; ask only for one that's drawn. */
+  waveform(file: TrackFile): Promise<Waveform | null>;
   /** What of `source` can play without the server, while it's away: null when nothing can. */
   local?(from: Record<string, unknown>): Promise<{ title: string; tracks: any[] } | null>;
 }
@@ -102,6 +110,22 @@ export const server: TrackSource = {
   async report(workId, positionMs, state) {
     const result = await request(new ReportProgressStore(), { id: workId, position: Math.max(0, Math.round(positionMs)), state });
     return result?.reportProgress ?? null;
+  },
+
+  async waveform(file) {
+    const { editions } = await request(new TrackEditionsStore(), { work: file.workId }, { policy: CachePolicy.CacheOrNetwork });
+    const edition = editions?.[0]?.id;
+    if (!edition) return null;
+    const read = async (): Promise<Waveform | null> => {
+      const { mediaFiles } = await request(new TrackWaveformStore(), { edition });
+      const found = mediaFiles?.find((each: { id: string }) => each.id === file.mediaFileId) ?? mediaFiles?.[0];
+      return (found?.waveform as Waveform | null) ?? null;
+    };
+    // The first ask starts the read and answers null; one more after it's had time, then the plain bar stands.
+    const first = await read();
+    if (first) return first;
+    await new Promise((resolve) => setTimeout(resolve, WAVEFORM_RETRY_MS));
+    return read();
   },
 };
 

@@ -10,8 +10,9 @@
 // - A source's tracks are what the server's queue of it holds: a queue is
 //   made, read whole and deleted, so an album, an artist or a smart playlist
 //   is kept in exactly the order it plays.
-// - A kept track stores its session's delivery, its loudness and the sweet
-//   fades between it and its neighbours, so it plays offline as it streams.
+// - A kept track stores its session's delivery, its loudness, its waveform
+//   and the sweet fades between it and its neighbours, so it plays offline as
+//   it streams.
 // - Kept sources are read again on start, when the server comes back and
 //   every half hour; a station is kept as it was heard.
 // - Downloads run here, outside any component, a few at a time; what was
@@ -529,7 +530,9 @@ class Offline {
         server.close(stream);
       }
       const album = albumWork ? { id: albumWork.id, title: albumWork.title, artist: albumWork.musicAlbum?.artistCredit ?? "", artistId: albumWork.parentId ?? null, year: albumWork.year ?? null, images: albumWork.images ?? [] } : null;
-      const done: StoredTrack = { ...stored, album, mediaFileId: file.mediaFileId, quality, delivery: kept(stream.delivery), loudness: file.loudness, tags: file.tags, runtimeMs: file.runtimeMs, state: "done", bytes, error: undefined };
+      // Its waveform goes with it, so the seek bar draws offline as online.
+      const waveform = await server.waveform(file).catch(() => null);
+      const done: StoredTrack = { ...stored, album, mediaFileId: file.mediaFileId, quality, delivery: kept(stream.delivery), loudness: file.loudness, tags: file.tags, waveform, runtimeMs: file.runtimeMs, state: "done", bytes, error: undefined };
       if (this.#db !== db || !this.tracks[id]) {
         // Removed while it was on its way.
         await caches.open(keptCacheName(account)).then((cache) => cache.delete(audioKey(id)));
@@ -970,5 +973,12 @@ const offlineSource: TrackSource = {
 
   transition: (from, to, maxOverlapMs) => offline.transition(from, to, maxOverlapMs),
   report: (workId, positionMs, state) => offline.report(workId, positionMs, state),
+  // A download's waveform is kept with it; anything else is the server's to read, while it's there.
+  async waveform(file) {
+    const kept = offline.tracks[file.workId]?.waveform;
+    if (kept) return kept;
+    if (offline.away || !file.mediaFileId) return null;
+    return server.waveform(file).catch(() => null);
+  },
   local: async (from) => (offline.away ? offline.fallback(from) : null),
 };

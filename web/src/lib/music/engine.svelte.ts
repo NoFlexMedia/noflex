@@ -31,7 +31,7 @@ import { maxBoostDb } from "$music/eq";
 import { equalPower, handover, type TransitionPlan } from "$music/fades";
 import { APPENDABLE, locate } from "$music/gapless";
 import { gainLabel, inAlbumOrder, level, needsLimiter, type Level } from "$music/leveling";
-import { playableUrl, prefetch, source, type Stream, type TrackFile } from "$lib/music/media.js";
+import { playableUrl, prefetch, source, type Stream, type TrackFile, type Waveform } from "$lib/music/media.js";
 import { following, preceding } from "$music/order";
 import { Output, type Chain } from "$music/output";
 import { LocalQueue, ServerQueue, snapshotOf, type QueueBackend, type QueueSnapshot } from "$lib/music/queue.js";
@@ -61,7 +61,11 @@ export const music = $state<{
   blocked: boolean;
   /** The device playing this queue when it isn't this browser. */
   remote: string | null;
-}>({ queue: null, items: [], current: null, playing: false, waiting: false, positionMs: 0, durationMs: 0, preparing: null, expanded: false, output: "", fading: false, volume: 1, blocked: false, remote: null });
+  /** How far into the current track is buffered here, ms. */
+  bufferedMs: number;
+  /** The current track's waveform, for the seek bar; null until it's read, or where there's none. */
+  waveform: Waveform | null;
+}>({ queue: null, items: [], current: null, playing: false, waiting: false, positionMs: 0, durationMs: 0, preparing: null, expanded: false, output: "", fading: false, volume: 1, blocked: false, remote: null, bufferedMs: 0, waveform: null });
 
 /** How often the place is reported while playing; a skip or a pause reports at once. */
 const REPORT_MS = 10_000;
@@ -308,6 +312,7 @@ async function start(key: number, offsetMs = 0): Promise<void> {
     return;
   }
   if (token !== generation) return;
+  showWaveform(key);
   const target = deck();
   target.chain.fade.gain.value = 1;
   const element = target.chain.element;
@@ -333,6 +338,20 @@ async function start(key: number, offsetMs = 0): Promise<void> {
 }
 
 const knownSeconds = (done: Lined): number | null => (done.file.runtimeMs ? done.file.runtimeMs / 1000 : null);
+
+/** The track whose waveform is shown or on its way. Queues number their items afresh, so it's the item and the track. */
+let waveformOf: { key: number; track: string | undefined } | null = null;
+
+/** Read the playing track's waveform: only what's playing has one drawn, so only it's asked for. */
+function showWaveform(key: number): void {
+  const track = music.items.find((item) => item.itemId === key)?.track?.id;
+  if (waveformOf?.key === key && waveformOf.track === track) return;
+  const mine = { key, track };
+  waveformOf = mine;
+  music.waveform = null;
+  const pending = lined.get(key);
+  pending?.then((done) => source().waveform(done.file)).then((found) => { if (waveformOf === mine) music.waveform = found; }, () => {});
+}
 
 /**
  * Chrome forgets a position set on a MediaSource before its metadata is in,
@@ -379,10 +398,22 @@ function tick(): void {
   const segment = deck().run?.segments.find((each) => each.key === at.key);
   const length = segment && Number.isFinite(segment.placement.end) ? segment.placement.end - segment.placement.start : deck().file ? deck().chain.element.duration : NaN;
   if (Number.isFinite(length) && length > 0) music.durationMs = length * 1000;
+  music.bufferedMs = bufferedOf(deck(), segment ? segment.placement.start : 0, music.durationMs / 1000);
   const left = music.durationMs / 1000 - at.offset;
   // The spare deck is still fading the last track out until a crossfade finishes.
   if (planned !== music.current.itemId && left < LEAD_S && !finishing) void planNext();
   positionState();
+}
+
+/** How far past the playhead `target` has buffered, as ms into the track starting at `start` and lasting `length` s. */
+function bufferedOf(target: Deck, start: number, length: number): number {
+  const element = target.chain.element;
+  const ranges = element.buffered;
+  const now = element.currentTime;
+  for (let index = 0; index < ranges.length; index++) {
+    if (now >= ranges.start(index) - 0.05 && now <= ranges.end(index) + 0.05) return Math.max(0, Math.min(length, ranges.end(index) - start)) * 1000;
+  }
+  return 0;
 }
 
 /** A gapless run moved on to its next track, or a handover landed. */
@@ -393,7 +424,9 @@ function advance(key: number): void {
   if (previous && previous.itemId !== key) reportTrack(previous, "STOPPED", music.durationMs);
   music.current = item;
   music.positionMs = 0;
+  music.bufferedMs = 0;
   music.durationMs = item.track?.runtimeMs ?? 0;
+  showWaveform(key);
   const done = lined.get(key);
   done?.then((each) => { delivered = each.stream.delivery; describe(); }, () => {});
   backend?.position(key, 0);
@@ -859,7 +892,8 @@ export async function stopMusic(): Promise<void> {
   unfollow = null;
   backend = null;
   stopReporting();
-  Object.assign(music, { queue: null, items: [], current: null, playing: false, waiting: false, positionMs: 0, durationMs: 0, expanded: false, output: "", fading: false, blocked: false });
+  waveformOf = null;
+  Object.assign(music, { queue: null, items: [], current: null, playing: false, waiting: false, positionMs: 0, durationMs: 0, expanded: false, output: "", fading: false, blocked: false, bufferedMs: 0, waveform: null });
   if ("mediaSession" in navigator) {
     navigator.mediaSession.metadata = null;
     navigator.mediaSession.playbackState = "none";
@@ -881,6 +915,10 @@ async function handOver(snapshot: QueueSnapshot, device: string, positionMs?: nu
   stopReporting();
   music.playing = false;
   music.remote = device;
+  // The device elsewhere has the track; here the bar is plain.
+  waveformOf = null;
+  music.waveform = null;
+  music.bufferedMs = 0;
   adopt(snapshot, new ServerQueue(snapshot));
   music.current = snapshot.items.find((item) => item.itemId === snapshot.currentItemId) ?? snapshot.items[0] ?? null;
   describe();

@@ -270,5 +270,10 @@
 {#if typing}
   {@const ask = typing}
   <KeyboardSheet title={ask.title} detail={ask.detail} placeholder={ask.placeholder} max={200}
-    onDone={(text) => { typing = null; if (text.trim()) ask.done(text.trim()); }} onDismiss={() => { typing = null; }} />
+    onDone={(text) => {
+      // Read before the sheet goes: `ask` follows `typing`, which is about to be null.
+      const done = ask.done;
+      typing = null;
+      if (text.trim()) done(text.trim());
+    }} onDismiss={() => { typing = null; }} />
 {/if}

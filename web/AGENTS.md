@@ -132,6 +132,16 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - Book files are fetched only from the server (`MediaFile.fileUrl`, six hours); never hand a book's bytes or URL to anything else.
 - **The shelf (`BookShelf`) pages in the server's order**: `works` sorted `AUTHOR_ASC` or `SERIES_ASC` for Books, `bookGroups` for Series and Authors (`sortName` heads an author by surname). Never read a whole library to sort or group it in the browser.
 
+## Music
+
+- **Tracks, albums and artists play through `$lib/music/player.svelte.ts`, never `Player`**: pages import only that facade (`music`, `playMusic`, `enqueue`, `startRadio`, …); `playTitle` routes music kinds there. The engine (`engine.svelte.ts`) works through the server's play queue (`queue.ts`), follows its `playQueue` subscription, and reports `playQueuePosition` on every skip and every ten seconds, which is what refills radios and autoplay and lets the guest DJ pick.
+- **Gapless joins are one MediaSource run** (`run.ts`), each track's fMP4 (or Chrome's bare MP3) placed by `gapless.ts` from the delivery's delay, padding and length. Where a browser's MSE path drops more or less than that, `lateSamples` corrects it, from measurements joining a continuous 10 Hz tone across tracks: re-measure before changing it, and add an engine only from a measurement.
+- A sweet fade is the server's plan (`musicTransition`) carried out on the AudioContext's clock on the other deck (`fades.ts`); never invent a fade on the client.
+- **Where a track's sound comes from is `source()` in `$lib/music/media.ts`**, one object (`useTrackSource`) an offline copy replaces; `LocalQueue` plays a list of tracks without a server queue.
+- The browser mixes at one rate through its own output: the output line (`outputLine`) says when a track is resampled and never claims bit-perfect output.
+- Music settings are per viewer in `localStorage` (`settings.svelte.ts`), loaded by the layout; call `applySettings()` after changing them.
+- A dev server exposes the engine as `window.__music` for driving and measuring it headlessly; builds leave it out.
+
 ## Playback
 
 The player's design (theater dim, mini player, touch, the upright page, subtitles) is in [`DESIGN.md`](../DESIGN.md#the-player).

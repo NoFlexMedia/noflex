@@ -10,7 +10,7 @@
 
   let art = $derived(mix.artwork.slice(0, 4));
   let busy = $derived(music.preparing === mix.key);
-  const play = () => (mix.radio ? startRadio(mix.radio) : playMusic({ works: mix.tracks }));
+  const play = () => (mix.radio ? startRadio(mix.radio, { key: mix.key }) : playMusic({ works: mix.tracks }, { key: mix.key }));
 </script>
 
 <button class="mix" onclick={play} disabled={busy} aria-label="Play {mix.title}, {mix.subtitle}">

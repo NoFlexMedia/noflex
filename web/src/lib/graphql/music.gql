@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# A track as a row draws it: number, title, performers, length.
+fragment MusicTrackRow on Work {
+  ...WorkCard
+  musicTrack { artistCredit hasLyrics artists { role artist { id title } } }
+}
+
+# An album as a square card draws it.
+fragment MusicAlbumCard on Work {
+  ...WorkCard
+  musicAlbum { artistCredit albumType compilation originalYear }
+}
+
+# ---- play queues ---------------------------------------------------------------------
+
+fragment PlayQueueFields on PlayQueue {
+  id
+  title
+  source
+  shuffle
+  repeat
+  autoplay
+  radio
+  dj
+  currentItemId
+  currentIndex
+  positionMs
+  version
+  length
+  updatedAt
+  items(first: 200) { itemId index origin track { ...MusicTrackRow } }
+}
+
+# What Resume shows of a queue: its name and the track it's on.
+fragment PlayQueueSummary on PlayQueue {
+  id
+  title
+  radio
+  length
+  positionMs
+  currentItemId
+  updatedAt
+  items(first: 8) { itemId track { ...WorkCard } }
+}
+
+# Resume on Music's home: the viewer's queues, most recently played first.
+query MyPlayQueues {
+  myPlayQueues(first: 12) @list(name: "MyPlayQueues") { ...PlayQueueSummary }
+}
+
+query PlayQueue($id: ID!) @cache(policy: NetworkOnly) {
+  playQueue(id: $id) { ...PlayQueueFields }
+}
+
+subscription PlayQueueUpdates($id: ID!) {
+  playQueue(id: $id) { ...PlayQueueFields }
+}
+
+mutation CreatePlayQueue($source: PlayQueueSourceInput!, $start: ID, $startIndex: Int, $shuffle: Boolean!, $repeat: RepeatMode!, $autoplay: Boolean!) {
+  createPlayQueue(source: $source, startWorkId: $start, startIndex: $startIndex, shuffle: $shuffle, repeat: $repeat, autoplay: $autoplay) { ...PlayQueueFields }
+}
+
+mutation PlayQueueAdd($id: ID!, $source: PlayQueueSourceInput!, $placement: QueuePlacement!, $version: Int) {
+  playQueueAdd(id: $id, source: $source, placement: $placement, version: $version) { ...PlayQueueFields }
+}
+
+mutation PlayQueueRemove($id: ID!, $items: [Int!]!, $version: Int) {
+  playQueueRemove(id: $id, itemIds: $items, version: $version) { ...PlayQueueFields }
+}
+
+mutation PlayQueueMove($id: ID!, $item: Int!, $after: Int, $version: Int) {
+  playQueueMove(id: $id, itemId: $item, afterItemId: $after, version: $version) { ...PlayQueueFields }
+}
+
+mutation PlayQueueClearUpcoming($id: ID!, $version: Int) {
+  playQueueClearUpcoming(id: $id, version: $version) { ...PlayQueueFields }
+}
+
+mutation PlayQueueSetShuffle($id: ID!, $shuffle: Boolean!, $version: Int) {
+  playQueueSetShuffle(id: $id, shuffle: $shuffle, version: $version) { ...PlayQueueFields }
+}
+
+mutation PlayQueueSetRepeat($id: ID!, $repeat: RepeatMode!, $version: Int) {
+  playQueueSetRepeat(id: $id, repeat: $repeat, version: $version) { ...PlayQueueFields }
+}
+
+mutation PlayQueueSetAutoplay($id: ID!, $autoplay: Boolean!, $version: Int) {
+  playQueueSetAutoplay(id: $id, autoplay: $autoplay, version: $version) { ...PlayQueueFields }
+}
+
+mutation PlayQueueSetDj($id: ID!, $dj: GuestDj, $version: Int) {
+  playQueueSetDj(id: $id, dj: $dj, version: $version) { ...PlayQueueFields }
+}
+
+# Moving within an item doesn't change the queue, so only where it is comes back.
+mutation PlayQueuePosition($id: ID!, $item: Int!, $position: Int!) {
+  playQueuePosition(id: $id, itemId: $item, positionMs: $position) { id currentItemId currentIndex positionMs version }
+}
+
+mutation DeletePlayQueue($id: ID!) {
+  deletePlayQueue(id: $id) { id @PlayQueue_delete }
+}
+
+# ---- playing a track -----------------------------------------------------------------------
+
+query TrackEditions($work: ID!) @cache(policy: CacheOrNetwork) {
+  editions(workId: $work) { id runtimeMs }
+}
+
+# Loudness lands after a scan, so it's read fresh each time a track is lined up.
+query TrackFiles($edition: ID!) @cache(policy: NetworkOnly) {
+  mediaFiles(editionId: $edition) {
+    id
+    editionId
+    loudness { integratedLufs truePeakDb trackGainDb albumGainDb albumTruePeakDb durationMs leadSilenceMs trailSilenceMs }
+  }
+}
+
+query TrackTags($work: ID!) @cache(policy: CacheOrNetwork) {
+  work(id: $work) {
+    id
+    musicTrack { replayGain { trackGainDb trackPeak albumGainDb albumPeak } }
+  }
+}
+
+mutation StartMusicSession($media: ID!, $capabilities: ClientCapabilities!, $audio: AudioPlaybackOptions!) {
+  startPlaybackSession(mediaFileId: $media, capabilities: $capabilities, audio: $audio) {
+    sessionId
+    url
+    audio {
+      url
+      route
+      container
+      codec
+      sampleRate
+      channels
+      bitDepth
+      lossless
+      bitrateBps
+      encoderDelaySamples
+      paddingSamples
+      durationSamples
+      transcodeReasons { code description }
+      source { codec sampleRate channels bitDepth bitrateBps }
+    }
+  }
+}
+
+query MusicTransition($from: ID!, $to: ID!, $maxOverlap: Int!) @cache(policy: CacheOrNetwork) {
+  musicTransition(from: $from, to: $to, maxOverlapMs: $maxOverlap) { mode outgoingEndMs fadeOutStartMs incomingStartMs fadeInMs overlapMs }
+}
+
+query TrackLyrics($id: ID!) @cache(policy: CacheOrNetwork) {
+  trackLyrics(id: $id) { synced source lines { startMs text } }
+}
+
+# ---- Connect ---------------------------------------------------------------------------------
+
+mutation CastQueueToDevice($device: ID!, $queue: ID!, $position: Int) {
+  castQueueToDevice(deviceId: $device, queueId: $queue, positionMs: $position) { ...ConnectDeviceFields }
+}

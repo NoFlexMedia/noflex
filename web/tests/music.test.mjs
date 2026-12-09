@@ -2,8 +2,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { joins, locate, mimeType, place, settle } from "../src/lib/music/gapless.ts";
+import { joins, lateSamples, locate, mimeType, place, settle } from "../src/lib/music/gapless.ts";
 import { equalPower, handover } from "../src/lib/music/fades.ts";
+import { following, preceding, sections } from "../src/lib/music/order.ts";
 import { gainLabel, inAlbumOrder, level, needsLimiter } from "../src/lib/music/leveling.ts";
 import { BANDS, bandSetup, FLAT, maxBoostDb, normalize, peakingDb, presetOf, PRESETS, response } from "../src/lib/music/eq.ts";
 import { formatLabel, formatsFor, networkOf, outputLine } from "../src/lib/music/delivery.ts";
@@ -50,6 +51,16 @@ test("tracks share a SourceBuffer only when it takes the next type", () => {
   assert.equal(mimeType("FMP4", "FLAC"), 'audio/mp4; codecs="fLaC"');
   assert.equal(mimeType("FMP4", "AAC"), 'audio/mp4; codecs="mp4a.40.2"');
   assert.equal(mimeType("MP3", "MP3"), "audio/mpeg");
+});
+
+test("Chrome's appended MP3 and Opus are placed as measured, other engines at the server's word", () => {
+  assert.equal(lateSamples("chromium", "MP3", "MP3", 1105), -529);
+  assert.equal(lateSamples("chromium", "FMP4", "OPUS", 312), -312);
+  assert.equal(lateSamples("chromium", "FMP4", "AAC", 1024), 0);
+  assert.equal(lateSamples("gecko", "MP3", "MP3", 1105), 0);
+  const placed = place(mp3, 20, null, lateSamples("chromium", "MP3", "MP3", 1105));
+  near(placed.timestampOffset, 20 - 576 / 44_100);
+  assert.equal(placed.appendWindowStart, 20);
 });
 
 test("a run's clock maps to the track playing", () => {
@@ -208,4 +219,27 @@ test("the output line says what's really playing and never bit-perfect", () => {
   assert.ok(!outputLine(flac, { outputRate: 96_000 }).includes("bit-perfect"));
   assert.equal(formatLabel({ codec: "MP3", lossless: false, bitrateBps: 320_000 }), "MP3 320");
   assert.equal(formatLabel({ codec: "FLAC", lossless: true, sampleRate: 88_200, bitDepth: 24 }), "FLAC 24/88.2");
+});
+
+// ---- the queue's order ---------------------------------------------------------------------------
+
+const items = [1, 2, 3, 4, 5].map((itemId, index) => ({ itemId, index, origin: itemId === 3 || itemId === 4 ? "ADDED" : "SOURCE", track: { id: `t${itemId}` } }));
+
+test("the next and previous items follow repeat", () => {
+  assert.equal(following(items, 2, "OFF").itemId, 3);
+  assert.equal(following(items, 5, "OFF"), null);
+  assert.equal(following(items, 5, "ALL").itemId, 1);
+  assert.equal(following(items, 2, "ONE").itemId, 2, "repeating one plays it again");
+  assert.equal(following(items, 1, "OFF", 2).itemId, 3, "two ahead, for lining up");
+  assert.equal(preceding(items, 1, "OFF"), null);
+  assert.equal(preceding(items, 1, "ALL").itemId, 5);
+  assert.equal(preceding(items, 3, "OFF").itemId, 2);
+});
+
+test("the queue reads as played, playing next, and the rest of the source", () => {
+  const parts = sections(items, 2);
+  assert.deepEqual(parts.played.map((item) => item.itemId), [1]);
+  assert.deepEqual(parts.next.map((item) => item.itemId), [3, 4], "what the listener added sits under Playing next");
+  assert.deepEqual(parts.rest.map((item) => item.itemId), [5]);
+  assert.deepEqual(sections(items, 4).next.map((item) => item.itemId), [], "only additions right after the current track");
 });

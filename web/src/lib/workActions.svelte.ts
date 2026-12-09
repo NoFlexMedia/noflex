@@ -24,6 +24,7 @@ import type { CachePolicies } from "houdini/runtime";
 import { clientCapabilities } from "$codecs";
 import { versionLabel } from "$format";
 import { listen } from "$lib/audiobook.svelte.js";
+import { isMusic, playWork as playMusicWork } from "$lib/music/player.svelte.js";
 import { markWords } from "$lib/books.js";
 import { openReport, reporting } from "$lib/reports.svelte.js";
 import { addToCollection } from "$lib/collections.js";
@@ -92,6 +93,11 @@ export async function playTitle(work: any, options: PlayOptions = {}): Promise<v
   }
   if (work.kind === "AUDIO_BOOK" && !work.server) {
     await listen(work, { editionId: options.editionId, fromStart: options.fromStart, positionMs: options.positionMs });
+    return;
+  }
+  // Tracks, albums and artists play through the music player, never the video player.
+  if (isMusic(work) && !work.server) {
+    await playMusicWork(work);
     return;
   }
   if (work.server) activateServer(work.server.id);

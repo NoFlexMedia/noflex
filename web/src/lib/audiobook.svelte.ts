@@ -14,6 +14,7 @@ import { pickImage, sized } from "$lib/images.js";
 import { player, startSession, stopSession } from "$lib/playback.svelte.js";
 import { app } from "$lib/session.svelte.js";
 import { attachStream } from "$lib/photos/stream.js";
+import { registerAudio, takeAudio } from "$lib/audioFocus.js";
 import { mediaUrl } from "$lib/tokens.js";
 import { transport } from "$lib/transport.svelte.js";
 import { toast } from "$lib/ui.svelte.js";
@@ -179,6 +180,7 @@ export async function listen(work: any, options: ListenOptions = {}): Promise<bo
     audiobook.positionMs = Math.min(start, Math.max(0, total - 1000));
     audiobook.expanded = !options.positionMs;
     applyRate(clampSpeed(userData?.playbackSpeed ?? app.playbackPrefs.audiobookSpeed ?? SPEED_DEFAULT));
+    takeAudio("audiobook");
     wanted = true;
     await playFrom(audiobook.positionMs);
     return true;
@@ -240,6 +242,7 @@ export function resume(): void {
   if (!audiobook.current) return;
   // Video and a book don't play over each other.
   if (player.current) transport.current?.stop();
+  takeAudio("audiobook");
   wanted = true;
   const target = deck();
   if (!target.part) { void playFrom(audiobook.positionMs); return; }
@@ -483,7 +486,9 @@ function updateSession(): void {
   try { session.setPositionState({ duration, position: Math.min(duration, Math.max(0, (audiobook.positionMs - start) / 1000)), playbackRate: audiobook.rate }); } catch { /* an old browser's stricter checks */ }
 }
 
-if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+/** Answer the lock screen's keys; music takes them while it plays. */
+function claimMediaSession(): void {
+  if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
   const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
     ["play", () => resume()],
     ["pause", () => pause()],
@@ -498,3 +503,6 @@ if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
     try { navigator.mediaSession.setActionHandler(action, (details) => { if (audiobook.current) handler(details); }); } catch { /* not offered here */ }
   }
 }
+
+claimMediaSession();
+registerAudio("audiobook", { pause: () => { if (audiobook.playing || wanted) pause(); }, claim: claimMediaSession });

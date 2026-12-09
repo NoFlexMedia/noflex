@@ -40,6 +40,24 @@ export function containerTrimsDelay(container: string): boolean {
   return container === "FMP4";
 }
 
+/**
+ * Samples a browser's MSE path plays of a track before its first real one,
+ * beyond what `encoderDelaySamples` (as the container leaves it) accounts
+ * for, when the track is appended after another in the same SourceBuffer;
+ * negative where it drops more. Measured in Chrome 158 by joining a
+ * continuous 10 Hz tone across tracks: an appended MP3 (`audio/mpeg`) starts
+ * 529 samples in (its decoder's lag, which the delay counts, is already
+ * gone), and Opus in fMP4 loses its pre-skip twice, to the edit list and the
+ * decoder. AAC's edit list and FLAC are exact. Other engines are taken at the
+ * server's word.
+ */
+export function lateSamples(engine: string, container: string, codec: string, encoderDelaySamples: number): number {
+  if (engine !== "chromium") return 0;
+  if (container === "MP3") return -529;
+  if (container === "FMP4" && codec === "OPUS") return -encoderDelaySamples;
+  return 0;
+}
+
 /** The containers a SourceBuffer takes. Whole-file FLAC, Ogg and M4A aren't appendable. */
 export const APPENDABLE = new Set(["FMP4", "MP3", "ADTS"]);
 
@@ -62,11 +80,12 @@ export function mimeType(container: string, codec: string): string | null {
 /**
  * Place a track whose first real sample plays at `at` on the run's clock.
  * Without `durationSamples` the length is `knownS` (the measured length, say)
- * or open until the track's bytes are all in (`settle`).
+ * or open until the track's bytes are all in (`settle`). `late` corrects
+ * the delivery's delay for what the browser does (`lateSamples`).
  */
-export function place(track: Samples, at: number, knownS: number | null = null): Placement {
+export function place(track: Samples, at: number, knownS: number | null = null, late = 0): Placement {
   const rate = track.sampleRate > 0 ? track.sampleRate : 48_000;
-  const delay = containerTrimsDelay(track.container) ? 0 : track.encoderDelaySamples / rate;
+  const delay = ((containerTrimsDelay(track.container) ? 0 : track.encoderDelaySamples) + late) / rate;
   const length = track.durationSamples != null && track.durationSamples > 0 ? track.durationSamples / rate : knownS != null && knownS > 0 ? knownS : Infinity;
   return { timestampOffset: at - delay, appendWindowStart: at, appendWindowEnd: at + length, start: at, end: at + length };
 }

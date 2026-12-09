@@ -13,7 +13,7 @@ import { attempt } from "$lib/ui.svelte.js";
 
 /** `via` names the route that reaches a device other than through the server, such as a Cast session. */
 export type RemoteDevice = ConnectDeviceFields$data & { heardAt: number; via?: string };
-export type Control = "PLAY" | "PAUSE" | "SEEK" | "STOP";
+export type Control = "PLAY" | "PAUSE" | "SEEK" | "STOP" | "NEXT" | "PREVIOUS" | "SKIP_TO" | "SET_VOLUME";
 
 /** How a device the server doesn't know of is played on and steered, so it shares the picker and the bar. */
 export interface Route {
@@ -106,8 +106,11 @@ class Connect {
     return sent !== null;
   }
 
-  /** Steer the device that's playing. The control answers at once; the device's word follows. */
-  async control(device: RemoteDevice, action: Control, positionMs?: number): Promise<void> {
+  /**
+   * Steer the device that's playing. The control answers at once; the device's word follows.
+   * `item` is the queue item `SKIP_TO` plays, `volume` (0 to 1) what `SET_VOLUME` sets.
+   */
+  async control(device: RemoteDevice, action: Control, positionMs?: number, item?: number, volume?: number): Promise<void> {
     const route = device.via ? this.routes.get(device.via) : undefined;
     if (route) return route.control(device, action, positionMs);
     const playback = device.playback;
@@ -115,10 +118,11 @@ class Connect {
     if (action === "STOP") this.devices = this.devices.map((item) => (item.device.id === device.device.id ? { ...item, playback: null } : item));
     if (playback && action !== "STOP") {
       const state = action === "PAUSE" ? "PAUSED" : action === "PLAY" ? "PLAYING" : playback.state;
-      const position = action === "SEEK" && positionMs !== undefined ? positionMs : this.position(device);
-      this.#replace({ ...device, playback: { ...playback, state, positionMs: position } });
+      const position = action === "SEEK" && positionMs !== undefined ? positionMs : ["NEXT", "PREVIOUS", "SKIP_TO"].includes(action) ? 0 : this.position(device);
+      const changed = { ...playback, state, positionMs: position, ...(action === "SKIP_TO" && item != null ? { queueItemId: item } : {}), ...(action === "SET_VOLUME" && volume != null ? { volume } : {}) };
+      this.#replace({ ...device, playback: changed });
     }
-    const sent = await attempt(() => request(new ControlDeviceStore(), { device: device.device.id, action, position: positionMs ?? null }));
+    const sent = await attempt(() => request(new ControlDeviceStore(), { device: device.device.id, action, position: positionMs ?? null, item: item ?? null, volume: volume ?? null }));
     if (sent) this.#replace(sent.controlDevice);
   }
 }

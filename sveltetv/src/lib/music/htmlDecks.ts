@@ -175,7 +175,9 @@ export class HtmlDecks implements Decks {
     if (offsetMs) startAtOnceLoaded(target.chain.element, offsetMs / 1000);
     output.setLevel(target.chain, track.gainDb);
     output.setLimiter(track.limiter);
-    if (play && generation === this.#generation) await this.play();
+    // Not awaited: an element's play() settles only once sound starts, and a stalled
+    // stream would hold up whoever started it; its events say how it goes.
+    if (play && generation === this.#generation) void this.play();
   }
 
   append(next: DeckTrack): boolean {

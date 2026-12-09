@@ -4,7 +4,17 @@
 // while it's open, so a command from the viewer's other devices steers it as the
 // keyboard does.
 
-export interface DeviceState { workId: string; state: "PLAYING" | "PAUSED" | "BUFFERING"; positionMs: number; durationMs: number | null }
+export interface DeviceState {
+  workId: string;
+  state: "PLAYING" | "PAUSED" | "BUFFERING";
+  positionMs: number;
+  durationMs: number | null;
+  /** The play queue being worked through and the item playing, for music. */
+  queueId?: string | null;
+  queueItemId?: number | null;
+  /** Output volume, 0 to 1, where the player can say. */
+  volume?: number | null;
+}
 
 export interface Transport {
   play(): void;

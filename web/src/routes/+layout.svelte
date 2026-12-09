@@ -9,7 +9,7 @@
   import { cast } from "$lib/cast.svelte.js";
   import { connect } from "$lib/connect.svelte.js";
   import { player } from "$lib/playback.svelte.js";
-  import { useReceiver } from "$lib/receiver.svelte.js";
+  import { reportSoon, useReceiver } from "$lib/receiver.svelte.js";
   import { followReports, loadReporting } from "$lib/reports.svelte.js";
   import { followRequests, loadDiscovery } from "$lib/requests.svelte.js";
   import { app, start } from "$lib/session.svelte.js";
@@ -68,6 +68,8 @@
   $effect(() => { musicSettings.load(app.viewer?.id); });
   // Music playing on another device follows what that device reports.
   $effect(() => { connect.devices; connect.now; if (music.remote) untrack(followRemote); });
+  // The viewer's other devices hear at once when music here starts, stops or moves on.
+  $effect(() => { music.playing; music.current?.itemId; untrack(reportSoon); });
 
   onNavigate((navigation) => {
     const from = navigation.from?.url.pathname ?? "";

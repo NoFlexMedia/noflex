@@ -11,15 +11,20 @@ import 'package:ferry/ferry.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../graphql/__generated__/schema.schema.gql.dart';
+import '../../di.dart';
+import '../../graphql/queries/__generated__/cast_queue_to_device.req.gql.dart';
 import '../../graphql/queries/__generated__/cast_to_device.req.gql.dart';
 import '../../graphql/queries/__generated__/connect_device_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/control_device.req.gql.dart';
+import '../../graphql/queries/__generated__/play_queue_position.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/connect_device_fields.data.gql.dart';
 import '../../models/work.dart';
 import '../../services/device_identity.dart';
 import '../../services/graphql.dart';
 import '../../services/session.dart';
 import '../../services/toast_service.dart';
+import '../music/music_models.dart';
+import '../music/music_service.dart';
 
 /// What another device is playing, as it last said.
 class RemotePlayback {
@@ -28,6 +33,9 @@ class RemotePlayback {
     required this.positionMs,
     this.durationMs,
     this.work,
+    this.queueId,
+    this.queueItemId,
+    this.volume,
   });
 
   final GDevicePlayState state;
@@ -35,13 +43,26 @@ class RemotePlayback {
   final int? durationMs;
   final WorkSummary? work;
 
-  RemotePlayback copyWith({GDevicePlayState? state, int? positionMs}) =>
-      RemotePlayback(
-        state: state ?? this.state,
-        positionMs: positionMs ?? this.positionMs,
-        durationMs: durationMs,
-        work: work,
-      );
+  /// The play queue it works through, for Next and Previous to step along.
+  final String? queueId;
+  final int? queueItemId;
+
+  /// From 0 to 1, where the device can say.
+  final double? volume;
+
+  RemotePlayback copyWith({
+    GDevicePlayState? state,
+    int? positionMs,
+    double? volume,
+  }) => RemotePlayback(
+    state: state ?? this.state,
+    positionMs: positionMs ?? this.positionMs,
+    durationMs: durationMs,
+    work: work,
+    queueId: queueId,
+    queueItemId: queueItemId,
+    volume: volume ?? this.volume,
+  );
 }
 
 /// How a device is steered: through the server, or over Cast from here.
@@ -79,6 +100,9 @@ class RemoteDevice {
               positionMs: playback.positionMs,
               durationMs: playback.durationMs,
               work: work == null ? null : WorkSummary.fromCard(work),
+              queueId: playback.queueId,
+              queueItemId: playback.queueItemId,
+              volume: playback.volume,
             ),
     );
   }
@@ -126,6 +150,10 @@ abstract interface class RemoteRoute {
     int? positionMs,
   });
 }
+
+/// What [ConnectService.castQueue] says of a Cast device chosen for music.
+const castQueueRefusal =
+    'Music plays here: Cast devices don’t take queues yet.';
 
 class ConnectService {
   ConnectService({
@@ -315,12 +343,82 @@ class ConnectService {
     return sent != null;
   }
 
+  /// Hand music's [queue] to the chosen device, which plays its current item
+  /// from [positionMs] (else from where the queue was left). False plays it
+  /// here: nothing is chosen, or a Cast device, which takes no queue.
+  Future<bool> castQueue(PlayQueueState queue, {int? positionMs}) async {
+    final device = target.peek();
+    if (device == null) return false;
+    if (device.via == RemoteVia.cast) {
+      _toasts.show(castQueueRefusal);
+      return false;
+    }
+    return _sendQueue(device, queue, positionMs: positionMs);
+  }
+
+  /// The music playing here goes on on [device], from where it is, and stops
+  /// here once the device has it.
+  Future<void> moveMusicTo(RemoteDevice device) async {
+    final music = getIt<MusicService>();
+    final queue = music.queue.peek();
+    if (queue == null) return;
+    if (device.via == RemoteVia.cast) {
+      _toasts.show(castQueueRefusal);
+      return;
+    }
+    final itemId = music.currentItemId.peek();
+    final sent = await _sendQueue(
+      device,
+      itemId == null ? queue : queue.withCurrent(itemId),
+      positionMs: music.position.peek(),
+      itemId: itemId,
+    );
+    if (sent) {
+      setTarget(device.id);
+      await music.close();
+    }
+  }
+
+  Future<bool> _sendQueue(
+    RemoteDevice device,
+    PlayQueueState queue, {
+    int? positionMs,
+    int? itemId,
+  }) async {
+    final sent = await _toasts.attempt(() async {
+      // The device plays the queue's current item, so it's told first where
+      // this one is.
+      if (itemId != null) {
+        await _graphql.run(
+          GPlayQueuePositionReq(
+            (b) => b.vars
+              ..id = queue.id
+              ..item = itemId
+              ..position = positionMs ?? 0,
+          ),
+        );
+      }
+      return _graphql.run(
+        GCastQueueToDeviceReq(
+          (b) => b.vars
+            ..device = device.id
+            ..queue = queue.id
+            ..position = positionMs,
+        ),
+      );
+    });
+    if (sent != null) _replace(sent.castQueueToDevice);
+    return sent != null;
+  }
+
   /// Steer the device that's playing. The control answers at once; the
   /// device's word follows.
   Future<void> control(
     RemoteDevice device,
     GDeviceControl action, {
     int? positionMs,
+    int? queueItemId,
+    double? volume,
   }) async {
     if (device.via == RemoteVia.cast) {
       return castRoute?.control(device, action, positionMs: positionMs);
@@ -341,6 +439,7 @@ class ConnectService {
           positionMs: action == GDeviceControl.SEEK && positionMs != null
               ? positionMs
               : position(device),
+          volume: action == GDeviceControl.SET_VOLUME ? volume : null,
         ),
       );
     }
@@ -350,7 +449,9 @@ class ConnectService {
           (b) => b.vars
             ..device = device.id
             ..action = action
-            ..position = positionMs,
+            ..position = positionMs
+            ..item = queueItemId
+            ..volume = volume,
         ),
       ),
     );

@@ -8,6 +8,9 @@ fragment ConnectDeviceFields on ConnectDevice {
     state
     positionMs
     durationMs
+    queueId
+    queueItemId
+    volume
     work { ...WorkCard }
   }
 }

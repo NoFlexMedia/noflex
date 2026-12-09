@@ -5,6 +5,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
+import '../../services/nav_service.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../theme.dart';
 import '../../utils/device_icon.dart';
@@ -43,6 +44,7 @@ class _RemoteBarState extends State<RemoteBar> {
       final at = connect.position(device);
       final shown = _scrub.value ?? at.toDouble();
       final compact = MediaQuery.sizeOf(context).width < 560;
+      final queued = playback.queueId != null;
       void seek(int to) => connect.control(
         device,
         GDeviceControl.SEEK,
@@ -113,7 +115,16 @@ class _RemoteBarState extends State<RemoteBar> {
                       ],
                     ),
                   ),
-                  if (!compact)
+                  // A queue steps by track, as music's own transport does.
+                  if (queued)
+                    NfIconButton(
+                      icon: PhosphorIconsFill.skipBack,
+                      label: 'Previous',
+                      size: 40,
+                      onPressed: () =>
+                          connect.control(device, GDeviceControl.PREVIOUS),
+                    )
+                  else if (!compact)
                     NfIconButton(
                       glyph: SkipGlyph(
                         seconds: _skipBack ~/ 1000,
@@ -160,7 +171,15 @@ class _RemoteBarState extends State<RemoteBar> {
                             : GDeviceControl.PLAY,
                       ),
                     ),
-                  if (!compact)
+                  if (queued)
+                    NfIconButton(
+                      icon: PhosphorIconsFill.skipForward,
+                      label: 'Next',
+                      size: 40,
+                      onPressed: () =>
+                          connect.control(device, GDeviceControl.NEXT),
+                    )
+                  else if (!compact)
                     NfIconButton(
                       glyph: SkipGlyph(
                         seconds: _skipForward ~/ 1000,
@@ -169,6 +188,13 @@ class _RemoteBarState extends State<RemoteBar> {
                       label: 'Forward ${_skipForward ~/ 1000} seconds',
                       size: 40,
                       onPressed: () => seek(at + _skipForward),
+                    ),
+                  if (playback.volume != null && !compact)
+                    NfIconButton(
+                      icon: _volumeIcon(playback.volume!),
+                      label: 'Volume on ${device.name}',
+                      size: 40,
+                      onPressed: () => _chooseVolume(device),
                     ),
                   if (device.via == RemoteVia.cast)
                     NfIconButton(
@@ -225,5 +251,58 @@ class _RemoteBarState extends State<RemoteBar> {
         ),
       );
     },
+  );
+}
+
+IconData _volumeIcon(double volume) => volume <= 0
+    ? PhosphorIconsRegular.speakerSimpleX
+    : volume < 0.5
+    ? PhosphorIconsRegular.speakerSimpleLow
+    : PhosphorIconsRegular.speakerSimpleHigh;
+
+/// The device's volume on a slider, sent as it settles.
+Future<void> _chooseVolume(RemoteDevice device) async {
+  final connect = getIt<ConnectService>();
+  final level = signal(device.playback?.volume ?? 1.0);
+  await getIt<NavService>().openSheet<void>(
+    (context) => Padding(
+      padding: const EdgeInsets.fromLTRB(22, 20, 22, 28),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Volume on ${device.name}', style: NfType.sectionTitle),
+          const SizedBox(height: 12),
+          SignalBuilder(
+            builder: (context) => Row(
+              children: [
+                Icon(_volumeIcon(level.value), size: 20, color: NfColors.text2),
+                Expanded(
+                  child: Slider(
+                    value: level.value,
+                    activeColor: NfColors.accent,
+                    inactiveColor: NfColors.surface3,
+                    onChanged: (value) => level.value = value,
+                    onChangeEnd: (value) => connect.control(
+                      device,
+                      GDeviceControl.SET_VOLUME,
+                      volume: value,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 40,
+                  child: Text(
+                    '${(level.value * 100).round()}%',
+                    textAlign: TextAlign.end,
+                    style: NfType.caption,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
   );
 }

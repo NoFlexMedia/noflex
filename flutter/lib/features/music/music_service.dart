@@ -233,12 +233,14 @@ class MusicService implements MediaSessionSource {
   }
 
   /// One of the listener's queues, from where it was left (or [positionMs],
-  /// at [itemId]), as a resume or a device handing it over.
+  /// at [itemId]), as a resume or a device handing it over. [here] plays it
+  /// on this device whatever Connect has chosen, as a queue sent here must.
   Future<void> resumeQueue(
     String queueId, {
     int? itemId,
     int? positionMs,
     bool play = true,
+    bool here = false,
   }) async {
     try {
       final data = await _graphql.run(
@@ -252,7 +254,7 @@ class MusicService implements MediaSessionSource {
       if (found == null) throw const ApiError('That queue is gone.');
       var state = queueStateOf(found, found.items);
       if (itemId != null) state = state.withCurrent(itemId);
-      if (await _castQueue(state, positionMs: positionMs)) return;
+      if (!here && await _castQueue(state, positionMs: positionMs)) return;
       await _load(
         state,
         positionMs: positionMs ?? (itemId == null ? state.positionMs : 0),

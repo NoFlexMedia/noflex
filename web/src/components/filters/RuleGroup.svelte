@@ -12,9 +12,10 @@
 
   /**
    * One group of conditions. `editor` owns the tree: every change goes through it.
-   * `depth` is 0 for the outermost; `facets` is what `RuleRow` offers.
+   * `depth` is 0 for the outermost; `facets` is what `RuleRow` offers, and
+   * `fields` which of the filter's fields (the video ones when left out).
    */
-  let { group, editor, depth = 0, facets, loading } = $props();
+  let { group, editor, depth = 0, facets, loading, fields = undefined } = $props();
 
   const MAX_DEPTH = 3;
   const MODES = [
@@ -52,9 +53,9 @@
           {/if}
         {/if}
         {#if item.kind === "group"}
-          <RuleGroup group={item} {editor} depth={depth + 1} {facets} {loading} />
+          <RuleGroup group={item} {editor} depth={depth + 1} {facets} {loading} {fields} />
         {:else}
-          <RuleRow rule={item} {editor} {facets} {loading} />
+          <RuleRow rule={item} {editor} {facets} {loading} {fields} />
         {/if}
       </div>
     {/each}

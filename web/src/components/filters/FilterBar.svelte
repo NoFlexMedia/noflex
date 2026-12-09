@@ -10,7 +10,7 @@
   import { fade, slide } from "svelte/transition";
   import { page } from "$app/state";
   import { graphql } from "$houdini";
-  import { FIELDS, fieldOf, operatorOf, valueLabel } from "$lib/filterFields.js";
+  import { fieldOf, fieldsFor, operatorOf, valueLabel } from "$lib/filterFields.js";
   import { fetchQuery } from "$lib/graphql.js";
   import { servers } from "$lib/servers.svelte.js";
   import { app, SAVED_FILTERS_KEY } from "$lib/session.svelte.js";
@@ -68,12 +68,13 @@
   }
 
   // ---- Simple filters ----
+  const FIELDS_SHOWN = fieldsFor("video");
   let added = $state([]);
   let openPill = $state("");
   // A linked server's titles aren't this administrator's to fix.
   let manageable = $derived(app.viewer?.isAdmin && !servers.active);
-  let pills = $derived(FIELDS.filter((field) => field.quick || (field.admin && manageable) || added.includes(field.facet) || (meant?.items ?? []).some((item) => item.facet === field.facet)));
-  let moreFields = $derived(FIELDS.filter((field) => !pills.includes(field)));
+  let pills = $derived(FIELDS_SHOWN.filter((field) => field.quick || (field.admin && manageable) || added.includes(field.facet) || (meant?.items ?? []).some((item) => item.facet === field.facet)));
+  let moreFields = $derived(FIELDS_SHOWN.filter((field) => !pills.includes(field)));
   let moreOpen = $state(false);
   // Follows the thumb; the rule only changes where it lands, not on every step of the way.
   let ratingPreview = $state(null);

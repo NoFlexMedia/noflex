@@ -4,15 +4,15 @@
   import Minus from "phosphor-svelte/lib/Minus";
   import { Popover } from "bits-ui";
   import { slide } from "svelte/transition";
-  import { FIELDS, fieldOf, operatorOf, valueLabel } from "$lib/filterFields.js";
+  import { fieldOf, fieldsFor, operatorOf, valueLabel } from "$lib/filterFields.js";
   import { prefersReducedMotion } from "$lib/ui.svelte.js";
   import Select from "$components/ui/Select.svelte";
   import FacetPicker from "./FacetPicker.svelte";
 
-  /** One condition: field, operator, value. `editor` owns the tree. */
-  let { rule, editor, facets, loading } = $props();
+  /** One condition: field, operator, value. `editor` owns the tree; `fields` are the ones it may pick. */
+  let { rule, editor, facets, loading, fields = fieldsFor("video") } = $props();
 
-  const FIELD_ITEMS = FIELDS.map((field) => ({ value: field.facet, label: field.label, group: field.section }));
+  let fieldItems = $derived(fields.map((field) => ({ value: field.facet, label: field.label, group: field.section })));
 
   let field = $derived(fieldOf(rule.facet));
   let operator = $derived(operatorOf(field, rule.op));
@@ -28,7 +28,7 @@
 
 <div class="rule" transition:slide={{ duration: motion }}>
   <div class="cells">
-    <span class="cell"><Select value={rule.facet} items={FIELD_ITEMS} label="What to filter by" onchange={(facet) => editor.setField(rule, facet)} /></span>
+    <span class="cell"><Select value={rule.facet} items={fieldItems} label="What to filter by" onchange={(facet) => editor.setField(rule, facet)} /></span>
     <span class="cell"><Select value={rule.op} items={pickItems(field)} label="How to compare" onchange={(op) => editor.setOperator(rule, op)} /></span>
     <span class="cell value">
       {#if operator.input === "pick"}
@@ -43,9 +43,9 @@
           </Popover.Portal>
         </Popover.Root>
       {:else if operator.input === "text"}
-        <input class="input" value={rule.inputs[0] ?? ""} placeholder="Words in the title" aria-label="Words in the title" onchange={(event) => editor.setInputs(rule, [event.currentTarget.value])} />
+        <input class="input" value={rule.inputs[0] ?? ""} placeholder={field.placeholder ?? "Words in the title"} aria-label={field.placeholder ?? "Words in the title"} onchange={(event) => editor.setInputs(rule, [event.currentTarget.value])} />
       {:else if operator.input === "number"}
-        <input class="input" type="number" min="0" max="10" step="0.5" value={rule.inputs[0] ?? ""} placeholder="0–10" aria-label="Rating out of 10" onchange={(event) => editor.setInputs(rule, [event.currentTarget.value])} />
+        <input class="input" type="number" min="0" max={field.max ?? 10} step={field.max ? 1 : 0.5} value={rule.inputs[0] ?? ""} placeholder={field.placeholder ?? "0–10"} aria-label={field.placeholder ?? "Rating out of 10"} onchange={(event) => editor.setInputs(rule, [event.currentTarget.value])} />
       {:else if operator.input === "days"}
         <span class="with-unit"><input class="input" type="number" min="1" value={rule.inputs[0] ?? ""} placeholder="30" aria-label="Number of days" onchange={(event) => editor.setInputs(rule, [event.currentTarget.value])} /><small>days</small></span>
       {:else if operator.input === "year"}

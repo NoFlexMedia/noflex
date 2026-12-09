@@ -38,6 +38,11 @@ export interface Field {
   admin?: boolean;
   /** Short name for its pill, when the field's reads long there. */
   pill?: string;
+  /** Only for films and series (`video`) or only for music (`music`); either when absent. */
+  scope?: "video" | "music";
+  /** A typed value's placeholder, and a number's ceiling, where the title's or a rating's don't fit. */
+  placeholder?: string;
+  max?: number;
 }
 
 const ANY: Operator = { id: "any", label: "is any of", match: "ANY", input: "pick", hint: "Titles with at least one of these." };
@@ -59,7 +64,7 @@ const trimmed = (inputs: string[]) => (inputs[0]?.trim() ? [inputs[0].trim()] : 
 
 export const FIELDS: Field[] = [
   {
-    facet: "WATCH_STATE",
+    facet: "WATCH_STATE", scope: "video",
     label: "Watch state",
     pill: "Watched",
     section: "You",
@@ -102,7 +107,7 @@ export const FIELDS: Field[] = [
     ],
   },
   {
-    facet: "MIN_RATING",
+    facet: "MIN_RATING", scope: "video",
     label: "Rating",
     section: "About the title",
     quick: true,
@@ -112,10 +117,10 @@ export const FIELDS: Field[] = [
       { id: "below", label: "isn’t at least", match: "NONE", input: "number", encode: trimmed },
     ],
   },
-  { facet: "CONTENT_RATING", label: "Content rating", section: "About the title", quick: true, operators: ONE },
-  { facet: "STUDIO", label: "Studio", section: "About the title", operators: MANY },
+  { facet: "CONTENT_RATING", scope: "video", label: "Content rating", section: "About the title", quick: true, operators: ONE },
+  { facet: "STUDIO", scope: "video", label: "Studio", section: "About the title", operators: MANY },
   { facet: "MOOD", label: "Mood", section: "About the title", operators: MANY },
-  { facet: "COLLECTION", label: "Collection", section: "About the title", operators: MANY },
+  { facet: "COLLECTION", scope: "video", label: "Collection", section: "About the title", operators: MANY },
   {
     facet: "ADDED_WITHIN_DAYS",
     label: "Date added",
@@ -126,7 +131,7 @@ export const FIELDS: Field[] = [
     ],
   },
   {
-    facet: "MATCH_STATUS",
+    facet: "MATCH_STATUS", scope: "video",
     label: "Unconfirmed match",
     section: "About the title",
     admin: true,
@@ -137,25 +142,85 @@ export const FIELDS: Field[] = [
     ],
   },
 
-  { facet: "DIRECTOR", label: "Director", section: "People", operators: MANY },
-  { facet: "ACTOR", label: "Actor", section: "People", operators: MANY },
-  { facet: "WRITER", label: "Writer", section: "People", operators: MANY },
-  { facet: "PRODUCER", label: "Producer", section: "People", operators: MANY },
+  { facet: "DIRECTOR", scope: "video", label: "Director", section: "People", operators: MANY },
+  { facet: "ACTOR", scope: "video", label: "Actor", section: "People", operators: MANY },
+  { facet: "WRITER", scope: "video", label: "Writer", section: "People", operators: MANY },
+  { facet: "PRODUCER", scope: "video", label: "Producer", section: "People", operators: MANY },
 
-  { facet: "RESOLUTION", label: "Resolution", section: "Picture", quick: true, hint: FILES, operators: MANY, label_of: (value) => RESOLUTIONS[value] ?? value },
-  { facet: "DYNAMIC_RANGE", label: "Dynamic range", pill: "HDR", section: "Picture", quick: true, hint: `${FILES} HDR10+ isn’t detected, so those titles show as HDR10.`, operators: MANY, label_of: (value) => RANGES[value] ?? value },
-  { facet: "VIDEO_CODEC", label: "Video codec", section: "Picture", hint: FILES, operators: MANY, label_of: (value) => codecName(value) },
-  { facet: "EDITION", label: "Edition", section: "Picture", hint: "Named cuts, like a Director’s Cut.", operators: MANY },
+  { facet: "RESOLUTION", scope: "video", label: "Resolution", section: "Picture", quick: true, hint: FILES, operators: MANY, label_of: (value) => RESOLUTIONS[value] ?? value },
+  { facet: "DYNAMIC_RANGE", scope: "video", label: "Dynamic range", pill: "HDR", section: "Picture", quick: true, hint: `${FILES} HDR10+ isn’t detected, so those titles show as HDR10.`, operators: MANY, label_of: (value) => RANGES[value] ?? value },
+  { facet: "VIDEO_CODEC", scope: "video", label: "Video codec", section: "Picture", hint: FILES, operators: MANY, label_of: (value) => codecName(value) },
+  { facet: "EDITION", scope: "video", label: "Edition", section: "Picture", hint: "Named cuts, like a Director’s Cut.", operators: MANY },
 
   { facet: "AUDIO_LAYOUT", label: "Audio layout", section: "Sound", hint: FILES, operators: MANY, label_of: (value) => LAYOUTS[value] ?? `${value} channels` },
   { facet: "AUDIO_CODEC", label: "Audio codec", section: "Sound", hint: FILES, operators: MANY, label_of: (value) => AUDIO_CODECS[value] ?? value.toUpperCase() },
-  { facet: "AUDIO_LANGUAGE", label: "Audio language", section: "Sound", hint: FILES, operators: MANY, label_of: (value) => languageName(value) || value },
+  { facet: "AUDIO_LANGUAGE", scope: "video", label: "Audio language", section: "Sound", hint: FILES, operators: MANY, label_of: (value) => languageName(value) || value },
 
-  { facet: "SUBTITLE_LANGUAGE", label: "Subtitle language", section: "Subtitles", hint: `${FILES} Subtitle files beside the video count.`, operators: MANY, label_of: (value) => languageName(value) || value },
-  { facet: "SUBTITLE_CODEC", label: "Subtitle format", section: "Subtitles", hint: FILES, operators: MANY, label_of: (value) => SUBTITLE_CODECS[value] ?? value.toUpperCase() },
+  { facet: "SUBTITLE_LANGUAGE", scope: "video", label: "Subtitle language", section: "Subtitles", hint: `${FILES} Subtitle files beside the video count.`, operators: MANY, label_of: (value) => languageName(value) || value },
+  { facet: "SUBTITLE_CODEC", scope: "video", label: "Subtitle format", section: "Subtitles", hint: FILES, operators: MANY, label_of: (value) => SUBTITLE_CODECS[value] ?? value.toUpperCase() },
+  { facet: "ARTIST", label: "Artist", section: "About the music", scope: "music", placeholder: "An artist’s name", hint: "A performer’s name, as tracks credit them, ignoring case.", operators: [
+    { id: "is", label: "is", match: "ANY", input: "text", encode: trimmed },
+    { id: "not", label: "isn’t", match: "NONE", input: "text", encode: trimmed },
+  ] },
+  { facet: "STYLE", label: "Style", section: "About the music", scope: "music", hint: "Finer than a genre: shoegaze, bebop, trip hop.", operators: MANY },
+  {
+    facet: "ALBUM_TYPE",
+    label: "Release type",
+    section: "About the music",
+    scope: "music",
+    operators: ONE,
+    fixed: [
+      { value: "album", label: "Album" }, { value: "ep", label: "EP" }, { value: "single", label: "Single" }, { value: "compilation", label: "Compilation" },
+      { value: "live", label: "Live" }, { value: "soundtrack", label: "Soundtrack" }, { value: "remix", label: "Remix" }, { value: "other", label: "Other" },
+    ],
+  },
+  {
+    facet: "AUDIO_QUALITY",
+    label: "Audio quality",
+    section: "About the music",
+    scope: "music",
+    hint: "Hi-res is lossless past 48 kHz or 16 bits.",
+    operators: ONE,
+    fixed: [{ value: "lossy", label: "Lossy" }, { value: "lossless", label: "Lossless" }, { value: "hires", label: "Hi-res" }],
+  },
+  {
+    facet: "MIN_PLAYS",
+    label: "Plays",
+    section: "You",
+    scope: "music",
+    placeholder: "Times played",
+    max: 100000,
+    operators: [
+      { id: "at_least", label: "at least", match: "ANY", input: "number", encode: trimmed },
+      { id: "fewer", label: "fewer than", match: "NONE", input: "number", encode: trimmed },
+    ],
+  },
+  {
+    facet: "PLAYED_WITHIN_DAYS",
+    label: "Last played",
+    section: "You",
+    scope: "music",
+    operators: [
+      { id: "within", label: "in the last", match: "ANY", input: "days", encode: trimmed },
+      { id: "before", label: "not in the last", match: "NONE", input: "days", encode: trimmed },
+    ],
+  },
+  {
+    facet: "MIN_USER_RATING",
+    label: "Your rating",
+    section: "You",
+    scope: "music",
+    hint: "Out of 10.",
+    operators: [
+      { id: "at_least", label: "is at least", match: "ANY", input: "number", encode: trimmed },
+      { id: "below", label: "is below", match: "NONE", input: "number", encode: trimmed },
+    ],
+  },
 ];
 
 export const fieldOf = (facet: string): Field => FIELDS.find((field) => field.facet === facet) ?? FIELDS[0]!;
+/** The fields a filter of `scope`'s works offers. */
+export const fieldsFor = (scope: "video" | "music"): Field[] => FIELDS.filter((field) => !field.scope || field.scope === scope);
 export const operatorOf = (field: Field, id: string): Operator => field.operators.find((operator) => operator.id === id) ?? field.operators[0]!;
 
 /** A value in words: the server's name if it sent one, else one derived from the code. */

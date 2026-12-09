@@ -3,13 +3,16 @@
 // A gapless run: one MediaSource on one deck's element, playing consecutive
 // tracks back to back. Each track's bytes are appended as they arrive at its
 // placement on the run's clock (`gapless.ts`), so the decoder never stops
-// between tracks and the append window cuts each to its real samples.
+// between tracks and the append window cuts each to its real samples. A lossy
+// fMP4 goes through `fmp4.ts` on its way in, so its decoder emits every
+// sample and the window alone does the cutting.
 //
 // A SourceBuffer holds little (Chrome keeps about 12 MB of audio), so bytes go
 // in only some way ahead of the playhead, what's played is evicted behind it,
 // and a full buffer waits for the music to move on.
 
-import { joins, lateSamples, mimeType, place, settle, type Placement, type Samples } from "./gapless";
+import { wholeFrames } from "./fmp4";
+import { joins, lateSamples, mimeType, place, rewritten, settle, type Placement, type Samples } from "./gapless";
 import { canChangeType, engine, isManaged, mediaSourceClass } from "./support";
 
 /** Where a track's bytes come from: a fetch, or bytes fetched ahead. */
@@ -92,8 +95,7 @@ export class MseRun {
    */
   append(key: number, samples: Samples, bytes: Bytes, options: { knownS?: number | null; skip?: number } = {}): Segment {
     const at = this.segments.length ? this.end : 0;
-    const late = this.segments.length ? lateSamples(engine(), samples.container, samples.codec, samples.encoderDelaySamples) : 0;
-    const placement = place(samples, at, options.knownS ?? null, late);
+    const placement = place(samples, at, options.knownS ?? null, lateSamples(engine(), samples.container));
     const skip = Math.max(0, options.skip ?? 0);
     const segment: Segment = { key, samples, bytes, loaded: false, placement: skip ? { ...placement, appendWindowStart: placement.start + skip } : placement };
     this.segments.push(segment);
@@ -215,7 +217,8 @@ export class MseRun {
     buffer.appendWindowEnd = placement.appendWindowEnd;
     buffer.appendWindowStart = placement.appendWindowStart;
     buffer.timestampOffset = placement.timestampOffset;
-    const reader = (await segment.bytes(signal)).getReader();
+    const bytes = await segment.bytes(signal);
+    const reader = (rewritten(segment.samples) ? wholeFrames(bytes) : bytes).getReader();
     signal.addEventListener("abort", () => { reader.cancel().catch(() => {}); }, { once: true });
     for (;;) {
       const { done, value } = await reader.read();

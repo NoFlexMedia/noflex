@@ -2,7 +2,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { joins, lateSamples, locate, mimeType, place, settle } from "../../lib/ts/music/gapless.ts";
+import { joins, lateSamples, locate, mimeType, place, rewritten, settle } from "../../lib/ts/music/gapless.ts";
+import { WholeFrames, wholeFrames } from "../../lib/ts/music/fmp4.ts";
 import { equalPower, handover } from "../../lib/ts/music/fades.ts";
 import { following, preceding, sections } from "../../lib/ts/music/order.ts";
 import { gainLabel, inAlbumOrder, level, needsLimiter } from "../../lib/ts/music/leveling.ts";
@@ -16,11 +17,16 @@ const near = (actual, expected, epsilon = 1e-9) => assert.ok(Math.abs(actual - e
 const opusFmp4 = { container: "FMP4", codec: "OPUS", sampleRate: 48_000, channels: 2, encoderDelaySamples: 312, paddingSamples: 600, durationSamples: 48_000 * 180 };
 const mp3 = { container: "MP3", codec: "MP3", sampleRate: 44_100, channels: 2, encoderDelaySamples: 1105, paddingSamples: 1000, durationSamples: 44_100 * 200 };
 
-test("an fMP4 track's edit list already dropped its priming, so it's placed as is", () => {
+test("a rewritten fMP4 track starts early by its whole delay, under the append window", () => {
+  assert.equal(rewritten(opusFmp4), true);
+  assert.equal(rewritten({ container: "FMP4", codec: "FLAC" }), false, "lossless frames are exact as written");
+  assert.equal(rewritten(mp3), false, "a bare MP3 has no boxes to rewrite");
   const first = place(opusFmp4, 0);
-  assert.deepEqual(first, { timestampOffset: 0, appendWindowStart: 0, appendWindowEnd: 180, start: 0, end: 180 });
+  near(first.timestampOffset, -312 / 48_000);
+  assert.equal(first.appendWindowStart, 0);
+  assert.equal(first.end, 180);
   const second = place(opusFmp4, first.end);
-  assert.equal(second.timestampOffset, 180);
+  near(second.timestampOffset, 180 - 312 / 48_000);
   assert.equal(second.start, first.end, "the next track's first sample meets the last one's end");
 });
 
@@ -53,16 +59,68 @@ test("tracks share a SourceBuffer only when it takes the next type", () => {
   assert.equal(mimeType("MP3", "MP3"), "audio/mpeg");
 });
 
-test("Chrome's appended MP3 and Opus are placed as measured, other engines at the server's word", () => {
-  assert.equal(lateSamples("chromium", "MP3", "MP3", 1105), -529);
-  assert.equal(lateSamples("chromium", "FMP4", "OPUS", 312), -312);
-  assert.equal(lateSamples("chromium", "FMP4", "AAC", 1024), 0);
-  assert.equal(lateSamples("gecko", "MP3", "MP3", 1105), 0);
-  assert.equal(lateSamples("gecko", "FMP4", "MP3", 1105), 0);
-  assert.equal(lateSamples("webkit", "FMP4", "OPUS", 312), 0);
-  const placed = place(mp3, 20, null, lateSamples("chromium", "MP3", "MP3", 1105));
+test("Chrome's bare MP3 is placed as measured, everything else at the server's word", () => {
+  assert.equal(lateSamples("chromium", "MP3"), -529);
+  assert.equal(lateSamples("chromium", "FMP4"), 0);
+  assert.equal(lateSamples("gecko", "MP3"), 0);
+  assert.equal(lateSamples("gecko", "FMP4"), 0);
+  assert.equal(lateSamples("webkit", "FMP4"), 0);
+  const placed = place(mp3, 20, null, lateSamples("chromium", "MP3"));
   near(placed.timestampOffset, 20 - 576 / 44_100);
   assert.equal(placed.appendWindowStart, 20);
+});
+
+// A minimal lossy fMP4 as the server writes one: an edit list hiding 312
+// samples of priming, an Opus header's pre-skip, and fragments whose last
+// sample stops short at the real end.
+function box(type, ...parts) {
+  const body = parts.flatMap((part) => [...part]);
+  const out = new Uint8Array(8 + body.length);
+  new DataView(out.buffer).setUint32(0, out.length);
+  out.set([...type].map((c) => c.charCodeAt(0)), 4);
+  out.set(body, 8);
+  return out;
+}
+const u32 = (...values) => values.flatMap((value) => [value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255]);
+const u16 = (value) => [value >>> 8, value & 255];
+const zeros = (count) => new Array(count).fill(0);
+const dOps = box("dOps", [0, 2, ...u16(312), ...u32(48_000), 0, 0, 0]);
+const entry = box("Opus", zeros(6), u16(1), zeros(8), u16(2), u16(16), zeros(4), u32(48_000 << 16), dOps);
+const moov = box("moov", box("trak", box("edts", box("elst", u32(0), u32(1), u32(960_000), u32(312), u32(0x10000))), box("mdia", box("minf", box("stbl", box("stsd", u32(0), u32(1), entry))))));
+const moof = (time, durations) => box("moof", box("traf", box("tfhd", u32(0x20000), u32(1)), box("tfdt", u32(0x1000000), u32(0), u32(time)), box("trun", u32(0x300), u32(durations.length), ...durations.map((duration) => u32(duration, 100)))));
+const words = (bytes) => { const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength); return Array.from({ length: bytes.byteLength >> 2 }, (_, index) => view.getUint32(index * 4)); };
+const find = (bytes, type, after = 0) => { for (let at = after; at < bytes.length - 4; at++) if (String.fromCharCode(...bytes.subarray(at, at + 4)) === type) return at + 4; return -1; };
+
+test("a lossy fMP4 is rewritten so its decoder emits every sample in whole frames", () => {
+  const frames = new WholeFrames();
+  const init = moov.slice();
+  frames.rewrite(init);
+  const elst = find(init, "elst");
+  assert.deepEqual(words(init.subarray(elst + 8, elst + 16)), [0, 0], "the edit starts at media time 0");
+  assert.deepEqual([...init.subarray(find(init, "dOps") + 2, find(init, "dOps") + 4)], [0, 0], "no pre-skip");
+  // ffmpeg's rounding leaves 961s and 959s, and the last sample stops at the real end.
+  const first = moof(0, [960, 961, 959]);
+  const last = moof(2_879, [960, 312]);
+  frames.rewrite(first);
+  frames.rewrite(last);
+  const durations = (bytes) => words(bytes.subarray(find(bytes, "trun") + 8)).filter((_, index) => index % 2 === 0);
+  assert.deepEqual(durations(first), [960, 960, 960]);
+  assert.deepEqual(durations(last), [960, 960]);
+  assert.equal(words(last.subarray(find(last, "tfdt") + 4))[1], 2_880, "decode times count whole frames");
+});
+
+test("the rewrite streams: boxes split across chunks come out whole, media data untouched", async () => {
+  const mdat = box("mdat", [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const whole = new Uint8Array([...moov, ...moof(0, [960, 312]), ...mdat]);
+  const chunks = [];
+  for (let at = 0; at < whole.length; at += 7) chunks.push(whole.slice(at, at + 7));
+  const out = [];
+  const reader = wholeFrames(new ReadableStream({ start(controller) { for (const chunk of chunks) controller.enqueue(chunk); controller.close(); } })).getReader();
+  for (;;) { const { done, value } = await reader.read(); if (done) break; out.push(...value); }
+  assert.equal(out.length, whole.length);
+  assert.deepEqual(out.slice(-mdat.length), [...mdat]);
+  const rewritten = new Uint8Array(out);
+  assert.equal(words(rewritten.subarray(find(rewritten, "trun") + 8))[2], 960, "the short last sample is a whole frame");
 });
 
 test("a run's clock maps to the track playing", () => {

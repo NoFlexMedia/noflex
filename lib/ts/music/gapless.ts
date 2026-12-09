@@ -2,9 +2,10 @@
 //
 // Where each track's real samples sit on a gapless run's clock. A run is one
 // MediaSource playing consecutive tracks back to back: each is appended at the
-// run's running end with `timestampOffset`, and the append window cuts its
-// encoder delay and padding, so one track's last real sample meets the next
-// one's first. Pure, so the node tests hold the arithmetic.
+// run's running end with `timestampOffset`, its samples starting early by its
+// encoder delay, and the append window cuts that delay and the padding, so
+// one track's last real sample meets the next one's first. Pure, so the node
+// tests hold the arithmetic.
 
 /** What `AudioDelivery` says of a track's samples. */
 export interface Samples {
@@ -31,35 +32,26 @@ export interface Placement {
 }
 
 /**
- * Whether the container itself drops the encoder delay. An fMP4's edit list
- * starts its media time past the priming, and an Opus header's pre-skip is
- * the decoder's to drop, so MSE parsers hand over real samples only; an MP3's
- * LAME header and bare AAC frames carry nothing a parser acts on.
- */
-export function containerTrimsDelay(container: string): boolean {
-  return container === "FMP4";
-}
-
-/**
  * Samples a browser's MSE path plays of a track before its first real one,
- * beyond what `encoderDelaySamples` (as the container leaves it) accounts
- * for, when the track is appended after another in the same SourceBuffer;
- * negative where it drops more. Measured by joining a continuous 10 Hz tone
- * across tracks. Chrome 158: an appended MP3 (`audio/mpeg`) starts 529
- * samples in (its decoder's lag, which the delay counts, is already gone),
- * and Opus in fMP4 loses its pre-skip twice, to the edit list and the
- * decoder; AAC's edit list and FLAC are exact. Firefox 161 joins FLAC
- * exactly but the lossy codecs by amounts that don't follow from their
- * delays (an MP3 in fMP4 lands 25 ms late, and trimming its delay lands it
- * 25 ms early), so there, as anywhere else, the server's word stands.
+ * beyond the delivery's `encoderDelaySamples`; negative where it drops more.
+ * A lossy fMP4 is rewritten as it's appended (`fmp4.ts`) so its decoder
+ * emits every sample and the delay counts them all; this is what's left.
+ * Measured by joining a continuous 10 Hz + 441 Hz tone across tracks of
+ * uneven lengths and fitting its phase either side of each join, in what the
+ * deck renders: Chrome 158 joins FLAC, Opus and AAC in fMP4 exactly, and a
+ * bare MP3 (`audio/mpeg`) once its decoder's lag, which the delay counts and
+ * Chrome has already dropped, is taken off: 529 samples, for the first track
+ * of a run as for the rest. Firefox 161 joins FLAC exactly and Opus, AAC and
+ * MP3 (in fMP4) within a sample either way, varying by join and not by where
+ * in a sample the append window falls. Safari is unmeasured.
  */
-export function lateSamples(engine: string, container: string, codec: string, encoderDelaySamples: number): number {
-  if (engine === "chromium") {
-    if (container === "MP3") return -529;
-    if (container === "FMP4" && codec === "OPUS") return -encoderDelaySamples;
-  }
+export function lateSamples(engine: string, container: string): number {
+  if (engine === "chromium" && container === "MP3") return -529;
   return 0;
 }
+
+/** Whether a delivery's fMP4 is rewritten as it's appended, so its decoder emits whole frames (`fmp4.ts`). Lossless frames are exact as written. */
+export const rewritten = (track: Pick<Samples, "container" | "codec">): boolean => track.container === "FMP4" && track.codec !== "FLAC" && track.codec !== "ALAC";
 
 /** The containers a SourceBuffer takes. Whole-file FLAC, Ogg and M4A aren't appendable. */
 export const APPENDABLE = new Set(["FMP4", "MP3", "ADTS"]);
@@ -89,20 +81,20 @@ export function mimeType(container: string, codec: string): string | null {
  */
 export function place(track: Samples, at: number, knownS: number | null = null, late = 0): Placement {
   const rate = track.sampleRate > 0 ? track.sampleRate : 48_000;
-  const delay = ((containerTrimsDelay(track.container) ? 0 : track.encoderDelaySamples) + late) / rate;
+  const delay = (track.encoderDelaySamples + late) / rate;
   const length = track.durationSamples != null && track.durationSamples > 0 ? track.durationSamples / rate : knownS != null && knownS > 0 ? knownS : Infinity;
   return { timestampOffset: at - delay, appendWindowStart: at, appendWindowEnd: at + length, start: at, end: at + length };
 }
 
 /**
  * Where an open-ended track ends once its bytes are all appended and the
- * buffer reaches `bufferedEnd`: less the padding where the container left it
- * in. A known end stays as it was.
+ * buffer reaches `bufferedEnd`: less its padding, which every container
+ * leaves in once it's appended. A known end stays as it was.
  */
 export function settle(placement: Placement, track: Samples, bufferedEnd: number): Placement {
   if (Number.isFinite(placement.end)) return placement;
   const rate = track.sampleRate > 0 ? track.sampleRate : 48_000;
-  const padding = containerTrimsDelay(track.container) ? 0 : (track.paddingSamples ?? 0) / rate;
+  const padding = (track.paddingSamples ?? 0) / rate;
   const end = Math.max(placement.start, bufferedEnd - padding);
   return { ...placement, end, appendWindowEnd: end };
 }

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/music_album_fields.graphql'
+query MusicAlbums($after: String, $sort: SortOrder = TITLE_ASC, $first: Int = 60) {
+  works(category: MUSIC, filter: { kinds: [ALBUM] }, sort: $sort, first: $first, after: $after) {
+    nodes { ...MusicAlbumFields }
+    pageInfo { hasNextPage endCursor }
+  }
+}

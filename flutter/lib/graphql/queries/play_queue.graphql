@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/play_queue_fields.graphql'
+#import 'fragments/play_queue_entry_fields.graphql'
+query PlayQueue($id: ID!, $offset: Int, $first: Int = 200) {
+  playQueue(id: $id) {
+    ...PlayQueueFields
+    items(offset: $offset, first: $first) { ...PlayQueueEntryFields }
+  }
+}

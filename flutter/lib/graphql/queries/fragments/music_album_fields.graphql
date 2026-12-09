@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'work_card.graphql'
+# An album as grids and rails draw it.
+fragment MusicAlbumFields on Work {
+  ...WorkCard
+  musicAlbum { albumType artistCredit compilation originalYear }
+}

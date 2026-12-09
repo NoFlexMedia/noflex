@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/music_album_fields.graphql'
+#import 'fragments/music_track_fields.graphql'
+query MusicArtistPage($id: ID!) {
+  work(id: $id) {
+    ...WorkCard
+    overview
+    topTracks(first: 20) { ...MusicTrackFields }
+    appearsOn(first: 24) { ...MusicAlbumFields }
+  }
+  works(filter: { parentId: $id, kinds: [ALBUM] }, sort: YEAR_DESC, first: 100) {
+    nodes { ...MusicAlbumFields }
+  }
+}

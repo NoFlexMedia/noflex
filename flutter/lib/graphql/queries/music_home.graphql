@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/music_album_fields.graphql'
+#import 'fragments/music_track_fields.graphql'
+#import 'fragments/play_queue_fields.graphql'
+query MusicHome {
+  added: works(category: MUSIC, filter: { kinds: [ALBUM] }, sort: DATE_ADDED_DESC, first: 24) {
+    nodes { ...MusicAlbumFields }
+  }
+  recentlyPlayed(first: 60) { nodes { ...MusicTrackFields } }
+  myPlayQueues(first: 6) { ...PlayQueueFields }
+}

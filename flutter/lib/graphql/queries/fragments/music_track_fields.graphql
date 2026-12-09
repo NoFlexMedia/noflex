@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'work_card.graphql'
+# A track as lists, the queue and the player draw it.
+fragment MusicTrackFields on Work {
+  ...WorkCard
+  musicTrack {
+    artistCredit
+    discTotal
+    hasLyrics
+    replayGain { trackGainDb trackPeak albumGainDb albumPeak }
+    artists { role artist { id title } }
+  }
+}

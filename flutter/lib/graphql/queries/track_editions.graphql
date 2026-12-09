@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+query TrackEditions($id: ID!) {
+  editions(workId: $id) { id }
+}

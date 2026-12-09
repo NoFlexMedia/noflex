@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+query TrackMedia($edition: ID!) {
+  mediaFiles(editionId: $edition) {
+    id
+    partIndex
+    container
+    loudness { trackGainDb albumGainDb truePeakDb albumTruePeakDb }
+  }
+}

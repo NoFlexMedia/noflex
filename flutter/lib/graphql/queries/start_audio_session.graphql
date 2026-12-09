@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation StartAudioSession($media: ID!, $capabilities: ClientCapabilities!, $audio: AudioPlaybackOptions!) {
+  startPlaybackSession(mediaFileId: $media, capabilities: $capabilities, audio: $audio) {
+    sessionId
+    audio {
+      url
+      route
+      container
+      codec
+      sampleRate
+      channels
+      bitDepth
+      lossless
+      bitrateBps
+      encoderDelaySamples
+      paddingSamples
+      durationSamples
+      source { codec sampleRate channels bitDepth bitrateBps }
+    }
+  }
+}

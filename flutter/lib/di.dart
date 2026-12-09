@@ -10,6 +10,7 @@ import 'features/discover/discover_filter.dart';
 import 'features/discover/requests.dart';
 import 'features/downloads/downloads_service.dart';
 import 'features/home/home_service.dart';
+import 'features/music/music_service.dart';
 import 'features/photos/backup/backup_service.dart';
 import 'features/photos/locked/locked_folder.dart';
 import 'features/photos/photos_service.dart';
@@ -76,6 +77,7 @@ void configureDependencies() {
       dispose: (service) => service.dispose(),
     )
     ..registerLazySingleton(AudiobookExpansion.new)
+    ..registerLazySingleton(MusicService.new)
     ..registerLazySingleton(DiscoverChoices.new)
     ..registerLazySingleton(HomeService.new)
     ..registerLazySingleton(ProviderCredits.new)

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation PlayQueuePosition($id: ID!, $item: Int!, $position: Int!) {
+  playQueuePosition(id: $id, itemId: $item, positionMs: $position) { id version currentItemId positionMs }
+}

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/play_queue_fields.graphql'
+# Only the queue's head: a move within a track pushes too, and the items are
+# read again only when the version moves.
+subscription PlayQueueUpdates($id: ID!) {
+  playQueue(id: $id) { ...PlayQueueFields }
+}

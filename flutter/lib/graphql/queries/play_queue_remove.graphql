@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/play_queue_fields.graphql'
+#import 'fragments/play_queue_entry_fields.graphql'
+mutation PlayQueueRemove($id: ID!, $items: [Int!]!, $version: Int) {
+  playQueueRemove(id: $id, itemIds: $items, version: $version) {
+    ...PlayQueueFields
+    items(first: 200) { ...PlayQueueEntryFields }
+  }
+}

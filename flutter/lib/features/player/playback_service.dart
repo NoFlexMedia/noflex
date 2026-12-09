@@ -36,6 +36,8 @@ import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
 import '../../utils/tracks.dart';
 import '../downloads/download_models.dart';
+import '../music/music_models.dart';
+import '../music/music_service.dart';
 import '../books/audiobook_service.dart';
 import '../books/books.dart';
 import '../books/reader/reader_screen.dart';
@@ -618,6 +620,11 @@ class PlaybackService {
     int? positionMs,
     RoomRef? room,
   }) async {
+    // Music plays from a queue of its own, beside whatever's on screen.
+    if (room == null && isMusicKind(work.kind)) {
+      await getIt<MusicService>().playWork(work);
+      return true;
+    }
     // A book reads in the reader, an audiobook plays in a player of its own.
     if (room == null && isAudiobookKind(work.kind)) {
       await getIt<AudiobookService>().play(

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A queue without its items: what every push carries.
+fragment PlayQueueFields on PlayQueue {
+  id
+  title
+  source
+  shuffle
+  repeat
+  currentItemId
+  currentIndex
+  positionMs
+  version
+  length
+  updatedAt
+}

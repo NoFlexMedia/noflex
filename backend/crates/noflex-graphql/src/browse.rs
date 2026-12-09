@@ -229,8 +229,10 @@ impl BrowseQuery {
 
     /// Works the caller can access, optionally filtered and sorted.
     /// `libraryId` restricts to one library; `category` restricts to one
-    /// content category's top-level works across libraries. `first`
-    /// defaults to 50, max 200. A `RANDOM` sort is a single page.
+    /// content category's top-level works across libraries, or with
+    /// `filter.kinds` to its works of those kinds at any depth (Music's
+    /// albums and tracks). `first` defaults to 50, max 200. A `RANDOM` sort
+    /// is a single page.
     // Each parameter is one GraphQL field argument.
     #[allow(clippy::too_many_arguments)]
     #[graphql(complexity = "paging::cost(first, 50, 200, child_complexity)")]

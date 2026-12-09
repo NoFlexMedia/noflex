@@ -12,11 +12,10 @@ query MusicAlbumsById($ids: [ID!]!) {
   worksById(ids: $ids) { ...MusicAlbumCard }
 }
 
-# What the radio launchers offer: the genres, moods and styles albums carry, and their years.
-query MusicRadioChoices {
-  works(category: MUSIC, filter: { kinds: [ALBUM] }, sort: DATE_ADDED_DESC, first: 100) {
-    nodes { id year tags(namespaces: ["genre", "mood", "style"]) { id namespace slug display } }
-  }
+# What the radio launchers offer: the genres, moods and styles tracks carry, and
+# the decades they span. It walks every track, so it's kept for the session.
+query MusicRadioChoices @cache(policy: CacheOrNetwork) {
+  workFacets(category: MUSIC, kinds: [TRACK]) { facet values { value label workCount } }
 }
 
 query MusicArtists($sort: SortOrder) {

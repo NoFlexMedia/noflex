@@ -4,17 +4,17 @@
   import { MusicRadioChoicesStore } from "$houdini";
   import { fetchQuery } from "$lib/graphql.js";
   import { startRadio } from "$lib/music/player.svelte.js";
-  import { radioChoices } from "$music/browse";
+  import { radioChoicesFromFacets } from "$music/browse";
   import Chip from "$components/ui/Chip.svelte";
 
   /**
    * Stations that never end, started from what the library holds: a genre,
-   * mood or style its albums carry, a decade, or a walk through the years
+   * mood or style its tracks carry, a decade, or a walk through the years
    * from the oldest. Each starts at once; the server keeps it going.
    */
   const store = new MusicRadioChoicesStore();
   $effect(() => { fetchQuery(store); });
-  let choices = $derived(radioChoices($store.data?.works.nodes ?? []));
+  let choices = $derived(radioChoicesFromFacets($store.data?.workFacets ?? []));
   const MAX = 12;
   let rows = $derived([
     { title: "Genres", kind: "GENRE", items: choices.genre.slice(0, MAX) },
@@ -40,7 +40,7 @@
       {#if choices.earliest}
         <div class="row">
           <span class="label">Time travel</span>
-          <div class="chips"><Chip label="Through the years from {choices.earliest}" icon={ClockCounterClockwise} size="regular" look="outline" onclick={() => startRadio({ kind: "TIME_TRAVEL", value: String(choices.earliest) })} /></div>
+          <div class="chips"><Chip label="Through the years from the {choices.earliest}s" icon={ClockCounterClockwise} size="regular" look="outline" onclick={() => startRadio({ kind: "TIME_TRAVEL", value: String(choices.earliest) })} /></div>
         </div>
       {/if}
     </div>

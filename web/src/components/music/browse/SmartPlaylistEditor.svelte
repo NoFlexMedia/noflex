@@ -4,7 +4,7 @@
   import { CreateSmartPlaylistStore, MusicRadioChoicesStore, RenameMusicPlaylistStore, UpdateSmartPlaylistStore, WorkFacetsStore } from "$houdini";
   import { fieldOf, fieldsFor } from "$lib/filterFields.js";
   import { fetchQuery, request } from "$lib/graphql.js";
-  import { radioChoices, screaming, treeFromStored } from "$music/browse";
+  import { radioChoicesFromFacets, screaming, treeFromStored } from "$music/browse";
   import { attempt } from "$lib/ui.svelte.js";
   import { newGroup, newRule, pruned, ruleValues } from "$lib/workFilters.js";
   import RuleGroup from "$components/filters/RuleGroup.svelte";
@@ -47,13 +47,13 @@
   });
   const toTree = (group) => newGroup(group.match, group.items.map((item) => ("items" in item ? toTree(item) : newRule(item.facet, item.op, item.inputs))));
 
-  // Values to pick from: the tags albums carry, and what the server lists for the rest.
+  // Values to pick from: the tags tracks carry, and what the server lists for the rest.
   const choices = new MusicRadioChoicesStore();
   const facetValues = new WorkFacetsStore();
   $effect(() => { if (open) { fetchQuery(choices); fetchQuery(facetValues, { library: null, category: "MUSIC" }); } });
   let facets = $derived.by(() => {
     const map = new Map(($facetValues.data?.workFacets ?? []).map((entry) => [entry.facet, entry]));
-    const tags = radioChoices($choices.data?.works.nodes ?? []);
+    const tags = radioChoicesFromFacets($choices.data?.workFacets ?? []);
     for (const [facet, list] of [["GENRE", tags.genre], ["MOOD", tags.mood], ["STYLE", tags.style]]) {
       if (list.length) map.set(facet, { facet, truncated: false, values: list.map((choice) => ({ value: choice.value, label: choice.label, workCount: choice.count })) });
     }

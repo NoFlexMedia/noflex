@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { albumTypeLabel, discs, featured, radioChoices, recentAlbumIds, releaseSections, screaming, treeFromStored } from "../../lib/ts/music/browse.ts";
+import { albumTypeLabel, discs, featured, radioChoices, radioChoicesFromFacets, recentAlbumIds, releaseSections, screaming, treeFromStored } from "../../lib/ts/music/browse.ts";
 
 test("an album's tracks split by disc, in order", () => {
   const tracks = [{ id: "a", parentIndex: 1 }, { id: "b", parentIndex: 1 }, { id: "c", parentIndex: 2 }, { id: "d" }];
@@ -91,4 +91,17 @@ test("a smart playlist's stored rules read back as the editor's conditions", () 
   ]);
   assert.equal(tree.items.length, 5, "the unknown facet is left out");
   assert.deepEqual(tree.items[4], { match: "ANY", items: [{ facet: "GENRE", op: "any", inputs: ["rock"] }] });
+});
+
+test("radio launchers read what tracks carry from the server's facets, and its decades", () => {
+  const choices = radioChoicesFromFacets([
+    { facet: "GENRE", values: [{ value: "rock", label: "Rock", workCount: 3 }, { value: "jazz", label: "Jazz", workCount: 9 }] },
+    { facet: "MOOD", values: [{ value: "calm", label: "Calm", workCount: 2 }] },
+    { facet: "YEARS", values: [{ value: "1990-1999", label: "1990s", workCount: 4 }, { value: "2010-2019", label: "2010s", workCount: 1 }] },
+  ]);
+  assert.deepEqual(choices.genre.map((choice) => choice.value), ["jazz", "rock"]);
+  assert.deepEqual(choices.mood.map((choice) => choice.label), ["Calm"]);
+  assert.deepEqual(choices.style, []);
+  assert.deepEqual(choices.decades, [2010, 1990]);
+  assert.equal(choices.earliest, 1990);
 });

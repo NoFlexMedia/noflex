@@ -85,6 +85,25 @@ export function radioChoices(albums: readonly { year?: number | null; tags?: { n
   return { genre: ranked(counts.genre), mood: ranked(counts.mood), style: ranked(counts.style), decades: [...decades].sort((a, b) => b - a), earliest };
 }
 
+export interface FacetValues { facet: string; values: readonly { value: string; label: string; workCount: number }[] }
+
+/**
+ * The same choices from `workFacets(category: MUSIC, kinds: [TRACK])`: the
+ * genres, moods and styles tracks carry, most common first, and the decades
+ * they span (`YEARS` lists decades as `1990-1999`); time travel starts at the
+ * earliest decade.
+ */
+export function radioChoicesFromFacets(facets: readonly FacetValues[]): RadioChoices {
+  const of = (facet: string): Choice[] => [...(facets.find((entry) => entry.facet === facet)?.values ?? [])]
+    .map((value) => ({ value: value.value, label: value.label, count: value.workCount }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  const decades = (facets.find((entry) => entry.facet === "YEARS")?.values ?? [])
+    .map((value) => Number.parseInt(value.value, 10))
+    .filter((decade) => Number.isFinite(decade))
+    .sort((a, b) => b - a);
+  return { genre: of("GENRE"), mood: of("MOOD"), style: of("STYLE"), decades, earliest: decades.length ? decades[decades.length - 1]! : null };
+}
+
 // ---- smart playlists ----------------------------------------------------------------------
 
 /** `TitleAsc` → `TITLE_ASC`: the server keeps a smart playlist's rules as its own names. */

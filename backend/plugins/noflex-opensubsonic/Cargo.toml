@@ -1,0 +1,25 @@
+[package]
+name = "noflex-opensubsonic"
+version = "0.0.1"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Serves the OpenSubsonic API from a NoFlex music library, for Subsonic apps (WASM plugin)"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# `preserve_order` keeps JSON fields in the order the XML writes attributes.
+serde_json = { version = "1", features = ["preserve_order"] }
+
+# Only the guest touches the bindings and the operator's config.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# See noflex-metadata-tmdb for why this must stay a single direct
+# wit-bindgen dep with exactly these features.
+wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }
+toml = "1.2"
+
+[profile.release]
+debug = true
+strip = "none"

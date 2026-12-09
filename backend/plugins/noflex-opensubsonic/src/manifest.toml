@@ -1,0 +1,26 @@
+manifest_version = 1
+plugin_id = "opensubsonic"
+display_name = "OpenSubsonic"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["api-mount"]
+capabilities = ["music.read", "music.write"]
+license = "AGPL-3.0-only"
+# A whole library's artist index or a 500-album page is rendered in memory.
+memory_limit_mb = 256
+
+# Subsonic apps reach the server at /rest/<method>(.view). Only API keys
+# (OpenSubsonic `apiKeyAuthentication`) sign in; a password or a token made
+# from one is refused, and never reaches the plugin.
+[api_mount]
+prefix = "rest"
+credential = "apiKey"
+refused = ["u", "p", "t", "s"]
+key_scope = "music"
+
+[[settings]]
+key = "help_url"
+label = "Help link"
+description = "Shown to apps that try to sign in with a password, so their users learn to make an API key instead."
+kind = "url"
+default = "https://github.com/NoFlexMedia/noflex/blob/main/docs/INTEGRATIONS.md#music-apps-opensubsonic"

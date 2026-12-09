@@ -20,7 +20,7 @@ use async_graphql::{
     ComplexObject, Context, Enum, ErrorExtensions, InputObject, Object, SimpleObject,
 };
 use futures::Stream;
-use noflex_core::{DeviceId, EditionId, MediaFileId, UserId, WorkId};
+use noflex_core::{DeviceId, EditionId, MediaFileId, PlayQueueId, UserId, WorkId};
 use noflex_storage::{
     Storage,
     domain::{Device, Work},
@@ -55,10 +55,20 @@ pub enum DevicePlayState {
 pub enum DeviceCommandKind {
     /// Start a title: the device picks the version it plays best.
     Load,
+    /// Load a play queue and play its current item from `positionMs`.
+    LoadQueue,
     Play,
     Pause,
     Seek,
     Stop,
+    /// The next item of the loaded queue.
+    Next,
+    /// The previous item of the loaded queue, or the start of this one.
+    Previous,
+    /// Item `queueItemId` of the loaded queue.
+    SkipTo,
+    /// Output volume to `volume`, from 0 to 1.
+    SetVolume,
 }
 
 /// What `controlDevice` may ask of a device that already has something loaded.
@@ -68,6 +78,10 @@ pub enum DeviceControl {
     Pause,
     Seek,
     Stop,
+    Next,
+    Previous,
+    SkipTo,
+    SetVolume,
 }
 
 impl From<DeviceControl> for DeviceCommandKind {
@@ -77,6 +91,10 @@ impl From<DeviceControl> for DeviceCommandKind {
             DeviceControl::Pause => Self::Pause,
             DeviceControl::Seek => Self::Seek,
             DeviceControl::Stop => Self::Stop,
+            DeviceControl::Next => Self::Next,
+            DeviceControl::Previous => Self::Previous,
+            DeviceControl::SkipTo => Self::SkipTo,
+            DeviceControl::SetVolume => Self::SetVolume,
         }
     }
 }
@@ -93,6 +111,12 @@ pub struct DeviceCommand {
     pub media_file_id: Option<MediaFileId>,
     /// Where to start on `Load`, or the place to go on `Seek`.
     pub position_ms: Option<u64>,
+    /// The queue to load, on `LoadQueue`.
+    pub queue_id: Option<PlayQueueId>,
+    /// The item to play, on `SkipTo`.
+    pub queue_item_id: Option<u32>,
+    /// From 0 to 1, on `SetVolume`.
+    pub volume: Option<f64>,
     pub issued_at: OffsetDateTime,
 }
 
@@ -105,6 +129,12 @@ pub struct DevicePlayback {
     pub state: DevicePlayState,
     pub position_ms: u64,
     pub duration_ms: Option<u64>,
+    /// The play queue it's working through, if any; `workId` is its current
+    /// item's track.
+    pub queue_id: Option<PlayQueueId>,
+    pub queue_item_id: Option<u32>,
+    /// Output volume, from 0 to 1, where the device can say.
+    pub volume: Option<f64>,
     /// The server's clock when it heard, so a controller can tell how stale
     /// `positionMs` is without trusting its own clock.
     pub reported_at: OffsetDateTime,
@@ -141,6 +171,9 @@ pub struct DevicePlaybackInput {
     pub state: DevicePlayState,
     pub position_ms: u64,
     pub duration_ms: Option<u64>,
+    pub queue_id: Option<PlayQueueId>,
+    pub queue_item_id: Option<u32>,
+    pub volume: Option<f64>,
 }
 
 /// Why a command didn't reach its device.
@@ -322,6 +355,7 @@ impl ConnectHub {
         user: UserId,
         device: DeviceId,
         work: WorkId,
+        queue: Option<(PlayQueueId, u32)>,
         position_ms: u64,
     ) {
         let marked = {
@@ -330,11 +364,15 @@ impl ConnectHub {
                 .get_mut(&device)
                 .filter(|entry| entry.user == user)
                 .map(|entry| {
+                    let volume = entry.playback.as_ref().and_then(|p| p.volume);
                     entry.playback = Some(DevicePlayback {
                         work_id: work,
                         state: DevicePlayState::Buffering,
                         position_ms,
                         duration_ms: None,
+                        queue_id: queue.map(|(id, _)| id),
+                        queue_item_id: queue.map(|(_, item)| item),
+                        volume,
                         reported_at: OffsetDateTime::now_utc(),
                     });
                 })
@@ -522,6 +560,9 @@ impl ConnectMutation {
                 edition_id,
                 media_file_id,
                 position_ms,
+                queue_id: None,
+                queue_item_id: None,
+                volume: None,
                 issued_at: OffsetDateTime::now_utc(),
             },
         )
@@ -530,6 +571,7 @@ impl ConnectMutation {
             principal.user_id,
             device_id,
             work_id,
+            None,
             position_ms.unwrap_or(0),
         );
         let (online, playback) = hub.status(principal.user_id, device_id);
@@ -540,19 +582,97 @@ impl ConnectMutation {
         })
     }
 
-    /// Play, pause, seek or stop what one of the caller's devices has loaded.
-    /// `positionMs` is where `SEEK` goes.
+    /// Hand one of the caller's play queues to one of their devices, which
+    /// plays its current item from `positionMs` (else from where the queue
+    /// was left). Fails with `DEVICE_OFFLINE` when nothing is listening there.
+    async fn cast_queue_to_device(
+        &self,
+        ctx: &Context<'_>,
+        device_id: DeviceId,
+        queue_id: PlayQueueId,
+        position_ms: Option<u64>,
+    ) -> async_graphql::Result<ConnectDevice> {
+        let principal = authed_principal(ctx)?;
+        let storage = storage(ctx)?;
+        let device = owned_device(storage, principal.user_id, device_id).await?;
+        let missing = || async_graphql::Error::new("play queue not found");
+        let queue = storage
+            .play_queue(queue_id, principal.user_id)
+            .await
+            .map_err(gql_err)?
+            .ok_or_else(missing)?;
+        let item = queue
+            .current
+            .ok_or_else(|| async_graphql::Error::new("the queue is empty"))?;
+        let track = storage
+            .play_queue_items(
+                queue_id,
+                0,
+                noflex_storage::play_queue::MAX_QUEUE_ITEMS as u32,
+            )
+            .await
+            .map_err(gql_err)?
+            .into_iter()
+            .find(|i| i.id == item)
+            .map(|i| i.track)
+            .ok_or_else(missing)?;
+        let position_ms =
+            position_ms.unwrap_or_else(|| u64::try_from(queue.position_ms).unwrap_or(0));
+        let hub = hub(ctx)?;
+        hub.send(
+            principal.user_id,
+            device_id,
+            DeviceCommand {
+                kind: DeviceCommandKind::LoadQueue,
+                work_id: Some(track),
+                edition_id: None,
+                media_file_id: None,
+                position_ms: Some(position_ms),
+                queue_id: Some(queue_id),
+                queue_item_id: Some(item),
+                volume: None,
+                issued_at: OffsetDateTime::now_utc(),
+            },
+        )
+        .map_err(refused)?;
+        hub.mark_loading(
+            principal.user_id,
+            device_id,
+            track,
+            Some((queue_id, item)),
+            position_ms,
+        );
+        let (online, playback) = hub.status(principal.user_id, device_id);
+        Ok(ConnectDevice {
+            device,
+            online,
+            playback,
+        })
+    }
+
+    /// Play, pause, seek, stop, skip or set the volume of what one of the
+    /// caller's devices has loaded. `positionMs` is where `SEEK` goes,
+    /// `queueItemId` what `SKIP_TO` plays, `volume` (0 to 1) what `SET_VOLUME`
+    /// sets.
     async fn control_device(
         &self,
         ctx: &Context<'_>,
         device_id: DeviceId,
         action: DeviceControl,
         position_ms: Option<u64>,
+        queue_item_id: Option<u32>,
+        volume: Option<f64>,
     ) -> async_graphql::Result<ConnectDevice> {
         let principal = authed_principal(ctx)?;
         let device = owned_device(storage(ctx)?, principal.user_id, device_id).await?;
         if action == DeviceControl::Seek && position_ms.is_none() {
             return Err(async_graphql::Error::new("seeking needs a position"));
+        }
+        if action == DeviceControl::SkipTo && queue_item_id.is_none() {
+            return Err(async_graphql::Error::new("skipping needs an item"));
+        }
+        if action == DeviceControl::SetVolume && !volume.is_some_and(|v| (0.0..=1.0).contains(&v)) {
+            return Err(async_graphql::Error::new("volume goes from 0 to 1"));
         }
         let hub = hub(ctx)?;
         hub.send(
@@ -564,6 +684,9 @@ impl ConnectMutation {
                 edition_id: None,
                 media_file_id: None,
                 position_ms,
+                queue_id: None,
+                queue_item_id,
+                volume,
                 issued_at: OffsetDateTime::now_utc(),
             },
         )
@@ -598,6 +721,9 @@ impl ConnectMutation {
                 state: p.state,
                 position_ms: p.position_ms,
                 duration_ms: p.duration_ms,
+                queue_id: p.queue_id,
+                queue_item_id: p.queue_item_id,
+                volume: p.volume.map(|v| v.clamp(0.0, 1.0)),
                 reported_at: OffsetDateTime::now_utc(),
             }),
         );
@@ -616,6 +742,9 @@ mod tests {
             edition_id: None,
             media_file_id: None,
             position_ms: None,
+            queue_id: None,
+            queue_item_id: None,
+            volume: None,
             issued_at: OffsetDateTime::now_utc(),
         }
     }
@@ -626,6 +755,9 @@ mod tests {
             state: DevicePlayState::Playing,
             position_ms: 1_000,
             duration_ms: Some(60_000),
+            queue_id: None,
+            queue_item_id: None,
+            volume: None,
             reported_at: OffsetDateTime::now_utc(),
         }
     }
@@ -724,7 +856,7 @@ mod tests {
         let _attachment = hub.attach(user, device);
         let mut heard = hub.watch();
 
-        hub.mark_loading(user, device, work, 0);
+        hub.mark_loading(user, device, work, None, 0);
         assert_eq!(heard.recv().await.expect("announced"), user);
         let shown = hub.status(user, device).1.expect("loading");
         assert_eq!(
@@ -738,7 +870,7 @@ mod tests {
             Some(DevicePlayState::Playing),
             "the device's own word replaces it"
         );
-        hub.mark_loading(UserId::new(), device, work, 0);
+        hub.mark_loading(UserId::new(), device, work, None, 0);
         assert_eq!(
             hub.status(user, device).1.map(|p| p.state),
             Some(DevicePlayState::Playing),

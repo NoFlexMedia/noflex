@@ -43,3 +43,4 @@ The canonical GraphQL schema and its resolvers, the only API clients use.
 - **Connect is in memory** (`src/connect.rs`): a command is for a device listening now, never queued, and nothing survives a restart.
 - **A command names a Work**, not a file: the receiving device picks the version it plays best. `editionId` and `mediaFileId` are only for a viewer's explicit pick.
 - Every operation goes through `owned_device`, so a viewer reaches only their own devices.
+- **A play queue is the server's, never a device's** (`src/play_queue.rs`): Connect hands one over by id (`castQueueToDevice`), and the device that plays it reports where it is with `playQueuePosition`, so another device can pick it up. Every change to a queue goes through `change`, which bumps its version and tells `playQueue` subscribers.

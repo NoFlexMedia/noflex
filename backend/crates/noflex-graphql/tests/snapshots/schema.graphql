@@ -1922,6 +1922,18 @@ type DeviceCommand {
 	Where to start on `Load`, or the place to go on `Seek`.
 	"""
 	positionMs: Int
+	"""
+	The queue to load, on `LoadQueue`.
+	"""
+	queueId: ID
+	"""
+	The item to play, on `SkipTo`.
+	"""
+	queueItemId: Int
+	"""
+	From 0 to 1, on `SetVolume`.
+	"""
+	volume: Float
 	issuedAt: DateTime!
 }
 
@@ -1933,10 +1945,30 @@ enum DeviceCommandKind {
 	Start a title: the device picks the version it plays best.
 	"""
 	LOAD
+	"""
+	Load a play queue and play its current item from `positionMs`.
+	"""
+	LOAD_QUEUE
 	PLAY
 	PAUSE
 	SEEK
 	STOP
+	"""
+	The next item of the loaded queue.
+	"""
+	NEXT
+	"""
+	The previous item of the loaded queue, or the start of this one.
+	"""
+	PREVIOUS
+	"""
+	Item `queueItemId` of the loaded queue.
+	"""
+	SKIP_TO
+	"""
+	Output volume to `volume`, from 0 to 1.
+	"""
+	SET_VOLUME
 }
 
 """
@@ -1947,6 +1979,10 @@ enum DeviceControl {
 	PAUSE
 	SEEK
 	STOP
+	NEXT
+	PREVIOUS
+	SKIP_TO
+	SET_VOLUME
 }
 
 """
@@ -1968,6 +2004,16 @@ type DevicePlayback {
 	positionMs: Int!
 	durationMs: Int
 	"""
+	The play queue it's working through, if any; `workId` is its current
+	item's track.
+	"""
+	queueId: ID
+	queueItemId: Int
+	"""
+	Output volume, from 0 to 1, where the device can say.
+	"""
+	volume: Float
+	"""
 	The server's clock when it heard, so a controller can tell how stale
 	`positionMs` is without trusting its own clock.
 	"""
@@ -1986,6 +2032,9 @@ input DevicePlaybackInput {
 	state: DevicePlayState!
 	positionMs: Int!
 	durationMs: Int
+	queueId: ID
+	queueItemId: Int
+	volume: Float
 }
 
 """
@@ -5169,10 +5218,18 @@ type Mutation {
 	"""
 	castToDevice(deviceId: ID!, workId: ID!, editionId: ID, mediaFileId: ID, positionMs: Int): ConnectDevice!
 	"""
-	Play, pause, seek or stop what one of the caller's devices has loaded.
-	`positionMs` is where `SEEK` goes.
+	Hand one of the caller's play queues to one of their devices, which
+	plays its current item from `positionMs` (else from where the queue
+	was left). Fails with `DEVICE_OFFLINE` when nothing is listening there.
 	"""
-	controlDevice(deviceId: ID!, action: DeviceControl!, positionMs: Int): ConnectDevice!
+	castQueueToDevice(deviceId: ID!, queueId: ID!, positionMs: Int): ConnectDevice!
+	"""
+	Play, pause, seek, stop, skip or set the volume of what one of the
+	caller's devices has loaded. `positionMs` is where `SEEK` goes,
+	`queueItemId` what `SKIP_TO` plays, `volume` (0 to 1) what `SET_VOLUME`
+	sets.
+	"""
+	controlDevice(deviceId: ID!, action: DeviceControl!, positionMs: Int, queueItemId: Int, volume: Float): ConnectDevice!
 	"""
 	Say what this device is playing, or `null` when it's idle. A device that
 	listens for commands calls this every few seconds: it's also how the

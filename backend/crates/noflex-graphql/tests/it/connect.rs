@@ -265,3 +265,101 @@ async fn a_title_outside_the_viewers_libraries_cannot_be_cast() {
         .await;
     assert_eq!(refused.errors[0].message, "title not found");
 }
+
+#[tokio::test]
+async fn a_play_queue_is_handed_to_a_listening_device() {
+    let fixture = fixture().await;
+    let schema = &fixture.schema;
+    let now = OffsetDateTime::now_utc();
+    let mut track = fixture
+        .storage
+        .get_work(fixture.work)
+        .await
+        .expect("read")
+        .expect("work");
+    track.id = WorkId::new();
+    track.kind = WorkKind::Track;
+    track.title = "Track".into();
+    track.added_at = now;
+    fixture.storage.upsert_work(&track).await.expect("track");
+
+    let created = schema
+        .execute(request(
+            format!(
+                r#"mutation {{ createPlayQueue(source: {{ works: ["{}"] }}) {{ id currentItemId }} }}"#,
+                track.id
+            ),
+            &fixture.viewer,
+        ))
+        .await;
+    assert!(created.errors.is_empty(), "{:?}", created.errors);
+    let queue = created.data.into_json().expect("json")["createPlayQueue"]["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
+
+    let listen = format!(
+        r#"subscription {{ deviceCommands(deviceId: "{}") {{ kind workId queueId queueItemId positionMs }} }}"#,
+        fixture.tv
+    );
+    let mut commands = schema.execute_stream(request(listen, &fixture.viewer));
+    let sender = schema.clone();
+    let viewer = fixture.viewer.clone();
+    let cast = format!(
+        r#"mutation {{ castQueueToDevice(deviceId: "{}", queueId: "{queue}") {{ playback {{ state queueId queueItemId }} }} }}"#,
+        fixture.tv
+    );
+    let (sent_tx, sent_rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let _ = sent_tx.send(sender.execute(request(cast, &viewer)).await);
+    });
+    let command = tokio::time::timeout(Duration::from_secs(2), commands.next())
+        .await
+        .expect("command timed out")
+        .expect("subscription ended")
+        .data
+        .into_json()
+        .expect("json");
+    let sent = sent_rx.await.expect("cast response");
+    assert!(sent.errors.is_empty(), "{:?}", sent.errors);
+    assert_eq!(
+        sent.data.into_json().expect("json")["castQueueToDevice"]["playback"],
+        serde_json::json!({ "state": "BUFFERING", "queueId": queue, "queueItemId": 0 })
+    );
+    assert_eq!(
+        command["deviceCommands"],
+        serde_json::json!({
+            "kind": "LOAD_QUEUE",
+            "workId": track.id.to_string(),
+            "queueId": queue,
+            "queueItemId": 0,
+            "positionMs": 0,
+        })
+    );
+
+    for bad in ["action: SKIP_TO", "action: SET_VOLUME, volume: 1.5"] {
+        let refused = schema
+            .execute(request(
+                format!(
+                    r#"mutation {{ controlDevice(deviceId: "{}", {bad}) {{ online }} }}"#,
+                    fixture.tv
+                ),
+                &fixture.viewer,
+            ))
+            .await;
+        assert!(!refused.errors.is_empty(), "{bad} is refused");
+    }
+
+    // Someone else's queue can't be sent anywhere.
+    let theirs = schema
+        .execute(request(
+            format!(
+                r#"mutation {{ castQueueToDevice(deviceId: "{}", queueId: "{queue}") {{ online }} }}"#,
+                fixture.tv
+            ),
+            &fixture.stranger,
+        ))
+        .await;
+    assert!(!theirs.errors.is_empty());
+}

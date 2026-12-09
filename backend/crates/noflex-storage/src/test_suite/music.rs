@@ -17,6 +17,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     play_queues_round_trip_and_refuse_stale_writes(store).await;
     music_facets_filter_tracks(store).await;
     every_listen_counts(store).await;
+    a_category_lists_the_kinds_asked_for_at_any_depth(store).await;
 }
 
 struct Catalog {
@@ -503,4 +504,37 @@ async fn every_listen_counts<S: Storage + ?Sized>(store: &S) {
     );
     store.delete_library(c.library).await.unwrap();
     store.delete_user(listener.id).await.unwrap();
+}
+
+async fn a_category_lists_the_kinds_asked_for_at_any_depth<S: Storage + ?Sized>(store: &S) {
+    use crate::{domain::ContentCategory, query::ListWorksQuery};
+
+    let c = catalog(store, "music-category").await;
+    let listed = |kinds: Vec<WorkKind>| ListWorksQuery {
+        category: Some(ContentCategory::Music),
+        kinds,
+        recursive: true,
+        limit: 50,
+        ..Default::default()
+    };
+    let ids = |page: crate::query::ItemPage<crate::Work>| {
+        page.items.into_iter().map(|w| w.id).collect::<Vec<_>>()
+    };
+    let albums = ids(store
+        .list_works(&listed(vec![WorkKind::Album]))
+        .await
+        .unwrap());
+    assert!(
+        albums.contains(&c.album),
+        "an album under its artist is listed"
+    );
+    let tracks = ids(store
+        .list_works(&listed(vec![WorkKind::Track]))
+        .await
+        .unwrap());
+    assert!(tracks.contains(&c.track));
+    // Without kinds, a category is its top level: the artists.
+    let top = ids(store.list_works(&listed(vec![])).await.unwrap());
+    assert!(top.contains(&c.artist) && !top.contains(&c.album));
+    store.delete_library(c.library).await.unwrap();
 }

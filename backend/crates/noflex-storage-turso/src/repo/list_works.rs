@@ -247,7 +247,18 @@ async fn push_conditions(
         None => clauses.push(outside_photo_libraries("works")),
     }
     if let Some(category) = q.category {
-        push_category_filter(clauses, params, category);
+        // Music's albums and tracks are below the category's top level.
+        let nested: Vec<WorkKind> = q
+            .kinds
+            .iter()
+            .copied()
+            .filter(|kind| category.kinds().contains(kind))
+            .collect();
+        if nested.is_empty() {
+            push_category_filter(clauses, params, category);
+        } else {
+            push_category_scope(clauses, params, category, &nested);
+        }
     }
     if let Some(parent) = q.parent {
         clauses.push(format!("parent_id = ?{}", params.len() + 1));
@@ -343,8 +354,19 @@ pub(crate) fn push_category_filter(
     category: ContentCategory,
 ) {
     clauses.push("parent_id IS NULL".to_string());
+    push_category_scope(clauses, params, category, category.kinds());
+}
+
+/// `category`'s works of `kinds` at any depth: an album or a track of
+/// Music, rather than its top-level artists alone.
+fn push_category_scope(
+    clauses: &mut Vec<String>,
+    params: &mut Vec<Value>,
+    category: ContentCategory,
+    kinds: &[WorkKind],
+) {
     clauses.push(outside_photo_libraries("works"));
-    push_kind_filter(clauses, params, category.kinds());
+    push_kind_filter(clauses, params, kinds);
     match category {
         ContentCategory::Anime => clauses.push(IS_ANIME.to_string()),
         ContentCategory::Movies | ContentCategory::Shows => {

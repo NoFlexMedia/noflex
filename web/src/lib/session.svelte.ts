@@ -123,7 +123,10 @@ export function listenOffline(account: KeptAccount): void {
 }
 
 // The server answering again after the page opened without it: start properly.
-offline.whenBack = () => { if (app.offline) void start(); };
+// Set once every module has run: `offline` reaches this module back through
+// `media` and `playback`, and whichever of the two loads first sees the
+// other half made.
+queueMicrotask(() => { offline.whenBack = () => { if (app.offline) void start(); }; });
 
 // Mirrors the cached library list; library mutations write through the
 // cache, so every view reading `app.libraries` follows along.

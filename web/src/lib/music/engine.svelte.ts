@@ -948,21 +948,24 @@ if (typeof window !== "undefined") {
 
 // ---- the lock screen and hardware keys -----------------------------------------------------------
 
-let shown: number | null = null;
+/** What the lock screen shows, so it's set again only when that changes (an album's cover arriving, say). */
+let shown = "";
 
 function updateSession(): void {
   if (!("mediaSession" in navigator)) return;
   const session = navigator.mediaSession;
   const current = music.current;
   if (!current?.track) return;
-  if (shown !== current.itemId || !session.metadata) {
-    shown = current.itemId;
-    const track = current.track;
-    const art = coverOf(track);
+  const track = current.track;
+  const art = coverOf(track);
+  const album = albumTitle(track) ?? music.queue?.title ?? "";
+  const key = [current.itemId, art, album].join("|");
+  if (key !== shown || !session.metadata) {
+    shown = key;
     session.metadata = new MediaMetadata({
       title: track.title,
       artist: track.musicTrack?.artistCredit ?? "",
-      album: albumTitle(track) ?? music.queue?.title ?? "",
+      album,
       artwork: art ? [{ src: new URL(sized(art, 512), location.origin).href, sizes: "512x512" }] : [],
     });
   }
@@ -973,6 +976,8 @@ let lastPositionState = 0;
 function positionState(): void {
   if (!("mediaSession" in navigator) || Date.now() - lastPositionState < 1000) return;
   lastPositionState = Date.now();
+  // The cover and album title come a moment after the track does.
+  updateSession();
   const duration = music.durationMs / 1000;
   if (!(duration > 0)) return;
   try { navigator.mediaSession.setPositionState({ duration, position: Math.min(duration, music.positionMs / 1000), playbackRate: 1 }); } catch { /* an old browser's stricter checks */ }
@@ -993,7 +998,7 @@ function claimMediaSession(): void {
   for (const [action, handler] of handlers) {
     try { navigator.mediaSession.setActionHandler(action, (details) => { if (music.current) handler(details); }); } catch { /* not offered here */ }
   }
-  shown = null;
+  shown = "";
   updateSession();
 }
 

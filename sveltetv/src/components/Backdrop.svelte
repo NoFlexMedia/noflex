@@ -4,7 +4,7 @@
   import { View } from "svelte-tv-native";
   import { BakedGradient } from "svelte-tv-native/primitives";
   import { ambientColor, sized } from "$lib/images.js";
-  import { AMBIENT, duration, ease, gradient, richMotion, SCREEN, toward } from "$theme";
+  import { AMBIENT, color, duration, ease, gradient, richMotion, SCREEN, toward } from "$theme";
 
   /** @type {{src?: string | null, dim?: boolean, paused?: boolean}} */
   let { src, dim = false, paused = false } = $props();
@@ -13,14 +13,18 @@
   let layers = $state.raw(/** @type {string[]} */ ([]));
   let shown = $state.raw(/** @type {string | undefined} */ (undefined));
   let tint = $state(AMBIENT);
+  // Whether the tint came from the art: until one does, the page's dark is its own.
+  let sampled = $state(false);
   const ready = new Set();
   const fade = { alpha: { duration: duration.slow * 1.5, easing: ease.inOut } };
   const tintFade = { color: { duration: duration.slow * 1.5, easing: ease.inOut } };
   const cover = /** @type {const} */ ({ resizeMode: { type: "cover" } });
   // The page's dark is the art's own colour, deep enough for text: what's
-  // left of the picture fades into it rather than into a neutral black.
+  // left of the picture fades into it rather than into a neutral black. With
+  // no art yet (a page loading), it's the neutral black, under the ambient glow.
   const SHADE = 0.26;
   const shade = $derived.by(() => {
+    if (!sampled) return (color.bg & 0xffffff00) >>> 0;
     const channel = (/** @type {number} */ shift) => Math.round(((tint >>> shift) & 0xff) * SHADE) << shift;
     return (channel(24) | channel(16) | channel(8)) >>> 0;
   });
@@ -65,8 +69,8 @@
     if (paused) return;
     const url = src;
     let current = true;
-    if (url) void ambientColor(url).then((sample) => { if (current) tint = sample ?? AMBIENT; });
-    else tint = AMBIENT;
+    if (url) void ambientColor(url).then((sample) => { if (current) { tint = sample ?? AMBIENT; sampled = sample != null; } });
+    else { tint = AMBIENT; sampled = false; }
     return () => { current = false; };
   });
 </script>

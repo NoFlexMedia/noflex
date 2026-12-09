@@ -281,6 +281,9 @@ class FadeShape {
   static const none = FadeShape();
 }
 
+/// The shortest ramp: a cut over this long doesn't click.
+const minFadeSec = 0.005;
+
 /// Far past any track's end: a fade-out parked here never sounds.
 const fadeParkedSec = 1e7;
 

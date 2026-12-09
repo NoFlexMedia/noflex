@@ -588,19 +588,27 @@ class MusicService implements MediaSessionSource {
       seeks.value++;
     });
     unawaited(() async {
+      // The engine needs the track after this one before this one ends, so
+      // it's lined up first and the server told after.
+      if (entry != null) {
+        try {
+          final ready = await _prepare(entry);
+          if (currentItemId.peek() == itemId) {
+            batch(() {
+              prepared.value = ready;
+              gainDb.value = _gainFor(ready);
+            });
+            await _planNext();
+          }
+        } on Exception catch (error) {
+          debugPrint('music: moving on: $error');
+        }
+      }
       if (before != null && before.track != null) {
         await _report(before.track!.work, beforeLength, GPlaybackState.STOPPED);
       }
-      if (entry == null) return;
-      final ready = await _prepare(entry);
-      if (currentItemId.peek() != itemId) return;
-      batch(() {
-        prepared.value = ready;
-        gainDb.value = _gainFor(ready);
-      });
       _lastReported = -1;
       await _tellPosition(itemId, position.peek());
-      await _planNext();
     }());
   }
 

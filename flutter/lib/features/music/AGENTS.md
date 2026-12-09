@@ -13,6 +13,7 @@
 
 - **`MusicService` reaches libmpv only through `MusicEngine`** (`engine/music_engine.dart`), so `test/music_service_test.dart` stands a fake in. The engine knows the track playing and the one after, nothing more of the queue.
 - `MpvMusicEngine` is two media_kit players without a picture. It drives mpv with `loadfile` and observes properties itself: media_kit's state streams assume it owns the playlist.
+- **Never await an mpv command or property inside an `observeProperty` callback**: media_kit completes them from the event loop running the callback, so the player stops sending events (time-pos freezes, a sweet fade never starts).
 - **Each track's filters are its per-file `af`** (`filterChain` in `engine/audio_chain.dart`), so leveling switches on the sample at a gapless join. Live changes (equalizer bands, a fade-out moved into place) go through `af-command`; a seek rebuilds mpv's filters from the string, so the deck sends them again after each.
 - **A gapless or plain join is the next `loadfile append`** in the playing deck; a sweet fade loads the incoming track paused on the other deck and starts it at `outgoingEndMs - overlapMs`. The server's `musicTransition` decides which; the client only executes it.
 - afade reads a duration of 0 as a second: a fade of nothing is left out of the chain, never written as `d=0`.

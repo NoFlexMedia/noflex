@@ -10,6 +10,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
@@ -138,7 +139,12 @@ class MpvMusicEngine implements MusicEngine {
       await _now.fadeOut(
         current,
         startSec: current.track.offsetSec + join.fadeOutStartMs / 1000,
-        lengthSec: (join.outgoingEndMs - join.fadeOutStartMs) / 1000,
+        // A cut still ramps over a few milliseconds, so it doesn't click; a
+        // length of 0 would read as afade's default second.
+        lengthSec: math.max(
+          (join.outgoingEndMs - join.fadeOutStartMs) / 1000,
+          minFadeSec,
+        ),
       );
       _armed = (track: track, join: join);
       _check();
@@ -211,13 +217,15 @@ class MpvMusicEngine implements MusicEngine {
     _outgoing = outgoing;
     _outgoingEndMs = armed.join.outgoingEndMs;
     _active = 1 - _active;
+    // The sound starts first: everything the switch sets off follows it.
+    final starting = _wanted ? _now.resume() : null;
     batch(() {
       _fading.value = true;
       _currentKey.value = armed.track.key;
       _position.value = armed.join.incomingStartMs;
       _error.value = null;
     });
-    if (_wanted) await _now.resume();
+    await starting;
     // An outgoing track that already ran out has nothing left to fade.
     if (outgoing.eof) await _endFade();
   }
@@ -422,14 +430,18 @@ class _Deck {
       _engine._changed(this);
     });
     // A seek resets libmpv's filters to the chain as written, dropping the
-    // live changes made since.
+    // live changes made since. Never awaited here: media_kit completes a
+    // command from the event loop that's running this callback, so waiting
+    // on one stalls every event this player sends.
     await native.observeProperty('seeking', (value) async {
       if (value != 'no') return;
-      final entry = current;
-      await applyEq(_engine._eq);
-      if (entry?.fadeOut case final fade?) {
-        await _commands(fadeOutCommands(fade.startSec, fade.lengthSec));
-      }
+      final fade = current?.fadeOut;
+      unawaited(() async {
+        await applyEq(_engine._eq);
+        if (fade != null) {
+          await _commands(fadeOutCommands(fade.startSec, fade.lengthSec));
+        }
+      }());
     });
     for (final property in const [
       'audio-params/samplerate',
@@ -481,6 +493,8 @@ class _Deck {
   }
 
   Future<void> _commands(List<List<String>> commands) async {
+    // A deck that never played has no filters to steer.
+    if (_player == null) return;
     for (final command in commands) {
       try {
         await _native.command(command);

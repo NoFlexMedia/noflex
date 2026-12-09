@@ -242,6 +242,20 @@ async fn tags_file_a_two_disc_album_and_credit_its_performers() {
 
     let library = h.library_id.into_uuid();
     let storage = h.storage.as_ref();
+    // Album artist and performer on the same new file are one artist.
+    let artists = storage
+        .list_works(&ListWorksQuery {
+            library: Some(h.library_id),
+            kinds: vec![WorkKind::Artist],
+            recursive: true,
+            limit: 100,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .items;
+    let named = |name: &str| artists.iter().filter(|a| a.title == name).count();
+    assert_eq!(named("Daft Punk"), 1, "{artists:?}");
     let artist = by_key(
         storage,
         &format!("music:artist:{library}:{}", slugify("Daft Punk")),

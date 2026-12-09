@@ -285,14 +285,20 @@ impl ScanRun<'_> {
     }
 
     /// The artist work named `name`, planned if new. A MusicBrainz id or a
-    /// sort name the tags give is added to it.
+    /// sort name the tags give is added to it. `planned` holds the artists
+    /// this file's plan already has: one named twice (album artist and
+    /// performer) must be one work, though neither is stored yet.
     async fn plan_artist(
         &mut self,
+        planned: &mut std::collections::HashMap<String, WorkId>,
         name: &str,
         sort: Option<&str>,
         mbid: Option<&str>,
     ) -> anyhow::Result<(WorkId, Vec<WriteOp>)> {
         let key = artist_key(self.library.id, name);
+        if let Some(id) = planned.get(&key) {
+            return Ok((*id, Vec::new()));
+        }
         let sort_title = slugify(sort.unwrap_or(name));
         let (id, mut writes) = self
             .plan_work_node(
@@ -323,6 +329,7 @@ impl ScanRun<'_> {
                 }
             }
         }
+        planned.insert(key, id);
         Ok((id, writes))
     }
 
@@ -371,6 +378,7 @@ impl ScanRun<'_> {
         let keys = MusicKeys::new(self.library.id, &c, tags, &self.library_roots);
         let identity = Identity::of(&c, tags);
         let mut writes = Vec::new();
+        let mut planned = std::collections::HashMap::new();
 
         // The album artist.
         let album_artist_sort = tags
@@ -379,6 +387,7 @@ impl ScanRun<'_> {
             .filter(|_| identity.artist != VARIOUS_ARTISTS);
         let (artist_id, artist_writes) = self
             .plan_artist(
+                &mut planned,
                 &identity.artist,
                 album_artist_sort,
                 tags.album_artist_mbid.as_deref(),
@@ -433,7 +442,12 @@ impl ScanRun<'_> {
         for performer in &tags.performers {
             let sort = tags.artist_sort.as_deref().filter(|_| single);
             let (id, artist_writes) = self
-                .plan_artist(&performer.name, sort, performer.mbid.as_deref())
+                .plan_artist(
+                    &mut planned,
+                    &performer.name,
+                    sort,
+                    performer.mbid.as_deref(),
+                )
                 .await?;
             writes.extend(artist_writes);
             credits.push(TrackArtist {

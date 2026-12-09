@@ -3123,7 +3123,7 @@ dependencies = [
  "noflex-core",
  "noflex-storage",
  "noflex-storage-turso",
- "rand 0.10.1",
+ "rand 0.10.4",
  "serde",
  "sha2 0.11.3",
  "subtle",
@@ -4110,7 +4110,7 @@ dependencies = [
  "chacha20",
  "core_detect",
  "num-traits",
- "rand 0.10.1",
+ "rand 0.10.4",
  "rand_xorshift",
  "regex-syntax",
  "rusty-fork",
@@ -4220,7 +4220,7 @@ dependencies = [
  "bytes",
  "getrandom 0.4.3",
  "lru-slab",
- "rand 0.10.1",
+ "rand 0.10.4",
  "rand_pcg 0.10.2",
  "ring",
  "rustc-hash 2.1.2",
@@ -4297,9 +4297,9 @@ dependencies = [
 
 [[package]]
 name = "rand"
-version = "0.10.1"
+version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2e8e8bcc7961af1fdac401278c6a831614941f6164ee3bf4ce61b7edb162207"
+checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
 dependencies = [
  "chacha20",
  "getrandom 0.4.3",
@@ -6710,7 +6710,7 @@ dependencies = [
  "bytes",
  "futures",
  "libc",
- "rand 0.10.1",
+ "rand 0.10.4",
  "rustix 1.1.4",
  "rustix-linux-procfs",
  "thiserror",

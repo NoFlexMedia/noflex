@@ -23,6 +23,7 @@ const PHOTOS_PREVIEW: &str = "photos_preview";
 const PUBLIC_ROUTE: &str = "public_route";
 const DURABLE_EVENT: &str = "durable_event";
 const PROVIDER_ROUTE: &str = "provider_route";
+const API_MOUNT: &str = "api_mount";
 
 /// Which rows a grant replaces: its table, kind, and topic or contract.
 enum Slot<'a> {
@@ -40,6 +41,7 @@ impl<'a> Slot<'a> {
             PluginGrant::PhotoPreviews { .. } => Self::Users(PHOTOS_PREVIEW, ""),
             PluginGrant::PublicRoutes { .. } => Self::Named(PUBLIC_ROUTE, None),
             PluginGrant::DurableEvents { .. } => Self::Named(DURABLE_EVENT, None),
+            PluginGrant::ApiMounts { .. } => Self::Named(API_MOUNT, None),
             PluginGrant::ProviderRoute { contract, .. } => {
                 Self::Named(PROVIDER_ROUTE, Some(contract))
             }
@@ -122,6 +124,11 @@ pub(crate) async fn set(conn: &Connection, plugin: &str, grant: &PluginGrant) ->
         PluginGrant::DurableEvents { topics } => {
             for topic in unique(topics) {
                 insert_named(conn, plugin, DURABLE_EVENT, topic.as_str(), "", 0).await?;
+            }
+        }
+        PluginGrant::ApiMounts { prefixes } => {
+            for prefix in unique(prefixes) {
+                insert_named(conn, plugin, API_MOUNT, prefix, "", 0).await?;
             }
         }
         PluginGrant::ProviderRoute {
@@ -276,6 +283,14 @@ pub(crate) async fn list(conn: &Connection) -> StorageResult<Vec<(String, Plugin
                     providers.push(provider);
                 }
             }
+            API_MOUNT => {
+                let grant = slots
+                    .entry((plugin, kind, String::new()))
+                    .or_insert_with(|| PluginGrant::ApiMounts { prefixes: vec![] });
+                if let PluginGrant::ApiMounts { prefixes } = grant {
+                    prefixes.push(name);
+                }
+            }
             PUBLIC_ROUTE => {
                 let grant = slots
                     .entry((plugin, kind, String::new()))
@@ -314,6 +329,7 @@ fn kind(text: &str) -> StorageResult<&'static str> {
         PUBLIC_ROUTE,
         DURABLE_EVENT,
         PROVIDER_ROUTE,
+        API_MOUNT,
     ]
     .into_iter()
     .find(|kind| *kind == text)

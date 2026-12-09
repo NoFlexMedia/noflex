@@ -102,6 +102,14 @@ async fn slots_replace_and_revoke<S: Storage + ?Sized>(store: &S) {
     set(
         store,
         plugin,
+        PluginGrant::ApiMounts {
+            prefixes: vec!["rest".into(), "rest".into()],
+        },
+    )
+    .await;
+    set(
+        store,
+        plugin,
         PluginGrant::PhotoPreviews {
             owners: vec![alice.id],
         },
@@ -141,6 +149,9 @@ async fn slots_replace_and_revoke<S: Storage + ?Sized>(store: &S) {
         },
         PluginGrant::DurableEvents {
             topics: vec![DurableTopic::ScanCompleted],
+        },
+        PluginGrant::ApiMounts {
+            prefixes: vec!["rest".into()],
         },
         PluginGrant::PhotoPreviews {
             owners: vec![alice.id],
@@ -249,6 +260,7 @@ fn emptied(grant: PluginGrant) -> PluginGrant {
         },
         PluginGrant::PublicRoutes { .. } => PluginGrant::PublicRoutes { routes: vec![] },
         PluginGrant::DurableEvents { .. } => PluginGrant::DurableEvents { topics: vec![] },
+        PluginGrant::ApiMounts { .. } => PluginGrant::ApiMounts { prefixes: vec![] },
     }
 }
 

@@ -1121,11 +1121,12 @@ CREATE TABLE IF NOT EXISTS plugin_user_grants (
 CREATE INDEX IF NOT EXISTS plugin_user_grants_user ON plugin_user_grants(user_id);
 
 -- Grants naming something of a plugin's or the host's: `public_route` keys,
--- `durable_event` topics, and `provider_route` contracts, each row one
--- provider the plugin's calls may reach, preferred in `position` order.
+-- `api_mount` prefixes, `durable_event` topics, and `provider_route`
+-- contracts, each row one provider the plugin's calls may reach, preferred
+-- in `position` order.
 CREATE TABLE IF NOT EXISTS plugin_named_grants (
     plugin_id TEXT NOT NULL,
-    kind      TEXT NOT NULL CHECK (kind IN ('public_route', 'durable_event', 'provider_route')),
+    kind      TEXT NOT NULL CHECK (kind IN ('public_route', 'api_mount', 'durable_event', 'provider_route')),
     name      TEXT NOT NULL,
     provider  TEXT NOT NULL DEFAULT '',
     position  INTEGER NOT NULL DEFAULT 0,

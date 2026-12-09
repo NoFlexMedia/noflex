@@ -28,6 +28,9 @@ pub enum PluginGrant {
     PublicRoutes { routes: Vec<String> },
     /// Topics delivered from the durable outbox rather than the live bus.
     DurableEvents { topics: Vec<DurableTopic> },
+    /// The `[api_mount]` prefixes served at the server's root, each only
+    /// while its manifest still declares it.
+    ApiMounts { prefixes: Vec<String> },
 }
 
 /// Whose direct events a [`PluginGrant::UserEvents`] covers.
@@ -61,6 +64,7 @@ impl PluginGrant {
             Self::ProviderRoute { providers, .. } => providers.is_empty(),
             Self::PublicRoutes { routes } => routes.is_empty(),
             Self::DurableEvents { topics } => topics.is_empty(),
+            Self::ApiMounts { prefixes } => prefixes.is_empty(),
         }
     }
 }

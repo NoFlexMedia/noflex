@@ -78,6 +78,8 @@
   } from "$lib/workActions.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import BookDetail from "$components/books/BookDetail.svelte";
+  import AlbumPage from "$components/music/AlbumPage.svelte";
+  import ArtistPage from "$components/music/ArtistPage.svelte";
   import State from "$components/State.svelte";
   import AdminSheet from "$components/detail/AdminSheet.svelte";
   import Attributions from "$components/detail/Attributions.svelte";
@@ -262,7 +264,8 @@
   });
 
   $effect(() => {
-    if (isBook(work)) return;
+    // Books, albums and artists tint the page from their own art.
+    if (isBook(work) || work?.kind === "ALBUM" || work?.kind === "ARTIST") return;
     const url = pickImage(backdropWork?.images, "backdrop") ?? pickImage(backdropWork?.images, "poster");
     if (!url) { ambient.color = null; return; }
     let stale = false;
@@ -325,6 +328,10 @@
   <div class="page"><State icon={MagnifyingGlass} title="This title isn’t here" message="It may have been removed, or you don’t have access to its library."><a class="btn sm" href="/">Go home</a></State></div>
 {:else if isBook(work)}
   <BookDetail {work} {editions} onchanged={() => refetch(detail)} />
+{:else if work.kind === "ALBUM"}
+  <AlbumPage {work} />
+{:else if work.kind === "ARTIST"}
+  <ArtistPage {work} />
 {:else}
   <div class="backdrop" aria-hidden="true">
     {#key backdropWork?.id}<Artwork work={backdropWork} kind="backdrop" width={1600} eager rounded={false} />{/key}

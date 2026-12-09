@@ -6,6 +6,7 @@
 
 mod activation;
 pub mod analysis;
+pub mod api_mount;
 mod assets;
 mod attribution;
 pub mod audit;
@@ -31,6 +32,7 @@ pub mod media;
 pub mod metadata_service;
 pub mod metadata_worker;
 pub mod model_store;
+pub mod music;
 mod net;
 mod plugin;
 mod plugin_storage;
@@ -77,8 +79,8 @@ pub use engine::{EngineConfig, build_engine, spawn_epoch_ticker};
 pub use error::HostError;
 pub use events::{DiscoveredEvent, LifecycleBus, PluginLifecycleEvent, UnloadReason};
 pub use grants::{
-    GrantError, GrantSet, PluginAccess, PluginDurableTopic, PluginEventAccess, PluginGrants,
-    PluginLibraryAccess, PluginOwnerAccess, PluginProviderRoute, PluginPublicRoute,
+    GrantError, GrantSet, PluginAccess, PluginApiMount, PluginDurableTopic, PluginEventAccess,
+    PluginGrants, PluginLibraryAccess, PluginOwnerAccess, PluginProviderRoute, PluginPublicRoute,
 };
 pub use noflex_inference as inference;
 pub use noflex_inference::{

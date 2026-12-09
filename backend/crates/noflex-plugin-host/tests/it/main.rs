@@ -3,6 +3,7 @@
 // One integration-test binary per crate: a target per file would link
 // its own copy of the dependency graph, Wasmtime included.
 
+mod api_mount;
 mod background_tasks;
 mod concurrent_instance;
 mod dispatcher;

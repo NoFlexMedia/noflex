@@ -290,6 +290,8 @@ pub(crate) fn per_user_authority(manifest: &PluginManifest) -> bool {
         || has("storage.user")
         || has("user-state.read")
         || has("user-state.write")
+        || has("music.read")
+        || has("music.write")
 }
 
 type LivePlugins = RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>;

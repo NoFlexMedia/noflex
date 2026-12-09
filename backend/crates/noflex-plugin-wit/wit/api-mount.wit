@@ -1,0 +1,116 @@
+package noflex:plugin@0.1.0;
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// An API that apps outside NoFlex speak, mounted at the server's
+/// `/{prefix}/` once an administrator grants it. The host reads the API key
+/// a request carries, checks it, and calls the plugin bound to the key's
+/// user; when it can't, it still calls the plugin, bound to no one, with
+/// why, so the plugin refuses in the protocol's own terms. Credentials never
+/// reach the plugin.
+interface api-mount {
+    /// Why the host bound a request to no one.
+    enum auth-failure {
+        /// No credential at all.
+        missing,
+        /// Only a way of signing in the mount refuses, like a password.
+        unsupported,
+        /// The API key together with another credential.
+        conflicting,
+        /// An unknown or revoked key, one whose scope doesn't open this
+        /// mount, or any key while its client is locked out for guessing.
+        invalid,
+    }
+
+    /// Whom a request acts for.
+    record caller {
+        user-id: string,
+        /// What they sign in with.
+        username: string,
+        admin: bool,
+    }
+
+    record request {
+        /// `GET` or `POST`.
+        method: string,
+        /// The path under the prefix, decoded, without a leading slash:
+        /// `getAlbum.view` for `/rest/getAlbum.view`.
+        path: string,
+        /// The query's pairs, then a form body's, in order and decoded,
+        /// without the credential or the fields the mount refuses.
+        params: list<tuple<string, string>>,
+        auth: result<caller, auth-failure>,
+    }
+
+    /// The `Content-Type` an answer is served as.
+    enum body-format {
+        /// `text/xml; charset=utf-8`
+        xml,
+        /// `application/json`
+        json,
+        /// `application/javascript`, for JSONP.
+        javascript,
+        /// `text/plain; charset=utf-8`
+        text,
+    }
+
+    record body {
+        /// 200, or 400 to 404 or 500 to 503.
+        status: u16,
+        format: body-format,
+        /// At most 32 MiB.
+        content: list<u8>,
+    }
+
+    /// How a track's audio is sent.
+    enum audio-format {
+        /// The file as stored.
+        original,
+        /// Opus in Ogg.
+        opus,
+        /// AAC in an M4A.
+        aac,
+        /// FLAC, lossless.
+        flac,
+    }
+
+    /// A track for the host to send: as stored when it already is what's
+    /// asked, otherwise remuxed or encoded once and kept in the server's
+    /// audio cache. Served with byte ranges.
+    record media {
+        track: string,
+        format: audio-format,
+        /// A ceiling for a lossy encode; none for the format's default.
+        max-bitrate-kbps: option<u32>,
+        /// Send it as a file to keep (`Content-Disposition: attachment`).
+        download: bool,
+    }
+
+    /// A work's artwork for the host to send: the track's, else its
+    /// album's; an album's or an artist's own.
+    record artwork {
+        work: string,
+        /// Longest edge in pixels; none for the image as stored.
+        size: option<u32>,
+    }
+
+    variant response {
+        body(body),
+        /// Sent only to a caller who can see the track; `404` otherwise.
+        media(media),
+        /// Sent only to a caller who can see the work; `404` otherwise.
+        artwork(artwork),
+    }
+
+    /// Answer one request. The host waits at most ten seconds for it.
+    handle: async func(request: request) -> response;
+}
+
+/// A mounted API, with the music library to serve it from.
+world api-mount-plugin {
+    import host-log;
+    import host-config;
+    import host-metrics;
+    import host-load;
+    import host-music;
+    export api-mount;
+}

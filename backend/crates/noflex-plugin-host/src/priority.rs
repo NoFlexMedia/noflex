@@ -305,6 +305,7 @@ mod tests {
             memory_limit_mb: None,
             tasks: vec![],
             routes: vec![],
+            api_mount: None,
             embedding: None,
             inference: Default::default(),
             settings: vec![],

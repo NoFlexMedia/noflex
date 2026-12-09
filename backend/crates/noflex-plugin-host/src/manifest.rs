@@ -30,6 +30,8 @@ const CAPABILITIES: &[&str] = &[
     "library.collections.write",
     "library.tags.write",
     "media.read",
+    "music.read",
+    "music.write",
     "photos.preview",
     "secrets.read",
     "user-secrets.read",
@@ -144,6 +146,11 @@ pub struct PluginManifest {
     /// Routes exposed only to authenticated requests in the plugin's namespace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<crate::http_routes::RouteSpec>,
+    /// An API served at the server's `/{prefix}/` for apps outside NoFlex,
+    /// once an administrator grants it. Required with the `api-mount` hook
+    /// and allowed only with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_mount: Option<crate::api_mount::ApiMountSpec>,
     /// Embedding identity claim. Required when `hooks` includes
     /// `embedder`: the host namespaces stored vectors by `namespace`,
     /// records `model_id` alongside them, and rejects `embed` results
@@ -514,6 +521,8 @@ pub enum HookKind {
     /// Reading a description of what to play into a plan.
     MusicPlanner,
     HttpRoutes,
+    /// An API for apps outside NoFlex at the server's root.
+    ApiMount,
     ProviderOperations,
     /// Background media analysis with a scoped source.
     AnalysisProvider,
@@ -536,6 +545,7 @@ impl HookKind {
         HookKind::MapTiles,
         HookKind::MusicPlanner,
         HookKind::HttpRoutes,
+        HookKind::ApiMount,
         HookKind::ProviderOperations,
         HookKind::AnalysisProvider,
         HookKind::Background,
@@ -557,6 +567,7 @@ impl HookKind {
             HookKind::MapTiles => "map-tiles",
             HookKind::MusicPlanner => "music-planner",
             HookKind::HttpRoutes => "http-routes",
+            HookKind::ApiMount => "api-mount",
             HookKind::ProviderOperations => "provider-operations",
             HookKind::AnalysisProvider => "analysis-provider",
             HookKind::Background => "background",
@@ -579,6 +590,7 @@ impl HookKind {
             "map-tiles" | "map_tiles" => Some(HookKind::MapTiles),
             "music-planner" | "music_planner" => Some(HookKind::MusicPlanner),
             "http-routes" => Some(HookKind::HttpRoutes),
+            "api-mount" => Some(HookKind::ApiMount),
             "provider-operations" => Some(HookKind::ProviderOperations),
             "analysis-provider" => Some(HookKind::AnalysisProvider),
             "background" => Some(HookKind::Background),
@@ -701,6 +713,17 @@ impl PluginManifest {
             ));
         }
         self.compile_routes(path)?;
+        let mounts = self.hooks.iter().any(|hook| hook == "api-mount");
+        match (&self.api_mount, mounts) {
+            (Some(mount), true) => mount.check().map_err(reject)?,
+            (None, true) => return Err(reject("api-mount requires an [api_mount] table".into())),
+            (Some(_), false) => {
+                return Err(reject(
+                    "[api_mount] is allowed only with the api-mount hook".into(),
+                ));
+            }
+            (None, false) => {}
+        }
         self.check_vocabulary().map_err(reject)?;
         for (index, setting) in self.settings.iter().enumerate() {
             if self.settings[..index].iter().any(|s| s.key == setting.key) {

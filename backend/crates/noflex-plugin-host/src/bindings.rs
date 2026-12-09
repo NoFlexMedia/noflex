@@ -110,3 +110,28 @@ pub mod map_tiles {
         imports: { default: trappable },
     });
 }
+
+/// `host-music` alone, so the import is linked once whatever world a guest
+/// targets.
+pub mod host_music {
+    wasmtime::component::bindgen!({
+        inline: "
+            package noflex:host-music;
+
+            world music {
+                import noflex:plugin/host-music@0.1.0;
+            }
+        ",
+        path: "../noflex-plugin-wit/wit",
+        world: "noflex:host-music/music",
+        imports: { default: trappable },
+    });
+}
+
+pub mod api_mount {
+    wasmtime::component::bindgen!({
+        path: "../noflex-plugin-wit/wit",
+        world: "api-mount-plugin",
+        imports: { default: trappable },
+    });
+}

@@ -1,0 +1,14 @@
+manifest_version = 1
+plugin_id = "fixture-api-mount"
+display_name = "API mount fixture"
+version = "1"
+noflex_api_version = "0.1"
+hooks = ["api-mount"]
+# Reads only: `star` must be refused without `music.write`.
+capabilities = ["music.read"]
+
+[api_mount]
+prefix = "fixture"
+credential = "key"
+refused = ["password"]
+key_scope = "music"

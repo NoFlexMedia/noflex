@@ -42,6 +42,7 @@ pub(crate) enum GrantKind {
     Analysis,
     ProviderRoute,
     PublicRoutes,
+    ApiMounts,
     DurableEvents,
 }
 
@@ -54,6 +55,7 @@ impl GrantKind {
             PluginGrant::Analysis { .. } => Self::Analysis,
             PluginGrant::ProviderRoute { .. } => Self::ProviderRoute,
             PluginGrant::PublicRoutes { .. } => Self::PublicRoutes,
+            PluginGrant::ApiMounts { .. } => Self::ApiMounts,
             PluginGrant::DurableEvents { .. } => Self::DurableEvents,
         }
     }
@@ -69,6 +71,7 @@ pub struct GrantSet {
     analysis: AnalysisGrants,
     provider_routes: ProviderRoutes,
     public_routes: HashMap<String, Vec<String>>,
+    api_mounts: HashMap<String, Vec<String>>,
     durable: HashMap<String, Vec<DurableTopic>>,
     /// When each plugin's grant of a kind last gained something.
     widened: HashMap<(String, GrantKind), Instant>,
@@ -124,6 +127,9 @@ impl GrantSet {
                 put(&mut self.public_routes, plugin, routes, empty)
             }
             PluginGrant::DurableEvents { topics } => put(&mut self.durable, plugin, topics, empty),
+            PluginGrant::ApiMounts { prefixes } => {
+                put(&mut self.api_mounts, plugin, prefixes, empty)
+            }
         }
     }
 
@@ -161,6 +167,7 @@ impl GrantSet {
             ),
             PluginGrant::PublicRoutes { routes } => adds(routes, self.public_routes.get(plugin)),
             PluginGrant::DurableEvents { topics } => adds(topics, self.durable.get(plugin)),
+            PluginGrant::ApiMounts { prefixes } => adds(prefixes, self.api_mounts.get(plugin)),
         }
     }
 
@@ -208,6 +215,13 @@ impl GrantSet {
         self.public_routes
             .get(plugin)
             .is_some_and(|keys| keys.iter().any(|granted| granted == key))
+    }
+
+    /// Whether `plugin`'s `[api_mount]` at `prefix` may be served.
+    pub fn api_mount_allowed(&self, plugin: &str, prefix: &str) -> bool {
+        self.api_mounts
+            .get(plugin)
+            .is_some_and(|prefixes| prefixes.iter().any(|granted| granted == prefix))
     }
 
     /// Whether `plugin` takes `topic` from the durable outbox.
@@ -267,6 +281,11 @@ impl GrantSet {
         if let Some(routes) = self.public_routes.get(plugin) {
             grants.push(PluginGrant::PublicRoutes {
                 routes: routes.clone(),
+            });
+        }
+        if let Some(prefixes) = self.api_mounts.get(plugin) {
+            grants.push(PluginGrant::ApiMounts {
+                prefixes: prefixes.clone(),
             });
         }
         if let Some(topics) = self.durable.get(plugin) {
@@ -587,6 +606,14 @@ impl PluginRegistry {
                     granted: grants.public_route_allowed(id, &route.key),
                 })
                 .collect(),
+            api_mount: manifest
+                .api_mount
+                .as_ref()
+                .filter(|_| exports(HookKind::ApiMount))
+                .map(|mount| PluginApiMount {
+                    prefix: mount.prefix.clone(),
+                    granted: grants.api_mount_allowed(id, &mount.prefix),
+                }),
             durable_events: DurableTopic::ALL
                 .into_iter()
                 .filter(|topic| consumes(topic.as_str()))
@@ -661,6 +688,16 @@ fn check_declared(plugin: &LoadedPlugin, grant: &PluginGrant) -> Result<(), Gran
                 return refuse(format!("`{key}` isn't one of the plugin's public routes"));
             }
         }
+        PluginGrant::ApiMounts { prefixes } => {
+            let declared = manifest
+                .api_mount
+                .as_ref()
+                .filter(|_| plugin.exports(HookKind::ApiMount))
+                .map(|mount| mount.prefix.as_str());
+            if let Some(prefix) = prefixes.iter().find(|p| Some(p.as_str()) != declared) {
+                return refuse(format!("the plugin doesn't mount an API at `/{prefix}`"));
+            }
+        }
         PluginGrant::DurableEvents { topics } => {
             if let Some(topic) = topics.iter().find(|topic| !consumes(topic.as_str())) {
                 return refuse(format!("the plugin doesn't consume `{}`", topic.as_str()));
@@ -691,9 +728,19 @@ pub struct PluginAccess {
     /// Its routes declared `public = true`, served without signing in only
     /// when granted.
     pub public_routes: Vec<PluginPublicRoute>,
+    /// Its `[api_mount]`, served at the server's root only when granted.
+    pub api_mount: Option<PluginApiMount>,
     /// The topics it consumes that can be delivered from the durable outbox,
     /// retried and replayed after downtime, rather than live.
     pub durable_events: Vec<PluginDurableTopic>,
+}
+
+/// An API a plugin serves at the server's `/{prefix}/` for apps outside
+/// NoFlex.
+#[derive(Debug, Clone, SimpleObject)]
+pub struct PluginApiMount {
+    pub prefix: String,
+    pub granted: bool,
 }
 
 /// Whose direct events on one topic a plugin receives.

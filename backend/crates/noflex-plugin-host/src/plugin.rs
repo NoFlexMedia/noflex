@@ -30,6 +30,7 @@ use crate::{
     EmbedInput, EngineConfig, HookKind, HostError, PluginCtx, PluginLimits, PluginManifest,
     analysis::{self, AnalysisCall, AnalysisOutcome, AnalysisPlugin},
     bindings::{
+        api_mount::{ApiMountPlugin, exports::noflex::plugin::api_mount as api_mount_exports},
         embedder::{
             EmbedderPlugin as EmbedderPluginBinding, noflex::plugin::types as embedder_types,
         },
@@ -186,6 +187,9 @@ type MapFetchOutcome =
 /// `call_music_plan`'s wire result: dispatch error outside, plugin error inside.
 pub type MusicPlanOutcome =
     Result<Result<music_planner_exports::MusicPlan, music_planner_types::PluginError>, HostError>;
+
+/// `call_api_mount`'s result: the plugin's answer, or why it gave none.
+pub(crate) type ApiMountOutcome = Result<api_mount_exports::Response, HostError>;
 
 /// `call_map_info`'s result: the style's path, none while the map is off,
 /// and the map's attribution.
@@ -495,6 +499,11 @@ enum HookCall {
         request: music_planner_exports::PlanRequest,
         respond: oneshot::Sender<MusicPlanOutcome>,
     },
+    ApiMount {
+        request: api_mount_exports::Request,
+        user: Option<noflex_core::UserId>,
+        respond: oneshot::Sender<ApiMountOutcome>,
+    },
     SubtitleSearch {
         query: subtitle_exports::SubtitleQuery,
         respond: oneshot::Sender<SubtitleSearchOutcome>,
@@ -555,6 +564,7 @@ impl HookCall {
             Self::MapFetch { respond, .. } => respond.is_closed(),
             Self::MapInfo { respond } => respond.is_closed(),
             Self::MusicPlan { respond, .. } => respond.is_closed(),
+            Self::ApiMount { respond, .. } => respond.is_closed(),
             Self::SubtitleSearch { respond, .. } => respond.is_closed(),
             Self::SubtitleDownload { respond, .. } => respond.is_closed(),
             Self::HttpRoute { respond, .. } => respond.is_closed(),
@@ -631,6 +641,9 @@ impl HookCall {
             HookCall::MusicPlan { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
+            HookCall::ApiMount { respond, .. } => {
+                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
+            }
             HookCall::SubtitleSearch { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
@@ -674,6 +687,7 @@ struct BoundHooks {
     ratings: Option<RatingsPlugin>,
     map_tiles: Option<MapTilesPlugin>,
     music_planner: Option<MusicPlannerPlugin>,
+    api_mount: Option<ApiMountPlugin>,
     subtitle: Option<SubtitlePlugin>,
     http_routes: Option<HttpRoutesPlugin>,
     providers: Option<ProviderPlugin>,
@@ -694,6 +708,7 @@ impl BoundHooks {
             || self.ratings.is_some()
             || self.map_tiles.is_some()
             || self.music_planner.is_some()
+            || self.api_mount.is_some()
             || self.subtitle.is_some()
             || self.http_routes.is_some()
             || self.providers.is_some()
@@ -1036,6 +1051,8 @@ pub struct LoadedPlugin {
     activation: crate::activation::Activation,
     /// The templates and admission state for this generation's HTTP namespace.
     pub(crate) http_routes: CompiledRoutes,
+    /// Requests to its `[api_mount]` under way at once, at most.
+    pub(crate) api_slots: Arc<tokio::sync::Semaphore>,
     instance: PluginInstance,
     event_worker: Option<EventWorker>,
 }
@@ -1435,6 +1452,26 @@ impl LoadedPlugin {
             .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
     }
 
+    /// Run the plugin's `api-mount.handle()` export, acting for `user`.
+    pub(crate) async fn call_api_mount(
+        &self,
+        request: api_mount_exports::Request,
+        user: Option<noflex_core::UserId>,
+    ) -> ApiMountOutcome {
+        let (respond, answer) = oneshot::channel();
+        self.instance.enqueue(
+            &self.id,
+            HookCall::ApiMount {
+                request,
+                user,
+                respond,
+            },
+        )?;
+        answer
+            .await
+            .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
+    }
+
     /// The plugin's map style path and attribution.
     pub async fn call_map_info(&self) -> MapInfoOutcome {
         let (respond, answer) = oneshot::channel();
@@ -1749,7 +1786,12 @@ impl LoadedPlugin {
                 Arc::clone(&services.grants),
             )
         });
+        let music = services
+            .music
+            .clone()
+            .map(|service| crate::music::MusicAccess::new(service, activation.clone()));
         let parts = PluginCtxParts {
+            music,
             plugin_id: id.clone(),
             activation: activation.clone(),
             config_toml: config_toml.clone(),
@@ -1828,9 +1870,17 @@ impl LoadedPlugin {
             memory_limit_bytes,
             activation,
             http_routes,
+            api_slots: Arc::new(tokio::sync::Semaphore::new(
+                crate::api_mount::CONCURRENT_REQUESTS,
+            )),
             instance,
             event_worker,
         })
+    }
+
+    /// This generation's authority, revoked when it's retired.
+    pub(crate) fn activation(&self) -> crate::activation::Activation {
+        self.activation.clone()
     }
 
     /// Retire this generation: revoke every capability it holds, stop its
@@ -1901,6 +1951,8 @@ pub struct HostServices {
     pub storage: Option<Arc<dyn noflex_storage::Storage>>,
     /// The server's confined media service, if installed.
     pub media: Option<Arc<dyn crate::media::MediaService>>,
+    /// The server's music library behind `host-music`, if installed.
+    pub music: Option<Arc<dyn crate::music::MusicService>>,
     /// Durable media analysis queue, absent in minimal embeds.
     pub analysis: Option<Arc<analysis::AnalysisService>>,
     /// Where asset names under `models/` resolve: administrators' own models.
@@ -2316,6 +2368,7 @@ async fn serve_instance(
             ratings: RatingsPlugin::new(&mut store, &instance).ok(),
             map_tiles: MapTilesPlugin::new(&mut store, &instance).ok(),
             music_planner: MusicPlannerPlugin::new(&mut store, &instance).ok(),
+            api_mount: ApiMountPlugin::new(&mut store, &instance).ok(),
             subtitle: SubtitlePlugin::new(&mut store, &instance).ok(),
             http_routes: HttpRoutesPlugin::new(&mut store, &instance).ok(),
             segments: hooks_ext::SegmentsPlugin::new(&mut store, &instance).ok(),
@@ -3238,6 +3291,32 @@ fn dispatch_call<'a>(
                 },
             ),
             None => missing_export(respond, "music-planner"),
+        },
+        HookCall::ApiMount {
+            request,
+            user,
+            respond,
+        } => match &hooks.api_mount {
+            Some(mount) => env.track(
+                inflight,
+                HookKind::ApiMount,
+                respond,
+                move |deadline| async move {
+                    let func = mount.noflex_plugin_api_mount().func_handle();
+                    invoke(
+                        accessor,
+                        calls,
+                        deadline,
+                        func,
+                        (request,),
+                        user,
+                        "api-mount",
+                    )
+                    .await
+                    .map(|(r,)| r)
+                },
+            ),
+            None => missing_export(respond, "api-mount"),
         },
         HookCall::MapInfo { respond } => match &hooks.map_tiles {
             Some(map) => env.track(

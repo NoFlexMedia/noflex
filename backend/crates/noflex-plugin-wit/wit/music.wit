@@ -1,0 +1,379 @@
+package noflex:plugin@0.1.0;
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// The music library as one listener sees it, for a plugin speaking a music
+/// app's protocol. Every call acts for the call's user and reads only what
+/// they can see, as GraphQL does; in a call that acts for no one, each
+/// answers `unavailable`. Reads need `music.read`; changing the listener's
+/// own state (stars, ratings, plays, playlists, the saved queue) needs
+/// `music.write`. An id the listener can't see is `not-found`, as one that
+/// doesn't exist is.
+interface host-music {
+    use types.{work-id, external-id, plugin-error};
+
+    /// Milliseconds since the Unix epoch, UTC.
+    type timestamp = s64;
+
+    /// A music library the listener can see.
+    record folder {
+        id: string,
+        name: string,
+    }
+
+    /// What the listener has done with a work.
+    record listener-state {
+        play-count: u32,
+        played-at: option<timestamp>,
+        starred-at: option<timestamp>,
+        /// 1 to 5 stars; none when unrated.
+        rating: option<u8>,
+    }
+
+    record artist-ref {
+        id: work-id,
+        name: string,
+    }
+
+    record artist {
+        id: work-id,
+        name: string,
+        /// What the name sorts as: without a leading article, case folded.
+        sort-name: string,
+        /// Albums filed under the artist.
+        album-count: u32,
+        external-ids: list<external-id>,
+        state: listener-state,
+    }
+
+    record album {
+        id: work-id,
+        title: string,
+        sort-title: string,
+        /// The album artist as credited, like "Simon & Garfunkel".
+        artist: string,
+        artist-id: option<work-id>,
+        year: option<s32>,
+        /// When the release first came out, where `year` is a reissue's.
+        original-year: option<s32>,
+        genres: list<string>,
+        track-count: u32,
+        duration-ms: u64,
+        added-at: timestamp,
+        /// `album`, `ep`, `single`, `compilation`, `live`, `soundtrack`,
+        /// `remix` or `other`.
+        release-type: string,
+        compilation: bool,
+        label: option<string>,
+        external-ids: list<external-id>,
+        /// The library it's in, as `folders` names it.
+        folder: string,
+        state: listener-state,
+    }
+
+    /// ReplayGain: gains in dB, peaks as linear amplitude. The server's own
+    /// measurement where it has one, else the file's tags.
+    record replay-gain {
+        track-gain-db: option<f64>,
+        track-peak: option<f64>,
+        album-gain-db: option<f64>,
+        album-peak: option<f64>,
+    }
+
+    /// The file a track plays from, as stored.
+    record audio-file {
+        /// Lowercase, without the dot: `flac`, `mp3`, `m4a`.
+        suffix: string,
+        /// Its MIME type, like `audio/flac`.
+        content-type: string,
+        size-bytes: u64,
+        /// The codec as probed, like `flac`, `mp3`, `aac` or `opus`.
+        codec: option<string>,
+        bitrate-kbps: option<u32>,
+        sample-rate: option<u32>,
+        bit-depth: option<u8>,
+        channels: option<u8>,
+    }
+
+    record track {
+        id: work-id,
+        title: string,
+        album: option<string>,
+        album-id: option<work-id>,
+        /// The performers as credited, like "Daft Punk feat. Pharrell
+        /// Williams".
+        artist: string,
+        /// The performers, in credit order.
+        artists: list<artist-ref>,
+        album-artist: option<artist-ref>,
+        track-number: option<u32>,
+        disc-number: option<u32>,
+        year: option<s32>,
+        genres: list<string>,
+        duration-ms: u64,
+        /// None for a track whose file is gone.
+        file: option<audio-file>,
+        added-at: timestamp,
+        bpm: option<f64>,
+        composer: option<string>,
+        isrc: option<string>,
+        external-ids: list<external-id>,
+        replay-gain: replay-gain,
+        has-lyrics: bool,
+        folder: string,
+        state: listener-state,
+    }
+
+    record artist-detail {
+        artist: artist,
+        /// Its albums, oldest first.
+        albums: list<album>,
+    }
+
+    record album-detail {
+        album: album,
+        /// Disc by disc, in track order.
+        tracks: list<track>,
+    }
+
+    /// How `albums` orders and picks albums.
+    enum album-order {
+        random,
+        /// Most recently added first.
+        newest,
+        /// Rated highest by the listener first; only rated albums.
+        highest,
+        /// Played most by the listener first; only played albums.
+        frequent,
+        /// Played most recently by the listener first; only played albums.
+        recent,
+        by-name,
+        by-artist,
+        /// Starred by the listener, most recently first.
+        starred,
+        /// Released between `from-year` and `to-year`, in that direction.
+        by-year,
+        /// Carrying `genre`, by name.
+        by-genre,
+    }
+
+    record album-query {
+        order: album-order,
+        /// At most 500.
+        size: u32,
+        offset: u32,
+        from-year: option<s32>,
+        to-year: option<s32>,
+        genre: option<string>,
+        folder: option<string>,
+    }
+
+    /// Each count is at most 500; zero asks for none of that kind.
+    record search-query {
+        /// Words to find in names and titles; empty matches everything.
+        text: string,
+        artist-count: u32,
+        artist-offset: u32,
+        album-count: u32,
+        album-offset: u32,
+        track-count: u32,
+        track-offset: u32,
+        folder: option<string>,
+    }
+
+    record search-result {
+        artists: list<artist>,
+        albums: list<album>,
+        tracks: list<track>,
+    }
+
+    record genre {
+        name: string,
+        album-count: u32,
+        track-count: u32,
+    }
+
+    record starred {
+        artists: list<artist>,
+        albums: list<album>,
+        tracks: list<track>,
+    }
+
+    record playlist {
+        id: string,
+        name: string,
+        comment: option<string>,
+        /// The owner's username.
+        owner: string,
+        track-count: u32,
+        duration-ms: u64,
+        created-at: timestamp,
+        changed-at: timestamp,
+        /// Its tracks follow rules; they can't be edited one by one.
+        smart: bool,
+    }
+
+    record playlist-detail {
+        playlist: playlist,
+        tracks: list<track>,
+    }
+
+    /// A change to a playlist. `replace` sets its tracks outright; otherwise
+    /// the tracks at `remove-indexes` (0-based, as the listing numbers them)
+    /// go, then `add` is appended.
+    record playlist-change {
+        name: option<string>,
+        comment: option<string>,
+        remove-indexes: list<u32>,
+        add: list<work-id>,
+        replace: option<list<work-id>>,
+    }
+
+    /// The listener's queue, to pick up on another device.
+    record saved-queue {
+        tracks: list<track>,
+        current: option<work-id>,
+        position-ms: s64,
+        changed-at: timestamp,
+        /// The player that last changed it, as it named itself.
+        changed-by: string,
+    }
+
+    record lyric-line {
+        /// When it's sung, from the start of the track; none for untimed
+        /// lyrics.
+        start-ms: option<s64>,
+        text: string,
+    }
+
+    record lyrics {
+        /// Every line has a time.
+        synced: bool,
+        lines: list<lyric-line>,
+    }
+
+    record artist-info {
+        biography: option<string>,
+        external-ids: list<external-id>,
+        /// Artists that sound alike, nearest first.
+        similar: list<artist>,
+    }
+
+    record album-info {
+        notes: option<string>,
+        external-ids: list<external-id>,
+    }
+
+    /// A track the listener is playing now, as their players last said.
+    record now-playing {
+        track: track,
+        username: string,
+        player: string,
+        started-at: timestamp,
+    }
+
+    /// The music libraries the listener can see.
+    folders: async func() -> result<list<folder>, plugin-error>;
+
+    /// Album artists, by sort name; artists credited only on tracks of
+    /// others' albums are left out. At most 50,000.
+    artists: async func(folder: option<string>) -> result<list<artist>, plugin-error>;
+
+    get-artist: async func(id: work-id) -> result<artist-detail, plugin-error>;
+
+    get-album: async func(id: work-id) -> result<album-detail, plugin-error>;
+
+    get-track: async func(id: work-id) -> result<track, plugin-error>;
+
+    albums: async func(query: album-query) -> result<list<album>, plugin-error>;
+
+    search: async func(query: search-query) -> result<search-result, plugin-error>;
+
+    /// The genres tracks and albums carry, most tracks first.
+    genres: async func() -> result<list<genre>, plugin-error>;
+
+    /// Up to `size` (at most 500) tracks picked at random.
+    random-tracks: async func(
+        size: u32,
+        genre: option<string>,
+        from-year: option<s32>,
+        to-year: option<s32>,
+        folder: option<string>,
+    ) -> result<list<track>, plugin-error>;
+
+    /// Tracks carrying `genre`, by title.
+    tracks-by-genre: async func(
+        genre: string,
+        count: u32,
+        offset: u32,
+        folder: option<string>,
+    ) -> result<list<track>, plugin-error>;
+
+    /// What the listener starred, most recently first.
+    get-starred: async func(folder: option<string>) -> result<starred, plugin-error>;
+
+    /// Up to `count` (at most 500) tracks that sound like the track, album
+    /// or artist `id`, never `id`'s own.
+    similar-tracks: async func(id: work-id, count: u32) -> result<list<track>, plugin-error>;
+
+    /// The most played tracks of the artist named `artist` (ignoring case),
+    /// up to `count` (at most 500); empty for a name nobody goes by.
+    top-tracks: async func(artist: string, count: u32) -> result<list<track>, plugin-error>;
+
+    /// What's known of the artist, with up to `similar-count` (at most 100)
+    /// artists like them.
+    get-artist-info: async func(id: work-id, similar-count: u32) -> result<artist-info, plugin-error>;
+
+    get-album-info: async func(id: work-id) -> result<album-info, plugin-error>;
+
+    /// The track's lyrics: a `.lrc` or `.txt` beside its file first, else
+    /// what the file embeds. None when it has none.
+    get-lyrics: async func(track: work-id) -> result<option<lyrics>, plugin-error>;
+
+    /// What the listener's players say they're playing now, newest first.
+    playing-now: async func() -> result<list<now-playing>, plugin-error>;
+
+    /// The listener's playlists, by name.
+    playlists: async func() -> result<list<playlist>, plugin-error>;
+
+    /// One of the listener's playlists, with its tracks (at most 5,000).
+    get-playlist: async func(id: string) -> result<playlist-detail, plugin-error>;
+
+    /// Star or unstar each of `ids` (tracks, albums or artists). Ids the
+    /// listener can't see are skipped.
+    star: async func(ids: list<work-id>, starred: bool) -> result<_, plugin-error>;
+
+    /// Rate `id` 1 to 5 stars, or clear its rating with 0.
+    set-rating: async func(id: work-id, rating: u8) -> result<_, plugin-error>;
+
+    /// Record a play of the track: `submission` when it was listened to, at
+    /// `at` (now when none), otherwise that `player` is starting it now.
+    scrobble: async func(
+        id: work-id,
+        at: option<timestamp>,
+        submission: bool,
+        player: string,
+    ) -> result<_, plugin-error>;
+
+    /// A new playlist of the listener's with `tracks`, in order.
+    create-playlist: async func(name: string, tracks: list<work-id>)
+        -> result<playlist-detail, plugin-error>;
+
+    /// Change one of the listener's playlists. A smart playlist takes only a
+    /// new name or comment; any change to its tracks is `bad-input`.
+    update-playlist: async func(id: string, change: playlist-change) -> result<_, plugin-error>;
+
+    delete-playlist: async func(id: string) -> result<_, plugin-error>;
+
+    /// The queue the listener last saved through any plugin's protocol, or
+    /// the one they played last in NoFlex; none without either.
+    play-queue: async func() -> result<option<saved-queue>, plugin-error>;
+
+    /// Save the listener's queue so another device can pick it up: `tracks`
+    /// in order (at most 1,000), which is playing and how far in.
+    save-play-queue: async func(
+        tracks: list<work-id>,
+        current: option<work-id>,
+        position-ms: s64,
+        player: string,
+    ) -> result<_, plugin-error>;
+}

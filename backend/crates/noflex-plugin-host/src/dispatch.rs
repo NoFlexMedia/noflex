@@ -551,6 +551,8 @@ pub struct PluginCtx {
     pub storage: Option<Arc<dyn Storage>>,
     /// This generation's access to the server's confined media service.
     pub(crate) media: Option<crate::media::MediaAccess>,
+    /// This generation's access to the server's music library.
+    pub(crate) music: Option<crate::music::MusicAccess>,
     pub(crate) analysis: Option<Arc<crate::analysis::AnalysisService>>,
     /// Where names under `models/` resolve instead; see [`crate::local_model`].
     pub models_dir: Option<PathBuf>,
@@ -603,6 +605,7 @@ pub struct PluginCtxParts {
     pub storage: Option<Arc<dyn Storage>>,
     /// Shared across stores rebuilt for this generation.
     pub(crate) media: Option<crate::media::MediaAccess>,
+    pub(crate) music: Option<crate::music::MusicAccess>,
     pub(crate) analysis: Option<Arc<crate::analysis::AnalysisService>>,
     pub assets: Option<crate::Assets>,
     pub models_dir: Option<PathBuf>,
@@ -654,6 +657,7 @@ impl PluginCtxParts {
         ctx.event_publications = self.event_publications.clone();
         ctx.publication_rate = self.publication_rate.clone();
         ctx.media = self.media.clone();
+        ctx.music = self.music.clone();
         ctx.analysis = self.analysis.clone();
         ctx.providers = Some(self.providers.clone());
         ctx.activation = self.activation.clone();
@@ -712,6 +716,7 @@ impl PluginCtx {
             http_egress_hosts: Vec::new(),
             storage,
             media: None,
+            music: None,
             analysis: None,
             assets: None,
             models_dir: None,
@@ -2165,6 +2170,7 @@ pub fn build_linker(
     })?;
     crate::library_writes::add_to_linker(&mut linker)?;
     crate::media::add_to_linker(&mut linker)?;
+    crate::music::add_to_linker(&mut linker)?;
     crate::analysis::add_to_linker(&mut linker)?;
     crate::plugin_storage::add_to_linker(&mut linker)?;
     crate::providers::add_to_linker(&mut linker)?;

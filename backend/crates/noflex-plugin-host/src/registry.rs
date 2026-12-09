@@ -238,6 +238,8 @@ pub struct PluginRegistry {
     pub(crate) storage: Option<Arc<dyn Storage>>,
     /// Backs `host-media`; `None` disables both metadata and byte access.
     media: Option<Arc<dyn crate::media::MediaService>>,
+    /// Serves `host-music`; without it every call answers `unavailable`.
+    music: Option<Arc<dyn crate::music::MusicService>>,
     analysis: Option<Arc<crate::analysis::AnalysisService>>,
     /// Where administrators' own models live; asset names under `models/`
     /// resolve here.
@@ -324,6 +326,7 @@ impl PluginRegistry {
             route_budgets: Default::default(),
             storage: None,
             media: None,
+            music: None,
             analysis: None,
             assets: None,
             models_dir: None,
@@ -408,6 +411,12 @@ impl PluginRegistry {
     /// Install the server's confined media service for plugins loaded here.
     pub fn with_media_service(mut self, service: Arc<dyn crate::media::MediaService>) -> Self {
         self.media = Some(service);
+        self
+    }
+
+    /// Serve `host-music` from `service` for plugins loaded here.
+    pub fn with_music_service(mut self, service: Arc<dyn crate::music::MusicService>) -> Self {
+        self.music = Some(service);
         self
     }
 
@@ -718,6 +727,7 @@ impl PluginRegistry {
         crate::plugin::HostServices {
             storage: self.storage.clone(),
             media: self.media.clone(),
+            music: self.music.clone(),
             analysis: self.analysis.clone(),
             assets: self.assets.clone(),
             models_dir: self.models_dir.clone(),

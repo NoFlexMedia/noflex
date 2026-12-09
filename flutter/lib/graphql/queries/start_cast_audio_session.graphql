@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A track for a Cast device: its file in a container the device plays, and
+# the grant the receiver reports that track's progress with.
+mutation StartCastAudioSession($media: ID!, $capabilities: ClientCapabilities!, $audio: AudioPlaybackOptions!) {
+  startPlaybackSession(mediaFileId: $media, capabilities: $capabilities, audio: $audio) {
+    sessionId
+    progressToken
+    audio { url route container codec sampleRate bitDepth lossless bitrateBps durationSamples }
+  }
+}

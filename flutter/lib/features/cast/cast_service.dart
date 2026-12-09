@@ -20,6 +20,11 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/mark_played.req.gql.dart';
+import '../../graphql/queries/__generated__/play_queue.req.gql.dart';
+import '../../graphql/queries/__generated__/play_queue_position.req.gql.dart';
+import '../../graphql/queries/__generated__/start_cast_audio_session.req.gql.dart';
+import '../../graphql/queries/__generated__/track_editions.req.gql.dart';
+import '../../graphql/queries/__generated__/track_media.req.gql.dart';
 import '../../graphql/queries/__generated__/media_files.req.gql.dart';
 import '../../graphql/queries/__generated__/report_progress.req.gql.dart';
 import '../../graphql/queries/__generated__/work_detail.req.gql.dart';
@@ -35,9 +40,14 @@ import '../../services/watch_state.dart';
 import '../../utils/images.dart';
 import '../../utils/tracks.dart';
 import '../connect/connect_service.dart';
+import '../music/engine/audio_chain.dart';
+import '../music/music_models.dart';
+import '../music/music_service.dart';
+import '../music/track_sources.dart';
 import '../player/playback_service.dart';
 import '../player/quality.dart';
 import 'cast_channel.dart';
+import 'cast_music.dart';
 import 'cast_discovery.dart';
 import 'cast_profile.dart';
 
@@ -116,6 +126,18 @@ class _Media {
 /// plays there.
 class _NotRunning implements Exception {
   const _NotRunning();
+}
+
+/// Music's queue on the device: the server's queue, and which of its items
+/// the device was given, in order.
+class _MusicCast {
+  _MusicCast(this.queue, this.loaded, this.tracks);
+  PlayQueueState queue;
+  final List<int> loaded;
+  final Map<int, CastTrack> tracks;
+  final sessions = <String>[];
+  int? current;
+  bool following = false;
 }
 
 /// What this sender loaded, which the Cast device doesn't know.
@@ -231,6 +253,8 @@ class CastService implements RemoteRoute {
   Future<_Session>? _opening;
   _Loaded? _loaded;
   var _media = _Media();
+  _MusicCast? _music;
+  Timer? _musicBeat;
 
   /// The device a title plays on while its connection is found again.
   CastReceiverInfo? _away;
@@ -660,6 +684,10 @@ class CastService implements RemoteRoute {
   }
 
   void _onMediaStatus(_Session session, Map<String, dynamic> data) {
+    if (_music != null && _session == session) {
+      _onMusicStatus(data);
+      return;
+    }
     final statuses = data['status'];
     final media = _media;
     if (statuses is! List || _loaded == null || _session != session) return;
@@ -883,6 +911,26 @@ class CastService implements RemoteRoute {
             work: preparing.work,
           )
         : null;
+    final music = _music;
+    final track = music == null ? null : music.tracks[music.current];
+    final playing =
+        music != null &&
+            session != null &&
+            media.id != null &&
+            media.playerState != 'IDLE'
+        ? RemotePlayback(
+            state: switch (media.playerState) {
+              'PLAYING' => GDevicePlayState.PLAYING,
+              'PAUSED' => GDevicePlayState.PAUSED,
+              _ => GDevicePlayState.BUFFERING,
+            },
+            positionMs: (media.currentTime * 1000).round(),
+            durationMs: track?.durationMs,
+            work: track?.track.work,
+            queueId: music.queue.id,
+            queueItemId: music.current,
+          )
+        : null;
     final holder = session?.device ?? away;
     RemoteDevice remote(CastReceiverInfo info) {
       final ours = holder?.id == info.id;
@@ -894,8 +942,10 @@ class CastService implements RemoteRoute {
           if (info.model.isNotEmpty) info.model,
           'Chromecast',
         ].join(' · '),
-        heardAt: ours && live ? media.heardAt : DateTime.now(),
-        playback: ours ? playback : null,
+        heardAt: ours && (live || playing != null)
+            ? media.heardAt
+            : DateTime.now(),
+        playback: ours ? playing ?? playback : null,
         via: RemoteVia.cast,
       );
     }
@@ -1153,6 +1203,7 @@ class CastService implements RemoteRoute {
       _auto.settle();
       final ladder = same ? qualities.peek() : const <StreamQuality>[];
       await _finish(ended: false);
+      await _finishMusic();
       // From here the bar shows it loading, through opening the session and the encoder's first segments.
       _preparing = (work: work, positionMs: playable.resume);
       _publish();
@@ -1341,6 +1392,342 @@ class CastService implements RemoteRoute {
     }
   }
 
+  // ---- music ---------------------------------------------------------------
+
+  /// Music's [queue] on [device], as a CAF queue: a window of it from the
+  /// current item, each track with its own session and progress grant, and
+  /// what the server adds after it inserted as it plays on. The server's
+  /// queue stays the truth; the device's place in it is told back. One media
+  /// element can't overlap two tracks, so every join is plain.
+  @override
+  Future<bool> playQueue(
+    RemoteDevice device,
+    PlayQueueState queue, {
+    int? positionMs,
+  }) async {
+    final info = _infoFor(device.id);
+    if (info == null) return false;
+    if (_loopback(_tokens.origin.peek() ?? '')) {
+      _toasts.show(
+        'Connect to this server at its network address, not localhost, to cast: a Cast device couldn’t reach it.',
+        kind: ToastKind.error,
+      );
+      return false;
+    }
+    try {
+      final session = await _connectTo(info);
+      await _finish(ended: false);
+      await _finishMusic();
+      final start =
+          queue.current ??
+          queue.items.where((e) => e.track != null).firstOrNull;
+      if (start == null) return false;
+      final from = queue.items.indexOf(start);
+      final window = [
+        for (final entry in queue.items.skip(from))
+          if (entry.track != null) entry,
+      ].take(castQueueWindow).toList();
+      final tracks = <CastTrack>[];
+      final music = _MusicCast(queue, [], {});
+      for (final entry in window) {
+        final track = await _castTrack(entry, music);
+        if (track != null) tracks.add(track);
+      }
+      if (tracks.isEmpty) throw const ApiError('Nothing here plays on Cast.');
+      music.loaded.addAll([for (final t in tracks) t.entry.itemId]);
+      for (final track in tracks) {
+        music.tracks[track.entry.itemId] = track;
+      }
+      final first = tracks.first.entry.itemId == start.itemId;
+      final reply = await session.channel.request(
+        _mediaNamespace,
+        castQueueLoad(
+          tracks,
+          queueId: queue.id,
+          title: queue.title,
+          positionMs: first ? positionMs ?? 0 : 0,
+          repeat: queue.repeat,
+          sender: {'user': _tokens.activeId.peek(), 'queue': queue.id},
+        ),
+        destination: session.transportId,
+        timeout: const Duration(seconds: 60),
+      );
+      if (reply.type != 'MEDIA_STATUS') {
+        throw ApiError(
+          'That Cast device couldn’t play this (${reply.data['reason'] ?? reply.type}).',
+        );
+      }
+      session.owned = true;
+      _media = _Media();
+      _music = music..current = tracks.first.entry.itemId;
+      _onMusicStatus(reply.data);
+      _musicBeat?.cancel();
+      _musicBeat = Timer.periodic(_statusEvery, (_) => _musicTick());
+      return true;
+    } on Exception catch (error) {
+      await _finishMusic();
+      _toasts.show(
+        error is TimeoutException
+            ? 'That Cast device didn’t answer.'
+            : error.toString(),
+        kind: ToastKind.error,
+      );
+      return false;
+    }
+  }
+
+  /// One track for the device: a session whose file it plays, its grant,
+  /// and the leveling this sender chose.
+  Future<CastTrack?> _castTrack(QueueEntry entry, _MusicCast music) async {
+    final track = entry.track;
+    if (track == null) return null;
+    final server = track.work.server;
+    String absolute(String url) => url.startsWith('/')
+        ? (server != null ? '${server.origin}$url' : _tokens.absolute(url))
+        : url;
+    try {
+      final editions = await _graphql.run(
+        GTrackEditionsReq(
+          (b) => b
+            ..fetchPolicy = FetchPolicy.CacheFirst
+            ..vars.id = track.id,
+        ),
+        server: server,
+      );
+      final edition = editions.editions.firstOrNull;
+      if (edition == null) return null;
+      final media = await _graphql.run(
+        GTrackMediaReq(
+          (b) => b
+            ..fetchPolicy = FetchPolicy.NetworkOnly
+            ..vars.edition = edition.id,
+        ),
+        server: server,
+      );
+      final file =
+          media.mediaFiles.where((f) => f.partIndex == 0).firstOrNull ??
+          media.mediaFiles.firstOrNull;
+      if (file == null) return null;
+      final prefs = getIt<MusicService>().settings.prefs.peek();
+      final started = await _graphql.run(
+        GStartCastAudioSessionReq(
+          (b) => b.vars
+            ..media = file.id
+            ..capabilities.replace(noVideoCapabilities)
+            ..audio.replace(
+              GAudioPlaybackOptions(
+                (o) => o
+                  ..quality = prefs.wifiQuality
+                  ..formats.addAll(castAudioFormats)
+                  ..maxSampleRate = 96000
+                  ..maxBitDepth = 24
+                  ..maxChannels = 2,
+              ),
+            ),
+        ),
+        server: server,
+      );
+      final session = started.startPlaybackSession;
+      final delivery = session.audio;
+      if (delivery == null) return null;
+      music.sessions.add(session.sessionId);
+      final loudness = file.loudness;
+      final cover = pickImage(track.work.images, ArtKind.poster);
+      final samples = delivery.durationSamples;
+      return CastTrack(
+        entry: entry,
+        url: absolute(delivery.url),
+        contentType: castContentType(delivery.container),
+        durationMs: samples != null && delivery.sampleRate > 0
+            ? samples * 1000 ~/ delivery.sampleRate
+            : track.durationMs,
+        album: music.queue.source.kind == 'album' ? music.queue.title : '',
+        cover: cover == null ? null : absolute(cover),
+        progress: session.progressToken == null
+            ? null
+            : {'url': absolute('/graphql'), 'token': session.progressToken!},
+        gainDb: prefs.output.bitPerfect
+            ? null
+            : levelingGain(
+                prefs.leveling,
+                loudnessOf(
+                  track,
+                  trackGainDb: loudness?.trackGainDb,
+                  albumGainDb: loudness?.albumGainDb,
+                  truePeakDb: loudness?.truePeakDb,
+                  albumTruePeakDb: loudness?.albumTruePeakDb,
+                ),
+                albumInOrder: music.queue.albumInOrder,
+              ),
+        stream: {
+          'route': delivery.route.name,
+          'codec': delivery.codec.name,
+          'sampleRate': delivery.sampleRate,
+          'bitDepth': delivery.bitDepth,
+          'bitrateBps': delivery.bitrateBps,
+          'lossless': delivery.lossless,
+        },
+      );
+    } on Exception catch (error) {
+      debugPrint('cast music ${track.title}: $error');
+      return null;
+    }
+  }
+
+  void _onMusicStatus(Map<String, dynamic> data) {
+    final music = _music;
+    final statuses = data['status'];
+    if (music == null || statuses is! List) return;
+    final media = _media;
+    if (statuses.isEmpty && media.id != null) {
+      unawaited(_finishMusic());
+      return;
+    }
+    for (final status in statuses.whereType<Map<String, dynamic>>()) {
+      final state = status['playerState'] as String? ?? 'IDLE';
+      media
+        ..id = status['mediaSessionId'] as int? ?? media.id
+        ..playerState = state
+        ..heardAt = DateTime.now();
+      final at = (status['currentTime'] as num?)?.toDouble();
+      if (at != null) media.currentTime = at;
+      final item = castCurrentItem(status);
+      if (item != null && item != music.current) {
+        music.current = item;
+        media.currentTime = at ?? 0;
+        unawaited(_tellMusicPosition());
+      }
+      if (state == 'IDLE' &&
+          status['idleReason'] == 'FINISHED' &&
+          item == null) {
+        unawaited(_finishMusic(tellServer: true));
+        return;
+      }
+    }
+    _publish();
+  }
+
+  /// Where the device is, for the server (and any other device), and what
+  /// the server has added since: a station's refills, autoplay, the DJ.
+  Future<void> _musicTick() async {
+    final session = _session;
+    final music = _music;
+    if (session == null || music == null) return;
+    final id = _media.id;
+    if (id != null) {
+      _command(session, {'type': 'GET_STATUS', 'mediaSessionId': id});
+    }
+    if (_media.playerState == 'PLAYING') await _tellMusicPosition();
+    if (music.following) return;
+    music.following = true;
+    try {
+      final data = await _graphql.run(
+        GPlayQueueReq(
+          (b) => b
+            ..fetchPolicy = FetchPolicy.NetworkOnly
+            ..vars.id = music.queue.id,
+        ),
+      );
+      final found = data.playQueue;
+      if (found == null || _music != music) return;
+      final fresh = queueStateOf(found, found.items);
+      music.queue = fresh;
+      final adding = entriesToInsert(music.loaded, fresh.items);
+      final ahead =
+          music.loaded.length -
+          music.loaded.indexOf(music.current ?? music.loaded.first);
+      final room = castQueueWindow - ahead + 1;
+      if (adding.isEmpty || room <= 0) return;
+      final tracks = <CastTrack>[];
+      for (final entry in adding.take(room)) {
+        final track = await _castTrack(entry, music);
+        if (track != null) tracks.add(track);
+      }
+      final mediaId = _media.id;
+      if (tracks.isEmpty || _music != music || mediaId == null) return;
+      for (final track in tracks) {
+        music.loaded.add(track.entry.itemId);
+        music.tracks[track.entry.itemId] = track;
+      }
+      _command(session, {
+        'type': 'QUEUE_INSERT',
+        'mediaSessionId': mediaId,
+        'items': [for (final track in tracks) castQueueItem(track)],
+      });
+    } on Exception catch (error) {
+      debugPrint('cast music: following the queue: $error');
+    } finally {
+      music.following = false;
+    }
+  }
+
+  Future<void> _tellMusicPosition() async {
+    final music = _music;
+    final item = music?.current;
+    if (music == null || item == null) return;
+    try {
+      await _graphql.run(
+        GPlayQueuePositionReq(
+          (b) => b.vars
+            ..id = music.queue.id
+            ..item = item
+            ..position = (_media.now * 1000).round(),
+        ),
+      );
+    } on Exception {
+      // Said again at the next beat.
+    }
+  }
+
+  Future<void> _finishMusic({bool tellServer = false}) async {
+    final music = _music;
+    if (music == null) return;
+    _music = null;
+    _musicBeat?.cancel();
+    if (tellServer) await _tellMusicPosition();
+    for (final id in music.sessions) {
+      unawaited(_playback.stopSession(id));
+    }
+    _publish();
+  }
+
+  Future<void> _controlMusic(GDeviceControl action, {int? positionMs}) async {
+    final session = _session;
+    final media = _media;
+    final id = media.id;
+    if (session == null || id == null) return;
+    void send(String type, [Map<String, Object?> extra = const {}]) =>
+        _command(session, {'type': type, 'mediaSessionId': id, ...extra});
+    switch (action) {
+      case GDeviceControl.STOP:
+        send('STOP');
+        await _finishMusic(tellServer: true);
+        return;
+      case GDeviceControl.SEEK when positionMs != null:
+        media
+          ..currentTime = positionMs / 1000
+          ..heardAt = DateTime.now();
+        send('SEEK', {'currentTime': positionMs / 1000});
+      case GDeviceControl.PAUSE:
+        media
+          ..currentTime = media.now
+          ..heardAt = DateTime.now()
+          ..playerState = 'PAUSED';
+        send('PAUSE');
+      case GDeviceControl.PLAY:
+        media
+          ..heardAt = DateTime.now()
+          ..playerState = 'PLAYING';
+        send('PLAY');
+      case GDeviceControl.NEXT:
+        send('QUEUE_NEXT');
+      case GDeviceControl.PREVIOUS:
+        send('QUEUE_PREV');
+      default:
+    }
+    _publish();
+  }
+
   /// Steer the title on the Cast device.
   @override
   Future<void> control(
@@ -1352,6 +1739,7 @@ class CastService implements RemoteRoute {
     final loaded = _loaded;
     final media = _media;
     final id = media.id;
+    if (_music != null) return _controlMusic(action, positionMs: positionMs);
     if (session == null || loaded == null || id == null) return;
     void send(String type, [Map<String, Object?> extra = const {}]) =>
         _command(session, {'type': type, 'mediaSessionId': id, ...extra});
@@ -1400,6 +1788,7 @@ class CastService implements RemoteRoute {
   }
 
   void dispose() {
+    _musicBeat?.cancel();
     _stopWatchingSession();
     _stopWatchingDevices();
     _stopFollowingTarget();

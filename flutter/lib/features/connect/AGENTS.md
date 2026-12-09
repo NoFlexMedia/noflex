@@ -5,7 +5,7 @@
 ## Steering
 
 - A device's state is its own word, reported every few seconds; `ConnectService.position` advances it between reports, and a control shows what it asked for until the device's next word (`expecting`).
-- **Music hands over its queue, not a track**: `MusicService.castHandler` (set in `di.dart`) calls `castQueue`, which sends `castQueueToDevice` to a Connect device. A Cast device takes no queue, so music plays here then. `moveMusicTo` sends what plays here from where it is, then stops it here.
+- **Music hands over its queue, not a track**: `MusicService.castHandler` (set in `di.dart`) calls `castQueue`, which sends `castQueueToDevice` to a Connect device, or loads the queue on a Cast device through `RemoteRoute.playQueue`. `moveMusicTo` sends what plays here from where it is, then stops it here.
 - A device playing a queue (`RemotePlayback.queueId`) steps by track in `RemoteBar`; one that says its volume gets a volume control.
 
 ## Receiving

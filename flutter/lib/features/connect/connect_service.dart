@@ -149,11 +149,15 @@ abstract interface class RemoteRoute {
     GDeviceControl action, {
     int? positionMs,
   });
-}
 
-/// What [ConnectService.castQueue] says of a Cast device chosen for music.
-const castQueueRefusal =
-    'Music plays here: Cast devices don’t take queues yet.';
+  /// Plays music's [queue] on [device] from its current item, at
+  /// [positionMs] into it.
+  Future<bool> playQueue(
+    RemoteDevice device,
+    PlayQueueState queue, {
+    int? positionMs,
+  });
+}
 
 class ConnectService {
   ConnectService({
@@ -345,13 +349,17 @@ class ConnectService {
 
   /// Hand music's [queue] to the chosen device, which plays its current item
   /// from [positionMs] (else from where the queue was left). False plays it
-  /// here: nothing is chosen, or a Cast device, which takes no queue.
+  /// here: nothing is chosen.
   Future<bool> castQueue(PlayQueueState queue, {int? positionMs}) async {
     final device = target.peek();
     if (device == null) return false;
     if (device.via == RemoteVia.cast) {
-      _toasts.show(castQueueRefusal);
-      return false;
+      return await castRoute?.playQueue(
+            device,
+            queue,
+            positionMs: positionMs,
+          ) ??
+          false;
     }
     return _sendQueue(device, queue, positionMs: positionMs);
   }
@@ -362,11 +370,21 @@ class ConnectService {
     final music = getIt<MusicService>();
     final queue = music.queue.peek();
     if (queue == null) return;
+    final itemId = music.currentItemId.peek();
     if (device.via == RemoteVia.cast) {
-      _toasts.show(castQueueRefusal);
+      final sent =
+          await castRoute?.playQueue(
+            device,
+            itemId == null ? queue : queue.withCurrent(itemId),
+            positionMs: music.position.peek(),
+          ) ??
+          false;
+      if (sent) {
+        setTarget(device.id);
+        await music.close();
+      }
       return;
     }
-    final itemId = music.currentItemId.peek();
     final sent = await _sendQueue(
       device,
       itemId == null ? queue : queue.withCurrent(itemId),

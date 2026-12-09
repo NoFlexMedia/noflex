@@ -5,8 +5,13 @@
 use std::{path::Path, sync::Arc};
 
 use async_graphql::{Context, Enum, Object, SimpleObject};
-use noflex_core::{WorkId, WorkKind};
-use noflex_storage::Storage;
+use noflex_core::{MediaFileId, WorkId, WorkKind};
+use noflex_storage::{
+    Storage,
+    domain::Work,
+    loudness::MusicLoudness,
+    sweet_fade::{self, TransitionPlan},
+};
 use noflex_transcoder::probe::ProbeReport;
 use serde::Deserialize;
 
@@ -147,11 +152,98 @@ fn embedded(probe: &serde_json::Value) -> Option<String> {
         .map(|(_, value)| value.clone())
 }
 
+/// A file's track, if the caller can see it, and its loudness where
+/// measured.
+async fn measured(
+    storage: &dyn Storage,
+    user: noflex_storage::RequestUser,
+    file: MediaFileId,
+) -> async_graphql::Result<Option<(Work, Option<MusicLoudness>)>> {
+    let Some(work) = storage.work_for_media_file(file).await.map_err(internal)? else {
+        return Ok(None);
+    };
+    if work.kind != WorkKind::Track
+        || !storage
+            .user_can_access_work(user.user_id, work.id)
+            .await
+            .map_err(internal)?
+    {
+        return Ok(None);
+    }
+    let loudness = match storage.media_loudness(file).await.map_err(internal)? {
+        Some(measured) => match measured.value {
+            Some(track) => {
+                let album = storage.album_loudness(file).await.map_err(internal)?;
+                Some(MusicLoudness::new(&track, album.as_ref()))
+            }
+            None => None,
+        },
+        None => None,
+    };
+    Ok(Some((work, loudness)))
+}
+
+/// Whether `next` follows `track` on the same album: the next number on its
+/// disc, or the first of the next disc.
+fn follows(track: &Work, next: &Work) -> bool {
+    if track.parent_id.is_none() || track.parent_id != next.parent_id {
+        return false;
+    }
+    let (Some(number), Some(next_number)) = (track.index_number, next.index_number) else {
+        return false;
+    };
+    let disc = track.parent_index.unwrap_or(1);
+    let next_disc = next.parent_index.unwrap_or(1);
+    (next_disc == disc && next_number == number + 1) || (next_disc == disc + 1 && next_number == 1)
+}
+
 #[derive(Default)]
 pub(crate) struct MusicQuery;
 
 #[Object]
 impl MusicQuery {
+    /// How the track in file `from` should hand over to the one in file `to`
+    /// (sweet fades): gapless for the next track on an album, planned from
+    /// both tracks' measured loudness otherwise, overlapping at most
+    /// `maxOverlapMs` (default 10 s), and plain when either is unmeasured.
+    /// Null when the caller can't see either.
+    async fn music_transition(
+        &self,
+        ctx: &Context<'_>,
+        from: MediaFileId,
+        to: MediaFileId,
+        #[graphql(default = 10_000)] max_overlap_ms: u32,
+    ) -> async_graphql::Result<Option<TransitionPlan>> {
+        let user = access::request_user(ctx)?;
+        let storage = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        let (Some((track, outgoing)), Some((next, incoming))) = (
+            measured(storage.as_ref(), user, from).await?,
+            measured(storage.as_ref(), user, to).await?,
+        ) else {
+            return Ok(None);
+        };
+        let duration_ms = match &outgoing {
+            Some(loudness) => loudness.duration_ms,
+            None => storage
+                .editions_for_work(track.id)
+                .await
+                .map_err(internal)?
+                .iter()
+                .find_map(|e| e.runtime_ms)
+                .and_then(|ms| u64::try_from(ms).ok())
+                .unwrap_or(0),
+        };
+        Ok(Some(sweet_fade::plan(
+            outgoing.as_ref(),
+            duration_ms,
+            incoming.as_ref(),
+            follows(&track, &next),
+            max_overlap_ms.min(30_000),
+        )))
+    }
+
     /// A track's lyrics: a `.lrc` or `.txt` beside its file first, else
     /// what the file embeds. Null when it has none, or the caller can't see
     /// it.
@@ -246,6 +338,48 @@ mod tests {
         assert_eq!(timestamp("00:01.234"), Some(1_234));
         assert_eq!(timestamp("02:03"), Some(123_000));
         assert_eq!(timestamp("ar:Band"), None);
+    }
+
+    fn track(album: Option<WorkId>, disc: i32, number: i32) -> Work {
+        let now = time::OffsetDateTime::now_utc();
+        Work {
+            id: WorkId::new(),
+            kind: WorkKind::Track,
+            parent_id: album,
+            library_id: noflex_core::LibraryId::new(),
+            title: String::new(),
+            sort_title: String::new(),
+            year: None,
+            release_date: None,
+            overview: None,
+            external_ids: vec![],
+            index_number: Some(number),
+            index_end: None,
+            parent_index: Some(disc),
+            metadata_status: noflex_core::MetadataStatus::Unconfirmed,
+            tagline: None,
+            original_title: None,
+            community_rating: None,
+            locked_fields: vec![],
+            metadata_provider: None,
+            scan_key: None,
+            added_at: now,
+            updated_at: now,
+        }
+    }
+
+    #[test]
+    fn the_next_track_or_next_disc_on_an_album_follows() {
+        let album = Some(WorkId::new());
+        assert!(follows(&track(album, 1, 3), &track(album, 1, 4)));
+        assert!(follows(&track(album, 1, 12), &track(album, 2, 1)));
+        assert!(!follows(&track(album, 1, 3), &track(album, 1, 5)));
+        assert!(!follows(&track(album, 1, 4), &track(album, 1, 3)));
+        assert!(!follows(
+            &track(album, 1, 3),
+            &track(Some(WorkId::new()), 1, 4)
+        ));
+        assert!(!follows(&track(None, 1, 3), &track(None, 1, 4)));
     }
 
     #[test]

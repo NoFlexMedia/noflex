@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Sweet fades: how one track hands over to the next, worked out from how
+//! the first ends and the second begins rather than a fixed crossfade. A
+//! song that fades out overlaps the next for as long as its fade; one that
+//! ends cold plays to its last note; a quiet intro slips in under the end of
+//! the track before; silence at either edge is skipped. Tracks that follow
+//! each other on an album play gapless and untouched, as the album runs
+//! them together. Clients play the plan; the judgement is made here, once.
+
+use async_graphql::{Enum, SimpleObject};
+
+use crate::loudness::MusicLoudness;
+
+/// How a handover is played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Enum)]
+pub enum TransitionMode {
+    /// Next on the same album: back to back, nothing trimmed or faded.
+    Gapless,
+    /// Planned from both tracks' loudness.
+    Sweet,
+    /// One after the other, as nothing is known of either's edges.
+    Plain,
+}
+
+/// When and how the outgoing track gives way. Times are in each track's own
+/// milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, SimpleObject)]
+pub struct TransitionPlan {
+    pub mode: TransitionMode,
+    /// Where the outgoing track stops: its end, less trailing silence.
+    pub outgoing_end_ms: u64,
+    /// Where it starts fading to silence at `outgoingEndMs`; equal to it
+    /// for no fade.
+    pub fade_out_start_ms: u64,
+    /// Where the incoming track starts: past its leading silence.
+    pub incoming_start_ms: u64,
+    /// How long the incoming track fades in from `incomingStartMs`; 0
+    /// plays it at full level at once.
+    pub fade_in_ms: u32,
+    /// How long both play: the incoming track starts at `outgoingEndMs -
+    /// overlapMs` of the outgoing one.
+    pub overlap_ms: u32,
+}
+
+/// How far under a track's body its level must fall by the end for that end
+/// to be a fade-out rather than a cold stop.
+const FADE_DEPTH_LU: f32 = 8.0;
+/// Where a fade-out is taken to start: this far under the body.
+const FADE_ONSET_LU: f32 = 3.0;
+/// An intro taking longer than this to reach its body is a soft start, which
+/// can play under the end of the track before.
+const SOFT_INTRO_MS: u64 = 1500;
+/// The most a soft intro overlaps a cold ending: past this, two songs play
+/// over each other.
+const MAX_INTRO_OVERLAP_MS: u64 = 4000;
+/// Quieter than this, an envelope value is silence and says nothing of the
+/// track's level.
+const SILENT_LUFS: f32 = -60.0;
+
+/// The level most of `values` sit at: their median, silence left out.
+fn body(values: &[f32]) -> Option<f32> {
+    let mut heard: Vec<f32> = values
+        .iter()
+        .copied()
+        .filter(|v| *v > SILENT_LUFS)
+        .collect();
+    if heard.is_empty() {
+        return None;
+    }
+    heard.sort_by(f32::total_cmp);
+    Some(heard[heard.len() / 2])
+}
+
+/// The envelope value for the window ending at `ms` into a track whose
+/// outro ends at `duration_ms`.
+fn outro_at(t: &MusicLoudness, ms: u64) -> Option<f32> {
+    let step = u64::from(t.envelope_step_ms.max(1));
+    let last_end = (t.duration_ms / step) * step;
+    let back = last_end.checked_sub(ms)? / step;
+    let index = t.outro.len().checked_sub(1)?.checked_sub(back as usize)?;
+    t.outro.get(index).copied()
+}
+
+/// Where a natural fade-out starts, if the track ends in one: the last time
+/// its level was within [`FADE_ONSET_LU`] of the body, provided it's at
+/// least [`FADE_DEPTH_LU`] under by `end`.
+fn fade_out_start(t: &MusicLoudness, end: u64) -> Option<u64> {
+    // The outro's first half is the song before its ending.
+    let body = body(&t.outro[..t.outro.len() / 2])?;
+    let step = u64::from(t.envelope_step_ms.max(1));
+    let at_end = outro_at(t, end.saturating_sub(step))?;
+    if at_end > body - FADE_DEPTH_LU {
+        return None;
+    }
+    let mut ms = end.saturating_sub(step);
+    while let Some(level) = outro_at(t, ms) {
+        if level >= body - FADE_ONSET_LU {
+            return Some(ms);
+        }
+        ms = ms.checked_sub(step)?;
+    }
+    None
+}
+
+/// How long `t` takes from `start` to reach its body: long for a soft
+/// intro, near nothing for a cold open.
+fn intro_rise(t: &MusicLoudness, start: u64) -> u64 {
+    let step = u64::from(t.envelope_step_ms.max(1));
+    let Some(body) = body(&t.intro) else {
+        return 0;
+    };
+    // Value i is the window ending (i + 1) steps in, so it says what's been
+    // heard by then.
+    let first = (start / step) as usize;
+    t.intro
+        .iter()
+        .enumerate()
+        .skip(first)
+        .find(|(_, level)| **level >= body - FADE_ONSET_LU)
+        .map_or(0, |(i, _)| ((i as u64 + 1) * step).saturating_sub(start))
+}
+
+/// The handover from a track measured `outgoing` to one measured
+/// `incoming`, overlapping at most `max_overlap_ms`. `adjacent` is for the
+/// next track on the same album, which plays gapless; missing measurements
+/// play plain.
+#[must_use]
+pub fn plan(
+    outgoing: Option<&MusicLoudness>,
+    outgoing_duration_ms: u64,
+    incoming: Option<&MusicLoudness>,
+    adjacent: bool,
+    max_overlap_ms: u32,
+) -> TransitionPlan {
+    let untouched = |mode| TransitionPlan {
+        mode,
+        outgoing_end_ms: outgoing_duration_ms,
+        fade_out_start_ms: outgoing_duration_ms,
+        incoming_start_ms: 0,
+        fade_in_ms: 0,
+        overlap_ms: 0,
+    };
+    if adjacent {
+        return untouched(TransitionMode::Gapless);
+    }
+    let (Some(out), Some(inc)) = (outgoing, incoming) else {
+        return untouched(TransitionMode::Plain);
+    };
+    let max = u64::from(max_overlap_ms);
+    let end = out
+        .duration_ms
+        .saturating_sub(u64::from(out.trail_silence_ms))
+        .max(1);
+    let start = u64::from(inc.lead_silence_ms).min(inc.duration_ms);
+    let rise = intro_rise(inc, start);
+    let soft_intro = rise >= SOFT_INTRO_MS;
+
+    let (fade_start, overlap, fade_in) = match fade_out_start(out, end) {
+        // The song fades out: the next comes in as it does, all the way
+        // under a soft intro, halfway under a cold open, which fades in.
+        Some(fade_start) => {
+            let fade = (end - fade_start).min(max);
+            let overlap = if soft_intro { fade } else { fade / 2 };
+            let fade_in = if soft_intro { 0 } else { overlap };
+            (end - fade, overlap, fade_in)
+        }
+        // It ends cold: it plays to the end, and only a soft intro starts
+        // under its last moments.
+        None => {
+            let overlap = if soft_intro {
+                rise.min(MAX_INTRO_OVERLAP_MS).min(max)
+            } else {
+                0
+            };
+            (end, overlap, 0)
+        }
+    };
+    TransitionPlan {
+        mode: TransitionMode::Sweet,
+        outgoing_end_ms: end,
+        fade_out_start_ms: fade_start,
+        incoming_start_ms: start,
+        fade_in_ms: u32::try_from(fade_in).unwrap_or(u32::MAX),
+        overlap_ms: u32::try_from(overlap.min(end)).unwrap_or(u32::MAX),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A track at `body` LUFS for `duration_ms`, its edges shaped by `intro`
+    /// and `outro` (100 ms steps).
+    fn track(duration_ms: u64, intro: Vec<f32>, outro: Vec<f32>) -> MusicLoudness {
+        MusicLoudness {
+            integrated_lufs: -14.0,
+            true_peak_db: -1.0,
+            true_peak: 0.9,
+            range_lu: 6.0,
+            track_gain_db: -4.0,
+            album_gain_db: None,
+            album_true_peak_db: None,
+            duration_ms,
+            lead_silence_ms: 0,
+            trail_silence_ms: 0,
+            intro,
+            outro,
+            envelope_step_ms: 100,
+        }
+    }
+
+    fn steady(n: usize) -> Vec<f32> {
+        vec![-14.0; n]
+    }
+
+    /// 30 s of outro whose last `fade_ms` fall linearly by 30 LU.
+    fn fading(fade_ms: usize) -> Vec<f32> {
+        let steps = fade_ms / 100;
+        let mut values = steady(300 - steps);
+        values.extend((1..=steps).map(|i| -14.0 - 30.0 * i as f32 / steps as f32));
+        values
+    }
+
+    /// 30 s of intro rising linearly from silence over `rise_ms`.
+    fn rising(rise_ms: usize) -> Vec<f32> {
+        let steps = rise_ms / 100;
+        let mut values: Vec<f32> = (1..=steps)
+            .map(|i| -50.0 + 36.0 * i as f32 / steps as f32)
+            .collect();
+        values.extend(steady(300 - steps));
+        values
+    }
+
+    #[test]
+    fn album_neighbours_play_gapless_and_untouched() {
+        let t = track(200_000, steady(300), fading(8000));
+        let p = plan(Some(&t), 200_000, Some(&t), true, 10_000);
+        assert_eq!(p.mode, TransitionMode::Gapless);
+        assert_eq!((p.outgoing_end_ms, p.overlap_ms), (200_000, 0));
+    }
+
+    #[test]
+    fn unmeasured_tracks_play_plain() {
+        let t = track(200_000, steady(300), steady(300));
+        let p = plan(None, 180_000, Some(&t), false, 10_000);
+        assert_eq!(p.mode, TransitionMode::Plain);
+        assert_eq!(p.outgoing_end_ms, 180_000);
+    }
+
+    #[test]
+    fn a_fade_out_overlaps_a_soft_intro_for_its_length() {
+        let out = track(200_000, steady(300), fading(8000));
+        let inc = track(180_000, rising(4000), steady(300));
+        let p = plan(Some(&out), 200_000, Some(&inc), false, 12_000);
+        assert_eq!(p.mode, TransitionMode::Sweet);
+        // The fade is taken from where it fell 3 LU, a little after it began.
+        let fade = p.outgoing_end_ms - p.fade_out_start_ms;
+        assert!((6500..=8000).contains(&fade), "{fade}");
+        assert_eq!(u64::from(p.overlap_ms), fade);
+        assert_eq!(p.fade_in_ms, 0, "a soft intro needs no fade");
+    }
+
+    #[test]
+    fn a_fade_out_overlaps_a_cold_open_by_half_and_fades_it_in() {
+        let out = track(200_000, steady(300), fading(8000));
+        let inc = track(180_000, steady(300), steady(300));
+        let p = plan(Some(&out), 200_000, Some(&inc), false, 12_000);
+        let fade = p.outgoing_end_ms - p.fade_out_start_ms;
+        assert_eq!(u64::from(p.overlap_ms), fade / 2);
+        assert_eq!(p.fade_in_ms, p.overlap_ms);
+    }
+
+    #[test]
+    fn a_cold_ending_plays_to_its_last_note() {
+        let out = track(200_000, steady(300), steady(300));
+        let cold = track(180_000, steady(300), steady(300));
+        let p = plan(Some(&out), 200_000, Some(&cold), false, 12_000);
+        assert_eq!((p.fade_out_start_ms, p.overlap_ms), (p.outgoing_end_ms, 0));
+
+        let soft = track(180_000, rising(3000), steady(300));
+        let p = plan(Some(&out), 200_000, Some(&soft), false, 12_000);
+        assert_eq!(p.fade_out_start_ms, p.outgoing_end_ms, "no fade");
+        assert!((2500..=3000).contains(&p.overlap_ms), "{}", p.overlap_ms);
+    }
+
+    #[test]
+    fn silence_at_the_edges_is_skipped_and_overlap_capped() {
+        let mut out = track(200_000, steady(300), fading(10_000));
+        out.trail_silence_ms = 4000;
+        let mut inc = track(180_000, rising(6000), steady(300));
+        inc.lead_silence_ms = 1200;
+        let p = plan(Some(&out), 200_000, Some(&inc), false, 5000);
+        assert_eq!(p.outgoing_end_ms, 196_000);
+        assert_eq!(p.incoming_start_ms, 1200);
+        assert_eq!(p.overlap_ms, 5000);
+        assert_eq!(p.outgoing_end_ms - p.fade_out_start_ms, 5000);
+    }
+}

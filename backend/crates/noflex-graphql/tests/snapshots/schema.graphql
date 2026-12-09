@@ -10063,6 +10063,14 @@ type Query {
 	"""
 	photoAnalysisModels: [PhotoAnalysisModel!]!
 	"""
+	How the track in file `from` should hand over to the one in file `to`
+	(sweet fades): gapless for the next track on an album, planned from
+	both tracks' measured loudness otherwise, overlapping at most
+	`maxOverlapMs` (default 10 s), and plain when either is unmeasured.
+	Null when the caller can't see either.
+	"""
+	musicTransition(from: ID!, to: ID!, maxOverlapMs: Int! = 10000): TransitionPlan
+	"""
 	A track's lyrics: a `.lrc` or `.txt` beside its file first, else
 	what the file embeds. Null when it has none, or the caller can't see
 	it.
@@ -12310,6 +12318,55 @@ type TranscoderInfo {
 	decoders: [CodecSupport!]!
 	ladder: [LadderRung!]!
 	transcodeDir: String!
+}
+
+"""
+How a handover is played.
+"""
+enum TransitionMode {
+	"""
+	Next on the same album: back to back, nothing trimmed or faded.
+	"""
+	GAPLESS
+	"""
+	Planned from both tracks' loudness.
+	"""
+	SWEET
+	"""
+	One after the other, as nothing is known of either's edges.
+	"""
+	PLAIN
+}
+
+"""
+When and how the outgoing track gives way. Times are in each track's own
+milliseconds.
+"""
+type TransitionPlan {
+	mode: TransitionMode!
+	"""
+	Where the outgoing track stops: its end, less trailing silence.
+	"""
+	outgoingEndMs: Int!
+	"""
+	Where it starts fading to silence at `outgoingEndMs`; equal to it
+	for no fade.
+	"""
+	fadeOutStartMs: Int!
+	"""
+	Where the incoming track starts: past its leading silence.
+	"""
+	incomingStartMs: Int!
+	"""
+	How long the incoming track fades in from `incomingStartMs`; 0
+	plays it at full level at once.
+	"""
+	fadeInMs: Int!
+	"""
+	How long both play: the incoming track starts at `outgoingEndMs -
+	overlapMs` of the outgoing one.
+	"""
+	overlapMs: Int!
 }
 
 """

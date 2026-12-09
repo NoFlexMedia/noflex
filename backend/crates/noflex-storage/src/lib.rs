@@ -34,6 +34,7 @@ pub mod reports;
 pub mod requests;
 pub mod search;
 pub mod store;
+pub mod sweet_fade;
 pub mod test_suite;
 pub mod work_cards;
 

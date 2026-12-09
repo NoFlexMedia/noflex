@@ -47,6 +47,8 @@ export interface Host {
    * when they said nothing or backed out. Hosts that can't listen have none.
    */
   listen?(prompt: string): Promise<string | null>;
+  /** Whether the system's clock reads 12-hour (true) or 24-hour (false); undefined leaves it to the locale. */
+  hour12?(): boolean | undefined;
 }
 
 // Private windows and blocked site data throw on access.
@@ -127,6 +129,11 @@ export const host: Host = {
   awaitSetUp: __TARGET__ === "android" ? awaitSetUpAndroid : undefined,
   // An APK from before the host could listen, or a box with no voice input, can't.
   listen: __TARGET__ === "android" && declaredGlobal("NoFlexHost")?.canListen?.() ? listenAndroid : undefined,
+  // An APK from before the host could say leaves it to the locale.
+  hour12: __TARGET__ === "android" ? () => {
+    const native = declaredGlobal("NoFlexHost");
+    return typeof native?.uses24HourClock === "function" ? !native.uses24HourClock() : undefined;
+  } : undefined,
 };
 
 export function configureHost(overrides: Partial<Host>): void { Object.assign(host, overrides); }

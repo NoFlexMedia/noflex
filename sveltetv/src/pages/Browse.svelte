@@ -1,26 +1,23 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { Column } from "svelte-tv-native";
   import { useNavigate, type RouteProps } from "svelte-tv-native/primitives/router";
   import { categoryBySlug } from "$lib/categories.js";
   import { CATEGORY_SHELVES, CATEGORY_WORKS } from "$lib/graphql/documents.js";
   import { createQuery, request } from "$lib/graphql.svelte.js";
-  import { openWorkMenu } from "$lib/workMenu.svelte.js";
-  import type { Work } from "$lib/types.js";
   import BrowseGrid from "$components/BrowseGrid.svelte";
   import Button from "$components/Button.svelte";
   import CatalogState from "$components/CatalogState.svelte";
-  import WorkRail from "$components/WorkRail.svelte";
+  import HeroRails from "$components/HeroRails.svelte";
   import CatalogPage from "./CatalogPage.svelte";
   import AudiobookShelf from "./books/AudiobookShelf.svelte";
   import CatalogSkeleton from "./CatalogSkeleton.svelte";
-  import { PAGE_WIDTH, SCREEN } from "$theme";
+  import { color, PAGE_WIDTH, PAGE_X, SCREEN, type, weight } from "$theme";
 
   let { params, location }: RouteProps = $props();
   const navigate = useNavigate();
   const category = $derived(categoryBySlug(params.category ?? ""));
   const shelves = createQuery(CATEGORY_SHELVES, () => category?.shelves ? { category: category.value } : null);
-  const open = (work: Work) => navigate(`/works/${work.id}`);
+  const ALL_HEIGHT = 76;
   const rows = $derived([
     { id: "recommended", title: "Recommended", works: shelves.data()?.recommendations.nodes },
     { id: "newly-released", title: "Newly released", works: shelves.data()?.newlyReleased.nodes },
@@ -32,22 +29,28 @@
   {#key location.key}
     <AudiobookShelf title={category.label} category={category.value} historyKey={location.key} />
   {/key}
+{:else if category?.shelves && shelves.data()}
+  {@const known = category}
+  {#key known.slug}
+    <!-- A category's shelves read as Home does: the focused card described above them. -->
+    <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
+      <text y={44} height={44} lineHeight={44} fontSize={type.lead} fontWeight={weight.semibold} color={color.text2}>{known.label}</text>
+      <HeroRails id={`shelves-${known.slug}`} rails={rows}>
+        {#snippet top()}
+          <view width={PAGE_WIDTH} height={ALL_HEIGHT} forwardFocus={0}>
+            <Button id="browse-all" label={`All ${known.label}`} icon="caret-right" onPress={() => navigate(`/browse/${known.slug}/all`)} />
+          </view>
+        {/snippet}
+      </HeroRails>
+    </view>
+  {/key}
 {:else}
 <CatalogPage title={category?.label ?? "Browse"}>
   {#if category}
     {@const known = category}
     {#key known.slug}
       {#if known.shelves}
-        {#if shelves.data()}
-          <Column id={`shelves-${known.slug}`} width={PAGE_WIDTH} height={SCREEN.height * 2} scroll="always" gap={8}>
-            <Button id="browse-all" label={`All ${known.label}`} icon="caret-right" onPress={() => navigate(`/browse/${known.slug}/all`)} />
-            {#each rows as row (row.id)}
-              {#if row.works?.length}
-                <WorkRail id={row.id} title={row.title} works={row.works} onOpen={open} onMenu={openWorkMenu} />
-              {/if}
-            {/each}
-          </Column>
-        {:else if shelves.error()}
+        {#if shelves.error()}
           <CatalogState error title={`${known.label} is out of reach`} detail={shelves.error()} action={shelves.refetch} />
         {:else}
           <CatalogSkeleton rows={1} />

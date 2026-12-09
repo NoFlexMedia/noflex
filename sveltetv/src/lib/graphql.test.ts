@@ -77,6 +77,7 @@ describe("documents", () => {
       TagWorks: CachePolicy.CacheAndNetwork,
       LibraryPerson: CachePolicy.CacheAndNetwork,
       WorkCrumb: CachePolicy.CacheOrNetwork,
+      HeroWork: CachePolicy.CacheOrNetwork,
       DiscoverBrowseBy: CachePolicy.CacheOrNetwork,
       DiscoverChoices: CachePolicy.CacheOrNetwork,
     });

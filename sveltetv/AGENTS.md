@@ -11,6 +11,7 @@
 - **Gradients are dithered** (`src/lib/shaders.ts`, registered in `main.ts` with `defaultShaders: false`): an 8-bit framebuffer bands a dark gradient, and crossing scrims band into blocks.
 - A view's `color` tints its `src` texture. Put artwork in a view of its own over a coloured placeholder.
 - A `Sheet` whose list arrives after it opens passes `page`, so the list rebuilds and its `autofocus` row takes focus with the column's selection.
+- **Home and a category's shelves are `HeroRails`**: `FocusHero` describes the card `WorkCard` reports through the `FOCUSED_WORK` context, and the rails sit clipped under it, so cards there pass `captions={false}`. Keep `FocusHero` a fixed height (`HERO_TEXT`): the rails' place is computed from it.
 - Audiobooks play in `AudiobookPlayer` through `src/lib/audiobook.svelte.ts`, which stitches a recording's parts into one book; `playWork` hands an `AUDIO_BOOK` to it.
 - The TV has no ebook reader. Ebooks stay out of its navigation, Home, search and grids, and an ebook's page says to read it on another device.
 - Keep the canvas transparent over native playback on Android. Read [`hosts/android/AGENTS.md`](hosts/android/AGENTS.md) before changing its WebView or Media3 integration.

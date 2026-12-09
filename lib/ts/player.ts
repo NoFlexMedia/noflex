@@ -104,6 +104,47 @@ export function createSeekBubble(update: (state: SeekBubbleState) => void, settl
   };
 }
 
+/**
+ * How far a held seek key moves the scrub head: a step every tick, growing
+ * the longer it's held. Short holds stay fine enough to land a minute or two
+ * away; only a long one races through a film. `[heldMs, seconds]`: from
+ * `heldMs` on, each tick moves `seconds`.
+ */
+export const HELD_SEEK_STAGES: readonly (readonly [number, number])[] = [[0, 10], [1500, 15], [3000, 30], [4500, 60], [6000, 120], [7500, 240]];
+
+/**
+ * A held key moves once per tick, however fast the remote repeats: Android TV
+ * repeats every 50 ms, others far slower, and stepping per repeat would make
+ * the pace the remote's.
+ */
+export const HELD_SEEK_TICK_MS = 250;
+
+/** At most this many ticks catch up at once, so a stalled frame doesn't leap. */
+const HELD_SEEK_CATCH_UP = 2;
+
+/**
+ * Tracks one held seek key. Each key-down at `now` (ms) answers the signed
+ * seconds to move: `tap` for a fresh press, then the held pace for its
+ * repeats (often 0, between ticks). Turning around starts a new hold.
+ */
+export function createHeldSeek(): (direction: 1 | -1, repeat: boolean, now: number, tap: number) => number {
+  let hold: { direction: number; since: number; last: number } | null = null;
+  return (direction, repeat, now, tap) => {
+    if (!repeat || !hold || hold.direction !== direction) {
+      // A repeat with no press before it (a WebView that dropped the first key-down) moves at once.
+      hold = { direction, since: now, last: repeat ? now - HELD_SEEK_TICK_MS : now };
+      if (!repeat) return direction * tap;
+    }
+    const ticks = Math.min(HELD_SEEK_CATCH_UP, Math.floor((now - hold.last) / HELD_SEEK_TICK_MS));
+    if (ticks <= 0) return 0;
+    hold.last = ticks === HELD_SEEK_CATCH_UP ? now : hold.last + ticks * HELD_SEEK_TICK_MS;
+    const held = now - hold.since;
+    let step = 0;
+    for (const [from, seconds] of HELD_SEEK_STAGES) if (held >= from) step = seconds;
+    return direction * step * ticks;
+  };
+}
+
 /** Where a player draws text subtitles. Each device keeps its own. */
 export type SubtitlePlace = "below" | "picture" | "screen";
 

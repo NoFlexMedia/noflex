@@ -9,13 +9,13 @@
   import { color, COMPACT_POSTER, GUTTER, MATCH_LINE, PAGE_WIDTH, POSTER, RAIL_GAP, RAIL_HEADING, railHeight, SQUARE, type, weight, WIDE } from "$theme";
 
   /** @typedef {import('$lib/types.js').Work} Work */
-  /** `matchFor`: why search found a card, drawn under it (search's rails).
-   * @type {{title: string, works: readonly Work[], onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, compact?: boolean, width?: number, id?: string, onMore?: () => void, matchFor?: (work: Work) => string | undefined}} */
-  let { title, works, onOpen, onMenu, wide = false, square = false, compact = false, width = PAGE_WIDTH, id, onMore, matchFor } = $props();
+  /** `matchFor`: why search found a card, drawn under it (search's rails). `captions`: false where a hero names the focused card.
+   * @type {{title: string, works: readonly Work[], onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, compact?: boolean, width?: number, id?: string, onMore?: () => void, matchFor?: (work: Work) => string | undefined, captions?: boolean}} */
+  let { title, works, onOpen, onMenu, wide = false, square = false, compact = false, width = PAGE_WIDTH, id, onMore, matchFor, captions = true } = $props();
   const railId = $derived(id ?? `rail:${title}`);
   const size = $derived(wide ? WIDE : square ? SQUARE : compact ? COMPACT_POSTER : POSTER);
   const matches = $derived(!!matchFor && works.some((work) => matchFor(work)));
-  const slot = $derived(size.total + (matches ? MATCH_LINE : 0));
+  const slot = $derived((captions || wide ? size.total : size.height) + (matches ? MATCH_LINE : 0));
   const location = useLocation();
   const roll = untrack(() => createRollout(location().key, `rail:${railId}`, title,
     works.slice(0, Math.ceil((width - GUTTER) / (size.width + RAIL_GAP))).map((work) => work.id)));
@@ -29,12 +29,12 @@
         <view id={`${railId}:slot:${work.id}`} width={size.width} height={slot} forwardFocus={0}>
           <view width={size.width} height={slot} forwardFocus={0}
             in:roll|global={work.id}>
-            <WorkCard id={`${railId}:${work.id}`} {work} {wide} {square} {compact} match={matchFor?.(work)} {onOpen} {onMenu} />
+            <WorkCard id={`${railId}:${work.id}`} {work} {wide} {square} {compact} caption={captions} match={matchFor?.(work)} {onOpen} {onMenu} />
           </view>
         </view>
       {/each}
       {#if onMore}
-        <View id={`${railId}:more`} width={224} height={size.total} forwardFocus={0}>
+        <View id={`${railId}:more`} width={224} height={slot} forwardFocus={0}>
           <View y={(size.height - 64) / 2} width={224} height={64} forwardFocus={0}>
             <Button id={`${railId}:more-action`} label="See all" icon="caret-right" width={224} onPress={() => onMore?.()} />
           </View>

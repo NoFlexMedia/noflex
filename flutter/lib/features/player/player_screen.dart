@@ -38,6 +38,7 @@ import '../../graphql/queries/__generated__/work_detail.data.gql.dart';
 import '../../models/work.dart';
 import '../../services/watch_state.dart';
 import '../../widgets/artwork.dart';
+import '../../widgets/ends_at.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/person_photo.dart';
 import '../../widgets/rail.dart';
@@ -1044,6 +1045,49 @@ class SpriteThumb extends StatelessWidget {
   }
 }
 
+/// Where playback is, and when what's left of it ends: "1:02:03 / 2:00:00
+/// Ends at 9:33 PM". The estimate gives way first when the row is short.
+class _TimeReadout extends StatelessWidget {
+  const _TimeReadout({
+    required this.position,
+    required this.length,
+    required this.size,
+  });
+
+  final int position;
+  final int length;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Text(
+        '${timecode(position)} / ${timecode(length)}',
+        style: nfText(
+          size,
+          weight: 550,
+          color: NfColors.text2,
+          features: NfType.tabular,
+        ),
+      ),
+      if (length > 0) ...[
+        const SizedBox(width: 12),
+        Flexible(
+          child: EndsAtText(
+            remainingMs: length - position,
+            style: nfText(
+              size,
+              weight: 550,
+              color: NfColors.text3,
+              features: NfType.tabular,
+            ),
+          ),
+        ),
+      ],
+    ],
+  );
+}
+
 class _BottomBar extends SignalWidget {
   const _BottomBar({required this.player, required this.current});
 
@@ -1095,17 +1139,11 @@ class _BottomBar extends SignalWidget {
             onPressed: player.playNext,
           ),
         const SizedBox(width: 6),
-        if (!current.live)
-          Text(
-            '${timecode(position)} / ${timecode(length)}',
-            style: nfText(
-              13,
-              weight: 550,
-              color: NfColors.text2,
-              features: NfType.tabular,
-            ),
-          ),
-        const Spacer(),
+        Expanded(
+          child: current.live
+              ? const SizedBox.shrink()
+              : _TimeReadout(position: position, length: length, size: 13),
+        ),
         if (audio.length > 1)
           NfIconButton(
             icon: PhosphorIconsRegular.translate,
@@ -1877,17 +1915,15 @@ class _UprightChrome extends SignalWidget {
                   Row(
                     children: [
                       const SizedBox(width: 10),
-                      if (!current.live)
-                        Text(
-                          '${timecode(position)} / ${timecode(length)}',
-                          style: nfText(
-                            12,
-                            weight: 550,
-                            color: NfColors.text2,
-                            features: NfType.tabular,
-                          ),
-                        ),
-                      const Spacer(),
+                      Expanded(
+                        child: current.live
+                            ? const SizedBox.shrink()
+                            : _TimeReadout(
+                                position: position,
+                                length: length,
+                                size: 12,
+                              ),
+                      ),
                       if (audio.length > 1)
                         NfIconButton(
                           icon: PhosphorIconsRegular.translate,

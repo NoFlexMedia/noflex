@@ -36,7 +36,7 @@
   import { CachePolicy, ControlWatchRoomStore, MarkPlayedStore, MediaFilesStore, ReportProgressStore, StopPlaybackStore, WatchRoomEventsStore, WatchRoomStore } from "$houdini";
   import { reportOnExit, webUrl } from "$lib/api.js";
   import { chapterStops, createSeekBubble, PLAN_LABELS, SUBTITLE_PLACES, subtitleBottom, subtitlePlace, TRANSCODE_REACH } from "$player";
-  import { codecName, languageName, levelName, profileName, timecode } from "$format";
+  import { codecName, endsAt, languageName, levelName, profileName, timecode } from "$format";
   import { audioChoices, subtitleLabel } from "$tracks";
   import { hlsOptions } from "$lib/hls.js";
   import { mediaUrl } from "$lib/tokens.js";
@@ -192,6 +192,19 @@
   let trick = $derived(edition?.trickplay);
   let chapters = $derived(edition?.trickplay?.chapterCues?.length ? edition.trickplay.chapterCues : edition?.chapters ?? []);
   let live = $derived(playback.live || !playback.workId);
+  let speed = $state(1);
+  // While paused the end slips later as time passes, so the estimate follows
+  // the clock as well as the position.
+  let clock = $state(Date.now());
+  $effect(() => {
+    if (live) return;
+    const tick = setInterval(() => (clock = Date.now()), 15_000);
+    return () => clearInterval(tick);
+  });
+  let ends = $derived.by(() => {
+    clock;
+    return live || !duration ? "" : endsAt((duration - current) * 1000, Date.now(), speed);
+  });
   let isGuest = $derived(playback.room && !playback.room.isHost);
   // A transcode's time zero is `startPositionMs` into the source; everything
   // the viewer sees (timeline, chapters, intro, reports, room sync) is in
@@ -1304,6 +1317,7 @@
       onleavepictureinpicture={() => (pip = false)}
       ondurationchange={() => (duration = timeline() || duration)}
       ontimeupdate={onTime}
+      onratechange={() => (speed = video.playbackRate)}
       onplaying={onPlaying}
       onpause={onPause}
       onwaiting={() => { waiting = true; reportSoon(); if (!video.seeking) auto.stalled(); }}
@@ -1433,7 +1447,7 @@
             <Slider.Thumb index={0} class="vol-thumb" />
           </Slider.Root>
         </div>
-        <span class="time tabular">{#if live}<span class="on-air"><span class="dot live"></span>LIVE</span>{:else}{timecode(current * 1000)} <span>/ {timecode(duration * 1000)}</span>{/if}</span>
+        <span class="time tabular">{#if live}<span class="on-air"><span class="dot live"></span>LIVE</span>{:else}{timecode(current * 1000)} <span>/ {timecode(duration * 1000)}</span>{#if ends}<span class="ends">{ends}</span>{/if}{/if}</span>
         <span class="spacer"></span>
         {#if stops.length && !pageMode}
           <Tip portal={root} text={chapters.length ? "Chapters" : "Scenes"} hint="c">{#snippet children(props)}<button {...props} class="ctl" class:on={stripOpen} aria-label={chapters.length ? "Chapters" : "Scenes"} aria-expanded={stripOpen} onclick={() => (stripOpen = !stripOpen)}><Stack size={20} /></button>{/snippet}</Tip>
@@ -1575,6 +1589,7 @@
   .volume :global(.vol-thumb) { display: block; width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-1); outline: none; }
   .time { margin-left: 8px; font-size: 0.9rem; font-weight: 550; }
   .time span { color: rgb(255 255 255 / 0.55); }
+  .time .ends { margin-left: 12px; }
   .on-air { display: inline-flex; align-items: center; gap: 8px; color: #fff !important; font-weight: 700; letter-spacing: 0.08em; font-size: 0.78rem; }
 
   .skip-offer { position: absolute; z-index: 3; right: clamp(16px, 3vw, 36px); bottom: 130px; display: inline-flex; align-items: center; gap: 9px; height: 46px; padding: 0 20px; border-radius: 12px; background: rgb(20 20 24 / 0.7); backdrop-filter: blur(16px); border: 1px solid rgb(255 255 255 / 0.25); font-weight: 650; animation: slide-in 420ms var(--ease-spring); transition: background var(--t); }
@@ -1627,6 +1642,10 @@
   .upright .controls { gap: 0; }
   .upright .time { margin-left: 6px; font-size: 0.82rem; }
   .upright .time span { display: inline; }
+  /* A phone's row is short: the time gives way, so the estimate, last in it,
+     is what's cut, never a button. */
+  .upright .controls > * { flex-shrink: 0; }
+  .upright .time { flex-shrink: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   /* The scrubber runs along the picture's bottom edge, its knob riding over it. */
   .upright .scrub { position: absolute; left: 0; right: 0; bottom: -10px; height: 20px; margin: 0; }
   .upright .rail { height: 3px; border-radius: 0; }

@@ -7,6 +7,7 @@
   import { audiobook } from "$lib/audiobook.svelte.js";
   import { useRouter, type RouteProps } from "svelte-tv-native/primitives/router";
   import { POSTER_FLIGHT, type PosterFlight } from "$lib/posterFlight.svelte.js";
+  import Clock from "./Clock.svelte";
   import Nav from "./Nav.svelte";
   import { BACKDROP_SOURCE, CATALOG_SCENE, type BackdropSource, type CatalogScene } from "./catalogScene.js";
   import { SCREEN } from "$theme";
@@ -145,5 +146,6 @@
   <View ref={(node) => { page = node; }} width={SCREEN.width} height={SCREEN.height} forwardFocus={0}>
     {@render children?.()}
   </View>
+  <Clock shown={!player.current && !audiobook.current} />
   <Nav onNode={(node) => { nav = node; }} onPick={pick} />
 </View>

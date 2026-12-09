@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
+import { endsAt } from "$format";
 import { ago } from "$lib/format.js";
 
 describe("ago", () => {
@@ -19,5 +20,25 @@ describe("ago", () => {
   it("says nothing for what it can't read", () => {
     expect(ago(null, now)).toBe("");
     expect(ago("soon", now)).toBe("");
+  });
+});
+
+describe("endsAt", () => {
+  const now = new Date(2026, 11, 8, 19, 33).getTime();
+  const twoHours = 2 * 60 * 60 * 1000;
+
+  it("says when what's left ends, played from now", () => {
+    expect(endsAt(twoHours, now, 1, false)).toBe("Ends at 21:33");
+  });
+
+  it("ends sooner played faster, and reads a speed of zero as normal", () => {
+    expect(endsAt(twoHours, now, 2, false)).toBe("Ends at 20:33");
+    expect(endsAt(twoHours, now, 0, false)).toBe("Ends at 21:33");
+  });
+
+  it("says nothing when nothing is left", () => {
+    expect(endsAt(0, now)).toBe("");
+    expect(endsAt(-5000, now)).toBe("");
+    expect(endsAt(null, now)).toBe("");
   });
 });

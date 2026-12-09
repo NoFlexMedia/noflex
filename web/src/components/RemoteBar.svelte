@@ -11,7 +11,7 @@
   import { megabits } from "$quality";
   import { cast } from "$lib/cast.svelte.js";
   import { connect } from "$lib/connect.svelte.js";
-  import { timecode } from "$format";
+  import { endsAt, timecode } from "$format";
   import { subtitleFor } from "$lib/playback.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import DeviceIcon from "$components/DeviceIcon.svelte";
@@ -31,6 +31,8 @@
   let loading = $derived(playback?.state === "BUFFERING");
   let duration = $derived(playback?.durationMs ?? 0);
   let scrubbing = $state(null);
+  // `connect.now` ticks while a device is steered, so this keeps up while it's paused too.
+  let ends = $derived(duration ? endsAt(duration - position, connect.now) : "");
 
   // A Cast device plays what this browser asks for, so its quality is chosen here.
   let casting = $derived(remote?.via === "cast");
@@ -43,7 +45,7 @@
     <div class="art"><Artwork work={playback.work} width={44} /></div>
     <div class="what">
       <strong>{playback.work?.title ?? "Playing"}</strong>
-      <span><DeviceIcon device={remote.device.name} client={remote.device.client} size={14} />{remote.device.name}{#if playback.work && subtitleFor(playback.work)}{" · "}{subtitleFor(playback.work)}{/if}</span>
+      <span><DeviceIcon device={remote.device.name} client={remote.device.client} size={14} />{remote.device.name}{#if playback.work && subtitleFor(playback.work)}{" · "}{subtitleFor(playback.work)}{/if}{#if ends}{" · "}{ends}{/if}</span>
     </div>
     <div class="controls">
       <Tip text="Back 10 seconds">{#snippet children(tip)}<button {...tip} type="button" class="icon-btn sm skip" aria-label="Back 10 seconds" onclick={() => seek(position - SKIP_BACK_MS)}><ArrowCounterClockwise size={19} /></button>{/snippet}</Tip>

@@ -22,6 +22,7 @@ import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.speech.RecognizerIntent;
+import android.text.format.DateFormat;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
@@ -283,6 +284,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void exit() {
             runOnUiThread(MainActivity.this::finish);
+        }
+
+        /** The system's 24-hour setting, which the WebView's locale doesn't carry. */
+        @JavascriptInterface
+        public boolean uses24HourClock() {
+            return DateFormat.is24HourFormat(MainActivity.this);
         }
 
         /** Be found by the viewer's phone, as `client`, until called with null. */

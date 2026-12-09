@@ -107,3 +107,26 @@ export function languageName(code?: string | null): string {
   const normal = languageCode(code);
   try { return displayNames?.of(normal) ?? LANGUAGE_NAMES[normal] ?? code.toUpperCase(); } catch { return LANGUAGE_NAMES[normal] ?? code.toUpperCase(); }
 }
+
+/**
+ * A time of day as the viewer's clock reads it: "9:33 PM", or "21:33" with
+ * `hour12` false. Left undefined, the locale decides.
+ */
+export function clockTime(at: Date | number, hour12?: boolean): string {
+  const when = new Date(at);
+  try {
+    return new Intl.DateTimeFormat(undefined, hour12 == null ? { hour: "numeric", minute: "2-digit" } : { hour: "numeric", minute: "2-digit", hour12 }).format(when);
+  } catch {
+    // Engines without Intl: a 24-hour clock reads right in every locale.
+    return `${when.getHours()}:${String(when.getMinutes()).padStart(2, "0")}`;
+  }
+}
+
+/**
+ * When something ends with `remainingMs` of it left, played from `now` at
+ * `rate`: "Ends at 9:33 PM". Empty when there's nothing left to play.
+ */
+export function endsAt(remainingMs: number | null | undefined, now: number, rate = 1, hour12?: boolean): string {
+  if (!remainingMs || remainingMs <= 0) return "";
+  return `Ends at ${clockTime(now + remainingMs / (rate > 0 ? rate : 1), hour12)}`;
+}

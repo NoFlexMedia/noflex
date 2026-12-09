@@ -40,7 +40,7 @@
   } from "$houdini";
   import { tilt } from "$lib/actions/index.js";
   import { clientCapabilities } from "$codecs";
-  import { runtime, techBadges, timecode, titleCase, versionLabel } from "$format";
+  import { endsAt, runtime, techBadges, timecode, titleCase, versionLabel } from "$format";
   import { bytes, count } from "$lib/format.js";
   import { failure, fetchQuery, refetch, request } from "$lib/graphql.js";
   import { discovery, ensureWatchlist, idInputs, onWatchlist, toggleWatchlist, watchable } from "$lib/requests.svelte.js";
@@ -219,6 +219,16 @@
   let resumeMs = $derived(resumeAt(userData));
   let duration = $derived(edition?.runtimeMs ?? work?.runtimeMs ?? 0);
   let progress = $derived(duration && resumeMs ? Math.min(1, resumeMs / duration) : 0);
+  // A film or an episode with a file plays on from where the viewer left it,
+  // so when it would end counts from there.
+  let playable = $derived(["MOVIE", "EPISODE"].includes(work?.kind) && editions.length > 0);
+  let clock = $state(Date.now());
+  $effect(() => {
+    if (!playable) return;
+    const tick = setInterval(() => (clock = Date.now()), 30_000);
+    return () => clearInterval(tick);
+  });
+  let ends = $derived(playable && duration ? endsAt(duration - resumeMs, clock) : "");
   let crumbs = $derived([grandparentWork, parentWork].filter(Boolean));
   let place = $derived(placeOf(work));
   let backdropWork = $derived(pickImage(work?.images, "backdrop") ? work : crumbs.findLast((item) => pickImage(item.images, "backdrop")) ?? work);
@@ -339,7 +349,7 @@
 
         <div class="meta">
           {#if work.communityRating}<span class="rating"><Star size={14} weight="fill" />{work.communityRating.toFixed(1)}</span>{/if}
-          {#each [subtitleFor(work) !== String(work.year) ? subtitleFor(work) : "", work.year, runtime(duration)].filter(Boolean) as part}<span class="part">{part}</span>{/each}
+          {#each [subtitleFor(work) !== String(work.year) ? subtitleFor(work) : "", work.year, runtime(duration), ends].filter(Boolean) as part}<span class="part">{part}</span>{/each}
           {#if parental}<Chip label={parental} shape="square" look="outline" class="rated" />{/if}
         </div>
         {#if genres.length}<p class="genres">{genres.join(" · ")}</p>{/if}

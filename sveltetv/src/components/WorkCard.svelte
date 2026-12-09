@@ -12,13 +12,14 @@
   import Artwork, { ART_FOCUS } from "./Artwork.svelte";
   import Icon from "./Icon.svelte";
   import ScriptText from "./ScriptText.svelte";
-  import { CATALOG_SCENE } from "./catalogScene.js";
+  import { CATALOG_SCENE, FOCUSED_WORK } from "./catalogScene.js";
   import { color, COMPACT_POSTER, gradient, motion, POSTER, radius, richMotion, SQUARE, toward, type, weight, WIDE } from "$theme";
 
   /** @typedef {import('$lib/types.js').Work} Work */
   /** `match`: why search found it, in the accent under the card's line, as every client marks it.
-   * @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, compact?: boolean, id?: string, autofocus?: boolean, match?: string}} */
-  let { work, onOpen, onMenu, wide = false, square = false, compact = false, id, autofocus = false, match } = $props();
+   * `caption`: false leaves the title under a poster to a hero that describes the focused card.
+   * @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, compact?: boolean, id?: string, autofocus?: boolean, match?: string, caption?: boolean}} */
+  let { work, onOpen, onMenu, wide = false, square = false, compact = false, id, autofocus = false, match, caption = true } = $props();
   let focused = $state(false);
   let pressed = $state(false);
   let node = $state.raw(/** @type {import('svelte-tv-native').ElementNode | undefined} */ (undefined));
@@ -46,6 +47,7 @@
   const poster = $derived(flight && !wide && !episode && shown.kind !== 'PHOTO' && node
     ? { route: location().key, work: work.id, card, owner: node } : undefined);
   const scene = /** @type {import('./catalogScene.js').CatalogScene | undefined} */ (getContext(CATALOG_SCENE));
+  const describe = /** @type {import('./catalogScene.js').FocusedWork | undefined} */ (getContext(FOCUSED_WORK));
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let preview;
   onDestroy(() => clearTimeout(preview));
@@ -55,6 +57,7 @@
     focused = has;
     clearTimeout(preview);
     if (!has) { pressed = false; flight?.blur(node); return; }
+    describe?.(shown);
     const { key, pathname } = location();
     if (!scene || pathname.startsWith('/works/') || pathname === '/search') return;
     // Don't replace the background for every card a held key passes.
@@ -78,7 +81,7 @@
   });
 </script>
 
-<View id={card} bind:ref={node} width={size.width} height={size.total} {autofocus}
+<View id={card} bind:ref={node} width={size.width} height={caption || wide ? size.total : size.height} {autofocus}
   announce={[title, match, subtitle].filter(Boolean).join(', ')}
   scale={focused ? (pressed ? 1.02 : 1.07) : 1} zIndex={focused ? 5 : 1}
   transition={richMotion() ? lift : undefined}
@@ -115,7 +118,7 @@
     <ScriptText x={18} y={size.height - 88} width={size.width - 36} text={title} alternatives={otherNames}
       fontSize={type.caption} fontWeight={weight.semibold} color={color.text} marquee={focused} />
     <ScriptText x={18} y={size.height - 54} width={size.width - 36} text={subtitle} fontSize={22} color={color.text2} />
-  {:else}
+  {:else if caption}
     <ScriptText y={size.height + 16} width={size.width} text={title} alternatives={otherNames} fontSize={type.caption}
       fontWeight={weight.semibold} color={focused ? color.text : color.text2} marquee={focused} />
     <ScriptText y={size.height + 50} width={size.width} text={subtitle} fontSize={22} color={color.text3} />

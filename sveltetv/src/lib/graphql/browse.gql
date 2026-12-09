@@ -133,6 +133,29 @@ query WorkDetail($id: ID!) @cache(policy: CacheAndNetwork) {
   }
 }
 
+# What Home's hero says about the focused card beyond the card's own fields.
+query HeroWork($id: ID!) @cache(policy: CacheOrNetwork) {
+  work(id: $id) {
+    id
+    overview
+    tagline
+    credits {
+      personId
+      name
+      role
+      character
+      photo {
+        url
+      }
+    }
+    tags(namespaces: ["parental", "genre"]) {
+      id
+      namespace
+      display
+    }
+  }
+}
+
 query WorkCrumb($id: ID!) @cache(policy: CacheOrNetwork) {
   work(id: $id) {
     ...WorkCard

@@ -24,12 +24,13 @@
   import Chip from "$components/Chip.svelte";
   import { CATALOG_SCENE, type CatalogScene } from "$components/catalogScene.js";
   import Icon from "$components/Icon.svelte";
-  import ScriptText from "$components/ScriptText.svelte";
   import Sheet from "$components/Sheet.svelte";
   import TitleChapters from "$components/TitleChapters.svelte";
   import TitleChildren from "$components/TitleChildren.svelte";
   import TitleCredits from "$components/TitleCredits.svelte";
   import TitleFacts from "$components/TitleFacts.svelte";
+  import TitleMark from "$components/TitleMark.svelte";
+  import { endsAtNow } from "$lib/clock.svelte.js";
   import { idInputs, mergeIds } from "$lib/externalIds.js";
   import { DISCOVER_TITLE } from "$lib/graphql/documents.js";
   import { request } from "$lib/graphql.svelte.js";
@@ -57,6 +58,8 @@
   const INFO_WIDTH = PAGE_WIDTH - INFO_X - GUTTER;
   const ACTION_LIFT = 28;
   const PROGRESS_WIDTH = 220;
+  const LOGO_WIDTH = 720;
+  const LOGO_HEIGHT = 168;
 
   let pickedEdition = $state<string | null>(null);
   const edition = $derived(editions.find((item) => item.id === pickedEdition) ?? editions[0]);
@@ -117,6 +120,7 @@
   const parental = $derived(work.tags?.find((tag) => tag.namespace === "parental")?.display);
   const meta = $derived([subtitleFor(work) !== String(work.year) ? subtitleFor(work) : "", work.year, runtime(length), parental].filter(Boolean).join("  ·  "));
   const badges = $derived(playable ? techBadges(file?.probe, chosenAudio) : []);
+  const ends = $derived(playable && length ? endsAtNow(length - resumeMs) : "");
   const stops = $derived.by(() => {
     const chapters = edition?.trickplay?.chapterCues?.length ? edition.trickplay.chapterCues : edition?.chapters;
     return chapters?.length ? chapterStops(chapters, !!edition?.trickplay?.sheets?.length, edition?.runtimeMs) : [];
@@ -294,13 +298,16 @@
       </view>
       <view x={INFO_X} y={HERO_TOP} width={INFO_WIDTH} height={HERO_ART} display="flex" flexDirection="column" justifyContent="flexEnd" gap={14} skipFocus>
         <text fontSize={22} fontWeight={weight.semibold} letterSpacing={3} color={color.text3}>{titleCase(work.kind).toUpperCase()}</text>
-        <ScriptText width={INFO_WIDTH} maxLines={2} lineHeight={84} fontSize={72} fontWeight={weight.bold} text={work.title} alternatives={[work.originalTitle, work.sortTitle]} />
+        <TitleMark {work} width={Math.min(LOGO_WIDTH, INFO_WIDTH)} height={LOGO_HEIGHT} lineHeight={84} fontSize={72} fixed={false} />
         <view width={INFO_WIDTH} height={36} display="flex" gap={14} alignItems="center">
           {#if work.communityRating}
             <Icon name="star" size={28} color={color.warning} />
             <text fontSize={type.caption} fontWeight={weight.semibold} color={color.warning}>{work.communityRating.toFixed(1)}</text>
           {/if}
           <text fontSize={type.caption} fontWeight={weight.semibold} color={color.text2}>{meta}</text>
+          {#if ends}
+            <text fontSize={type.caption} fontWeight={weight.semibold} color={color.text3}>{ends}</text>
+          {/if}
         </view>
         {#if genres.length}
           <text width={INFO_WIDTH} contain="width" maxLines={1} fontSize={type.caption} color={color.text3}>{genres.join(" · ")}</text>

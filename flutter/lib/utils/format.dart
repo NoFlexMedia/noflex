@@ -76,6 +76,28 @@ String timecode(int milliseconds) {
       : '$minutes:$seconds';
 }
 
+/// A time of day as the viewer's clock reads it: "9:33 PM", or "21:33" with
+/// [use24Hour] (`MediaQuery.alwaysUse24HourFormatOf`). Ports `clockTime` in
+/// `lib/ts/format.ts`.
+String clockTime(DateTime at, {bool use24Hour = false}) =>
+    (use24Hour ? DateFormat.Hm() : DateFormat.jm()).format(at.toLocal());
+
+/// When something ends with [remainingMs] of it left, played from [now] at
+/// [rate]: "Ends at 9:33 PM". Empty when there's nothing left to play. Ports
+/// `endsAt` in `lib/ts/format.ts`.
+String endsAt(
+  int? remainingMs,
+  DateTime now, {
+  double rate = 1,
+  bool use24Hour = false,
+}) {
+  if (remainingMs == null || remainingMs <= 0) return '';
+  final playing = Duration(
+    milliseconds: (remainingMs / (rate > 0 ? rate : 1)).round(),
+  );
+  return 'Ends at ${clockTime(now.add(playing), use24Hour: use24Hour)}';
+}
+
 const _codecNames = {
   'h264': 'H.264',
   'h265': 'HEVC',

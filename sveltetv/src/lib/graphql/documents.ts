@@ -28,6 +28,7 @@ import CategoryWorksArtifact, { type CategoryWorks } from '$houdini/artifacts/Ca
 import LibraryWorksArtifact, { type LibraryWorks } from '$houdini/artifacts/LibraryWorks';
 import WorkDetailArtifact, { type WorkDetail } from '$houdini/artifacts/WorkDetail';
 import WorkCrumbArtifact, { type WorkCrumb } from '$houdini/artifacts/WorkCrumb';
+import HeroWorkArtifact, { type HeroWork } from '$houdini/artifacts/HeroWork';
 import MediaFilesArtifact, { type MediaFiles } from '$houdini/artifacts/MediaFiles';
 import ChildPageArtifact, { type ChildPage } from '$houdini/artifacts/ChildPage';
 import SearchArtifact, { type Search } from '$houdini/artifacts/Search';
@@ -110,6 +111,7 @@ export const CATEGORY_WORKS = document<CategoryWorks>(CategoryWorksArtifact);
 export const LIBRARY_WORKS = document<LibraryWorks>(LibraryWorksArtifact);
 export const WORK_DETAIL = document<WorkDetail>(WorkDetailArtifact);
 export const WORK_CRUMB = document<WorkCrumb>(WorkCrumbArtifact);
+export const HERO_WORK = document<HeroWork>(HeroWorkArtifact);
 export const MEDIA_FILES = document<MediaFiles>(MediaFilesArtifact);
 export const CHILD_PAGE = document<ChildPage>(ChildPageArtifact);
 export const SEARCH = document<Search>(SearchArtifact);

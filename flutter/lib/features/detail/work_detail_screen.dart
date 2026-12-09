@@ -22,6 +22,7 @@ import '../../utils/format.dart';
 import '../../utils/images.dart';
 import '../../widgets/ambient_glow.dart';
 import '../../widgets/artwork.dart';
+import '../../widgets/ends_at.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_overlays.dart';
@@ -592,7 +593,17 @@ class _Meta extends SignalWidget {
       if (work.subtitle != work.year?.toString()) work.subtitle,
       work.year?.toString() ?? '',
       runtime(runtimeMs),
-    ].where((part) => part.isNotEmpty).join(' · ');
+    ].where((part) => part.isNotEmpty).toList();
+    // A film or an episode with a file plays on from where the viewer left
+    // it; what it ends at counts from there.
+    final watch = getIt<WatchStateService>().of(work);
+    final playable =
+        (work.kind == GWorkKind.MOVIE.name || work.isEpisode) &&
+        controller.edition.value != null;
+    final remainingMs = playable && runtimeMs != null
+        ? runtimeMs - (watch.played ? 0 : watch.positionMs ?? 0)
+        : null;
+    final use24Hour = MediaQuery.alwaysUse24HourFormatOf(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -618,9 +629,15 @@ class _Meta extends SignalWidget {
                 ],
               ),
             if (parts.isNotEmpty)
-              Text(
-                parts,
-                style: nfText(14, weight: 550, color: NfColors.text2),
+              ClockBuilder(
+                every: const Duration(seconds: 30),
+                builder: (context, now) => Text(
+                  [
+                    ...parts,
+                    endsAt(remainingMs, now, use24Hour: use24Hour),
+                  ].where((part) => part.isNotEmpty).join(' · '),
+                  style: nfText(14, weight: 550, color: NfColors.text2),
+                ),
               ),
             if (parental != null)
               NfChip(

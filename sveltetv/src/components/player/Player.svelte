@@ -7,7 +7,7 @@
   import { fade } from "svelte-tv-native/transition";
   import { timecode } from "$format";
   import { clampSpeed, SPEED_DEFAULT, SPEED_PRESETS, SPEED_STEPPER, speedLabel } from "$listening";
-  import { chapterStops, createSeekBubble, subtitleBottom, subtitlePlace, TRANSCODE_REACH, type SeekBubbleState, type Stop } from "$player";
+  import { chapterStops, createHeldSeek, createSeekBubble, subtitleBottom, subtitlePlace, TRANSCODE_REACH, type SeekBubbleState, type Stop } from "$player";
   import { AutoQuality, decodeChoice, encodeChoice, frameLabel, megabits, ORIGINAL, sameChoice } from "$quality";
   import { offerAt, skipAction, type Segment as SharedSegment } from "$segments";
   import { audioChoices, isImageSubtitle, subtitleChoices } from "$tracks";
@@ -28,6 +28,7 @@
   import { capturedSubtitles, openReport, REPORTABLE, reporting, reportSheet } from "$lib/reports.svelte.js";
   import ReportSheet from "$components/ReportSheet.svelte";
   import Chip from "$components/Chip.svelte";
+  import { endsAtNow } from "$lib/clock.svelte.js";
   import Icon from "$components/Icon.svelte";
   import Sheet from "$components/Sheet.svelte";
   import { chip, color, duration, gradient, GUTTER, motion, radius, richMotion, SCREEN, SHEET_PAD, SHEET_WIDTH, theater, toward, type, weight } from "$theme";
@@ -45,7 +46,6 @@
   const HEARTBEAT_MS = 15_000;
   const SCRUB_COMMIT_MS = 600;
   const RESTART_COMMIT_MS = 350;
-  const HELD_STEP = 30;
   /** The most the playback route's chip may take, from the right edge. */
   const ROUTE_ROOM = 600;
   const BAR_WIDTH = SCREEN.width - GUTTER * 2;
@@ -55,6 +55,7 @@
   const TRANSPORT_GAP = 12;
   /** The time beside the skips, as on the web. */
   const CLOCK_WIDTH = 420;
+  const ENDS_WIDTH = 460;
   /** A quick menu's bottom edge: over the timeline, clear of the row it opened from. */
   const MENU_BOTTOM = TRANSPORT_Y - 20;
   const THUMB_WIDTH = 384;
@@ -552,11 +553,14 @@
     countSkip(seconds);
   }
 
+  const heldSeek = createHeldSeek();
+
   // A held key walks the scrub head without making the decoder seek at every step.
-  function nudge(direction: number, repeat: boolean) {
+  function nudge(direction: 1 | -1, repeat: boolean) {
     showChrome();
     if (live || changing || closing || advancing) return true;
-    const step = direction * (repeat ? HELD_STEP : settings.skipStep);
+    const step = heldSeek(direction, repeat, performance.now(), settings.skipStep);
+    if (!step) return true;
     countSkip(step);
     scrub = Math.max(0, Math.min(length || Infinity, (scrub ?? restarting ?? position) + step));
     clearTimeout(scrubTimer);
@@ -857,6 +861,8 @@
       <view y={lift} width={SCREEN.width} height={SCREEN.height} transition={richMotion() ? slide : undefined}>
         {#if !live}
           <text x={SCREEN.width / 2 - 500} y={TIMELINE_Y - 24} width={1000} contain="width" textAlign="center" maxLines={1} fontSize={type.caption} color={color.text2}>{chapterName}</text>
+          <!-- When it would end, from where the playhead or the scrub head is, at this speed. -->
+          <text x={GUTTER + BAR_WIDTH - ENDS_WIDTH} y={TIMELINE_Y - 24} width={ENDS_WIDTH} contain="width" textAlign="right" maxLines={1} fontSize={type.caption} color={color.text2}>{length > 0 ? endsAtNow((length - shown) * 1000, rate) : ""}</text>
           <Timeline
             x={GUTTER} y={TIMELINE_Y} width={BAR_WIDTH} played={fraction}
             buffered={length > 0 ? Math.min(1, buffered / length) : 0} {marks} {zones}

@@ -1474,6 +1474,19 @@ impl PluginRegistry {
 
     /// The loaded plugin serving the map behind Photos' Places, if one is:
     /// the first by plugin id, as a server has one map.
+    /// The music planner to ask, if one is loaded: the first by id, as an
+    /// operator runs one at most.
+    pub fn music_planner_plugin(&self) -> Option<Arc<LoadedPlugin>> {
+        let guard = self.plugins.read().expect("registry mutex poisoned");
+        let mut planners: Vec<_> = guard
+            .iter()
+            .filter(|(_, p)| p.exports(HookKind::MusicPlanner))
+            .map(|(id, p)| (id.clone(), p.clone()))
+            .collect();
+        planners.sort_by(|a, b| a.0.cmp(&b.0));
+        planners.into_iter().next().map(|(_, p)| p)
+    }
+
     pub fn map_tiles_plugin(&self) -> Option<Arc<LoadedPlugin>> {
         let guard = self.plugins.read().expect("registry mutex poisoned");
         let mut ids: Vec<&PluginId> = guard
@@ -1615,6 +1628,91 @@ pub async fn embed_photo_query(
 /// Embed music searches or tag prompts, one vector each in order, with the
 /// plugin whose `[embedding]` purpose is `music`. Ok(None) when none is
 /// loaded. At most 64 texts.
+/// What a music planner made of a description, as the host uses it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MusicPlan {
+    pub sound: String,
+    pub year_from: Option<i32>,
+    pub year_to: Option<i32>,
+    pub genres: Vec<String>,
+    pub moods: Vec<String>,
+    pub styles: Vec<String>,
+    pub artists: Vec<String>,
+    pub exclude_artists: Vec<String>,
+    pub title: String,
+}
+
+/// What the library holds for a planner to choose among, display names, most
+/// common first.
+#[derive(Debug, Clone, Default)]
+pub struct PlanVocabulary {
+    pub genres: Vec<String>,
+    pub moods: Vec<String>,
+    pub styles: Vec<String>,
+}
+
+/// The most of each list a planner is offered.
+const MAX_PLAN_VOCABULARY: usize = 200;
+
+/// Ask the highest-priority music planner what `prompt` means. `None` when
+/// no planner is loaded; a planner that fails is an error, so the caller can
+/// fall back to reading the prompt itself.
+pub async fn plan_music(
+    registry: &PluginRegistry,
+    prompt: &str,
+    vocabulary: PlanVocabulary,
+) -> Result<Option<MusicPlan>, HostError> {
+    let Some(plugin) = registry.music_planner_plugin() else {
+        return Ok(None);
+    };
+    let take = |mut list: Vec<String>| {
+        list.truncate(MAX_PLAN_VOCABULARY);
+        list
+    };
+    let request =
+        crate::bindings::music_planner::exports::noflex::plugin::music_planner::PlanRequest {
+            prompt: prompt.to_string(),
+            genres: take(vocabulary.genres),
+            moods: take(vocabulary.moods),
+            styles: take(vocabulary.styles),
+        };
+    let plan = plugin
+        .call_music_plan(request)
+        .await?
+        .map_err(|e| HostError::Plugin {
+            id: plugin.id.0.clone(),
+            source: planner_error(e),
+        })?;
+    Ok(Some(MusicPlan {
+        sound: plan.sound,
+        year_from: plan.year_from,
+        year_to: plan.year_to,
+        genres: plan.genres,
+        moods: plan.moods,
+        styles: plan.styles,
+        artists: plan.artists,
+        exclude_artists: plan.exclude_artists,
+        title: plan.title,
+    }))
+}
+
+fn planner_error(
+    e: crate::bindings::music_planner::noflex::plugin::types::PluginError,
+) -> noflex_core::PluginError {
+    use noflex_core::PluginError as Core;
+
+    use crate::bindings::music_planner::noflex::plugin::types::PluginError as Wit;
+    match e {
+        Wit::Unavailable(m) => Core::Unavailable(m),
+        Wit::BadInput(m) => Core::BadInput(m),
+        Wit::NotFound => Core::NotFound,
+        Wit::RateLimited(s) => Core::RateLimited {
+            retry_after_secs: s,
+        },
+        Wit::Internal(m) | Wit::Trapped(m) | Wit::CapabilityDenied(m) => Core::Internal(m),
+    }
+}
+
 pub async fn embed_music_texts(
     registry: &PluginRegistry,
     texts: Vec<String>,

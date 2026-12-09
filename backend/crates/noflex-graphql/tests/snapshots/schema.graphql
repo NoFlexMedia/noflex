@@ -3075,6 +3075,10 @@ enum HookKind {
 	EMBEDDER
 	RATINGS
 	MAP_TILES
+	"""
+	Reading a description of what to play into a plan.
+	"""
+	MUSIC_PLANNER
 	HTTP_ROUTES
 	PROVIDER_OPERATIONS
 	"""

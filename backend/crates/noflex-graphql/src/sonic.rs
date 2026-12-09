@@ -12,7 +12,9 @@ use std::{
 
 use async_graphql::InputObject;
 use noflex_core::{LibraryId, WorkId};
-use noflex_plugin_host::{PluginRegistry, embed_music_texts};
+use noflex_plugin_host::{
+    MusicPlan, PlanVocabulary, PluginRegistry, embed_music_texts, plan_music,
+};
 use noflex_storage::{RequestUser, Storage, domain::LibraryKind};
 use regex::Regex;
 
@@ -160,6 +162,92 @@ async fn music_libraries(
 /// How many tracks a description's queue starts with.
 const SAGE_TRACKS: usize = 30;
 
+/// A filter a plan asks for leaves at least this many tracks, or it's set
+/// aside: a planner that names a genre the near tracks lack shouldn't leave
+/// the queue empty.
+const MIN_FILTERED: usize = 10;
+
+/// The genres, moods and styles the library holds, most used first, for a
+/// planner to choose among.
+async fn vocabulary(storage: &dyn Storage) -> async_graphql::Result<PlanVocabulary> {
+    let mut lists = Vec::new();
+    for namespace in ["genre", "mood", "style"] {
+        let mut tags = storage
+            .list_tags(&noflex_storage::query::ListTagsQuery {
+                namespaces: vec![namespace.to_string()],
+                limit: 200,
+                cursor: None,
+            })
+            .await
+            .map_err(internal)?
+            .items;
+        tags.sort_by_key(|t| std::cmp::Reverse(t.work_count));
+        lists.push(tags.into_iter().map(|t| t.tag.display).collect());
+    }
+    let mut lists = lists.into_iter();
+    Ok(PlanVocabulary {
+        genres: lists.next().unwrap_or_default(),
+        moods: lists.next().unwrap_or_default(),
+        styles: lists.next().unwrap_or_default(),
+    })
+}
+
+/// What a planner, if one is loaded, makes of `prompt`. A planner that fails
+/// leaves the description to the host's own reading.
+async fn planned(
+    storage: &dyn Storage,
+    registry: &PluginRegistry,
+    prompt: &str,
+) -> async_graphql::Result<Option<MusicPlan>> {
+    if registry.music_planner_plugin().is_none() {
+        return Ok(None);
+    }
+    match plan_music(registry, prompt, vocabulary(storage).await?).await {
+        Ok(plan) => Ok(plan),
+        Err(error) => {
+            tracing::warn!(%error, "sonic sage: the music planner failed; reading the prompt here");
+            Ok(None)
+        }
+    }
+}
+
+/// Artist works in `library` named `name`, ignoring case: the exact match
+/// first.
+async fn artists_named(
+    storage: &dyn Storage,
+    user: RequestUser,
+    library: LibraryId,
+    name: &str,
+) -> async_graphql::Result<Vec<noflex_storage::domain::Work>> {
+    let name = name.trim().to_lowercase();
+    if name.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut artists = storage
+        .list_works(&noflex_storage::query::ListWorksQuery {
+            access_user_id: Some(user.user_id),
+            library: Some(library),
+            kinds: vec![noflex_core::WorkKind::Artist],
+            rules: Some(noflex_storage::query::WorkRules {
+                mode: noflex_storage::query::MatchMode::All,
+                rules: vec![noflex_storage::query::WorkRule {
+                    facet: noflex_storage::query::WorkFacet::Title,
+                    values: vec![name.clone()],
+                    mode: noflex_storage::query::MatchMode::Any,
+                }],
+                groups: vec![],
+            }),
+            recursive: true,
+            limit: 5,
+            ..Default::default()
+        })
+        .await
+        .map_err(internal)?
+        .items;
+    artists.sort_by_key(|a| a.title.to_lowercase() != name);
+    Ok(artists)
+}
+
 /// Tracks for a description, like "late-night 90s trip hop" or "upbeat
 /// summer songs like Vampire Weekend": what the words sound like through
 /// the text tower, blended with any artist it names after "like", and held
@@ -169,15 +257,22 @@ pub(crate) async fn sage(
     registry: Option<&Arc<PluginRegistry>>,
     user: RequestUser,
     prompt: &str,
-) -> async_graphql::Result<Vec<WorkId>> {
+) -> async_graphql::Result<(Vec<WorkId>, String)> {
     let unavailable =
         || async_graphql::Error::new("playlists from a description aren't available right now");
     let registry = registry.ok_or_else(unavailable)?;
     let libraries = music_libraries(storage, user, None).await?;
     let Some(&library) = libraries.first() else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), prompt.to_string()));
     };
-    let (namespace, text) = match embed_music_texts(registry, vec![prompt.to_string()]).await {
+    let plan = planned(storage, registry, prompt).await?;
+    let sound = plan
+        .as_ref()
+        .map(|p| p.sound.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(prompt)
+        .to_string();
+    let (namespace, text) = match embed_music_texts(registry, vec![sound]).await {
         Ok(Some(mut outcome)) if !outcome.vectors.is_empty() => {
             (outcome.namespace, outcome.vectors.remove(0))
         }
@@ -188,32 +283,17 @@ pub(crate) async fn sage(
         }
     };
     let mut direction = unit(text);
-    // An artist the description names pulls the sound toward theirs.
-    if let Some(name) = LIKE.captures(prompt).and_then(|c| c.get(1)) {
-        let name = name.as_str().trim().to_lowercase();
-        let artists = storage
-            .list_works(&noflex_storage::query::ListWorksQuery {
-                access_user_id: Some(user.user_id),
-                library: Some(library),
-                kinds: vec![noflex_core::WorkKind::Artist],
-                rules: Some(noflex_storage::query::WorkRules {
-                    mode: noflex_storage::query::MatchMode::All,
-                    rules: vec![noflex_storage::query::WorkRule {
-                        facet: noflex_storage::query::WorkFacet::Title,
-                        values: vec![name.clone()],
-                        mode: noflex_storage::query::MatchMode::Any,
-                    }],
-                    groups: vec![],
-                }),
-                recursive: true,
-                limit: 5,
-                ..Default::default()
-            })
-            .await
-            .map_err(internal)?
-            .items;
-        let exact = artists.iter().find(|a| a.title.to_lowercase() == name);
-        if let Some(artist) = exact.or(artists.first())
+    // Artists the description steers toward pull the sound toward theirs.
+    let steer: Vec<String> = match &plan {
+        Some(plan) => plan.artists.clone(),
+        None => LIKE
+            .captures(prompt)
+            .and_then(|c| c.get(1))
+            .map(|m| vec![m.as_str().to_string()])
+            .unwrap_or_default(),
+    };
+    for name in steer.iter().take(5) {
+        if let Some(artist) = artists_named(storage, user, library, name).await?.first()
             && let Some((_, ns, vector)) =
                 storage.sonic_vector(artist.id).await.map_err(internal)?
             && ns == namespace
@@ -228,20 +308,85 @@ pub(crate) async fn sage(
         }
     }
     let mut candidates = radio::near(storage, user, library, &namespace, &direction).await?;
-    if let Some(decade) = decade_of(prompt) {
+
+    let (year_from, year_to) = match &plan {
+        Some(plan) => (plan.year_from, plan.year_to),
+        None => match decade_of(prompt) {
+            Some(decade) => (Some(decade), Some(decade + 9)),
+            None => (None, None),
+        },
+    };
+    if year_from.is_some() || year_to.is_some() {
         candidates.retain(|c| {
-            c.track
-                .year
-                .is_some_and(|y| (decade..decade + 10).contains(&y))
+            c.track.year.is_some_and(|y| {
+                year_from.is_none_or(|from| y >= from) && year_to.is_none_or(|to| y <= to)
+            })
         });
     }
-    Ok(radio::pick(
+    if let Some(plan) = &plan {
+        // Leave out the artists the listener ruled out.
+        let mut excluded = HashSet::new();
+        for name in &plan.exclude_artists {
+            excluded.extend(
+                artists_named(storage, user, library, name)
+                    .await?
+                    .into_iter()
+                    .map(|a| a.id),
+            );
+        }
+        if !excluded.is_empty() {
+            let ids: Vec<WorkId> = candidates.iter().map(|c| c.track.id).collect();
+            let credits = storage.track_artists(&ids).await.map_err(internal)?;
+            candidates.retain(|c| {
+                !credits
+                    .get(&c.track.id)
+                    .is_some_and(|list| list.iter().any(|a| excluded.contains(&a.artist)))
+            });
+        }
+        // Hold to the genres, moods and styles it names, where enough is left.
+        let wanted: HashSet<String> = plan
+            .genres
+            .iter()
+            .chain(&plan.moods)
+            .chain(&plan.styles)
+            .map(|name| name.to_lowercase())
+            .collect();
+        if !wanted.is_empty() {
+            let mut kept = Vec::new();
+            let mut rest = Vec::new();
+            for candidate in candidates {
+                let tags = storage
+                    .tag_assignments_for_target(noflex_core::TagTarget::Work(candidate.track.id))
+                    .await
+                    .map_err(internal)?;
+                if tags
+                    .iter()
+                    .any(|a| wanted.contains(&a.tag.display.to_lowercase()))
+                {
+                    kept.push(candidate);
+                } else {
+                    rest.push(candidate);
+                }
+            }
+            candidates = if kept.len() >= MIN_FILTERED {
+                kept
+            } else {
+                kept.into_iter().chain(rest).collect()
+            };
+        }
+    }
+    let tracks = radio::pick(
         candidates,
         SAGE_TRACKS,
         &HashSet::new(),
         &[],
         &mut Dice::new(uuid::Uuid::now_v7().as_u128() as u64),
-    ))
+    );
+    let title = plan
+        .map(|p| p.title.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| prompt.to_string());
+    Ok((tracks, title))
 }
 
 #[cfg(test)]

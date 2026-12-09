@@ -135,8 +135,9 @@ pub use providers::{
 };
 pub use reclaim::spawn_reclaimer;
 pub use registry::{
-    EmbedOutcome, Plugin, PluginRegistry, PluginTaskHealth, embed_inputs, embed_music_texts,
-    embed_photo_query, metadata_fanout, metadata_fetch, metadata_payload_from_wit, to_wit_id,
+    EmbedOutcome, MusicPlan, PlanVocabulary, Plugin, PluginRegistry, PluginTaskHealth,
+    embed_inputs, embed_music_texts, embed_photo_query, metadata_fanout, metadata_fetch,
+    metadata_payload_from_wit, plan_music, to_wit_id,
 };
 pub use remote_embedder::{RemoteEmbedError, RemoteEmbedder};
 pub use resource_limits::{MemoryGauge, PluginLimitState, PluginLimits};

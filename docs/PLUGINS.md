@@ -56,6 +56,7 @@ The acquisition plugins (`radarr`, `sonarr`, `seerr`) do nothing until an admini
 | `external-auth` | `start` (authorization URL), `complete` (`VerifiedIdentity`)   | Interactive login through an external IdP                        |
 | `embedder`      | `embed` (one vector per input)                                 | Work texts while the host is idle, queries at search time        |
 | `map-tiles`     | `style-path`, `attribution`, `fetch(path)`                     | Photos' Places map: the host serves and caches what it fetches   |
+| `music-planner` | `plan(plan-request)` → `music-plan`                            | A listener asks for music by description (Sonic Sage)            |
 | `background`    | `run-task(task, cursor, payload)` → `done` / `more(cursor)`    | A manifest `[[tasks]]` schedule or `host-tasks.enqueue`          |
 
 - Choose a convenience world or compose your imports and exports. If your world exports `background`, stub it when you register no tasks.
@@ -673,6 +674,13 @@ All populated filters must match; a missing scope field cannot match a populated
 Custom topics use `<publisher-plugin-id>:<name>`, where `name` is lowercase ASCII letters, digits and hyphens. The publishing plugin needs `events.publish`, an unbound manifest `[[tasks]]` registration, and an exact `[[event_publications]]` topic, nonzero `version`, and `subscribers` list of approved plugin IDs. Use `subscribers = ["*"]` only to allow any plugin to subscribe. Approved recipients also need `events.subscribe`, `event-consumer`, and an exact `[[event_subscriptions]]` entry with the same topic and version; custom subscriptions cannot name scopes.
 
 Call `host-events.publish(topic, version, data)` from a fresh unbound timer tick. Each tick can publish once, subject to a per-plugin and shared bus rate limit. All other invocations, including event handling, plugin-to-plugin calls, guest-enqueued tasks and resumed cursors, cannot publish. The bytes (up to 16 KiB) are a contract between plugins, not a host authority or a place for credentials. Delivery is transient and carries no user principal.
+
+## Music planners
+
+A `music-planner` reads a listener's description of what to play ("90s albums for a rainy Sunday, nothing too sad") into a plan: how the music should sound, in words for the server's sound model; release years; genres, moods and styles chosen from the library's own names, which the request offers; artists to steer toward and to leave out; and a title. The server finds the music itself from the plan, so a planner that asks a language model elsewhere sends it only the description and those names.
+
+- One planner is asked, the first by plugin id; without one, or when it fails, the server reads the description itself.
+- Its world is `music-planner-plugin`. First-party `music-planner` asks an OpenAI-compatible endpoint the operator sets (Ollama, llama.cpp's server, or a hosted API), and is off until they do.
 
 ## Subtitles
 

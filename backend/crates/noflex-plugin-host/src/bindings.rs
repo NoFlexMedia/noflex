@@ -95,6 +95,14 @@ pub mod subtitle {
     });
 }
 
+pub mod music_planner {
+    wasmtime::component::bindgen!({
+        path: "../noflex-plugin-wit/wit",
+        world: "music-planner-plugin",
+        imports: { default: trappable },
+    });
+}
+
 pub mod map_tiles {
     wasmtime::component::bindgen!({
         path: "../noflex-plugin-wit/wit",

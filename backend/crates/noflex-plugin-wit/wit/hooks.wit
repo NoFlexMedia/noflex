@@ -293,6 +293,47 @@ interface embedder {
     embed: async func(inputs: list<embed-input>) -> result<list<list<f32>>, plugin-error>;
 }
 
+/// Music planner: reads a listener's description of what they want to hear
+/// ("90s albums for a rainy Sunday, nothing too sad") and answers a plan the
+/// host plays from the library. The host's own sound model finds the music;
+/// a planner only understands the request, so one that reaches a language
+/// model elsewhere never sees the library beyond the names offered here.
+interface music-planner {
+    use types.{plugin-error};
+
+    /// The description, and what the library holds to choose among.
+    record plan-request {
+        prompt: string,
+        /// Display names, most common first, at most 200 of each.
+        genres: list<string>,
+        moods: list<string>,
+        styles: list<string>,
+    }
+
+    record music-plan {
+        /// What the music should sound like, in words for the sound model:
+        /// "warm acoustic guitar and soft vocals, slow tempo".
+        sound: string,
+        /// Inclusive bounds on release year; none for any.
+        year-from: option<s32>,
+        year-to: option<s32>,
+        /// Names from the request's lists to hold the music to, any of each.
+        genres: list<string>,
+        moods: list<string>,
+        styles: list<string>,
+        /// Artists to steer toward, and to leave out, as the listener named
+        /// them.
+        artists: list<string>,
+        exclude-artists: list<string>,
+        /// A short title for the queue, in the listener's language.
+        title: string,
+    }
+
+    /// A plan for `request`. A request it can't make sense of is
+    /// `bad-input`; while unconfigured, `unavailable`.
+    plan: async func(request: plan-request) -> result<music-plan, plugin-error>;
+}
+
 /// Ratings provider — adds ratings to works another provider described
 /// (OMDb's IMDb, Rotten Tomatoes and Metacritic scores, ...). After applying
 /// a work's metadata, whichever provider supplied it, the host asks every

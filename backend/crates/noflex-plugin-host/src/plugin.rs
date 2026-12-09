@@ -53,6 +53,10 @@ use crate::{
                 WorkKind as WitWorkKind,
             },
         },
+        music_planner::{
+            MusicPlannerPlugin, exports::noflex::plugin::music_planner as music_planner_exports,
+            noflex::plugin::types as music_planner_types,
+        },
         ratings::{RatingsPlugin, noflex::plugin::types as ratings_types},
         subtitle::{
             SubtitlePlugin, exports::noflex::plugin::subtitle as subtitle_exports,
@@ -179,6 +183,10 @@ type EmbedOutcome = Result<Result<Vec<Vec<f32>>, embedder_types::PluginError>, H
 type MapFetchOutcome =
     Result<Result<map_tiles_exports::MapResource, map_tiles_types::PluginError>, HostError>;
 
+/// `call_music_plan`'s wire result: dispatch error outside, plugin error inside.
+pub type MusicPlanOutcome =
+    Result<Result<music_planner_exports::MusicPlan, music_planner_types::PluginError>, HostError>;
+
 /// `call_map_info`'s result: the style's path, none while the map is off,
 /// and the map's attribution.
 type MapInfoOutcome = Result<(Option<String>, String), HostError>;
@@ -270,6 +278,15 @@ impl From<map_tiles_types::TaskOutcome> for TaskOutcome {
     }
 }
 
+impl From<music_planner_types::TaskOutcome> for TaskOutcome {
+    fn from(o: music_planner_types::TaskOutcome) -> Self {
+        match o {
+            music_planner_types::TaskOutcome::Done => TaskOutcome::Done,
+            music_planner_types::TaskOutcome::More(cursor) => TaskOutcome::More(cursor),
+        }
+    }
+}
+
 impl From<external_auth_types::TaskOutcome> for TaskOutcome {
     fn from(o: external_auth_types::TaskOutcome) -> Self {
         match o {
@@ -317,6 +334,7 @@ impl_plugin_error_from!(user_link_types::PluginError);
 impl_plugin_error_from!(embedder_types::PluginError);
 impl_plugin_error_from!(ratings_types::PluginError);
 impl_plugin_error_from!(map_tiles_types::PluginError);
+impl_plugin_error_from!(music_planner_types::PluginError);
 impl_plugin_error_from!(external_auth_types::PluginError);
 impl_plugin_error_from!(subtitle_types::PluginError);
 
@@ -473,6 +491,10 @@ enum HookCall {
     MapInfo {
         respond: oneshot::Sender<MapInfoOutcome>,
     },
+    MusicPlan {
+        request: music_planner_exports::PlanRequest,
+        respond: oneshot::Sender<MusicPlanOutcome>,
+    },
     SubtitleSearch {
         query: subtitle_exports::SubtitleQuery,
         respond: oneshot::Sender<SubtitleSearchOutcome>,
@@ -532,6 +554,7 @@ impl HookCall {
             Self::Ratings { respond, .. } => respond.is_closed(),
             Self::MapFetch { respond, .. } => respond.is_closed(),
             Self::MapInfo { respond } => respond.is_closed(),
+            Self::MusicPlan { respond, .. } => respond.is_closed(),
             Self::SubtitleSearch { respond, .. } => respond.is_closed(),
             Self::SubtitleDownload { respond, .. } => respond.is_closed(),
             Self::HttpRoute { respond, .. } => respond.is_closed(),
@@ -605,6 +628,9 @@ impl HookCall {
             HookCall::MapInfo { respond } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
+            HookCall::MusicPlan { respond, .. } => {
+                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
+            }
             HookCall::SubtitleSearch { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
@@ -647,6 +673,7 @@ struct BoundHooks {
     embedder: Option<EmbedderPluginBinding>,
     ratings: Option<RatingsPlugin>,
     map_tiles: Option<MapTilesPlugin>,
+    music_planner: Option<MusicPlannerPlugin>,
     subtitle: Option<SubtitlePlugin>,
     http_routes: Option<HttpRoutesPlugin>,
     providers: Option<ProviderPlugin>,
@@ -666,6 +693,7 @@ impl BoundHooks {
             || self.embedder.is_some()
             || self.ratings.is_some()
             || self.map_tiles.is_some()
+            || self.music_planner.is_some()
             || self.subtitle.is_some()
             || self.http_routes.is_some()
             || self.providers.is_some()
@@ -1389,6 +1417,19 @@ impl LoadedPlugin {
         let (respond, answer) = oneshot::channel();
         self.instance
             .enqueue(&self.id, HookCall::MapFetch { path, respond })?;
+        answer
+            .await
+            .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
+    }
+
+    /// Run the plugin's `music-planner.plan()` export.
+    pub async fn call_music_plan(
+        &self,
+        request: music_planner_exports::PlanRequest,
+    ) -> MusicPlanOutcome {
+        let (respond, answer) = oneshot::channel();
+        self.instance
+            .enqueue(&self.id, HookCall::MusicPlan { request, respond })?;
         answer
             .await
             .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
@@ -2274,6 +2315,7 @@ async fn serve_instance(
             embedder: EmbedderPluginBinding::new(&mut store, &instance).ok(),
             ratings: RatingsPlugin::new(&mut store, &instance).ok(),
             map_tiles: MapTilesPlugin::new(&mut store, &instance).ok(),
+            music_planner: MusicPlannerPlugin::new(&mut store, &instance).ok(),
             subtitle: SubtitlePlugin::new(&mut store, &instance).ok(),
             http_routes: HttpRoutesPlugin::new(&mut store, &instance).ok(),
             segments: hooks_ext::SegmentsPlugin::new(&mut store, &instance).ok(),
@@ -3175,6 +3217,28 @@ fn dispatch_call<'a>(
             ),
             None => missing_export(respond, "map-tiles"),
         },
+        HookCall::MusicPlan { request, respond } => match &hooks.music_planner {
+            Some(planner) => env.track(
+                inflight,
+                HookKind::MusicPlanner,
+                respond,
+                move |deadline| async move {
+                    let func = planner.noflex_plugin_music_planner().func_plan();
+                    invoke(
+                        accessor,
+                        calls,
+                        deadline,
+                        func,
+                        (request,),
+                        None,
+                        "music-plan",
+                    )
+                    .await
+                    .map(|(r,)| r)
+                },
+            ),
+            None => missing_export(respond, "music-planner"),
+        },
         HookCall::MapInfo { respond } => match &hooks.map_tiles {
             Some(map) => env.track(
                 inflight,
@@ -3353,6 +3417,7 @@ async fn run_task_on(
         embedder,
         ratings,
         map_tiles,
+        music_planner,
         subtitle,
         segments,
         discovery,

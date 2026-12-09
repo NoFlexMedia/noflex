@@ -144,6 +144,21 @@ world embedder-plugin {
     export background;
 }
 
+/// Convenience world for music planners: a description of what to play
+/// into a plan, often by asking a language model the operator configured.
+world music-planner-plugin {
+    import host-log;
+    import host-secrets;
+    import host-config;
+    import host-library;
+    import host-metrics;
+    import host-tasks;
+    import host-net;
+    import host-load;
+    export music-planner;
+    export background;
+}
+
 /// Convenience world for per-user account linking. A plugin that also
 /// consumes events can add the `event-consumer` export.
 world user-link-plugin {

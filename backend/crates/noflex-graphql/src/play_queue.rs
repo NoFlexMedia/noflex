@@ -335,8 +335,7 @@ async fn resolve(
                     "a description is 1 to 300 characters",
                 ));
             }
-            let tracks = crate::sonic::sage(storage, registry, user, prompt).await?;
-            return Ok((tracks, prompt.to_string()));
+            return crate::sonic::sage(storage, registry, user, prompt).await;
         }
         PlayQueueSourceInput::Radio(input) => {
             let mut station = Station {

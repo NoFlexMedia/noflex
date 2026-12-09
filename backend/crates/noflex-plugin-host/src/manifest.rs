@@ -511,6 +511,8 @@ pub enum HookKind {
     Embedder,
     Ratings,
     MapTiles,
+    /// Reading a description of what to play into a plan.
+    MusicPlanner,
     HttpRoutes,
     ProviderOperations,
     /// Background media analysis with a scoped source.
@@ -532,6 +534,7 @@ impl HookKind {
         HookKind::Embedder,
         HookKind::Ratings,
         HookKind::MapTiles,
+        HookKind::MusicPlanner,
         HookKind::HttpRoutes,
         HookKind::ProviderOperations,
         HookKind::AnalysisProvider,
@@ -552,6 +555,7 @@ impl HookKind {
             HookKind::Embedder => "embedder",
             HookKind::Ratings => "ratings",
             HookKind::MapTiles => "map-tiles",
+            HookKind::MusicPlanner => "music-planner",
             HookKind::HttpRoutes => "http-routes",
             HookKind::ProviderOperations => "provider-operations",
             HookKind::AnalysisProvider => "analysis-provider",
@@ -573,6 +577,7 @@ impl HookKind {
             "embedder" => Some(HookKind::Embedder),
             "ratings" => Some(HookKind::Ratings),
             "map-tiles" | "map_tiles" => Some(HookKind::MapTiles),
+            "music-planner" | "music_planner" => Some(HookKind::MusicPlanner),
             "http-routes" => Some(HookKind::HttpRoutes),
             "provider-operations" => Some(HookKind::ProviderOperations),
             "analysis-provider" => Some(HookKind::AnalysisProvider),

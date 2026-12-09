@@ -240,6 +240,14 @@ impl MusicTrack {
     }
 }
 
+/// A track a listener played in some window, and how much.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Listened {
+    pub track: WorkId,
+    pub plays: u32,
+    pub listened_ms: i64,
+}
+
 /// A track's subtype row.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct MusicTrackKey(pub(crate) WorkId);

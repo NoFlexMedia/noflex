@@ -109,6 +109,8 @@ pub struct PlayQueue {
     pub autoplay: bool,
     /// A station: the server adds tracks as it plays, so it never ends.
     pub radio: bool,
+    /// The guest DJ slipping picks in between tracks, if any.
+    pub dj: Option<noflex_storage::play_queue::GuestDj>,
     /// The item playing or about to; null for an empty queue.
     pub current_item_id: Option<u32>,
     /// How far into the current item the listener is.
@@ -131,6 +133,7 @@ impl From<StoredQueue> for PlayQueue {
             repeat: q.repeat,
             autoplay: q.autoplay,
             radio,
+            dj: q.dj,
             current_item_id: q.current,
             position_ms: q.position_ms,
             version: q.version,
@@ -538,6 +541,7 @@ impl PlayQueueMutation {
             shuffle,
             repeat,
             autoplay,
+            dj: None,
             current: items.current,
             position_ms: 0,
             version: 0,
@@ -687,8 +691,17 @@ impl PlayQueueMutation {
         if queue.version != before.version {
             hub(ctx)?.changed(id);
         }
-        // A station or an autoplaying queue near its end gets more; the
-        // report stands either way.
+        // A guest DJ slips a pick in after the track now playing; the report
+        // stands either way.
+        let queue = match guest_dj(ctx, user, &queue).await {
+            Ok(Some(changed)) => changed,
+            Ok(None) => queue,
+            Err(e) => {
+                tracing::warn!(queue = %id, error = ?e.message, "guest DJ pick failed");
+                queue
+            }
+        };
+        // A station or an autoplaying queue near its end gets more.
         match refill(ctx, user, &queue).await {
             Ok(Some(refilled)) => Ok(refilled),
             Ok(None) => Ok(queue.into()),
@@ -697,6 +710,23 @@ impl PlayQueueMutation {
                 Ok(queue.into())
             }
         }
+    }
+
+    /// Have a guest DJ slip their own picks in between tracks, or stop them
+    /// with null.
+    async fn play_queue_set_dj(
+        &self,
+        ctx: &Context<'_>,
+        id: PlayQueueId,
+        dj: Option<noflex_storage::play_queue::GuestDj>,
+        version: Option<i64>,
+    ) -> async_graphql::Result<PlayQueue> {
+        let user = access::request_user(ctx)?;
+        change(ctx, id, user.user_id, version, |queue, _| {
+            queue.dj = dj;
+            Ok(())
+        })
+        .await
     }
 
     /// Keep the queue going past its end with similar tracks.
@@ -856,4 +886,63 @@ async fn refill(
     })
     .await?;
     Ok(Some(changed))
+}
+
+/// How many tracks play between a guest DJ's picks.
+const DJ_EVERY: usize = 3;
+
+/// Slip the guest DJ's pick in after the current track, when the last
+/// [`DJ_EVERY`] tracks up to it held none of theirs and the next isn't
+/// one. Returns the stored queue after, or `None` when nothing changed.
+async fn guest_dj(
+    ctx: &Context<'_>,
+    user: RequestUser,
+    queue: &StoredQueue,
+) -> async_graphql::Result<Option<StoredQueue>> {
+    let Some(dj) = queue.dj else {
+        return Ok(None);
+    };
+    let storage = storage(ctx)?;
+    let items = storage
+        .play_queue_items(queue.id, 0, MAX_QUEUE_ITEMS as u32)
+        .await
+        .map_err(internal)?;
+    let Some(at) = queue
+        .current
+        .and_then(|c| items.iter().position(|i| i.id == c))
+    else {
+        return Ok(None);
+    };
+    let lately = &items[at.saturating_sub(DJ_EVERY - 1)..=at];
+    let next_is_dj = items
+        .get(at + 1)
+        .is_some_and(|i| i.origin == QueueOrigin::Dj);
+    if next_is_dj || lately.iter().any(|i| i.origin == QueueOrigin::Dj) {
+        return Ok(None);
+    }
+    let Some(playing) = storage.get_work(items[at].track).await.map_err(internal)? else {
+        return Ok(None);
+    };
+    let exclude: HashSet<WorkId> = items.iter().map(|i| i.track).collect();
+    let Some(pick) = radio::dj_pick(
+        storage.as_ref(),
+        user,
+        dj,
+        &playing,
+        &exclude,
+        &mut Dice::new(seed()),
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    change(ctx, queue.id, user.user_id, None, |_, items| {
+        items.add(&[pick], QueuePlacement::Next, QueueOrigin::Dj);
+        Ok(())
+    })
+    .await?;
+    storage
+        .play_queue(queue.id, user.user_id)
+        .await
+        .map_err(internal)
 }

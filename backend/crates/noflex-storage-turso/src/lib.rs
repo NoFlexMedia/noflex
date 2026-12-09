@@ -465,6 +465,16 @@ impl Storage for TursoStore {
             conn, id, owner
         ))
     }
+    async fn listened_tracks(
+        &self,
+        user: UserId,
+        from: OffsetDateTime,
+        to: OffsetDateTime,
+        limit: u32,
+    ) -> StorageResult<Vec<noflex_storage::music::Listened>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music::listened(&conn, user, from, to, limit).await
+    }
     async fn play_counts(&self, works: &[WorkId]) -> StorageResult<HashMap<WorkId, u64>> {
         let (_schema, conn) = self.reader().await?;
         repo::music::play_counts(&conn, works).await

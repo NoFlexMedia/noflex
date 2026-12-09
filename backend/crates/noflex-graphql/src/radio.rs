@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use async_graphql::{Enum, InputObject};
+use async_graphql::{Enum, InputObject, SimpleObject};
 use noflex_core::{TagTarget, WorkId, WorkKind};
 use noflex_storage::{
     RequestUser, Storage,
@@ -52,16 +52,23 @@ pub enum RadioKind {
     /// A walk through music history from year `value` (or the oldest),
     /// a few tracks per year.
     TimeTravel,
+    /// A blend of `seeds` (artists, albums or tracks) and what's like them:
+    /// the mix builder's station.
+    Mix,
 }
 
 /// A station to play.
-#[derive(Debug, Clone, InputObject, Serialize, Deserialize)]
+#[derive(Debug, Clone, InputObject, SimpleObject, Serialize, Deserialize)]
+#[graphql(input_name = "RadioInput", name = "Radio")]
 pub struct RadioInput {
     pub kind: RadioKind,
     /// The artist, track or album it starts from.
     pub seed: Option<WorkId>,
     /// The mood, style or genre slug, or the decade's or start year.
     pub value: Option<String>,
+    /// A mix's artists, albums or tracks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seeds: Option<Vec<WorkId>>,
 }
 
 /// Where a station is up to, kept in its queue's source between refills.
@@ -345,6 +352,21 @@ pub(crate) async fn title(
         RadioKind::Mood | RadioKind::Style | RadioKind::Genre => format!("{value} radio"),
         RadioKind::Decade => format!("{value}s radio"),
         RadioKind::TimeTravel => "Time travel".to_string(),
+        RadioKind::Mix => {
+            let seeds = radio.seeds.clone().unwrap_or_default();
+            let names: Vec<String> = storage
+                .get_works(&seeds[..seeds.len().min(3)])
+                .await
+                .map_err(internal)?
+                .into_iter()
+                .map(|w| w.title)
+                .collect();
+            match names.len() {
+                0 => "Mix".to_string(),
+                n if seeds.len() > n => format!("{} and more", names.join(", ")),
+                _ => names.join(", "),
+            }
+        }
     })
 }
 
@@ -413,6 +435,27 @@ pub(crate) async fn next(
         }
         RadioKind::Album => {
             return album_radio(storage, user, station, exclude, dice).await;
+        }
+        RadioKind::Mix => {
+            let seeds = radio.seeds.clone().unwrap_or_default();
+            let mut candidates = similar_tracks(storage, user, &seeds).await?;
+            // The seeds' own music is the heart of the mix.
+            for work in storage.get_works(&seeds).await.map_err(internal)? {
+                let own = match work.kind {
+                    WorkKind::Artist => storage
+                        .artist_top_tracks(work.id, user.user_id, 50)
+                        .await
+                        .map_err(internal)?,
+                    WorkKind::Album => tracks_matching(storage, user, None, SortOrder::Random)
+                        .await?
+                        .into_iter()
+                        .filter(|t| t.parent_id == Some(work.id))
+                        .collect(),
+                    _ => vec![work],
+                };
+                candidates.extend(weighed(storage, user, own, 2.0).await?);
+            }
+            candidates
         }
         RadioKind::Artist | RadioKind::Track => {
             let Some(seed) = radio.seed else {
@@ -536,6 +579,45 @@ async fn album_radio(
     Ok(Vec::new())
 }
 
+/// A track `dj` would slip in after `playing`, none of `exclude`.
+pub(crate) async fn dj_pick(
+    storage: &dyn Storage,
+    user: RequestUser,
+    dj: noflex_storage::play_queue::GuestDj,
+    playing: &Work,
+    exclude: &HashSet<WorkId>,
+    dice: &mut Dice,
+) -> async_graphql::Result<Option<WorkId>> {
+    use noflex_storage::play_queue::GuestDj;
+
+    let mut candidates = match dj {
+        GuestDj::Eclectic => {
+            let tracks = tracks_matching(storage, user, None, SortOrder::Random).await?;
+            weighed(storage, user, tracks, 1.0).await?
+        }
+        _ => similar_tracks(storage, user, &[playing.id]).await?,
+    };
+    match dj {
+        GuestDj::Friendly | GuestDj::Eclectic => {}
+        GuestDj::DeepCuts => {
+            // The less a track's been played, the deeper the cut.
+            let ids: Vec<WorkId> = candidates.iter().map(|c| c.track.id).collect();
+            let plays = storage.play_counts(&ids).await.map_err(internal)?;
+            for c in &mut candidates {
+                let played = plays.get(&c.track.id).copied().unwrap_or(0) as f64;
+                c.weight = 1.0 / (1.0 + played).powi(2);
+            }
+        }
+        GuestDj::TimeMachine => {
+            let Some(year) = playing.year else {
+                return Ok(None);
+            };
+            candidates.retain(|c| c.track.year.is_some_and(|y| (y - year).abs() <= 3));
+        }
+    }
+    Ok(pick(candidates, 1, exclude, &[], dice).into_iter().next())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -621,6 +703,7 @@ mod tests {
                 kind: RadioKind::TimeTravel,
                 seed: None,
                 value: Some("1965".into()),
+                seeds: None,
             },
             progress: Progress { year: Some(1971) },
         };

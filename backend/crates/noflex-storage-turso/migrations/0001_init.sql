@@ -207,6 +207,8 @@ CREATE TABLE IF NOT EXISTS play_queues (
     repeat_mode   TEXT NOT NULL DEFAULT 'off',
     -- Keep the music going past the end with similar tracks.
     autoplay      INTEGER NOT NULL DEFAULT 0,
+    -- A guest DJ's persona (`GuestDj`), slipping picks in; null for none.
+    dj            TEXT,
     current_item  INTEGER,
     position_ms   INTEGER NOT NULL DEFAULT 0,
     version       INTEGER NOT NULL DEFAULT 0,

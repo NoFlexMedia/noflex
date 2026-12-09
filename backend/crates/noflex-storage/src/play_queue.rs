@@ -63,6 +63,8 @@ pub enum QueueOrigin {
     Added,
     /// Added by the server to keep the music going once the rest ran out.
     Autoplay,
+    /// Slipped in by the queue's guest DJ.
+    Dj,
 }
 
 impl QueueOrigin {
@@ -73,6 +75,7 @@ impl QueueOrigin {
             Self::Source => "source",
             Self::Added => "added",
             Self::Autoplay => "autoplay",
+            Self::Dj => "dj",
         }
     }
 
@@ -83,6 +86,7 @@ impl QueueOrigin {
         match text {
             "added" => Self::Added,
             "autoplay" => Self::Autoplay,
+            "dj" => Self::Dj,
             _ => Self::Source,
         }
     }
@@ -114,6 +118,8 @@ pub struct PlayQueue {
     pub repeat: RepeatMode,
     /// Once the queue runs out, the server adds similar tracks.
     pub autoplay: bool,
+    /// Who, if anyone, slips their own picks in between tracks.
+    pub dj: Option<GuestDj>,
     /// The item playing or about to; `None` for an empty queue.
     pub current: Option<u32>,
     /// How far into `current` the listener is.
@@ -126,6 +132,46 @@ pub struct PlayQueue {
     pub length: u32,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
+}
+
+/// A guest DJ's taste: what they slip in between the listener's tracks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum GuestDj {
+    /// Crowd-pleasers like what's playing.
+    Friendly,
+    /// The rarely played: album tracks and B-sides of the same artists and
+    /// their kind.
+    DeepCuts,
+    /// Anything from the library, for a change of direction.
+    Eclectic,
+    /// Music from the same few years as what's playing.
+    TimeMachine,
+}
+
+impl GuestDj {
+    /// The stored spelling.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Friendly => "friendly",
+            Self::DeepCuts => "deep_cuts",
+            Self::Eclectic => "eclectic",
+            Self::TimeMachine => "time_machine",
+        }
+    }
+
+    /// The DJ a stored spelling names.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "friendly" => Self::Friendly,
+            "deep_cuts" => Self::DeepCuts,
+            "eclectic" => Self::Eclectic,
+            "time_machine" => Self::TimeMachine,
+            _ => return None,
+        })
+    }
 }
 
 /// Where added tracks go.

@@ -9,7 +9,7 @@ use noflex_core::{UserId, WorkId};
 use noflex_storage::{
     domain::Work,
     error::StorageResult,
-    music::{AlbumType, CreditRole, MusicAlbum, MusicTrack, ReplayGainTags, TrackArtist},
+    music::{AlbumType, CreditRole, Listened, MusicAlbum, MusicTrack, ReplayGainTags, TrackArtist},
 };
 use turso::{Connection, Value};
 
@@ -403,4 +403,41 @@ pub(crate) async fn play_counts(
         }
     }
     Ok(plays)
+}
+
+/// A listener's tracks in a window, most played first. Grouped in SQL over
+/// `play_sessions_user_started`, which bounds the read to their window.
+pub(crate) async fn listened(
+    conn: &Connection,
+    user: UserId,
+    from: time::OffsetDateTime,
+    to: time::OffsetDateTime,
+    limit: u32,
+) -> StorageResult<Vec<Listened>> {
+    let mut rows = conn
+        .query(
+            "SELECT ps.work_id, count(*) AS plays, sum(ps.watched_ms) AS listened \
+             FROM play_sessions ps JOIN works w ON w.id = ps.work_id \
+             WHERE ps.user_id = ?1 AND ps.started_at >= ?2 AND ps.started_at < ?3 \
+               AND w.kind = 'track' \
+             GROUP BY ps.work_id ORDER BY plays DESC, listened DESC LIMIT ?4",
+            vec![
+                Value::Blob(uuid_to_blob(user.into_uuid())),
+                Value::Text(crate::convert::dt_to_text(from)?),
+                Value::Text(crate::convert::dt_to_text(to)?),
+                Value::Integer(limit.into()),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let get = |i| row.get_value(i).map_err(map_turso);
+        out.push(Listened {
+            track: work_id(&get(0)?)?,
+            plays: u32::try_from(col_int(&get(1)?)?).unwrap_or(u32::MAX),
+            listened_ms: col_int_opt(&get(2)?)?.unwrap_or(0),
+        });
+    }
+    Ok(out)
 }

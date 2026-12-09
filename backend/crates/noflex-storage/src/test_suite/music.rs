@@ -286,6 +286,7 @@ async fn play_queues_round_trip_and_refuse_stale_writes<S: Storage + ?Sized>(sto
         shuffle: false,
         repeat: RepeatMode::All,
         autoplay: false,
+        dj: None,
         current: None,
         position_ms: 0,
         version: 0,

@@ -71,6 +71,7 @@ mod filesystem;
 mod inference;
 mod live;
 mod local_urls;
+mod mixes;
 mod navigation_preferences;
 mod paging;
 mod play_queue;
@@ -192,6 +193,7 @@ pub struct Query(
     photo_analysis::PhotoAnalysisQuery,
     music::MusicQuery,
     play_queue::PlayQueueQuery,
+    mixes::MixesQuery,
 );
 
 #[derive(MergedObject, Default)]

@@ -245,6 +245,16 @@ pub trait Storage: Send + Sync + 'static {
         id: noflex_core::PlayQueueId,
         owner: UserId,
     ) -> StorageResult<Option<PlayQueue>>;
+    /// The tracks `user` listened to between `from` and `to`, most listened
+    /// first: how many times each, and for how long in all. Only tracks
+    /// still in the library count.
+    async fn listened_tracks(
+        &self,
+        user: UserId,
+        from: OffsetDateTime,
+        to: OffsetDateTime,
+        limit: u32,
+    ) -> StorageResult<Vec<crate::music::Listened>>;
     /// How many times everyone together has played each of `works`; a work
     /// nobody has played is absent.
     async fn play_counts(&self, works: &[WorkId]) -> StorageResult<HashMap<WorkId, u64>>;

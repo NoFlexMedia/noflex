@@ -50,6 +50,7 @@ fn work(library: LibraryId, kind: WorkKind, title: &str, parent: Option<WorkId>)
 }
 
 struct Fixture {
+    store: Arc<TursoStore>,
     schema: NoflexSchema,
     admin: UserId,
     album: WorkId,
@@ -213,6 +214,7 @@ async fn fixture() -> Fixture {
         ..Default::default()
     });
     Fixture {
+        store,
         schema,
         admin,
         album: album.id,
@@ -576,4 +578,83 @@ async fn a_radio_and_autoplay_keep_the_music_going() {
         assert_eq!(item["origin"], json!("AUTOPLAY"));
         assert_ne!(item["track"]["title"], json!("Hit"), "nothing repeats");
     }
+}
+
+#[tokio::test]
+async fn mixes_follow_what_the_listener_plays_and_a_guest_dj_chimes_in() {
+    use noflex_storage::domain::PlaySession;
+
+    let f = fixture().await;
+    let hit = f.store.get_work(f.hit).await.unwrap().unwrap();
+    let now = OffsetDateTime::now_utc();
+    for _ in 0..3 {
+        f.store
+            .upsert_play_session(&PlaySession {
+                id: noflex_core::PlaySessionId::new(),
+                user_id: f.admin,
+                work_id: f.hit,
+                root_work_id: f.album,
+                library_id: hit.library_id,
+                started_at: now - time::Duration::days(2),
+                last_seen_at: now - time::Duration::days(2),
+                watched_ms: 200_000,
+                position_ms: 200_000,
+                playing: false,
+                ended: true,
+                device: None,
+            })
+            .await
+            .expect("session");
+    }
+    let mixes = run(
+        &f,
+        "{ musicMixes { key title tracks radio { kind value } } }",
+        json!({}),
+    )
+    .await["musicMixes"]
+        .clone();
+    let keys: Vec<_> = mixes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["key"].as_str().unwrap())
+        .collect();
+    // One track played is no "On repeat", but it says what genre they like.
+    assert_eq!(keys, ["genre-rock", "library"]);
+    assert_eq!(
+        mixes[0]["radio"],
+        json!({ "kind": "GENRE", "value": "rock" })
+    );
+
+    let queue = run(
+        &f,
+        "mutation($a: ID!, $b: ID!) { createPlayQueue(source: { works: [$a, $b] }) { id } }",
+        json!({ "a": f.opener.to_string(), "b": f.closer.to_string() }),
+    )
+    .await["createPlayQueue"]["id"]
+        .clone();
+    run(
+        &f,
+        "mutation($id: ID!) { playQueueSetDj(id: $id, dj: FRIENDLY) { dj } }",
+        json!({ "id": queue }),
+    )
+    .await;
+    let after = run(
+        &f,
+        "mutation($id: ID!) { playQueuePosition(id: $id, itemId: 0, positionMs: 1000) {
+            items(offset: 0) { origin track { title } }
+        } }",
+        json!({ "id": queue }),
+    )
+    .await["playQueuePosition"]["items"]
+        .clone();
+    assert_eq!(
+        after,
+        json!([
+            { "origin": "SOURCE", "track": { "title": "Opener" } },
+            { "origin": "DJ", "track": { "title": "Hit" } },
+            { "origin": "SOURCE", "track": { "title": "Closer" } },
+        ]),
+        "the DJ's rock pick goes in after the track playing"
+    );
 }

@@ -2923,6 +2923,29 @@ type ExternalIdentity {
 	linkedAt: DateTime!
 }
 
+"""
+A guest DJ's taste: what they slip in between the listener's tracks.
+"""
+enum GuestDj {
+	"""
+	Crowd-pleasers like what's playing.
+	"""
+	FRIENDLY
+	"""
+	The rarely played: album tracks and B-sides of the same artists and
+	their kind.
+	"""
+	DEEP_CUTS
+	"""
+	Anything from the library, for a change of direction.
+	"""
+	ECLECTIC
+	"""
+	Music from the same few years as what's playing.
+	"""
+	TIME_MACHINE
+}
+
 input HeldDownloadInput {
 	workId: ID!
 	subscriptionSeriesId: ID
@@ -4418,6 +4441,32 @@ type MusicLoudness {
 }
 
 """
+One mix to offer.
+"""
+type MusicMix {
+	"""
+	Which mix this is, stable from day to day: for keying and remembering.
+	"""
+	key: String!
+	title: String!
+	subtitle: String!
+	"""
+	Up to four albums whose art stands for it.
+	"""
+	artwork: [Work!]!
+	"""
+	The station to play, through `createPlayQueue(source: { radio })`;
+	null for a fixed list.
+	"""
+	radio: Radio
+	"""
+	The tracks to play, through `createPlayQueue(source: { works })`;
+	empty for a station.
+	"""
+	tracks: [ID!]!
+}
+
+"""
 A track's tags beyond its work's columns. Its disc is the work's
 `parent_index`, its number `index_number`.
 """
@@ -5865,6 +5914,11 @@ type Mutation {
 	queue's version.
 	"""
 	playQueuePosition(id: ID!, itemId: Int!, positionMs: Int!): PlayQueue!
+	"""
+	Have a guest DJ slip their own picks in between tracks, or stop them
+	with null.
+	"""
+	playQueueSetDj(id: ID!, dj: GuestDj, version: Int): PlayQueue!
 	"""
 	Keep the queue going past its end with similar tracks.
 	"""
@@ -7897,6 +7951,10 @@ type PlayQueue {
 	A station: the server adds tracks as it plays, so it never ends.
 	"""
 	radio: Boolean!
+	"""
+	The guest DJ slipping picks in between tracks, if any.
+	"""
+	dj: GuestDj
 	"""
 	The item playing or about to; null for an empty queue.
 	"""
@@ -10122,6 +10180,11 @@ type Query {
 	where they left off. `first` defaults to 10, at most 20.
 	"""
 	myPlayQueues(first: Int): [PlayQueue!]!
+	"""
+	Mixes made from the caller's listening, freshest first, then the
+	library's own radio. Read when Music's home opens.
+	"""
+	musicMixes: [MusicMix!]!
 }
 
 """
@@ -10140,6 +10203,10 @@ enum QueueOrigin {
 	Added by the server to keep the music going once the rest ran out.
 	"""
 	AUTOPLAY
+	"""
+	Slipped in by the queue's guest DJ.
+	"""
+	DJ
 }
 
 """
@@ -10159,6 +10226,25 @@ enum QueuePlacement {
 """
 A station to play.
 """
+type Radio {
+	kind: RadioKind!
+	"""
+	The artist, track or album it starts from.
+	"""
+	seed: ID
+	"""
+	The mood, style or genre slug, or the decade's or start year.
+	"""
+	value: String
+	"""
+	A mix's artists, albums or tracks.
+	"""
+	seeds: [ID!]
+}
+
+"""
+A station to play.
+"""
 input RadioInput {
 	kind: RadioKind!
 	"""
@@ -10169,6 +10255,10 @@ input RadioInput {
 	The mood, style or genre slug, or the decade's or start year.
 	"""
 	value: String
+	"""
+	A mix's artists, albums or tracks.
+	"""
+	seeds: [ID!]
 }
 
 """
@@ -10213,6 +10303,11 @@ enum RadioKind {
 	a few tracks per year.
 	"""
 	TIME_TRAVEL
+	"""
+	A blend of `seeds` (artists, albums or tracks) and what's like them:
+	the mix builder's station.
+	"""
+	MIX
 }
 
 """

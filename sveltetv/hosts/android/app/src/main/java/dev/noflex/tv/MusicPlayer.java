@@ -442,12 +442,14 @@ final class MusicPlayer {
                     from.player.setVolume(volume * equalPower(false, (double) (position - next.fadeOutStartMs) / (next.outgoingEndMs - next.fadeOutStartMs)));
                 }
                 if (position >= next.outgoingEndMs || from.player.getPlaybackState() == Player.STATE_ENDED) {
+                    Log.i(TAG, "outgoing stopped at " + position + " ms of " + next.outgoingEndMs + ", incoming " + into + " ms in");
                     from.clear();
                     fadingOut = null;
                     if (next.sweet) send("fading", null, false);
                 }
             }
             if (fadingOut == null && (next.fadeInMs <= 0 || into >= next.fadeInMs)) {
+                Log.i(TAG, "handover done, incoming " + into + " ms in");
                 to.player.setVolume(volume);
                 handover = null;
                 return;

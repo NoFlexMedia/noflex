@@ -143,6 +143,20 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - Music settings are per viewer in `localStorage` (`settings.svelte.ts`), loaded by the layout; call `applySettings()` after changing them.
 - A dev server exposes the engine as `window.__music` for driving and measuring it headlessly; builds leave it out.
 
+### Offline
+
+`lib/music/offline/` keeps music in the browser, PlexAmp's way, as the app's `features/music/offline/` does; `plan.ts` is its pure part, tested in `tests/musicOffline.test.mjs`.
+
+- **`offline` (`offline.svelte.ts`) is the engine's `source()` while someone is signed in**: a download, then the playback cache, then the server. It also carries `transition` (kept sweet fades while the server is away) and `report` (listens), and `local` answers `playMusic` with a `LocalQueue` of what's kept when the server can't be reached. Never reach the server for a track's bytes, a fade or a report anywhere else.
+- **Everything kept is one account's** (`<server id>:<user id>`): an IndexedDB database and two Cache Storage caches named after it (`store.ts`). Signing out (`logout`, `accountDeleted`) deletes them after telling the server what waited; a session expiring only detaches. Downloads are offered only for the page's own server (`canKeep`), never a linked one.
+- **A source's tracks are what the server's queue of it holds**: `createPlayQueue`, `MusicQueuePage` read whole, `deletePlayQueue`. Kept sources are read again on attach, when the server answers again and every 30 minutes; a station is kept as heard (`keepStation` reports the queue's last item until it lasts long enough).
+- **A kept track stores its session's `audio` delivery (less the URL), its loudness and tags**, and sweet fades between kept neighbours are asked for once fetching settles, so it plays offline as it streams. Downloads are asked in the formats playback asks for here, at `downloadQuality`, three at a time, outside any component; `queued` tracks carry on after a reload.
+- **The journal** replays listens, favorites and ratings in order once the server answers; a listen goes PLAYING to STOPPED with a gap after, or the server doesn't count it. Favorites and ratings in Music's menu go through `offline.setFavorite`/`offline.rate` for this reason.
+- **Whether the server's there is `offline.away`**, set by every GraphQL outcome (`$lib/reach.ts`, told by `client.ts`) and the browser's `offline` event, and probed with `serverInfo` every 8 s while away. Don't poll for it elsewhere.
+- **Opening with the server away**: a tab whose session is kept (`noflex.offlineIdentity` in `sessionStorage`) opens straight into `app.offline` with only Music working; a tab without one offers each account in `keptAccounts()` on the error screen. Effects that need the server run on `live` in the root layout, never on `app.phase` alone. When the server answers, `start()` runs again.
+- Kept art is shown from blob URLs (`offline.art`); `sized()` passes `blob:` through.
+- **The service worker (`src/service-worker.ts`) only keeps this build's own files** and answers a page with the kept shell (`/`) when the server doesn't (unreachable, a gateway's 502–504, or 5 s). It never touches GraphQL, media, art, `/rest` or any other server route, and deletes only its own `noflex-shell-` caches. It's registered only while some account keeps music here (`shell.ts`), unregistered with the last, and never on a dev server (`kit.serviceWorker.register` is off). Verify offline behaviour against a build (`vite preview` with both it and the server stopped), never `npm run dev`.
+
 ## Playback
 
 The player's design (theater dim, mini player, touch, the upright page, subtitles) is in [`DESIGN.md`](../DESIGN.md#the-player).

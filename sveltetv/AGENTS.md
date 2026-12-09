@@ -20,3 +20,19 @@
 ## Signing in
 
 - **TVs nearby is Android-only.** While the TV is choosing a server or signing in, [`src/lib/setUp.svelte.ts`](src/lib/setUp.svelte.ts) calls `awaitSetUp` in `src/lib/host.ts` to advertise `_noflex-tv._tcp`. The signed-in phone approves a device code and sends `{server, code, from}` to `POST /setup`; the TV uses that code to sign in.
+
+## Music
+
+- **Tracks, albums and artists play through `$lib/music/engine.svelte.ts`, never `Player`**: `playWork` in `$lib/playback.svelte.ts` hands music kinds there. The engine works through the server's play queue (`queue.ts`), follows its `playQueue` subscription, and reports `playQueuePosition` on every skip and every ten seconds, which is what refills radios and autoplay and lets the guest DJ pick. Starting music closes a film or a book, and either of them stops music (`App.svelte`).
+- **The engine decides; `Decks` (`decks.ts`) play.** Some 25 s before a track ends it asks `musicTransition`: GAPLESS or PLAIN joins the next track on the same deck (`append`), SWEET hands over to the other deck on the server's plan (`handover`). Never invent a fade on the client. Android's decks are the host's ExoPlayers (`exoDecks.ts`, [hosts/android/AGENTS.md](hosts/android/AGENTS.md#music)); webOS, Tizen and a browser use `htmlDecks.ts`, the web's MediaSource run and Web Audio graph from `lib/ts/music/` (`$music/run`, `$music/output`). Only headless Chrome has run `htmlDecks.ts`: never a real webOS or Tizen set.
+- **Pure music rules are `$music/*`, shared with the web** (gapless placement, fade curves, leveling, the equalizer's bands, queue order, delivery formats and the output line, how album and artist pages group): change them there, for both clients.
+- Leveling follows the web's modes and limiter rule (`$music/leveling`); the engine computes each track's gain and hands it to the decks with the track, so it takes over at the join.
+- **Music is a destination of its own** (`pages/music/Music.svelte`, routed from `/browse/music`): Home is `HeroRails` whose `onOpen` plays a mix or picks a queue up, the tabs are grids and a `TrackShelf`. A card that isn't a title (a mix, a queue, a playlist) gets an id with a `:` so `FocusHero` doesn't look it up. `Title.svelte` sends albums, artists and tracks to `MusicAlbum` and `MusicArtist`; a track opens on its album, at the track.
+- **Every track, album and artist opens `MusicWorkMenu`** through `openWorkMenu`: Play, Play next, Add to queue, Start radio, Go to album or artist, Rate (`setRating`, stars × 2), Favorite. Never a menu of a page's own.
+- A row that has a heading over it in a `Column` puts the heading *after* the row in its wrapper: a wrapper's `forwardFocus={0}` would otherwise hand focus to the heading's text, and nothing shows as focused.
+- **Now playing (`NowPlaying.svelte`) never stays still on a panel.** While playing it hides its controls after 8 s and, after a minute, dims and drifts the art and words; any key brings them back (`onCaptureKey`). It holds the screen awake only while playing. The nav's first entry opens it whenever music is playing.
+- The queue is reordered by the remote: a row's menu → Move lifts it, Up and Down carry it, OK puts it down (`playQueueMove`), Back puts it back.
+- As a Connect receiver the TV takes `LOAD_QUEUE`, `NEXT`, `PREVIOUS`, `SKIP_TO` and `SET_VOLUME` (`remote.ts`), and its reports carry `queueId`, `queueItemId` and `volume` while music plays.
+- Settings → Music is per viewer on this TV (`settings.svelte.ts`, in the host's storage). The equalizer shows only on Android, where the host's processor plays it.
+- Sonic Sage takes typed text (`KeyboardSheet`) or, where the host can listen, the remote's microphone.
+- A dev build exposes the engine as `window.__music` and the focused node's path as `window.__focus()`, for driving it headlessly; builds leave both out.

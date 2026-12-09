@@ -46,6 +46,8 @@ pub enum BackgroundTaskKind {
     /// Hearing music tracks with a sound model, for music that sounds
     /// alike, searching music by its sound, and moods and styles.
     MusicSonic,
+    /// Reading music tracks' waveforms, for players' seek bars.
+    MusicWaveforms,
     /// Bringing Google Takeouts and attached folders into Photos libraries.
     PhotoImports,
     /// Making thumbnails and previews for Photos libraries.
@@ -130,6 +132,8 @@ pub enum BackgroundStep {
     MeasuringLoudness,
     /// Hearing music tracks with the sound model.
     AnalysingMusic,
+    /// Reading music tracks' waveforms.
+    ReadingWaveforms,
     /// Reading what an import holds and pairing Takeout's sidecars.
     ListingPhotos,
     /// Sealing and adding an import's photos and videos.

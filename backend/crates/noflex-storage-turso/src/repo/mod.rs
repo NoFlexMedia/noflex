@@ -68,6 +68,7 @@ pub(crate) mod user_plugin_secrets;
 pub(crate) mod user_preferences;
 pub(crate) mod users;
 pub(crate) mod watch_rooms;
+pub(crate) mod waveforms;
 pub(crate) mod work_fills;
 pub(crate) mod work_filters;
 pub(crate) mod works;

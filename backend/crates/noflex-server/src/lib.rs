@@ -37,6 +37,7 @@ pub mod models;
 pub mod movie_art;
 pub mod music_loudness;
 pub mod music_sonic;
+pub mod music_waveform;
 pub mod optimize_worker;
 pub mod optimized_serve;
 pub mod photos;

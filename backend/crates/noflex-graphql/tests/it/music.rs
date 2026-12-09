@@ -942,3 +942,112 @@ async fn every_listen_to_the_end_counts_as_a_play() {
         json!({ "playCount": 2, "played": true })
     );
 }
+
+/// Remembers which files `MediaFile.waveform` asked to have read.
+#[derive(Default)]
+struct Asked(std::sync::Mutex<Vec<MediaFileId>>);
+
+impl noflex_storage::waveform::WaveformRequests for Asked {
+    fn want(&self, file: &MediaFile) {
+        self.0.lock().unwrap().push(file.id);
+    }
+}
+
+#[tokio::test]
+async fn a_track_s_waveform_is_asked_for_until_it_s_read() {
+    let f = fixture().await;
+    let asked = Arc::new(Asked::default());
+    let edition = f.store.editions_for_work(f.hit).await.unwrap()[0].id;
+    let read = |user: UserId| {
+        let request = request(
+            &f,
+            user,
+            "query($edition: ID!) {
+                mediaFiles(editionId: $edition) { id waveform { peaks rms durationMs } }
+            }",
+            json!({ "edition": edition.to_string() }),
+        )
+        .data(asked.clone() as Arc<dyn noflex_storage::waveform::WaveformRequests>);
+        let schema = f.schema.clone();
+        async move {
+            let response = schema.execute(request).await;
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            response.data.into_json().expect("json")["mediaFiles"][0].clone()
+        }
+    };
+    let unread = read(f.admin).await;
+    assert_eq!(unread["waveform"], Value::Null, "null until it's read");
+    let file = f.store.media_files_for_edition(edition).await.unwrap()[0].id;
+    assert_eq!(unread["id"], file.to_string());
+    assert_eq!(
+        *asked.0.lock().unwrap(),
+        [file],
+        "and asking starts the read"
+    );
+
+    let stored = f.store.media_file_by_id(file).await.unwrap().unwrap();
+    let waveform = noflex_storage::waveform::Waveform {
+        peaks: vec![255; noflex_storage::waveform::WAVEFORM_BINS],
+        rms: vec![90; noflex_storage::waveform::WAVEFORM_BINS],
+        duration_ms: 200_000,
+    };
+    assert!(
+        f.store
+            .keep_media_waveform(&noflex_storage::waveform::MediaWaveform {
+                file,
+                size_bytes: stored.size_bytes,
+                mtime: stored.mtime,
+                value: Some(waveform),
+                measured_at: OffsetDateTime::now_utc(),
+            })
+            .await
+            .unwrap()
+    );
+    let ready = read(f.admin).await;
+    assert_eq!(ready["waveform"]["peaks"].as_array().unwrap().len(), 200);
+    assert_eq!(ready["waveform"]["rms"][0], 90);
+    assert_eq!(ready["waveform"]["durationMs"], 200_000);
+    assert_eq!(
+        asked.0.lock().unwrap().len(),
+        1,
+        "a read waveform asks nothing"
+    );
+
+    // Someone who can't see the track gets nothing, and starts nothing.
+    let stranger = UserId::new();
+    f.store
+        .upsert_user(&User {
+            id: stranger,
+            username: "stranger".into(),
+            display_name: None,
+            password_hash: String::new(),
+            is_admin: false,
+            role: UserRole::User,
+            created_at: OffsetDateTime::now_utc(),
+            avatar_updated_at: None,
+            has_pin: false,
+        })
+        .await
+        .unwrap();
+    let response = f
+        .schema
+        .execute(
+            request(
+                &f,
+                stranger,
+                "query($edition: ID!) { mediaFiles(editionId: $edition) { waveform { peaks } } }",
+                json!({ "edition": edition.to_string() }),
+            )
+            .data(asked.clone() as Arc<dyn noflex_storage::waveform::WaveformRequests>),
+        )
+        .await;
+    let shown = response.data.into_json().unwrap().to_string();
+    assert!(!shown.contains("peaks\":["), "{shown}");
+    let mut changed = stored.clone();
+    changed.size_bytes += 1;
+    f.store.upsert_media_file(&changed).await.unwrap();
+    assert_eq!(asked.0.lock().unwrap().len(), 1);
+    // A changed file's waveform is read again.
+    assert_eq!(read(f.admin).await["waveform"], Value::Null);
+    assert_eq!(*asked.0.lock().unwrap(), [file, file]);
+}

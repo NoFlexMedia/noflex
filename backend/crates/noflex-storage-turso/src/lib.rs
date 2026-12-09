@@ -3499,6 +3499,33 @@ impl Storage for TursoStore {
         repo::loudness::album(&conn, file).await
     }
 
+    async fn music_files_missing_waveform(
+        &self,
+        unreadable_since: OffsetDateTime,
+        after: Option<WorkId>,
+        limit: u32,
+    ) -> StorageResult<Vec<noflex_storage::waveform::WaveformCandidate>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::waveforms::missing(&conn, unreadable_since, after, limit).await
+    }
+
+    async fn keep_media_waveform(
+        &self,
+        waveform: &noflex_storage::waveform::MediaWaveform,
+    ) -> StorageResult<bool> {
+        transact!(self, Lane::Serial, |conn| repo::waveforms::keep(
+            conn, waveform
+        ))
+    }
+
+    async fn media_waveform(
+        &self,
+        file: MediaFileId,
+    ) -> StorageResult<Option<noflex_storage::waveform::MediaWaveform>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::waveforms::get(&conn, file).await
+    }
+
     async fn music_tracks_missing_sonic(
         &self,
         model: &str,

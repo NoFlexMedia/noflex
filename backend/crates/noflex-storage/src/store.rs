@@ -2560,6 +2560,35 @@ pub trait Storage: Send + Sync + 'static {
         file: MediaFileId,
     ) -> StorageResult<Option<crate::loudness::AlbumLoudness>>;
 
+    // ---- Music waveforms ------------------------------------------------
+
+    /// Music tracks' files with no current waveform: none kept, one kept for
+    /// other bytes (size or modification time), or one found unreadable
+    /// before `unreadable_since`. Every such file of each track, tracks in id
+    /// order after `after`, until at least `limit` files are found. Server-
+    /// internal and unfiltered.
+    async fn music_files_missing_waveform(
+        &self,
+        unreadable_since: OffsetDateTime,
+        after: Option<WorkId>,
+        limit: u32,
+    ) -> StorageResult<Vec<crate::waveform::WaveformCandidate>>;
+
+    /// Keep `waveform` for its file in place of what was kept, if the file
+    /// still has the size and modification time it records. Returns whether
+    /// it was kept.
+    async fn keep_media_waveform(
+        &self,
+        waveform: &crate::waveform::MediaWaveform,
+    ) -> StorageResult<bool>;
+
+    /// `file`'s kept waveform, if it was read from the bytes the file has
+    /// now. Unfiltered: check the caller may see `file`'s work first.
+    async fn media_waveform(
+        &self,
+        file: MediaFileId,
+    ) -> StorageResult<Option<crate::waveform::MediaWaveform>>;
+
     // ---- Music sonic analysis ------------------------------------------
 
     /// Up to `limit` music tracks, in id order after `after`, whose sound has

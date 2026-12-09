@@ -1185,6 +1185,21 @@ CREATE TABLE IF NOT EXISTS media_loudness (
     measured_at TEXT NOT NULL
 );
 
+-- Each music track's file's amplitude along its length, for waveform seek
+-- bars (`noflex_storage::waveform`): `peaks` and `rms` are a byte a bin,
+-- both NULL where the file had nothing to read, tried again after a week.
+-- It holds only while the file still has the `size_bytes` and `mtime` it
+-- was read at.
+CREATE TABLE IF NOT EXISTS media_waveforms (
+    file_id     BLOB PRIMARY KEY REFERENCES media_files(id) ON DELETE CASCADE,
+    size_bytes  INTEGER NOT NULL,
+    mtime       TEXT NOT NULL,
+    peaks       BLOB,
+    rms         BLOB,
+    duration_ms INTEGER,
+    measured_at TEXT NOT NULL
+);
+
 -- What music's sonic analysis made of each track: the file and the bytes
 -- it read (`size_bytes`, `mtime`) and the model it heard them with. The
 -- track's vector is in `embeddings` under target kind `sonic`, beside its

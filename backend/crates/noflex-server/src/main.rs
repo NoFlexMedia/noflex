@@ -637,6 +637,15 @@ async fn run(
         .with_task(task(noflex_plugin_host::BackgroundTaskKind::MusicSonic)),
     )
     .spawn(&event_bus);
+    // Every music track's waveform, for players' seek bars; asked for by
+    // `MediaFile.waveform` too.
+    let music_waveforms = Arc::new(
+        noflex_server::music_waveform::MusicWaveforms::new(storage.clone(), ffmpeg_path.clone())
+            .with_pressure(pressure.clone())
+            .with_turns(media_turns.clone())
+            .with_task(task(noflex_plugin_host::BackgroundTaskKind::MusicWaveforms)),
+    );
+    let _music_waveform_worker = music_waveforms.clone().spawn(&event_bus);
     let trickplay_worker = Arc::new(
         noflex_server::trickplay::TrickplayWorker::new(
             storage.clone(),
@@ -900,6 +909,7 @@ async fn run(
         media_url_signer: Some(Arc::new(noflex_server::stream::JwtMediaUrlSigner::new(
             jwt.clone(),
         ))),
+        waveforms: Some(music_waveforms),
         watch_room_bus: Some(Arc::new(noflex_graphql::WatchRoomBus::default())),
         connect_hub: Some(Arc::new(noflex_graphql::ConnectHub::default())),
         cast_sdk: Some(noflex_graphql::CastSdk(cfg.cast_sdk)),

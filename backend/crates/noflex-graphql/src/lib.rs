@@ -1001,6 +1001,9 @@ pub struct SchemaContext {
     pub external_auth: Option<Arc<dyn ExternalAuthService>>,
     /// Mints user-bound tokens for trickplay and image URLs.
     pub media_url_signer: Option<Arc<dyn noflex_storage::MediaUrlSigner>>,
+    /// Reads a track's waveform when `MediaFile.waveform` asks for one not
+    /// read yet. Absent → only what the server's sweep has read is shown.
+    pub waveforms: Option<Arc<dyn noflex_storage::waveform::WaveformRequests>>,
     /// In-process fan-out for persisted watch-room control events.
     pub watch_room_bus: Option<Arc<WatchRoomBus>>,
     /// Who is listening for commands, for NoFlex Connect. Defaults to a fresh
@@ -1212,6 +1215,9 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
     }
     if let Some(external_auth) = ctx.external_auth {
         builder = builder.data(external_auth);
+    }
+    if let Some(waveforms) = ctx.waveforms {
+        builder = builder.data(waveforms);
     }
     if let Some(media_url_signer) = ctx.media_url_signer {
         builder = builder.data(media_url_signer);

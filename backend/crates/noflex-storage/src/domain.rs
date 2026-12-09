@@ -768,6 +768,19 @@ impl MediaFile {
         crate::loudness::MusicLoudness::for_file(ctx, self).await
     }
 
+    /// A music track's amplitude along its length, for a waveform seek bar.
+    /// Null for anything but a track, and until the server has read these
+    /// bytes: asking starts the read in the background (a second or so),
+    /// so ask again later, and ask only where one is drawn, never for a
+    /// list. Null for good, until the file changes, when it has no audio
+    /// to read.
+    async fn waveform(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<crate::waveform::MusicWaveform>> {
+        crate::waveform::MusicWaveform::for_file(ctx, self).await
+    }
+
     /// Every subtitle track there is to pick: muxed in, sidecars beside the
     /// file, then those downloaded from a provider, oldest first. A track's
     /// position here is the index `burnSubtitle` and `subtitles` use.

@@ -28,6 +28,7 @@ const taskLabels = {
   'PLUGIN_EVENT_RETENTION': 'Plugin event cleanup',
   'MUSIC_LOUDNESS': 'Music loudness',
   'MUSIC_SONIC': 'Music sound analysis',
+  'MUSIC_WAVEFORMS': 'Music waveforms',
 };
 
 const taskAbout = {
@@ -77,6 +78,9 @@ const taskAbout = {
   'MUSIC_SONIC':
       'Listens to each track to find music that sounds alike, and the '
       'moods and styles it hears.',
+  'MUSIC_WAVEFORMS':
+      'Reads how loud each track is along its length, for the waveform '
+      'players draw as a seek bar.',
 };
 
 const stepLabels = {
@@ -111,6 +115,7 @@ const stepLabels = {
   'PRUNING_PLUGIN_EVENTS': 'Pruning plugin events',
   'MEASURING_LOUDNESS': 'Measuring loudness',
   'ANALYSING_MUSIC': 'Listening to music',
+  'READING_WAVEFORMS': 'Reading waveforms',
 };
 
 /// The title a run has in hand, as its label needs it.

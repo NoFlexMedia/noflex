@@ -114,6 +114,10 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 - **Mood and style thresholds belong to the pinned model** (`src/music_sonic/prompts.rs` says how they were set); measure again when the pin changes.
 - One track at a time within a turn at reading media, its windows' decodes two at a time and the model at most four windows a run; albums and artists are averaged again after every page.
 
+## Music waveforms
+
+- **`MediaFile.waveform` never waits on a decode** (`src/music_waveform.rs`): a file not read yet is handed to `MusicWaveforms::want`, read in the background a few at a time, and the field stays null until it's kept. The sweep fills the rest a file per turn at reading media; neither needs a plugin.
+
 ## Models
 
 - **Pinned models are downloaded when first needed, never bundled** (`src/models/`): Photos' once a Photos library exists, music's once a music library does (`ModelStore::want_all` with the model's `Feature`), and any pinned file a plugin reads through `host-assets` or `host-inference` (`PluginAssets`), which answers `unavailable` while it comes. The pins are `packaging/photo-models.toml`, `packaging/music-models.toml` and `packaging/model.toml`, compiled in by `build.rs`.

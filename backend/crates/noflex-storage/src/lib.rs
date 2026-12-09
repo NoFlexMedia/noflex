@@ -37,6 +37,7 @@ pub mod search;
 pub mod store;
 pub mod sweet_fade;
 pub mod test_suite;
+pub mod waveform;
 pub mod work_cards;
 
 pub use access::{CallerSession, RequestUser};

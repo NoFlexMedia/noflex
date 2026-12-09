@@ -1130,6 +1130,10 @@ enum BackgroundStep {
 	"""
 	ANALYSING_MUSIC
 	"""
+	Reading music tracks' waveforms.
+	"""
+	READING_WAVEFORMS
+	"""
 	Reading what an import holds and pairing Takeout's sidecars.
 	"""
 	LISTING_PHOTOS
@@ -1248,6 +1252,10 @@ enum BackgroundTaskKind {
 	alike, searching music by its sound, and moods and styles.
 	"""
 	MUSIC_SONIC
+	"""
+	Reading music tracks' waveforms, for players' seek bars.
+	"""
+	MUSIC_WAVEFORMS
 	"""
 	Bringing Google Takeouts and attached folders into Photos libraries.
 	"""
@@ -4105,6 +4113,15 @@ type MediaFile {
 	"""
 	loudness: MusicLoudness
 	"""
+	A music track's amplitude along its length, for a waveform seek bar.
+	Null for anything but a track, and until the server has read these
+	bytes: asking starts the read in the background (a second or so),
+	so ask again later, and ask only where one is drawn, never for a
+	list. Null for good, until the file changes, when it has no audio
+	to read.
+	"""
+	waveform: MusicWaveform
+	"""
 	Every subtitle track there is to pick: muxed in, sidecars beside the
 	file, then those downloaded from a provider, oldest first. A track's
 	position here is the index `burnSubtitle` and `subtitles` use.
@@ -4548,6 +4565,31 @@ type MusicTrack {
 	are left out.
 	"""
 	artists: [ArtistCredit!]!
+}
+
+"""
+A music track's amplitude along its length, for a waveform seek bar:
+200 bins, bin `i` covering `durationMs * i / 200` up to
+`durationMs * (i + 1) / 200`. Values are the linear amplitude of the
+track mixed to mono, scaled so its highest peak is 255: draw them as
+they are. Small enough to keep with a download.
+"""
+type MusicWaveform {
+	"""
+	Each bin's highest sample, 0 to 255; 255 is the track's highest. A
+	silent track is all 0.
+	"""
+	peaks: [Int!]!
+	"""
+	Each bin's RMS, 0 to 255 on the scale of `peaks`, never above its
+	peak: the body of the sound where `peaks` is its outline.
+	"""
+	rms: [Int!]!
+	"""
+	The audio the bins span, which can end a little before or after the
+	container's duration.
+	"""
+	durationMs: Int!
 }
 
 type Mutation {

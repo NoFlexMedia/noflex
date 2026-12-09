@@ -20,6 +20,7 @@ mod graphql_ws;
 mod images;
 mod library_watchers;
 mod movie_art;
+mod music_waveforms;
 mod optimize;
 mod photo_caching;
 mod photo_edits;

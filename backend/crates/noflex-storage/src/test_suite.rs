@@ -53,6 +53,7 @@ mod plugin_grants;
 mod plugin_kv;
 mod plugin_webhooks;
 mod problem_reports;
+mod waveform;
 
 /// Run every conformance check against `store`. Panics on the first failure.
 pub async fn run_all<S>(store: &S)
@@ -94,6 +95,7 @@ where
     plugin_analysis::run(store).await;
     music::run(store).await;
     music_sonic::run(store).await;
+    waveform::run(store).await;
     plugin_events::run(store).await;
     plugin_grants::run(store).await;
     plugin_webhooks::run(store).await;

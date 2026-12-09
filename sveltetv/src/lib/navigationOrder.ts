@@ -15,7 +15,6 @@ export const DEFAULT_ORDER: readonly string[] = [
   "discover",
   "photos",
   "collections",
-  "live-tv",
   "watch-together",
 ];
 

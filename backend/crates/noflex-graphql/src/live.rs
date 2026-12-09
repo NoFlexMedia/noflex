@@ -246,7 +246,7 @@ pub struct StreamActivity {
     pub id: ID,
     /// The viewer's name.
     pub viewer: String,
-    /// The work's title; null for live TV.
+    /// The work's title; null when the work is gone.
     pub title: Option<String>,
     /// Whether ffmpeg is producing it now, rather than serving the file or
     /// output already finished.

@@ -23,7 +23,6 @@ import '../browse/category_screen.dart';
 import '../browse/collections_screen.dart';
 import '../discover/discover_screen.dart';
 import '../discover/requests.dart';
-import '../livetv/live_tv_screen.dart';
 import '../rooms/watch_rooms_screen.dart';
 
 const homeId = 'home';
@@ -38,7 +37,6 @@ final List<String> defaultOrder = [
   'discover',
   'photos',
   'collections',
-  'live-tv',
   'watch-together',
 ];
 
@@ -188,15 +186,6 @@ Destination? _describe(String id) {
         activeIcon: PhosphorIconsFill.cardsThree,
         place: NavPlace.collections,
         page: () => const CollectionsScreen(),
-      );
-    case 'live-tv':
-      return Destination(
-        id: id,
-        label: 'Live TV',
-        icon: PhosphorIconsRegular.television,
-        activeIcon: PhosphorIconsFill.television,
-        place: NavPlace.liveTv,
-        page: () => const LiveTvScreen(),
       );
     case 'watch-together':
       return Destination(

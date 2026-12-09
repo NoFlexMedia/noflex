@@ -41,9 +41,8 @@ pub use explain::{
     PlaybackDecisionInfo, PlaybackPlanKind, PlaybackReason, PlaybackRouteKind, StreamSummary,
 };
 pub use ffmpeg_argv::{
-    InputError, LadderEntry, LendingProxy, NETWORK_INPUT_SCHEMES, NETWORK_PROTOCOL_WHITELIST,
-    PTS_PAD_SECS, PlaylistType, SegmentConfig, SubtitleBurnSource, TonemapOptions, TranscodeInput,
-    TranscodeRequest, VaapiTonemap, build_ffmpeg_argv, is_network_url, scaled_bitrate_kbps,
+    LadderEntry, LendingProxy, PTS_PAD_SECS, SegmentConfig, SubtitleBurnSource, TonemapOptions,
+    TranscodeInput, TranscodeRequest, VaapiTonemap, build_ffmpeg_argv, scaled_bitrate_kbps,
 };
 pub use hls::EncodedVideo;
 pub use hwdetect::HwDetect;

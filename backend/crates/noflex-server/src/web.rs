@@ -136,7 +136,6 @@ fn is_client_route(path: &str) -> bool {
             | "/libraries"
             | "/search"
             | "/collections"
-            | "/live-tv"
             | "/photos"
             | "/photos/locked"
             | "/watch-rooms"

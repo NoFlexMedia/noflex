@@ -18,7 +18,6 @@ const pillsAllowed = {
   'lib/features/books/audiobook_player.dart': 'the seek bubble',
   'lib/features/player/player_screen.dart': 'the seek bubble',
   'lib/features/photos/scrubber.dart': 'the month bubble that follows a drag',
-  'lib/features/livetv/guide_view.dart': 'the now line’s time, the line’s head',
   'lib/features/books/reader/reader_screen.dart':
       'the search field and the find bar',
   'lib/features/detail/manage_sheet.dart': 'a field’s lock toggle',

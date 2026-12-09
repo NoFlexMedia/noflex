@@ -2,7 +2,7 @@
 //
 // Opening and closing sessions, ported from web/src/lib/playback.svelte.ts.
 
-import { CHILD_PAGE, MEDIA_FILES, START_LIVE, START_PLAYBACK, STOP_PLAYBACK, WORK_DETAIL } from "$lib/graphql/documents.js";
+import { CHILD_PAGE, MEDIA_FILES, START_PLAYBACK, STOP_PLAYBACK, WORK_DETAIL } from "$lib/graphql/documents.js";
 import { lookup, request } from "$lib/graphql.svelte.js";
 import type { ResultOf } from "$lib/graphql/document.js";
 import type { ClientCapabilities } from "$codecs";
@@ -26,7 +26,6 @@ export interface Playback extends PlaybackSession {
   resumeMs?: number;
   edition?: Edition;
   mediaFileId?: string;
-  live?: boolean;
   audioStream?: number | null;
   audioStreams?: any[];
   subtitleTracks?: SubtitleTrack[];
@@ -168,26 +167,6 @@ export async function playWork(work: Work, options: PlayOptions = {}): Promise<b
   } catch (cause) {
     if (isCurrent()) toast(cause instanceof Error ? cause.message : String(cause), "error");
     return false;
-  } finally {
-    if (preparing === pending) preparing = null;
-  }
-}
-
-export async function playChannel(channel: { id: string; name: string }): Promise<void> {
-  if (player.preparing) return;
-  stopListening();
-  const opening = beginPlayback();
-  if (!opening) return;
-  const { isCurrent } = opening;
-  const pending = { id: channel.id, isCurrent };
-  preparing = pending;
-  try {
-    const data = await request(START_LIVE, { id: channel.id }, { isCurrent });
-    if (!acceptSession(data.startLiveTvChannel, opening)) return;
-    currentOwner = opening.owner;
-    player.current = { ...absolute(data.startLiveTvChannel), workId: null, title: channel.name, live: true };
-  } catch (cause) {
-    if (isCurrent()) toast(cause instanceof Error ? cause.message : String(cause), "error");
   } finally {
     if (preparing === pending) preparing = null;
   }

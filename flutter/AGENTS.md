@@ -138,7 +138,7 @@ adb exec-out screencap -d <display id> -p > shot.png           # foldables have 
 ```
 
 - **Build for the emulator with `--dart-define=NOFLEX_ANDROID_VO=mediacodec_embed`**, or nothing displays: libmpv's `gpu` output can't get an EGL context there. It shows only hardware-decoded H.264, HEVC and VP9, without subtitles; AV1 and subtitles need a real device or Linux.
-- On the emulator live channels show no picture, and a ready version started from the top jumps about 10 s in. Both are fine on Linux.
+- On the emulator a ready version started from the top jumps about 10 s in. It is fine on Linux.
 - The server is at `10.0.2.2` from inside the emulator.
 - A debug-only `FormatException` from `NativeReferenceHolder` after killing the emulator mid-write goes away with `adb shell pm clear dev.noflex.app`.
 

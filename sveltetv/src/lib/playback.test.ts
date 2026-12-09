@@ -2,14 +2,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MediaFiles$unmasked } from "$houdini/artifacts/MediaFiles";
-import type { StartLiveChannel$unmasked } from "$houdini/artifacts/StartLiveChannel";
 import type { StartPlayback$unmasked } from "$houdini/artifacts/StartPlayback";
 import type { WorkDetail$unmasked } from "$houdini/artifacts/WorkDetail";
 import { DEFAULT_PLAYBACK_PREFERENCES } from "$player";
 import { DEFAULT_SKIP } from "$segments";
 import { resetCache } from "$lib/graphql.svelte.js";
 import { configureHost } from "$lib/host.js";
-import { closePlayer, playChannel, player, playWork, restartSession } from "$lib/playback.svelte.js";
+import { closePlayer, player, playWork, restartSession } from "$lib/playback.svelte.js";
 import { app, changeServer, chooseProfile, signIn, switchProfile } from "$lib/session.svelte.js";
 import { adoptSession, restore, useServer } from "$lib/tokens.js";
 import { toast } from "$lib/ui.svelte.js";
@@ -44,14 +43,6 @@ const movieStream = (id: string): StartPlayback$unmasked["startPlaybackSession"]
     __typename: "PlaybackSession", sessionId: id, route: "DIRECT", url: `/stream/${id}`, jobId: null, startPositionMs: 0, adaptive: false, qualities: [], subtitles: [],
     decision: { __typename: "PlaybackDecisionInfo", plan: "DIRECT_PLAY", reasons: [], source: file, target: file, encoder: null, audioEncoder: null, hardware: false, tonemap: false },
   };
-};
-const newsStream: StartLiveChannel$unmasked["startLiveTvChannel"] = {
-  __typename: "PlaybackSession", sessionId: "news", route: "TRANSCODE", url: "/stream/job/news/master.m3u8", jobId: "news", startPositionMs: 0, adaptive: false, qualities: [], subtitles: [],
-  decision: {
-    __typename: "PlaybackDecisionInfo", plan: "TRANSCODE", reasons: [{ __typename: "PlaybackReason", code: "LIVE_SOURCE", description: "Live source" }],
-    source: unknownStream, target: { ...unknownStream, container: "fmp4", videoCodec: "H264", audioCodec: "aac" },
-    encoder: "libx264", audioEncoder: "aac", hardware: false, tonemap: false,
-  },
 };
 const data = (body: unknown) => new Response(JSON.stringify({ data: body }), { headers: { "Content-Type": "application/json" } });
 
@@ -113,33 +104,34 @@ describe("playback ownership", () => {
 
     await switchProfile();
     await chooseProfile(kit.id);
-    const channel = hold("StartLiveChannel");
-    const tuning = playChannel({ id: "news", name: "News" });
-    expect(await channel.sent).toBe("Bearer kit-access");
+    const lookup = hold("WorkDetail");
+    const next = playWork({ ...work, id: "w2" });
+    expect(await lookup.sent).toBe("Bearer kit-access");
 
     movie.release(data({ startPlaybackSession: movieStream("late") }));
     expect(await opening).toBe(false);
     expect(player.current).toBeNull();
-    expect(player.preparing).toBe("news");
+    expect(player.preparing).toBe("w2");
     expect(heard).not.toContain("StopPlayback");
 
-    channel.release(data({ startLiveTvChannel: newsStream }));
-    await tuning;
-    expect(player.current?.sessionId).toBe("news");
+    answers.StartPlayback = () => data({ startPlaybackSession: movieStream("kit") });
+    lookup.release(data(detail));
+    expect(await next).toBe(true);
+    expect(player.current?.sessionId).toBe("kit");
   });
 
-  it("does not retry or show an old live failure after signing in again as the same viewer", async () => {
-    const channel = hold("StartLiveChannel");
-    const tuning = playChannel({ id: "news", name: "News" });
-    expect(await channel.sent).toBe("Bearer vera-access");
+  it("does not retry or show an old failure after signing in again as the same viewer", async () => {
+    const start = hold("StartPlayback");
+    const opening = playWork(work);
+    expect(await start.sent).toBe("Bearer vera-access");
     await signIn(vera.id, "password");
     expect(app.phase).toBe("app");
     expect(player.preparing).toBeNull();
 
-    channel.release(new Response(null, { status: 401 }));
-    await tuning;
+    start.release(new Response(null, { status: 401 }));
+    expect(await opening).toBe(false);
     expect(player.current).toBeNull();
-    expect(heard.filter((name) => name === "StartLiveChannel")).toHaveLength(1);
+    expect(heard.filter((name) => name === "StartPlayback")).toHaveLength(1);
     expect(toast).not.toHaveBeenCalled();
   });
 

@@ -117,18 +117,6 @@ impl PlaybackDecisionInfo {
         }
     }
 
-    /// A live channel: always transcoded to `plan`, source unprobed.
-    pub fn live(plan: &TranscodePlan, encoder: Encoder, encoded: Option<EncodedVideo>) -> Self {
-        Self::transcode(
-            StreamSummary::default(),
-            &ProbeReport::default(),
-            plan,
-            TranscodeReasons::LiveSource,
-            encoder,
-            encoded,
-        )
-    }
-
     fn transcode(
         source: StreamSummary,
         probe: &ProbeReport,

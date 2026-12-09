@@ -13,15 +13,12 @@ export default defineConfig({
         "/graphql",
         "/download",
         "/stream",
-        "/recordings",
         "/images",
         "/trickplay",
         "/auth",
         "/plugins",
         // Artwork of titles outside the library; `/discover` itself is an app route.
         "/discover/images",
-        // Logo proxy only; `/live-tv` itself is an app route.
-        "/live-tv/channels",
         // Photos' bytes; `/photos` itself is an app route.
         "/photos/uploads",
         "/photos/assets",

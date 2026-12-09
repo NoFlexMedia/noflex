@@ -14,11 +14,7 @@ use noflex_auth::{JwtConfig, Principal, auth_middleware};
 use noflex_storage::{Storage, domain::ImageTarget};
 use noflex_transcoder::FfmpegJobManager;
 
-use crate::{
-    channel_logos::ChannelLogos,
-    file_serve::{RootCapability, ServeOpts, serve_file},
-    images, optimized_serve, stream, trickplay_serve,
-};
+use crate::{file_serve::RootCapability, images, optimized_serve, stream, trickplay_serve};
 
 #[derive(Clone)]
 pub struct RestrictedRouteState {
@@ -28,7 +24,6 @@ pub struct RestrictedRouteState {
     pub playback_job_authorizer: Arc<dyn stream::PlaybackJobAuthorizer>,
     pub transcode_cache_dir: PathBuf,
     pub image_cache_dir: PathBuf,
-    pub recordings_dir: PathBuf,
     /// Downloaded subtitles; without it their tracks are `404`.
     pub subtitles: Option<Arc<noflex_plugin_host::SubtitleService>>,
 }
@@ -36,18 +31,9 @@ pub struct RestrictedRouteState {
 pub fn routes(state: RestrictedRouteState) -> Router {
     let jwt = state.jwt.clone();
     let storage = state.storage.clone();
-    let logos = match ChannelLogos::new(storage.clone(), &state.image_cache_dir) {
-        Ok(logos) => Some(Arc::new(logos)),
-        Err(error) => {
-            tracing::error!(%error, "channel logo proxy unavailable");
-            None
-        }
-    };
     Router::new()
-        .route("/live-tv/channels/{channel_id}/logo", get(channel_logo))
         .route("/avatars/{user_id}", get(avatar))
         .route("/stream/{media_file_id}/file", get(stream_file))
-        .route("/recordings/{recording_id}/file", get(recording_file))
         .route(
             "/stream/{media_file_id}/subtitles/{index}",
             get(stream_subtitle),
@@ -64,36 +50,8 @@ pub fn routes(state: RestrictedRouteState) -> Router {
         )
         .with_state(state)
         .layer(middleware::from_fn(auth_middleware))
-        .layer(axum::Extension(logos))
         .layer(axum::Extension(jwt.as_ref().clone()))
         .layer(axum::Extension(storage))
-}
-
-async fn channel_logo(
-    State(state): State<RestrictedRouteState>,
-    axum::Extension(principal): axum::Extension<Principal>,
-    axum::Extension(logos): axum::Extension<Option<Arc<ChannelLogos>>>,
-    Path(channel_id): Path<String>,
-    Query(query): Query<stream::TokenQuery>,
-) -> Response {
-    if let Err(status) = stream::byte_route_principal(
-        state.storage.as_ref(),
-        &principal,
-        &state.jwt,
-        query.token.as_deref(),
-        &stream::channel_logo_token_target(&channel_id),
-    )
-    .await
-    {
-        return status.into_response();
-    }
-    let Some(channel) = parse_path_id(&channel_id, noflex_core::ChannelId::from_uuid) else {
-        return invalid_id_response(&channel_id);
-    };
-    match logos {
-        Some(logos) => logos.serve(channel).await,
-        None => axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    }
 }
 
 /// A user's picture, to anyone signed in. It's JPEG by way of `setProfilePicture`,
@@ -149,54 +107,6 @@ fn invalid_id_response(raw: &str) -> Response {
         format!("invalid id: {raw}"),
     )
         .into_response()
-}
-
-async fn recording_file(
-    State(state): State<RestrictedRouteState>,
-    axum::Extension(principal): axum::Extension<Principal>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    if !principal.is_authenticated() {
-        return axum::http::StatusCode::UNAUTHORIZED.into_response();
-    }
-    let Some(id) = parse_path_id(&id, noflex_core::RecordingId::from_uuid) else {
-        return axum::http::StatusCode::NOT_FOUND.into_response();
-    };
-    let recording = match state.storage.get_recording(id).await {
-        Ok(Some(recording)) if principal.is_admin || recording.owner_id == principal.user_id => {
-            recording
-        }
-        Ok(_) => return axum::http::StatusCode::NOT_FOUND.into_response(),
-        Err(error) => {
-            tracing::error!(%error, "recording lookup failed");
-            return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
-    if recording.status != noflex_storage::RecordingStatus::Completed {
-        return axum::http::StatusCode::NOT_FOUND.into_response();
-    }
-    let Some(path) = recording.path else {
-        return axum::http::StatusCode::NOT_FOUND.into_response();
-    };
-    let root = match RootCapability::new(&state.recordings_dir).await {
-        Ok(root) => root,
-        Err(error) => {
-            tracing::error!(%error, "recordings directory unavailable");
-            return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
-    let opened = match root.open(path).await {
-        Ok(opened) => opened,
-        Err(error) => {
-            tracing::warn!(%error, "rejected recording file");
-            return axum::http::StatusCode::NOT_FOUND.into_response();
-        }
-    };
-    let range = headers
-        .get(header::RANGE)
-        .and_then(|value| value.to_str().ok());
-    serve_file(opened, range, ServeOpts::default()).await
 }
 
 async fn stream_file(

@@ -34,7 +34,7 @@ typedef StorageLocation = GStorageSettingsFields_locations;
 const _about = {
   'DATA': (
     title: 'Data',
-    detail: 'The database, sign-in keys, recordings and optimized copies. Moves with everything in it.',
+    detail: 'The database, sign-in keys and optimized copies. Moves with everything in it.',
     icon: PhosphorIconsRegular.database,
   ),
   'CACHE': (

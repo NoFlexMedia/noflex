@@ -9,7 +9,6 @@
 
 mod artwork_candidates;
 mod attributions;
-mod channel_logos;
 mod download;
 mod episode_thumbs;
 mod erasure;
@@ -18,7 +17,6 @@ mod fixtures;
 mod graphql_ws;
 mod images;
 mod library_watchers;
-mod live_tv_dvr;
 mod movie_art;
 mod optimize;
 mod photo_caching;

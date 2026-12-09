@@ -465,17 +465,17 @@ mod tests {
     fn a_failed_copy_leaves_the_source_whole() {
         let root = tempfile::tempdir().unwrap();
         let from = root.path().join("old");
-        fs::create_dir_all(from.join("recordings")).unwrap();
+        fs::create_dir_all(from.join("optimized")).unwrap();
         fs::write(from.join("noflex.db"), b"db").unwrap();
         // A file where the copy needs a folder makes it fail partway.
         let to = root.path().join("new");
         fs::create_dir_all(&to).unwrap();
-        fs::write(to.join("recordings"), b"in the way").unwrap();
+        fs::write(to.join("optimized"), b"in the way").unwrap();
 
-        let entries = vec![from.join("noflex.db"), from.join("recordings")];
+        let entries = vec![from.join("noflex.db"), from.join("optimized")];
         assert!(copy_then_remove(&entries, &to).is_err());
         assert_eq!(fs::read(from.join("noflex.db")).unwrap(), b"db");
-        assert!(from.join("recordings").is_dir());
+        assert!(from.join("optimized").is_dir());
         assert!(!to.join("noflex.db").exists());
     }
 }

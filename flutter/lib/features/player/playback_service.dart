@@ -17,7 +17,6 @@ import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/child_page.req.gql.dart';
 import '../../graphql/queries/__generated__/media_files.req.gql.dart';
-import '../../graphql/queries/__generated__/start_live_channel.req.gql.dart';
 import '../../graphql/queries/__generated__/start_photo_playback.req.gql.dart';
 import '../../graphql/queries/__generated__/start_playback.data.gql.dart';
 import '../../graphql/queries/__generated__/start_playback.req.gql.dart';
@@ -133,7 +132,6 @@ class ActivePlayback {
     this.subtitleIndex,
     this.burnedSubtitle,
     this.subtitleTracks = const [],
-    this.live = false,
     this.room,
     this.offline,
     this.quality = QualityChoice.original,
@@ -166,7 +164,6 @@ class ActivePlayback {
   /// The same index, when it's burned into a transcode's picture.
   final int? burnedSubtitle;
   final List<SubtitleChoice> subtitleTracks;
-  final bool live;
   final RoomRef? room;
   final OfflineItem? offline;
   final QualityChoice quality;
@@ -217,7 +214,6 @@ class ActivePlayback {
         : (burnedSubtitle ?? this.burnedSubtitle),
     subtitleIndex: clearSubtitle ? null : (subtitleIndex ?? this.subtitleIndex),
     subtitleTracks: subtitleTracks,
-    live: live,
     room: room,
     offline: offline,
     quality: quality ?? this.quality,
@@ -319,15 +315,13 @@ class PlaybackService {
       final guest = playing.isGuest.value;
       final failed = playing.error.value.isNotEmpty;
       final now = current.value;
-      final live = now?.live ?? false;
       pip.update(
         PipState(
           playing: playing.playing.value,
           video: playing.videoSize.value,
           canPause: !guest && !failed,
-          canSeek: !guest && !failed && !live,
+          canSeek: !guest && !failed,
           step: skipStep.value,
-          live: live,
           positionMs: ios ? playing.position.value : 0,
           durationMs: ios ? playing.duration.value : 0,
           title: now?.title,
@@ -949,40 +943,7 @@ class PlaybackService {
     await player.value?.close();
   }
 
-  /// Play a recording-free live channel.
-  Future<void> playLive({
-    required String channelId,
-    required String name,
-  }) async {
-    if (preparing.value != null) return;
-    preparing.value = channelId;
-    try {
-      final data = await _graphql.run(
-        GStartLiveChannelReq((b) => b.vars.id = channelId),
-      );
-      final started = data.startLiveTvChannel;
-      await _show(
-        ActivePlayback(
-          title: name,
-          subtitle: 'Live',
-          live: true,
-          session: SessionInfo(
-            sessionId: started.jobId ?? '',
-            route: started.route,
-            url: _absolute(started.url, null),
-          ),
-        ),
-      );
-    } on SessionExpired {
-      return;
-    } on Exception catch (error) {
-      _toasts.show(error.toString(), kind: ToastKind.error);
-    } finally {
-      preparing.value = null;
-    }
-  }
-
-  /// Play a recording-sized stream of one room's edition (or locked file); guests follow the host.
+  /// Play one room's edition (or locked file); guests follow the host.
   Future<void> playRoom({
     required RoomRef room,
     required String editionId,

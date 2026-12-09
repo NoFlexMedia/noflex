@@ -18,7 +18,6 @@
   import Snowflake from "phosphor-svelte/lib/Snowflake";
   import Subtitles from "phosphor-svelte/lib/Subtitles";
   import Sun from "phosphor-svelte/lib/Sun";
-  import Television from "phosphor-svelte/lib/Television";
   import UsersThree from "phosphor-svelte/lib/UsersThree";
   import { siFlutter, siGraphql, siNixos, siRust, siSvelte, siTurso, siWebassembly } from "simple-icons";
   import FeatureGrid from "$components/FeatureGrid.svelte";
@@ -42,7 +41,6 @@
     { icon: Broadcast, title: "NoFlex Connect", text: "Send a title to the TV and steer it from your phone. The TV picks the version it plays best. Google Cast and AirPlay from the browser are in testing." },
     { icon: UsersThree, title: "Who's watching?", text: "A shared TV keeps a profile for each person who signs in, and a PIN locks one on the server itself, not just on screen." },
     { icon: QrCode, title: "Sign in with a code", text: "No typing passwords with a remote. Scan the code on the TV and approve it from your phone." },
-    { icon: Television, title: "Live TV and DVR", text: "Bring M3U and XMLTV sources for channels and a programme guide, and record what's on." },
     { icon: Sun, title: "HDR, handled", text: "HDR10, HDR10+, HLG and Dolby Vision, tone-mapped on the GPU for screens that can't show them." },
     { icon: Subtitles, title: "Subtitles and audio", text: "Text subtitles stay text, image ones are burned in only when needed, and picking a language only transcodes if it must." },
     { icon: FastForward, title: "Skip the intro", text: "Intros and credits are found from the audio a show's episodes share, credits in films too from the picture, and recaps from chapter titles. Skip with a button, or let intros skip themselves; Up Next waits for a scene after the credits." },
@@ -94,7 +92,7 @@
 
 <svelte:head>
   <title>NoFlex · Your media, your server</title>
-  <meta name="description" content="NoFlex is a free, self-hosted media server for your movies, shows, music, live TV and photos, with apps for the web, phones, desktops and TVs." />
+  <meta name="description" content="NoFlex is a free, self-hosted media server for your movies, shows, music and photos, with apps for the web, phones, desktops and TVs." />
 </svelte:head>
 
 <Hero />

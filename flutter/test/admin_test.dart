@@ -438,8 +438,8 @@ void main() {
           status: _status(
             storage: [
               _location(
-                '/recordings',
-                kind: 'RECORDINGS',
+                '/transcode',
+                kind: 'TRANSCODE_CACHE',
                 total: null,
                 available: null,
                 mount: null,

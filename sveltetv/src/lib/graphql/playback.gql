@@ -34,37 +34,6 @@ mutation SetPlaybackSpeed($id: ID!, $speed: Float) {
   }
 }
 
-mutation StartLiveChannel($id: ID!) {
-  startLiveTvChannel(channelId: $id) {
-    ...SessionFields
-  }
-}
-
-query LiveChannels @cache(policy: CacheAndNetwork) {
-  liveTvChannels(first: 100) {
-    nodes {
-      id
-      name
-      number
-      logoUrl
-      group
-      enabled
-    }
-  }
-}
-
-query LiveGuide($channelIds: [ID!]!, $start: DateTime!, $end: DateTime!) @cache(policy: NetworkOnly) {
-  liveTvGuide(channelIds: $channelIds, start: $start, end: $end, first: 400) {
-    nodes {
-      id
-      channelId
-      title
-      startAt
-      endAt
-    }
-  }
-}
-
 subscription DeviceCommands($device: ID!) {
   deviceCommands(deviceId: $device) {
     kind

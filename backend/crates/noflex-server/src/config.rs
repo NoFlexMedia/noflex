@@ -61,7 +61,6 @@ pub struct Config {
     pub inference: InferenceSection,
     #[serde(default)]
     pub pressure: PressureConfig,
-    pub live_tv: LiveTvConfig,
     pub backup: BackupConfig,
     pub cache: CacheConfig,
     #[serde(default)]
@@ -358,11 +357,6 @@ impl PressureConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LiveTvConfig {
-    pub recording_concurrency: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CacheConfig {
     /// Transcoded segment cache (HLS chunks, ffmpeg output).
     pub transcode_dir: String,
@@ -424,9 +418,6 @@ impl Default for Config {
             search: SearchConfig::default(),
             inference: InferenceSection::default(),
             pressure: PressureConfig::default(),
-            live_tv: LiveTvConfig {
-                recording_concurrency: 2,
-            },
             backup: BackupConfig {
                 dir: String::new(),
                 interval_hours: 0,
@@ -520,7 +511,7 @@ impl Config {
         cache_subdir(&self.cache.transcode_dir, &self.cache_dir, "transcode")
     }
 
-    /// Posters, backdrops, thumbnails, trickplay and channel logos:
+    /// Posters, backdrops, thumbnails and trickplay:
     /// `cache.image_dir`, or `image/` under `cache_dir`.
     pub fn image_dir(&self) -> PathBuf {
         cache_subdir(&self.cache.image_dir, &self.cache_dir, "image")
@@ -588,11 +579,6 @@ impl Config {
     pub fn pinned_models_dir(&self) -> PathBuf {
         self.models_dir()
             .join(noflex_plugin_host::model_store::PINNED_FOLDER)
-    }
-
-    /// Live TV recordings, always under `data_dir`.
-    pub fn recordings_dir(&self) -> PathBuf {
-        self.data_dir.join("recordings")
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
@@ -689,8 +675,8 @@ pub const LOCAL_URLS_ENV: &str = "NOFLEX_LOCAL_URLS";
 
 /// `NOFLEX_<NAME>` → config key. Explicit because keys themselves
 /// contain `_`, so splitting the name on `_` can't recover the nesting
-/// (`LIVE_TV_RECORDING_CONCURRENCY` would become
-/// `live.tv.recording.concurrency`). Arrays and maps are TOML-only, but for
+/// (`EXTERNAL_AUTH_AUTO_PROVISION` would become
+/// `external.auth.auto.provision`). Arrays and maps are TOML-only, but for
 /// [`PLUGIN_SEARCH_PATH_ENV`] and [`LOCAL_URLS_ENV`]; unlisted `NOFLEX_*`
 /// variables are ignored.
 pub const ENV_KEYS: &[(&str, &str)] = &[
@@ -763,10 +749,6 @@ pub const ENV_KEYS: &[(&str, &str)] = &[
     ("SEARCH_ONNXRUNTIME_LIBRARY", "search.onnxruntime_library"),
     ("PRESSURE_MAX_DEFER_SECS", "pressure.max_defer_secs"),
     ("PRESSURE_RECLAIM", "pressure.reclaim"),
-    (
-        "LIVE_TV_RECORDING_CONCURRENCY",
-        "live_tv.recording_concurrency",
-    ),
     ("BACKUP_DIR", "backup.dir"),
     ("BACKUP_INTERVAL_HOURS", "backup.interval_hours"),
     ("BACKUP_KEEP", "backup.keep"),
@@ -839,7 +821,7 @@ mod tests {
             ("NOFLEX_PLUGIN_SEARCH_PATH", plugins.as_os_str()),
             ("NOFLEX_BIND", "0.0.0.0:9999".as_ref()),
             ("NOFLEX_PUBLIC_URL", "https://media.example".as_ref()),
-            ("NOFLEX_LIVE_TV_RECORDING_CONCURRENCY", "7".as_ref()),
+            ("NOFLEX_BACKUP_KEEP", "9".as_ref()),
             ("NOFLEX_EXTERNAL_AUTH_AUTO_PROVISION", "true".as_ref()),
             ("NOFLEX_CACHE_IMAGE_DIR", "/srv/images".as_ref()),
             (
@@ -868,7 +850,7 @@ mod tests {
             [PathBuf::from("/srv/a"), PathBuf::from("/srv/b")]
         );
         assert_eq!(c.public_url.as_deref(), Some("https://media.example"));
-        assert_eq!(c.live_tv.recording_concurrency, 7);
+        assert_eq!(c.backup.keep, 9);
         assert!(c.external_auth.auto_provision);
         assert_eq!(c.cache.image_dir, "/srv/images");
         assert_eq!(

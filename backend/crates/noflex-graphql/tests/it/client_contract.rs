@@ -1179,8 +1179,15 @@ impl PlaybackSessionService for StubPlaybackSessions {
             file_url: None,
             job_id: Some(async_graphql::ID("job-1".to_string())),
             start_position_ms: 0,
-            decision: noflex_transcoder::PlaybackDecisionInfo::live(
-                &stub_plan(),
+            decision: noflex_transcoder::PlaybackDecisionInfo::new(
+                &noflex_transcoder::ProbeReport::default(),
+                &noflex_transcoder::PlaybackDecision {
+                    route: noflex_transcoder::PlaybackRoute::Transcoding {
+                        plan: stub_plan(),
+                        reasons: noflex_transcoder::TranscodeReasons::ContainerNotSupported,
+                    },
+                    audio_stream: None,
+                },
                 noflex_transcoder::Encoder::Software264,
                 None,
             ),
@@ -1254,7 +1261,10 @@ async fn playback_session_start_stop() {
     assert_eq!(session["jobId"], "job-1");
     assert_eq!(session["sessionId"], "job-1");
     assert_eq!(session["decision"]["plan"], "REMUX");
-    assert_eq!(session["decision"]["reasons"][0]["code"], "LIVE_SOURCE");
+    assert_eq!(
+        session["decision"]["reasons"][0]["code"],
+        "CONTAINER_NOT_SUPPORTED"
+    );
 
     let stop = r#"mutation { stopPlaybackSession(sessionId: "job-1") }"#;
     let resp = schema.execute(stop).await;

@@ -13,7 +13,6 @@ import Compass from "phosphor-svelte/lib/Compass";
 import House from "phosphor-svelte/lib/House";
 import Images from "phosphor-svelte/lib/Images";
 import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
-import Television from "phosphor-svelte/lib/Television";
 import { SetNavigationPreferencesStore } from "$houdini";
 import { CATEGORIES } from "$lib/categories.js";
 import { discovery } from "$lib/requests.svelte.js";
@@ -37,7 +36,6 @@ const FIXED: Record<string, Omit<Destination, "id">> = {
   discover: { href: "/discover", label: "Discover", icon: Compass },
   photos: { href: "/photos", label: "Photos", icon: Images },
   collections: { href: "/collections", label: "Collections", icon: CardsThree },
-  "live-tv": { href: "/live-tv", label: "Live TV", icon: Television },
   "watch-together": { href: "/watch-rooms", label: "Watch together", icon: Broadcast },
 };
 
@@ -49,7 +47,6 @@ export const DEFAULT_ORDER: readonly string[] = [
   "discover",
   "photos",
   "collections",
-  "live-tv",
   "watch-together",
 ];
 

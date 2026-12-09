@@ -797,8 +797,7 @@ class _MiniStatus extends SignalWidget {
   }
 }
 
-/// How far through the title, along an edge. A live channel has no end to be
-/// through.
+/// How far through the title, along an edge.
 class _Progress extends SignalWidget {
   const _Progress({required this.player, required this.thickness});
 
@@ -808,7 +807,7 @@ class _Progress extends SignalWidget {
   @override
   Widget build(BuildContext context) {
     final current = getIt<PlaybackService>().current.value;
-    if (current == null || current.live) return const SizedBox.shrink();
+    if (current == null) return const SizedBox.shrink();
     final length = player.duration.value;
     final fraction = length > 0
         ? (player.position.value / length).clamp(0.0, 1.0)

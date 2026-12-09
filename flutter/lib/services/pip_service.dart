@@ -172,7 +172,6 @@ class PipState {
     this.canPause = false,
     this.canSeek = false,
     this.step = 10,
-    this.live = false,
     this.positionMs = 0,
     this.durationMs = 0,
     this.title,
@@ -185,7 +184,6 @@ class PipState {
 
   /// Seconds a skip button moves by: the viewer's step.
   final int step;
-  final bool live;
   final int positionMs;
   final int durationMs;
   final String? title;
@@ -195,7 +193,6 @@ class PipState {
     'canPause': canPause,
     'canSeek': canSeek,
     'step': step,
-    'live': live,
     'position': positionMs,
     'duration': durationMs,
     'title': title,
@@ -215,7 +212,6 @@ bool pipNeedsTelling(PipState told, DateTime at, PipState next, DateTime now) {
       told.canPause != next.canPause ||
       told.canSeek != next.canSeek ||
       told.step != next.step ||
-      told.live != next.live ||
       told.durationMs != next.durationMs ||
       told.title != next.title) {
     return true;

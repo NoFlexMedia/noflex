@@ -69,7 +69,6 @@ mod external_auth;
 mod filesystem;
 mod inference;
 mod live;
-mod live_tv;
 mod local_urls;
 mod navigation_preferences;
 mod paging;
@@ -104,7 +103,6 @@ pub use connect::ConnectHub;
 pub use devices::SmartTranscodingDefaults;
 pub use erasure::Erasure;
 pub use external_auth::{ExternalAuthChallenge, ExternalAuthError, ExternalAuthService};
-pub use live_tv::{LiveTvService, LiveTvServiceError};
 pub use local_urls::{LocalUrlSettings, local_url_error};
 pub use photos::{
     edits::PhotoEditWake,
@@ -165,7 +163,6 @@ pub struct Query(
     restrictions::RestrictionsQuery,
     watch::WatchQuery,
     connect::ConnectQuery,
-    live_tv::LiveTvQuery,
     stats::StatsQuery,
     subtitles::SubtitlesQuery,
     filesystem::FilesystemQuery,
@@ -220,7 +217,6 @@ pub struct Mutation(
     restrictions::RestrictionsMutation,
     watch::WatchMutation,
     connect::ConnectMutation,
-    live_tv::LiveTvMutation,
     subtitles::SubtitlesMutation,
     segments::SegmentsMutation,
     segments::SegmentProvidersMutation,
@@ -987,7 +983,6 @@ pub struct SchemaContext {
     /// "playback sessions unavailable" (e.g. tests, or a build
     /// without the transcoder wired).
     pub playback_sessions: Option<Arc<dyn PlaybackSessionService>>,
-    pub live_tv: Option<Arc<dyn LiveTvService>>,
     /// The per-user plugin link flow. Absent → `startPluginLink`
     /// errors with "plugin linking not configured".
     pub plugin_links: Option<Arc<dyn PluginLinkService>>,
@@ -1189,9 +1184,6 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
     }
     if let Some(playback_sessions) = ctx.playback_sessions {
         builder = builder.data(playback_sessions);
-    }
-    if let Some(live_tv) = ctx.live_tv {
-        builder = builder.data(live_tv);
     }
     if let Some(plugin_links) = ctx.plugin_links {
         builder = builder.data(plugin_links);

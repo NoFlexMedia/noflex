@@ -39,7 +39,7 @@ pub struct PlaybackSession {
     /// transcode route.
     pub session_id: ID,
     /// Expiring grant to report only this playback's progress without a login
-    /// credential. Absent for sessionless callers and live TV.
+    /// credential. Absent for sessionless callers.
     pub progress_token: Option<String>,
     pub route: PlaybackRouteKind,
     /// Where to point the player.
@@ -102,9 +102,7 @@ pub struct ActiveStreamRecord {
     pub id: String,
     pub user_id: UserId,
     pub work_id: Option<WorkId>,
-    /// Synthetic for live TV, which has no media file.
     pub media_file_id: MediaFileId,
-    pub channel_id: Option<noflex_core::ChannelId>,
     pub device: Option<String>,
     pub started_at: OffsetDateTime,
     pub last_active_at: OffsetDateTime,
@@ -122,8 +120,6 @@ pub struct ActiveStream {
     pub user: User,
     pub work: Option<Work>,
     pub media_file_id: ID,
-    /// Set for live TV streams.
-    pub channel_id: Option<ID>,
     /// Client/device name from the caller's auth session, if known.
     pub device: Option<String>,
     pub started_at: OffsetDateTime,

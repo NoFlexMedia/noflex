@@ -249,7 +249,6 @@ async fn erasing_the_server_lands_at_first_run_setup_and_keeps_the_media() {
         cfg.transcode_dir().join("session/segment.ts"),
         cfg.embed_dir().join("vectors.bin"),
         cfg.download_dir().join("alien.mp4"),
-        cfg.recordings_dir().join("news.mkv"),
         cfg.optimized_dir().join(&version),
         chosen.join(&version),
         cfg.data_dir.join("jwt.key"),

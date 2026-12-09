@@ -10,7 +10,6 @@
   import ImagesIcon from "phosphor-svelte/lib/Images";
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import ShieldCheck from "phosphor-svelte/lib/ShieldCheck";
-  import Television from "phosphor-svelte/lib/Television";
   import User from "phosphor-svelte/lib/User";
   import { goto, pushState } from "$app/navigation";
   import { page } from "$app/state";
@@ -75,7 +74,6 @@
     { label: "Home", href: "/", icon: House },
     { label: "Search everything", href: "/search", icon: MagnifyingGlass },
     { label: "Collections & playlists", href: "/collections", icon: CardsThree },
-    { label: "Live TV", href: "/live-tv", icon: Television },
     { label: "Watch together", href: "/watch-rooms", icon: Broadcast },
     { label: "Account", href: "/account", icon: User },
     ...(inside ? [] : photoPlaces.filter((entry) => entry.href === "/photos" || entry.href === SETTINGS_HREF)),

@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use noflex_core::{AudioCodec, TonemapCurve, VideoCodec, VideoProfile};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use crate::{
     decision::{AudioPlan, HlsSegmentContainer, TranscodePlan, VideoPlan, VideoRange},
@@ -15,29 +14,12 @@ use crate::{
     reasons::TranscodeReasons,
 };
 
-/// Input protocols for a network source (tuner, IPTV). `crypto` is
-/// AES-128 HLS; the `hls` demuxer's nested opens are checked against the
-/// same list, so a playlist can't pivot into `file:`, `concat:`, etc.
-pub const NETWORK_PROTOCOL_WHITELIST: &str = "http,https,tcp,tls,crypto";
-
-/// URL schemes a network source may use; anything else is refused at
-/// import and again at playback.
-pub const NETWORK_INPUT_SCHEMES: &[&str] = &["http", "https"];
-
-#[derive(Debug, Error, PartialEq, Eq)]
-pub enum InputError {
-    #[error("network input must use http or https")]
-    UnsupportedScheme,
-}
-
 /// What ffmpeg reads from. Kept typed so every argv carries the
 /// matching `-protocol_whitelist`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TranscodeInput {
     /// A library file; only the `file` protocol is allowed.
     File(PathBuf),
-    /// A network stream; construct through [`TranscodeInput::url`].
-    Url(String),
     /// A file another process lends over plain HTTP on the loopback
     /// interface for as long as the job runs, read only as one of `formats`
     /// (`-format_whitelist`). ffmpeg reaches it through `proxy`, which goes
@@ -63,21 +45,9 @@ impl std::fmt::Debug for LendingProxy {
 }
 
 impl TranscodeInput {
-    /// A network input, refused unless its scheme is one of
-    /// [`NETWORK_INPUT_SCHEMES`] (case-insensitive).
-    pub fn url(raw: impl Into<String>) -> Result<Self, InputError> {
-        let raw = raw.into();
-        if is_network_url(&raw) {
-            Ok(Self::Url(raw))
-        } else {
-            Err(InputError::UnsupportedScheme)
-        }
-    }
-
     pub fn protocol_whitelist(&self) -> &'static str {
         match self {
             TranscodeInput::File(_) => "file",
-            TranscodeInput::Url(_) => NETWORK_PROTOCOL_WHITELIST,
             TranscodeInput::Lent { .. } => "http,tcp",
         }
     }
@@ -99,26 +69,16 @@ impl TranscodeInput {
     pub fn ffmpeg_arg(&self) -> String {
         match self {
             TranscodeInput::File(path) => format!("file:{}", path.display()),
-            TranscodeInput::Url(url) | TranscodeInput::Lent { url, .. } => url.clone(),
+            TranscodeInput::Lent { url, .. } => url.clone(),
         }
     }
 
     pub fn as_path(&self) -> Option<&Path> {
         match self {
             TranscodeInput::File(path) => Some(path),
-            TranscodeInput::Url(_) | TranscodeInput::Lent { .. } => None,
+            TranscodeInput::Lent { .. } => None,
         }
     }
-}
-
-/// Whether `raw` starts with an allowed network scheme.
-pub fn is_network_url(raw: &str) -> bool {
-    raw.split_once("://").is_some_and(|(scheme, rest)| {
-        !rest.is_empty()
-            && NETWORK_INPUT_SCHEMES
-                .iter()
-                .any(|s| s.eq_ignore_ascii_case(scheme))
-    })
 }
 
 /// One rung of the transcode ladder: what a re-encode in `video_codec` can
@@ -180,7 +140,6 @@ impl LadderEntry {
 #[derive(Debug, Clone, Copy)]
 pub struct SegmentConfig {
     pub duration_secs: u32,
-    pub playlist_type: PlaylistType,
     /// Set for one run of an on-demand session (`crate::segmented`): the
     /// first segment's index on the session's grid. Segments are numbered
     /// from it and carry source time (plus [`PTS_PAD_SECS`]), and the init
@@ -194,19 +153,10 @@ pub struct SegmentConfig {
 /// priming), which the muxer shifts for that run alone.
 pub const PTS_PAD_SECS: f64 = 1.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlaylistType {
-    /// Grows as the encode goes; ffmpeg writes a VOD playlist only at the end.
-    Event,
-    /// Sliding window: no playlist type, old segments deleted.
-    Live,
-}
-
 impl Default for SegmentConfig {
     fn default() -> Self {
         Self {
             duration_secs: 4,
-            playlist_type: PlaylistType::Event,
             start_number: None,
         }
     }
@@ -888,18 +838,8 @@ fn push_hls(argv: &mut Vec<String>, req: &TranscodeRequest) {
         "-hls_time".to_string(),
         req.segment.duration_secs.to_string(),
     ]);
-    match req.segment.playlist_type {
-        PlaylistType::Event => argv.extend(["-hls_playlist_type", "event"].map(String::from)),
-        PlaylistType::Live => argv.extend(
-            [
-                "-hls_list_size",
-                "10",
-                "-hls_flags",
-                "delete_segments+independent_segments",
-            ]
-            .map(String::from),
-        ),
-    }
+    // Grows as the encode goes; ffmpeg writes a VOD playlist only at the end.
+    argv.extend(["-hls_playlist_type", "event"].map(String::from));
     if let Some(start) = req.segment.start_number {
         // Another run may be reading a segment this one rewrites.
         argv.extend([
@@ -1006,18 +946,6 @@ mod tests {
         assert_eq!(after(&argv, "-protocol_whitelist"), "file");
     }
 
-    #[test]
-    fn url_input_gets_network_whitelist() {
-        let mut r = req(Encoder::Software264);
-        r.input = TranscodeInput::url("https://tuner.local/ch/7.m3u8").unwrap();
-        let argv = build_ffmpeg_argv(&r);
-        assert_eq!(
-            after(&argv, "-protocol_whitelist"),
-            NETWORK_PROTOCOL_WHITELIST
-        );
-        assert_eq!(after(&argv, "-i"), "https://tuner.local/ch/7.m3u8");
-    }
-
     /// A lent file is read as its container alone, its secret stays out of
     /// the arguments, and nothing of where it was taken reaches the output.
     #[test]
@@ -1036,25 +964,6 @@ mod tests {
         assert_eq!(after(&argv, "-map_chapters"), "-1");
         assert!(!argv.iter().any(|a| a.contains("secret")), "{argv:?}");
         assert!(!format!("{r:?}").contains("secret"));
-    }
-
-    #[test]
-    fn url_input_rejects_other_schemes() {
-        for bad in [
-            "file:///etc/passwd",
-            "concat:a|b",
-            "rtmp://x/y",
-            "/local/path",
-            "http://",
-            "HTTPS",
-        ] {
-            assert_eq!(
-                TranscodeInput::url(bad),
-                Err(InputError::UnsupportedScheme),
-                "{bad}"
-            );
-        }
-        assert!(TranscodeInput::url("HTTP://Example/x").is_ok());
     }
 
     #[test]
@@ -1179,18 +1088,6 @@ mod tests {
         );
         assert!(!argv.contains(&"-hls_segment_type".to_string()));
         assert_eq!(argv.last().unwrap(), "/cache/transcode/br/index.m3u8");
-    }
-
-    #[test]
-    fn live_playlist_slides_instead_of_typing() {
-        let mut r = req(Encoder::Software264);
-        r.segment.playlist_type = PlaylistType::Live;
-        let argv = build_ffmpeg_argv(&r);
-        assert!(!argv.contains(&"-hls_playlist_type".to_string()));
-        assert_eq!(
-            after(&argv, "-hls_flags"),
-            "delete_segments+independent_segments"
-        );
     }
 
     #[test]

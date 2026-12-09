@@ -35,11 +35,11 @@ void main() {
       nav.open(NavPlace.collections, const Text('Collections'));
       await tester.pumpAndSettle();
       expect(find.text('Collections'), findsOneWidget);
-      nav.open(NavPlace.liveTv, const Text('Live TV'));
+      nav.open(NavPlace.watchRooms, const Text('Watch together'));
       await tester.pumpAndSettle();
-      expect(nav.place.value, NavPlace.liveTv);
+      expect(nav.place.value, NavPlace.watchRooms);
       expect(find.text('Collections'), findsNothing);
-      final route = ModalRoute.of(tester.element(find.text('Live TV')))!;
+      final route = ModalRoute.of(tester.element(find.text('Watch together')))!;
       final expectedDuration = still
           ? equals(Duration.zero)
           : isNot(Duration.zero);
@@ -60,13 +60,13 @@ void main() {
       final cancelled = await dragFromEdge(2);
       await cancelled.cancel();
       await tester.pumpAndSettle();
-      expect(find.text('Live TV'), findsOneWidget);
-      expect(nav.place.value, NavPlace.liveTv);
+      expect(find.text('Watch together'), findsOneWidget);
+      expect(nav.place.value, NavPlace.watchRooms);
 
       final committed = await dragFromEdge(6);
       await committed.up();
       await tester.pumpAndSettle();
-      expect(find.text('Live TV'), findsNothing);
+      expect(find.text('Watch together'), findsNothing);
       expect(find.text('Collections'), findsNothing);
       expect(find.text('Browse'), findsOneWidget);
       expect(nav.place.value, isNull);

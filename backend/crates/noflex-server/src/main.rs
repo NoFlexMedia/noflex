@@ -761,15 +761,6 @@ async fn run(
             photo_ingest.clone(),
         ))),
     );
-    let live_tv = Arc::new(noflex_server::live_tv_runtime::ServerLiveTv::new(
-        storage.clone(),
-        playback_sessions.clone(),
-        ffmpeg_path.clone(),
-        cfg.data_dir.clone(),
-        cfg.live_tv.recording_concurrency,
-    )?);
-    let _recording_worker = live_tv.clone().spawn();
-    let _guide_refresh_worker = live_tv.clone().spawn_guide_refresh();
     let client_traffic = noflex_server::traffic::TrafficCounter::new();
     let admin_status = noflex_server::system_status::SystemStatusService::start(
         noflex_server::system_status::SystemStatusDeps {
@@ -846,7 +837,6 @@ async fn run(
         lifecycle_bus: Some(lifecycle_bus.clone()),
         event_bus: Some(event_bus.clone()),
         playback_sessions: Some(playback_sessions.clone()),
-        live_tv: Some(live_tv),
         plugins: Some(plugin_registry.clone()),
         plugin_links: Some(plugin_links.clone()),
         public_url: external_auth
@@ -987,9 +977,6 @@ async fn run(
             jwt.clone(),
             storage.clone(),
         ));
-    let recordings_dir = cfg.recordings_dir();
-    std::fs::create_dir_all(&recordings_dir)
-        .with_context(|| format!("create recordings dir {}", recordings_dir.display()))?;
     let restricted_routes = noflex_server::restricted_routes::routes(
         noflex_server::restricted_routes::RestrictedRouteState {
             storage: storage.clone(),
@@ -998,7 +985,6 @@ async fn run(
             playback_job_authorizer: playback_sessions,
             transcode_cache_dir: transcode_dir,
             image_cache_dir,
-            recordings_dir,
             subtitles: Some(subtitles.clone()),
         },
     );

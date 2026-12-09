@@ -26,8 +26,7 @@ const MAX_ID_LEN: usize = 64;
 
 /// The viewer's own arrangement of the navigation, on every device they
 /// use. Ids are the clients' stable names for destinations: `home`,
-/// `search`, `discover`, `photos`, `collections`, `live-tv`,
-/// `watch-together`, and `category:` with a `ContentCategory` for each
+/// `search`, `discover`, `photos`, `collections`, `watch-together`, and `category:` with a `ContentCategory` for each
 /// category (`category:MOVIES`). A client ignores ids it doesn't know,
 /// puts a destination the order leaves out where it goes by default (after
 /// the destination it follows by default), and skips one that isn't

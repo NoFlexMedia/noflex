@@ -1385,88 +1385,6 @@ CREATE TABLE IF NOT EXISTS watch_room_members (
 
 CREATE INDEX IF NOT EXISTS watch_room_members_user ON watch_room_members(user_id);
 
--- Live TV: M3U tuner sources, their channels, and XMLTV guide data.
-CREATE TABLE IF NOT EXISTS live_tv_sources (
-    id              BLOB PRIMARY KEY NOT NULL,
-    name            TEXT NOT NULL,
-    enabled         INTEGER NOT NULL,
-    playlist_url    TEXT NOT NULL,
-    epg_url         TEXT,
-    last_refresh_at TEXT,
-    last_error      TEXT
-);
-
-CREATE TABLE IF NOT EXISTS live_tv_channels (
-    id            BLOB PRIMARY KEY NOT NULL,
-    source_id     BLOB NOT NULL REFERENCES live_tv_sources(id) ON DELETE CASCADE,
-    external_id   TEXT NOT NULL,
-    name          TEXT NOT NULL,
-    number        TEXT,
-    logo_url      TEXT,
-    channel_group TEXT,
-    enabled       INTEGER NOT NULL,
-    stream_url    TEXT NOT NULL,
-    UNIQUE (source_id, external_id)
-);
-
-CREATE INDEX IF NOT EXISTS live_tv_channels_source_enabled
-    ON live_tv_channels(source_id, enabled, id);
-
--- `refresh_id` stamps the guide refresh that last wrote the row; rows
--- with a stale stamp were absent from the latest feed and are swept.
-CREATE TABLE IF NOT EXISTS epg_programs (
-    id          BLOB PRIMARY KEY NOT NULL,
-    channel_id  BLOB NOT NULL REFERENCES live_tv_channels(id) ON DELETE CASCADE,
-    external_id TEXT NOT NULL,
-    title       TEXT NOT NULL,
-    subtitle    TEXT,
-    description TEXT,
-    category    TEXT,
-    start_at    TEXT NOT NULL,
-    end_at      TEXT NOT NULL,
-    refresh_id  BLOB,
-    UNIQUE (channel_id, external_id, start_at)
-);
-
-CREATE INDEX IF NOT EXISTS epg_programs_guide ON epg_programs(channel_id, start_at, end_at);
-
--- DVR: a schedule fires once into a recording; recordings outlive their
--- schedule and channel so finished files stay listable.
-CREATE TABLE IF NOT EXISTS recording_schedules (
-    id                  BLOB PRIMARY KEY NOT NULL,
-    owner_id            BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    channel_id          BLOB NOT NULL REFERENCES live_tv_channels(id) ON DELETE CASCADE,
-    program_id          BLOB REFERENCES epg_programs(id) ON DELETE SET NULL,
-    start_at            TEXT NOT NULL,
-    end_at              TEXT NOT NULL,
-    padding_before_secs INTEGER NOT NULL,
-    padding_after_secs  INTEGER NOT NULL,
-    status              TEXT NOT NULL CHECK (status IN ('scheduled', 'cancelled', 'triggered')),
-    created_at          TEXT NOT NULL,
-    updated_at          TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS recording_schedules_due ON recording_schedules(status, start_at);
-CREATE INDEX IF NOT EXISTS recording_schedules_owner_id ON recording_schedules(owner_id, id);
-
-CREATE TABLE IF NOT EXISTS recordings (
-    id           BLOB PRIMARY KEY NOT NULL,
-    schedule_id  BLOB UNIQUE REFERENCES recording_schedules(id) ON DELETE SET NULL,
-    owner_id     BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    channel_id   BLOB REFERENCES live_tv_channels(id) ON DELETE SET NULL,
-    status       TEXT NOT NULL CHECK (status IN ('scheduled', 'running', 'completed', 'failed', 'cancelled')),
-    path         TEXT,
-    error        TEXT,
-    size_bytes   INTEGER,
-    started_at   TEXT,
-    completed_at TEXT,
-    created_at   TEXT NOT NULL,
-    updated_at   TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS recordings_owner_id ON recordings(owner_id, id);
-CREATE INDEX IF NOT EXISTS recordings_status ON recordings(status, updated_at);
-
 -- Play history: one row per viewing, assembled from progress
 -- heartbeats. `root_work_id` (series / artist / movie) and
 -- `library_id` are denormalised at write time so per-library and
@@ -1731,7 +1649,7 @@ CREATE TABLE IF NOT EXISTS subtitle_streams (
 -- the user it names is already gone.
 CREATE TABLE IF NOT EXISTS account_purges (
     user_id      BLOB PRIMARY KEY,
-    -- Their export copies, recordings and photos. A copy someone else's job shares stays.
+    -- Their export copies and photos. A copy someone else's job shares stays.
     files_json   TEXT NOT NULL,
     requested_at TEXT NOT NULL
 );

@@ -17,15 +17,15 @@ describe("arrange", () => {
 
   it("puts a destination the saved order lacks after the one it follows by default", () => {
     const saved = arrange([]).filter((id) => id !== "discover");
-    const order = arrange(["live-tv", ...saved.filter((id) => id !== "live-tv")]);
+    const order = arrange(["watch-together", ...saved.filter((id) => id !== "watch-together")]);
     expect(order.indexOf("discover")).toBe(order.indexOf("category:PHOTOS") + 1);
-    expect(order[1]).toBe("live-tv");
+    expect(order[1]).toBe("watch-together");
   });
 });
 
 describe("moved", () => {
   // A TV draws no Photos or Watch together destination.
-  const shown = ["home", "search", "category:MOVIES", "discover", "collections", "live-tv"];
+  const shown = ["home", "search", "category:MOVIES", "discover", "collections"];
 
   it("steps past the neighbour the client draws, leaving the rest in place", () => {
     const order = moved([], shown, "collections", -1)!;
@@ -39,7 +39,7 @@ describe("moved", () => {
   it("never moves Home, or anything above it or past the end", () => {
     expect(moved([], shown, "home", 1)).toBeNull();
     expect(moved([], shown, "search", -1)).toBeNull();
-    expect(moved([], shown, "live-tv", 1)).toBeNull();
+    expect(moved([], shown, "collections", 1)).toBeNull();
     expect(moved([], shown, "photos", 1)).toBeNull();
   });
 });
@@ -49,6 +49,6 @@ describe("arranged", () => {
     expect(arranged([], [])).toBe(false);
     expect(arranged(DEFAULT_ORDER, ["home"])).toBe(false);
     expect(arranged([], ["discover"])).toBe(true);
-    expect(arranged(moved([], DEFAULT_ORDER, "live-tv", -1)!, [])).toBe(true);
+    expect(arranged(moved([], DEFAULT_ORDER, "watch-together", -1)!, [])).toBe(true);
   });
 });

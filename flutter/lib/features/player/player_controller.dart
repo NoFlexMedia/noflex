@@ -414,8 +414,7 @@ class PlayerController {
 
   /// Hold until the encoder has written a playlist. libmpv gives up on the first
   /// failed fetch, with a timeout shorter than the server will hold the request
-  /// for, and a live channel can't have one until its first segment has aired.
-  /// Whatever's still wrong at the deadline is left for libmpv to report.
+  /// for. Whatever's still wrong at the deadline is left for libmpv to report.
   /// Answers the master's variants, and whether the playlist is the whole title.
   Future<(List<Variant>, bool)> _awaitPlaylist(_Opened opening) async {
     final master = opening.playback.url;
@@ -490,23 +489,18 @@ class PlayerController {
       _auto = AutoQuality();
     }
     _auto.settle();
-    if (next.transcoding || next.live) {
+    if (next.transcoding) {
       // A transcode's playlist grows as it encodes, which ffmpeg would take for
       // a live stream and join at the edge; its time zero is where to start.
-      await _engine.setProperty(
-        'demuxer-lavf-o',
-        next.live ? '' : 'live_start_index=0',
-      );
-      // Live can't seek, and has to say so: libmpv seeks to attach its video
-      // output once playing, and a stream claiming it can never recovers.
-      await _engine.setProperty('force-seekable', next.live ? 'no' : 'yes');
+      await _engine.setProperty('demuxer-lavf-o', 'live_start_index=0');
+      await _engine.setProperty('force-seekable', 'yes');
     } else {
       await _engine.setProperty('demuxer-lavf-o', '');
       await _engine.setProperty('force-seekable', 'no');
     }
     await _engine.setProperty(
       'network-timeout',
-      next.transcoding && !next.live ? _segmentPatience : '5',
+      next.transcoding ? _segmentPatience : '5',
     );
     // SurfaceTexture's conversion knows nothing of PQ or HLG: HDR has to come
     // back to libmpv as frames for its tone-mapping.
@@ -522,7 +516,7 @@ class PlayerController {
       await VideoSurface.activateAudio();
       if (_stale(opened)) return;
     }
-    if (next.transcoding || next.live) {
+    if (next.transcoding) {
       // The server has dropped whatever's playing by now, and an encoder can
       // take longer to start than libmpv has left in its buffer. Hold the last
       // frame meanwhile, with the timeline on where this stream will start.
@@ -549,9 +543,7 @@ class PlayerController {
     await _engine.open(
       Media(
         variant.value?.uri.toString() ?? next.url,
-        start: !next.live && local > 1000
-            ? Duration(milliseconds: local)
-            : null,
+        start: local > 1000 ? Duration(milliseconds: local) : null,
       ),
     );
     // A restarted transcode's time zero is its target, so source time is right
@@ -559,7 +551,7 @@ class PlayerController {
     if (restarting.value != null) restarting.value = null;
     _auto.settle();
     _updateDuration();
-    if (next.work != null && !next.live) {
+    if (next.work != null) {
       unawaited(
         _service.nextSibling(next.work!).then((item) {
           if (!_disposed) nextUp.value = item;
@@ -709,11 +701,9 @@ class PlayerController {
 
   Future<void> _report(GPlaybackState state) async {
     final opened = _opened;
-    final current = opened?.playback;
-    final work = current?.work;
+    final work = opened?.playback.work;
     if (opened == null ||
         work == null ||
-        current!.live ||
         restarting.value != null ||
         !_ownsProgress(opened)) {
       return;
@@ -726,7 +716,7 @@ class PlayerController {
         watch.overrideFor(work.id) ?? work.userData ?? const WatchData();
     watch.set(work.id, previous.copyWith(positionMs: positionMs));
     final downloads = getIt<DownloadsService>();
-    if (current.offline != null) {
+    if (opened.playback.offline != null) {
       downloads.recordProgress(
         work.id,
         positionMs: positionMs,
@@ -827,8 +817,7 @@ class PlayerController {
     final current = opened.playback;
     // libmpv reports a stream it lost the same way, so a server or network going
     // away mid-film would otherwise mark it watched and close the player.
-    if (!current.live &&
-        endedEarly(lengthMs: duration.value, reachedMs: _sourceTime)) {
+    if (endedEarly(lengthMs: duration.value, reachedMs: _sourceTime)) {
       batch(() {
         error.value = _streamLost;
         waiting.value = false;
@@ -840,7 +829,7 @@ class PlayerController {
       if (await _service.playNextPart()) return;
     }
     final work = current.work;
-    if (work != null && !current.live && _ownsProgress(opened)) {
+    if (work != null && _ownsProgress(opened)) {
       final profile = opened.profile;
       final serverId = opened.serverId;
       // The server infers completion from progress, but only with a known runtime.
@@ -931,7 +920,7 @@ class PlayerController {
 
   void seekTo(int ms) {
     final current = _current;
-    if (current == null || isGuest.value || current.live) return;
+    if (current == null || isGuest.value) return;
     _seekMedia(ms);
     showChrome();
   }
@@ -943,7 +932,7 @@ class PlayerController {
   /// picture-in-picture window seek without it.
   void skipByStep({required bool forward}) {
     final current = _current;
-    if (current == null || isGuest.value || current.live) return;
+    if (current == null || isGuest.value) return;
     final step = _service.skipStep.value * (forward ? 1 : -1);
     skip(step * 1000);
     seekRun.value = _run.add(step);
@@ -1015,11 +1004,10 @@ class PlayerController {
   }
 
   /// A new session can pick up where a lost one stopped. A download has none to
-  /// start, and a channel has nowhere to pick up from.
+  /// start.
   bool get canRetry {
     final current = _current;
     return current != null &&
-        !current.live &&
         current.session != null &&
         current.version != null;
   }
@@ -1340,7 +1328,6 @@ class PlayerController {
   Future<void> _qualityTick() async {
     final current = _current;
     if (_disposed || current == null || current.session == null) return;
-    if (current.live) return;
     await _sampleBandwidth();
     if (current.quality != QualityChoice.auto || current.room != null) return;
     if (_phase != _Phase.active ||

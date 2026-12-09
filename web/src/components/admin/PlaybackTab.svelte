@@ -85,7 +85,7 @@
           <header class="head">
             <Avatar user={stream.user} />
             <div class="who">
-              <h3>{#if stream.work}<a href="/works/{stream.work.parentId ?? stream.work.id}">{stream.work.title}</a>{:else}{stream.channelId ? "Live TV channel" : "Unknown title"}{/if}{#if stream.work?.year}<span class="faint year">({stream.work.year})</span>{/if}</h3>
+              <h3>{#if stream.work}<a href="/works/{stream.work.parentId ?? stream.work.id}">{stream.work.title}</a>{:else}Unknown title{/if}{#if stream.work?.year}<span class="faint year">({stream.work.year})</span>{/if}</h3>
               <p>{stream.user.name}{stream.device ? ` · ${stream.device}` : ""} · started {ago(stream.startedAt)}{#if idle(stream)}{" · "}<span class="warn-text">idle {ago(stream.lastActiveAt)}</span>{/if}</p>
             </div>
             <span class="spacer"></span>

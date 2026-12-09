@@ -4,14 +4,14 @@ The ffmpeg subprocess manager: playback decisions, HLS planning, hardware detect
 
 ## On-demand transcoding
 
-- **A video encode with a known length is on demand** (`src/segmented.rs`): its media playlists are whole VOD playlists on a 4 s grid, and a segment is encoded when a player asks for it. So `startPositionMs` is `0` and the player seeks itself. A copied video stream and live TV stay linear: one ffmpeg from the offset, with its own growing playlist.
+- **A video encode with a known length is on demand** (`src/segmented.rs`): its media playlists are whole VOD playlists on a 4 s grid, and a segment is encoded when a player asks for it. So `startPositionMs` is `0` and the player seeks itself. A copied video stream stays linear: one ffmpeg from the offset, with its own growing playlist.
 - **A run at an offset starts its stream at `start_secs` exactly**, so a linear session's `startPositionMs` is the stream's zero: `-copypriorss 0` drops copied packets from before it, where ffmpeg's seek lands. The server snaps a copy's offset back to a keyframe (`noflex_scanner::ffprobe::keyframe_at_or_before`) so its picture starts at once.
 - **Runs splice because their timestamps agree**: source time plus `PTS_PAD_SECS`, which gives every run the same init segment. Don't use `-copyts`, which misplaces streams of a source that doesn't start at zero; audio is re-encoded in runs (`audio_for_runs`), as copied audio ignores the input seek.
 
 ## Dolby Vision
 ## Inputs
 
-- **Every argv names its input's protocols** (`TranscodeInput`): `file` for a library file, the network list for a tuner. A `Lent` file (a photo's video, sealed on disk) is read over `http,tcp` only, as the demuxers it names (`-format_whitelist`), and its lender's proxy and secret go in ffmpeg's environment (`TranscodeInput::apply_env`), never its arguments. Its container's metadata and chapters never reach the output (`-map_metadata -1`), as they say where it was taken.
+- **Every argv names its input's protocols** (`TranscodeInput`): `file` for a library file. A `Lent` file (a photo's video, sealed on disk) is read over `http,tcp` only, as the demuxers it names (`-format_whitelist`), and its lender's proxy and secret go in ffmpeg's environment (`TranscodeInput::apply_env`), never its arguments. Its container's metadata and chapters never reach the output (`-map_metadata -1`), as they say where it was taken.
 
 
 - **A copy keeps Dolby Vision only for a client that presents it**, with `-strict unofficial`, without which ffmpeg silently drops the `dvcC` box. For any other client the RPUs are stripped (`dovi_rpu=strip=1`), so a Dolby Vision decoder on the other end can't misfire. The copy plan's `source` range tells the two apart.

@@ -44,7 +44,7 @@ export class HtmlVideoPlayer implements VideoPlayer {
   on(listener: (event: PlayerEvent) => void): void { this.listener = listener; }
 
   async load(source: VideoSource): Promise<void> {
-    this.start = source.live ? 0 : source.startSeconds ?? 0;
+    this.start = source.startSeconds ?? 0;
     if (!source.hls) {
       this.video.src = source.url;
       this.play();
@@ -74,7 +74,7 @@ export class HtmlVideoPlayer implements VideoPlayer {
       manifestLoadPolicy: policy, playlistLoadPolicy: policy, fragLoadPolicy: fragments,
       // A ladder starts as high as the last stream held, or at the top: Auto tries the best first.
       abrEwmaDefaultEstimate: source.bandwidthBps ?? 50_000_000,
-      ...(source.live ? {} : { startPosition: start }),
+      startPosition: start,
     } as any);
     this.hls = hls;
     hls.loadSource(source.url);

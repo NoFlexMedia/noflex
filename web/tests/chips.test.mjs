@@ -31,7 +31,6 @@ const CAPSULES = {
   },
   "components/detail/AdminSheet.svelte": { ".lock": "a field's lock toggle, an icon button that reads “Locked” while on" },
   "components/filters/RuleGroup.svelte": { ".connector": "the rule tree's all/any switch, opaque over the tree's line" },
-  "components/livetv/Guide.svelte": { ".now-mark": "the guide's now marker, a time riding the ruler" },
   "components/photos/Scrubber.svelte": { ".label": "the scrubber's month readout, a tooltip that follows the pointer" },
   "components/photos/editor/Editor.svelte": { ".tool-tabs button": "the editor's tool tabs" },
   "components/ui/Segmented.svelte": { ".seg :global(.seg-item)": "the segmented control" },

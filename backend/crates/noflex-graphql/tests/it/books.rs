@@ -9,8 +9,8 @@ use async_graphql::Request;
 use futures::StreamExt;
 use noflex_auth::JwtConfig;
 use noflex_core::{
-    ChannelId, DomainEventBus, EditionId, ExternalId, LibraryId, MediaFileId, MetadataStatus,
-    SessionId, TagTarget, UserId, UserRole, WorkId, WorkKind,
+    DomainEventBus, EditionId, ExternalId, LibraryId, MediaFileId, MetadataStatus, SessionId,
+    TagTarget, UserId, UserRole, WorkId, WorkKind,
 };
 use noflex_graphql::{NoflexSchema, SchemaContext, build_schema};
 use noflex_storage::{
@@ -41,14 +41,6 @@ impl MediaUrlSigner for FileSigner {
         _: UserId,
         _: Option<SessionId>,
         _: ImageTarget,
-    ) -> Result<String, String> {
-        Err("unused".into())
-    }
-    fn sign_channel_logo_token(
-        &self,
-        _: UserId,
-        _: Option<SessionId>,
-        _: ChannelId,
     ) -> Result<String, String> {
         Err("unused".into())
     }

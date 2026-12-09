@@ -124,7 +124,7 @@ async function load(next: Part, offsetMs: number, viaSession = false): Promise<v
         break;
     }
   });
-  await created.load({ url, hls, live: false, startSeconds: offsetMs / 1000 });
+  await created.load({ url, hls, startSeconds: offsetMs / 1000 });
   if (asked !== generation) return;
   created.setRate(audiobook.rate);
   // Read now, not when the load was asked for: a pause may have come since.

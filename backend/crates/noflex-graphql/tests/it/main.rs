@@ -25,7 +25,6 @@ mod external_auth;
 mod filesystem;
 mod indexing;
 mod library_crud;
-mod live_tv;
 mod metadata_manage;
 mod metadata_search;
 mod multi_server;

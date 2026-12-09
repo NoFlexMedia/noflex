@@ -77,7 +77,6 @@
   interface Stream {
     source: Playback;
     offset: number;
-    live: boolean;
     position: number;
     engine?: VideoPlayer;
     heartbeat?: ReturnType<typeof setInterval>;
@@ -106,7 +105,6 @@
   const isViewer = () => app.phase === "app" && owner?.() === true;
   const playback = $derived(player.current);
   const edition = $derived(playback?.edition);
-  const live = $derived(!!playback?.live || !playback?.workId);
   const runtime = $derived((edition?.runtimeMs ?? playback?.work?.runtimeMs ?? 0) / 1000);
   const transcoding = $derived(playback?.route === "TRANSCODE");
   const choice = $derived(playback?.quality ?? ORIGINAL);
@@ -218,7 +216,7 @@
 
   function report(active: Stream, state: Progress): Promise<void> {
     const workId = active.source.workId;
-    if (!workId || active.live) return Promise.resolve();
+    if (!workId) return Promise.resolve();
     const position = Math.max(0, Math.round(active.position * 1000));
     return active.reports(
       () => request(REPORT_PROGRESS, { id: workId, position, state }, { isCurrent: isViewer }),
@@ -232,12 +230,12 @@
       clearInterval(active.heartbeat);
       active.finished = report(active, "STOPPED");
       const id = active.source.workId;
-      if (active.ended && !active.live && id) {
+      if (active.ended && id) {
         active.finished = active.reports(() => request(MARK_PLAYED, { id }, { isCurrent: isViewer }), (data) => setUserData(id, data.markPlayed));
       }
       const session = active.source.sessionId ?? active.source.jobId;
       if (session) active.finished = active.reports(() => request(STOP_PLAYBACK, { session }, { isCurrent: isViewer }));
-      if (!active.live) active.finished = active.finished.then(() => scheduleSyncWatchState(), () => {});
+      active.finished = active.finished.then(() => scheduleSyncWatchState(), () => {});
     }
     return active.finished;
   }
@@ -324,7 +322,6 @@
     const active: Stream = {
       source,
       offset: source.route === "TRANSCODE" ? (source.startPositionMs ?? 0) / 1000 : 0,
-      live: !!source.live || !source.workId,
       position: (source.resumeMs ?? 0) / 1000,
       reports: progressQueue(isViewer),
     };
@@ -348,7 +345,7 @@
       active.engine = engine;
       engine.on((event) => { if (!disposed && !closing && !active.finished && player.current === source) updateStream(active, engine, event); });
       return engine.load({
-        url: source.url, hls: source.route !== "DIRECT", live: active.live, audioStream: source.audioStream,
+        url: source.url, hls: source.route !== "DIRECT", audioStream: source.audioStream,
         startSeconds: Math.max(0, active.position - active.offset), bandwidthBps: measured.bandwidthBps,
       });
     }).catch(() => {
@@ -455,7 +452,7 @@
   const work = $derived(playback?.work);
   $effect(() => {
     next = null;
-    if (!work || live) return;
+    if (!work) return;
     let stale = false;
     void nextSibling(work).then((item) => { if (!stale) next = item; });
     return () => { stale = true; };
@@ -492,7 +489,7 @@
     finish,
     state() {
       const workId = playback?.workId;
-      if (!workId || live) return null;
+      if (!workId) return null;
       return { workId, state: waiting ? "BUFFERING" : paused ? "PAUSED" : "PLAYING", positionMs: positionMs(), durationMs: length > 0 ? Math.round(length * 1000) : null };
     },
   };
@@ -520,7 +517,7 @@
   function seekTo(seconds: number) {
     const active = stream;
     const engine = active?.engine;
-    if (!active || !engine || live || changing || closing || advancing || active.finished) return;
+    if (!active || !engine || changing || closing || advancing || active.finished) return;
     const target = Math.max(0, Math.min(length || seconds, seconds));
     const local = target - active.offset;
     const plan = active.source.decision?.plan;
@@ -558,7 +555,7 @@
   // A held key walks the scrub head without making the decoder seek at every step.
   function nudge(direction: 1 | -1, repeat: boolean) {
     showChrome();
-    if (live || changing || closing || advancing) return true;
+    if (changing || closing || advancing) return true;
     const step = heldSeek(direction, repeat, performance.now(), settings.skipStep);
     if (!step) return true;
     countSkip(step);
@@ -608,7 +605,7 @@
   function goDown() {
     if (!chaptersOpen) {
       if (!controlsFocused) focusControls();
-      else if (!live && stops.length) chaptersOpen = true;
+      else if (stops.length) chaptersOpen = true;
       showChrome();
     }
     return true;
@@ -683,7 +680,7 @@
 
   // The engine adapts inside a ladder; Auto decides when to leave or return to the original.
   $effect(() => {
-    if (choice.kind !== "auto" || live) return;
+    if (choice.kind !== "auto") return;
     return poll(() => {
       const engine = stream?.engine;
       const current = playback;
@@ -701,12 +698,12 @@
   /** The picture's options, right to left from the edge, as on the web. */
   const options = $derived([
     "settings",
-    ...(!live && playback?.subtitleTracks?.length ? ["subtitle"] : []),
-    ...(!live && audioOptions.length > 1 ? ["audio"] : []),
-    ...(!live && stops.length ? ["chapters"] : []),
+    ...(playback?.subtitleTracks?.length ? ["subtitle"] : []),
+    ...(audioOptions.length > 1 ? ["audio"] : []),
+    ...(stops.length ? ["chapters"] : []),
   ]);
   const transportSpacer = $derived.by(() => {
-    const playing = [!live, !live, !!next].filter(Boolean).length;
+    const playing = 2 + (next ? 1 : 0);
     const buttons = playing + options.length;
     return Math.max(0, BAR_WIDTH - transportWidth(true) - buttons * transportWidth(false) - CLOCK_WIDTH - (buttons + 1) * TRANSPORT_GAP);
   });
@@ -715,7 +712,7 @@
     const index = Math.max(0, options.indexOf(option));
     return GUTTER + BAR_WIDTH - transportWidth(false) / 2 - index * (transportWidth(false) + TRANSPORT_GAP);
   };
-  const canPickQuality = $derived(!live && (playback?.qualities?.length ?? 0) > 0);
+  const canPickQuality = $derived((playback?.qualities?.length ?? 0) > 0);
   const qualityOptions: MenuChoice[] = $derived([
     { value: "original", label: "Original", hint: [frameLabel(playback?.decision?.source?.width, playback?.decision?.source?.height), megabits(playback?.decision?.source?.bitrateBps)].filter(Boolean).join(" · ") },
     { value: "auto", label: "Auto", hint: "Adapts to your connection" },
@@ -723,13 +720,11 @@
   ]);
   const settingsOptions: QuickChoice[] = $derived([
     ...(canPickQuality ? [{ value: "quality", label: "Quality", icon: "sliders-horizontal", hint: qualityOptions.find((item) => item.value === encodeChoice(choice))?.label, more: true, on: false }] : []),
-    ...(!live ? [
-      { value: "speed", label: "Speed", icon: "gauge", hint: rate === 1 ? "Normal" : speedLabel(rate), more: true, on: false },
-      { value: "skip", label: "Skip by", icon: "clock-counter-clockwise", hint: `${settings.skipStep} seconds`, more: true, on: false },
-    ] : []),
+    { value: "speed", label: "Speed", icon: "gauge", hint: rate === 1 ? "Normal" : speedLabel(rate), more: true, on: false },
+    { value: "skip", label: "Skip by", icon: "clock-counter-clockwise", hint: `${settings.skipStep} seconds`, more: true, on: false },
     { value: "info", label: "Playback info", icon: "info", on: info },
     ...(backdropArt ? [{ value: "backdrop", label: "Blurred background", icon: "image", on: settings.playerBackdrop }] : []),
-    ...(!live && reporting.allowed && REPORTABLE.includes(playback?.work?.kind ?? "") ? [{ value: "report", label: "Report a problem", icon: "flag", on: false }] : []),
+    ...(reporting.allowed && REPORTABLE.includes(playback?.work?.kind ?? "") ? [{ value: "report", label: "Report a problem", icon: "flag", on: false }] : []),
   ]);
   const menus = $derived({
     audio: { title: "Audio", choices: audioOptions, value: String(tracks.length > 1 ? audioTrack : playback?.audioStream ?? 0) },
@@ -849,28 +844,23 @@
       <view width={SCREEN.width} height={240} linearGradient={topScrim} skipFocus />
       <view y={SCREEN.height - SCRIM + lift} width={SCREEN.width} height={SCRIM + LIFT} linearGradient={bottomScrim} transition={richMotion() ? slide : undefined} skipFocus />
       <text x={GUTTER} y={52} width={1400} contain="width" maxLines={1} fontSize={type.title} fontWeight={weight.bold}>{playback?.title ?? ""}</text>
-      <text x={GUTTER} y={108} fontSize={type.caption} color={color.text2}>{playback?.subtitle ?? (live ? "Live" : "")}</text>
-      {#if live}
-        <view x={GUTTER} y={150} width={16} height={16} borderRadius={8} color={color.live} skipFocus />
-      {/if}
+      <text x={GUTTER} y={108} fontSize={type.caption} color={color.text2}>{playback?.subtitle ?? ""}</text>
       <!-- Right-aligned, so the chip keeps its own width. -->
       <view x={SCREEN.width - GUTTER - ROUTE_ROOM} y={61} width={ROUTE_ROOM} height={chip.regular.line + 2 * chip.regular.insetY} display="flex" justifyContent="flexEnd" flexBoundary="fixed" skipFocus>
         <Chip label={routeLabel} size="regular" solid maxWidth={ROUTE_ROOM} />
       </view>
 
       <view y={lift} width={SCREEN.width} height={SCREEN.height} transition={richMotion() ? slide : undefined}>
-        {#if !live}
-          <text x={SCREEN.width / 2 - 500} y={TIMELINE_Y - 24} width={1000} contain="width" textAlign="center" maxLines={1} fontSize={type.caption} color={color.text2}>{chapterName}</text>
-          <!-- When it would end, from where the playhead or the scrub head is, at this speed. -->
-          <text x={GUTTER + BAR_WIDTH - ENDS_WIDTH} y={TIMELINE_Y - 24} width={ENDS_WIDTH} contain="width" textAlign="right" maxLines={1} fontSize={type.caption} color={color.text2}>{length > 0 ? endsAtNow((length - shown) * 1000, rate) : ""}</text>
-          <Timeline
-            x={GUTTER} y={TIMELINE_Y} width={BAR_WIDTH} played={fraction}
-            buffered={length > 0 ? Math.min(1, buffered / length) : 0} {marks} {zones}
-            active={!controlsFocused && !chaptersOpen && !menu} {seekBubble}
-          />
-          {#if preview}
-            <view x={thumbX} y={TIMELINE_Y - 50 - thumbHeight} width={THUMB_WIDTH} height={thumbHeight} borderRadius={radius.s} texture={preview} skipFocus />
-          {/if}
+        <text x={SCREEN.width / 2 - 500} y={TIMELINE_Y - 24} width={1000} contain="width" textAlign="center" maxLines={1} fontSize={type.caption} color={color.text2}>{chapterName}</text>
+        <!-- When it would end, from where the playhead or the scrub head is, at this speed. -->
+        <text x={GUTTER + BAR_WIDTH - ENDS_WIDTH} y={TIMELINE_Y - 24} width={ENDS_WIDTH} contain="width" textAlign="right" maxLines={1} fontSize={type.caption} color={color.text2}>{length > 0 ? endsAtNow((length - shown) * 1000, rate) : ""}</text>
+        <Timeline
+          x={GUTTER} y={TIMELINE_Y} width={BAR_WIDTH} played={fraction}
+          buffered={length > 0 ? Math.min(1, buffered / length) : 0} {marks} {zones}
+          active={!controlsFocused && !chaptersOpen && !menu} {seekBubble}
+        />
+        {#if preview}
+          <view x={thumbX} y={TIMELINE_Y - 50 - thumbHeight} width={THUMB_WIDTH} height={thumbHeight} borderRadius={radius.s} texture={preview} skipFocus />
         {/if}
 
         {#if chrome}
@@ -881,43 +871,36 @@
               onLeft={() => { showChrome(); }} onRight={() => { showChrome(); }}
             >
               <TransportButton id="transport-play" primary icon={paused ? "play" : "pause"} label={paused ? "Play" : "Pause"} onPress={toggle} />
-              {#if !live}
-                <TransportButton id="transport-back" icon={`seek-back-${settings.skipStep}`} label="Back" announce={`Back ${settings.skipStep} seconds`}
-                  onPress={() => skipBy(-settings.skipStep)} />
-                <TransportButton id="transport-forward" icon={`seek-forward-${settings.skipStep}`} label="Forward" announce={`Forward ${settings.skipStep} seconds`}
-                  onPress={() => skipBy(settings.skipStep)} />
-              {/if}
+              <TransportButton id="transport-back" icon={`seek-back-${settings.skipStep}`} label="Back" announce={`Back ${settings.skipStep} seconds`}
+                onPress={() => skipBy(-settings.skipStep)} />
+              <TransportButton id="transport-forward" icon={`seek-forward-${settings.skipStep}`} label="Forward" announce={`Forward ${settings.skipStep} seconds`}
+                onPress={() => skipBy(settings.skipStep)} />
               {#if next}
                 <TransportButton icon="skip-forward" label="Next" onPress={() => void playNext()} />
               {/if}
               <!-- Where it's at beside the skips, its length dimmed, as on the web. -->
               <view width={CLOCK_WIDTH} height={TRANSPORT_HEIGHT} skipFocus>
-                {#if live}
-                  <view x={12} y={(TRANSPORT_HEIGHT - 14) / 2} width={14} height={14} borderRadius={7} color={color.live} />
-                  <text x={36} height={TRANSPORT_HEIGHT} lineHeight={TRANSPORT_HEIGHT} fontSize={type.caption} fontWeight={weight.semibold}>LIVE</text>
-                {:else}
-                  <text x={12} height={TRANSPORT_HEIGHT} lineHeight={TRANSPORT_HEIGHT} fontSize={type.caption} fontWeight={weight.semibold}
-                    onEvent={{ loaded: (_node, event) => { if (event?.type === "text") elapsedWidth = Math.ceil(event.dimensions.w); } }}>{timecode(shown * 1000)}</text>
-                  <text x={12 + elapsedWidth} height={TRANSPORT_HEIGHT} lineHeight={TRANSPORT_HEIGHT} fontSize={type.caption} color={color.text3}>{` / ${timecode(length * 1000)}`}</text>
-                {/if}
+                <text x={12} height={TRANSPORT_HEIGHT} lineHeight={TRANSPORT_HEIGHT} fontSize={type.caption} fontWeight={weight.semibold}
+                  onEvent={{ loaded: (_node, event) => { if (event?.type === "text") elapsedWidth = Math.ceil(event.dimensions.w); } }}>{timecode(shown * 1000)}</text>
+                <text x={12 + elapsedWidth} height={TRANSPORT_HEIGHT} lineHeight={TRANSPORT_HEIGHT} fontSize={type.caption} color={color.text3}>{` / ${timecode(length * 1000)}`}</text>
               </view>
               <!-- Playing on the left, the picture's options on the right, as on the web. -->
               <view width={transportSpacer} height={TRANSPORT_HEIGHT} skipFocus />
-              {#if !live && stops.length}
+              {#if stops.length}
                 <TransportButton icon="stack" label={realChapters.length ? "Chapters" : "Scenes"} on={chaptersOpen}
                   onPress={() => { chaptersOpen = true; showChrome(); }} />
               {/if}
-              {#if !live && audioOptions.length > 1}
+              {#if audioOptions.length > 1}
                 <TransportButton icon="translate" label="Audio" open={menu === "audio"} onPress={() => openMenu("audio")} />
               {/if}
-              {#if !live && playback?.subtitleTracks?.length}
+              {#if playback?.subtitleTracks?.length}
                 <TransportButton icon={subtitleIndex != null ? "subtitles-fill" : "subtitles"} label="Subtitles" on={subtitleIndex != null} open={menu === "subtitle"} onPress={() => openMenu("subtitle")} />
               {/if}
               <TransportButton icon="gear" label="Settings" open={menu === "settings" || menu === "quality" || menu === "skip" || menu === "speed" || menu === "fineSpeed"} onPress={() => openMenu("settings")} />
             </Row>
           </view>
         {/if}
-        {#if !live && stops.length}
+        {#if stops.length}
           {#if chaptersOpen}
             <ChapterRail
               x={GUTTER} y={SCREEN.height} width={BAR_WIDTH} {stops} scenes={!realChapters.length}
@@ -980,7 +963,7 @@
     {/if}
     {#if info && playback}
       <PlaybackInfo
-        x={GUTTER} y={160} {playback} quality={live ? undefined : qualityInfo} {live}
+        x={GUTTER} y={160} {playback} quality={qualityInfo}
         stats={() => stream?.engine?.stats() ?? null}
         buffered={() => { const engine = stream?.engine; return engine ? engine.buffered() - engine.position() : 0; }}
       />

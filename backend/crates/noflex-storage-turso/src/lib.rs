@@ -8,26 +8,24 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use noflex_core::{
-    AlbumCommentId, AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, EditionId,
-    EmbeddingTarget, EpgProgramId, ExportJobId, ExternalId, ImageKind, LibraryId, LiveTvSourceId,
-    MediaFileId, MediaRequestId, NotificationId, PhotoClusterId, PhotoDetectionId, PhotoFolderId,
-    PhotoImportId, PlayTarget, PlaylistId, ProblemReportId, RecordingId, RecordingScheduleId,
-    Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId, WatchRoomId, WorkId,
-    WorkKind,
+    AlbumCommentId, AlbumId, ApiKeyId, CollectionId, DeviceCodeId, EditionId, EmbeddingTarget,
+    ExportJobId, ExternalId, ImageKind, LibraryId, MediaFileId, MediaRequestId, NotificationId,
+    PhotoClusterId, PhotoDetectionId, PhotoFolderId, PhotoImportId, PlayTarget, PlaylistId,
+    ProblemReportId, Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId,
+    WatchRoomId, WorkId, WorkKind,
 };
 use noflex_storage::{
     domain::{
         AccountPurge, ActivityKind, ApiKey, AudioPrints, Chapter, ChaptersSource, Collection,
-        DeviceCode, DeviceSeriesSubscription, Edition, EditionBook, EpgProgram, EpisodeAudioPrints,
-        ExportJob, ExportJobStatus, ExternalIdentity, Image, ImageSource, ImageTarget, Library,
-        LiveTvChannel, LiveTvSource, MediaFile, MediaRemoval, Playlist, PluginCollectionSync,
-        PluginDataRemoval, PluginKvApply, PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage,
-        PluginOverrideRow, PluginSettingWrite, PluginTaskPayload, PluginTaskState, ProviderTag,
-        Recording, RecordingSchedule, RecordingStatus, RefreshTokenLookup, ScanEvent, SegmentFetch,
-        ServerReset, Session, SourceTag, Tag, TagAssignment, TagMetadataMerge, TagSummary,
-        TrickplayAsset, User, UserData, UserPluginSecret, UserPreference, UserRestrictions,
-        UserStateEntry, UserStateImport, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState,
-        Work,
+        DeviceCode, DeviceSeriesSubscription, Edition, EditionBook, EpisodeAudioPrints, ExportJob,
+        ExportJobStatus, ExternalIdentity, Image, ImageSource, ImageTarget, Library, MediaFile,
+        MediaRemoval, Playlist, PluginCollectionSync, PluginDataRemoval, PluginKvApply,
+        PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage, PluginOverrideRow,
+        PluginSettingWrite, PluginTaskPayload, PluginTaskState, ProviderTag, RefreshTokenLookup,
+        ScanEvent, SegmentFetch, ServerReset, Session, SourceTag, Tag, TagAssignment,
+        TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData, UserPluginSecret,
+        UserPreference, UserRestrictions, UserStateEntry, UserStateImport, VideoScan, WatchRoom,
+        WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
     photo_edits::{EditRender, PhotoEdit, PhotoEditRecipe},
@@ -4076,164 +4074,6 @@ impl Storage for TursoStore {
             Lane::Concurrent,
             |conn| repo::playlists::append_items(conn, id, items)
         )
-    }
-
-    async fn upsert_live_tv_source(&self, source: &LiveTvSource) -> StorageResult<()> {
-        transact!(self, Lane::Concurrent, |conn| repo::live_tv::upsert_source(
-            conn, source
-        ))
-    }
-    async fn get_live_tv_source(&self, id: LiveTvSourceId) -> StorageResult<Option<LiveTvSource>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::live_tv::get_source(&conn, id).await
-    }
-    async fn list_live_tv_sources(&self) -> StorageResult<Vec<LiveTvSource>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::live_tv::list_sources(&conn).await
-    }
-    async fn delete_live_tv_source(&self, id: LiveTvSourceId) -> StorageResult<()> {
-        transact!(self, Lane::Serial, |conn| repo::live_tv::delete_source(
-            conn, id
-        ))
-    }
-    async fn apply_live_tv_refresh(
-        &self,
-        source: LiveTvSourceId,
-        channels: &[LiveTvChannel],
-        programs: &[EpgProgram],
-        refreshed_at: OffsetDateTime,
-    ) -> StorageResult<()> {
-        transact!(self, Lane::Serial, |conn| repo::live_tv::apply_refresh(
-            conn,
-            source,
-            channels,
-            programs,
-            refreshed_at
-        ))
-    }
-    async fn record_live_tv_refresh_error(
-        &self,
-        source: LiveTvSourceId,
-        error: &str,
-        attempted_at: OffsetDateTime,
-    ) -> StorageResult<()> {
-        transact!(self, Lane::Concurrent, |conn| {
-            repo::live_tv::record_refresh_error(conn, source, error, attempted_at)
-        })
-    }
-    async fn get_live_tv_channel(&self, id: ChannelId) -> StorageResult<Option<LiveTvChannel>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::live_tv::get_channel(&conn, id).await
-    }
-    async fn list_live_tv_channels(
-        &self,
-        source: Option<LiveTvSourceId>,
-        limit: u32,
-        cursor: Option<PageCursor>,
-    ) -> StorageResult<ItemPage<LiveTvChannel>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::live_tv::list_channels(&conn, source, limit, cursor).await
-    }
-    async fn list_live_tv_guide(
-        &self,
-        channels: &[ChannelId],
-        start: OffsetDateTime,
-        end: OffsetDateTime,
-        limit: u32,
-        cursor: Option<PageCursor>,
-    ) -> StorageResult<ItemPage<EpgProgram>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::live_tv::guide(&conn, channels, start, end, limit, cursor).await
-    }
-    async fn get_epg_program(&self, id: EpgProgramId) -> StorageResult<Option<EpgProgram>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::live_tv::get_program(&conn, id).await
-    }
-    async fn create_recording_schedule(&self, s: &RecordingSchedule) -> StorageResult<()> {
-        transact!(self, Lane::Concurrent, |conn| {
-            repo::live_tv::create_schedule(conn, s)
-        })
-    }
-    async fn get_recording_schedule(
-        &self,
-        id: RecordingScheduleId,
-    ) -> StorageResult<Option<RecordingSchedule>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::live_tv::get_schedule(&conn, id).await
-    }
-    async fn list_recording_schedules(
-        &self,
-        owner: UserId,
-        limit: u32,
-        cursor: Option<PageCursor>,
-    ) -> StorageResult<ItemPage<RecordingSchedule>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::live_tv::list_schedules(&conn, owner, limit, cursor).await
-    }
-    async fn cancel_recording_schedule(
-        &self,
-        id: RecordingScheduleId,
-        owner: UserId,
-        now: OffsetDateTime,
-    ) -> StorageResult<Option<RecordingSchedule>> {
-        transact!(self, Lane::Concurrent, |conn| {
-            repo::live_tv::cancel_schedule(conn, id, owner, now)
-        })
-    }
-    async fn claim_due_recording(
-        &self,
-        now: OffsetDateTime,
-    ) -> StorageResult<Option<(RecordingSchedule, Recording)>> {
-        transact!(self, Lane::Concurrent, |conn| repo::live_tv::claim_due(
-            conn, now
-        ))
-    }
-    async fn get_recording(&self, id: RecordingId) -> StorageResult<Option<Recording>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::live_tv::get_recording(&conn, id).await
-    }
-    async fn recording_for_schedule(
-        &self,
-        id: RecordingScheduleId,
-    ) -> StorageResult<Option<Recording>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::live_tv::recording_for_schedule(&conn, id).await
-    }
-    async fn list_recordings(
-        &self,
-        owner: UserId,
-        limit: u32,
-        cursor: Option<PageCursor>,
-    ) -> StorageResult<ItemPage<Recording>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::live_tv::list_recordings(&conn, owner, limit, cursor).await
-    }
-    async fn finish_recording(
-        &self,
-        id: RecordingId,
-        status: RecordingStatus,
-        path: Option<&str>,
-        error: Option<&str>,
-        size: Option<u64>,
-        at: OffsetDateTime,
-    ) -> StorageResult<bool> {
-        transact!(self, Lane::Concurrent, |conn| {
-            repo::live_tv::update_recording(conn, id, status, path, error, size, at)
-        })
-    }
-    async fn delete_recording(
-        &self,
-        id: RecordingId,
-        owner: UserId,
-    ) -> StorageResult<Option<Recording>> {
-        transact!(self, Lane::Concurrent, |conn| {
-            repo::live_tv::delete_recording(conn, id, owner)
-        })
-    }
-    async fn fail_running_recordings(&self, at: OffsetDateTime, error: &str) -> StorageResult<u64> {
-        transact!(self, Lane::Concurrent, |conn| repo::live_tv::fail_running(
-            conn, at, error
-        ))
     }
 }
 

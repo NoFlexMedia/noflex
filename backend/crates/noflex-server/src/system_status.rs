@@ -415,11 +415,6 @@ impl SystemStatusService {
                 cache_dir(cfg, &cfg.cache.embed_dir, "embed"),
                 None,
             ),
-            (
-                StorageLocationKind::Recordings,
-                cfg.data_dir.join("recordings"),
-                None,
-            ),
         ];
         let libraries = self.deps.storage.list_libraries().await.unwrap_or_default();
         for library in &libraries {

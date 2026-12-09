@@ -24,10 +24,9 @@ bitflags! {
         const AudioChannelsNotSupported    = 1 << 9;
         const ContainerBitrateExceedsLimit = 1 << 10;
         const SubtitleBurnIn               = 1 << 11;
-        const LiveSource                   = 1 << 12;
         /// The client asked for an audio track other than the one a browser
         /// plays by default, which progressive playback can't switch to.
-        const AudioTrackChosen             = 1 << 13;
+        const AudioTrackChosen             = 1 << 12;
 
         /// Reasons that force the video stream to be re-encoded.
         const VIDEO = Self::VideoCodecNotSupported.bits()
@@ -61,7 +60,6 @@ pub enum TranscodeReason {
     AudioChannelsNotSupported,
     ContainerBitrateExceedsLimit,
     SubtitleBurnIn,
-    LiveSource,
     AudioTrackChosen,
 }
 
@@ -126,11 +124,6 @@ const TABLE: &[(TranscodeReasons, TranscodeReason, &str)] = &[
         TranscodeReasons::SubtitleBurnIn,
         TranscodeReason::SubtitleBurnIn,
         "subtitle burn-in requested",
-    ),
-    (
-        TranscodeReasons::LiveSource,
-        TranscodeReason::LiveSource,
-        "live sources are always transcoded",
     ),
     (
         TranscodeReasons::AudioTrackChosen,

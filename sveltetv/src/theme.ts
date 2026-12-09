@@ -34,7 +34,6 @@ export const color = {
   logoLight: 0xebeae5ff,
   logoMid: 0x74777eff,
   logoInk: 0x2b2d33ff,
-  live: 0xff4d5eff,
   black: 0x000000ff,
   clear: 0x00000000,
 } as const;

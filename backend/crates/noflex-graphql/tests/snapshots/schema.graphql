@@ -356,10 +356,6 @@ type ActiveStream {
 	work: Work
 	mediaFileId: ID!
 	"""
-	Set for live TV streams.
-	"""
-	channelId: ID
-	"""
 	Client/device name from the caller's auth session, if known.
 	"""
 	device: String
@@ -1472,13 +1468,6 @@ type CpuStatus {
 	breakdown: CpuBreakdown
 }
 
-input CreateLiveTvSourceInput {
-	name: String!
-	playlistUrl: String!
-	epgUrl: String
-	enabled: Boolean! = true
-}
-
 input CreatePhotoAlbumInput {
 	title: String!
 	description: String
@@ -2489,50 +2478,6 @@ enum EmbeddingPooling {
 }
 
 """
-One bounded electronic programme guide entry.
-"""
-type EpgProgram {
-	id: ID!
-	channelId: ID!
-	externalId: String!
-	title: String!
-	subtitle: String
-	description: String
-	category: String
-	startAt: DateTime!
-	endAt: DateTime!
-}
-
-type EpgProgramConnection {
-	"""
-	Information to aid in pagination.
-	"""
-	pageInfo: PageInfo!
-	"""
-	A list of edges.
-	"""
-	edges: [EpgProgramEdge!]!
-	"""
-	A list of nodes.
-	"""
-	nodes: [EpgProgram!]!
-}
-
-"""
-An edge in a connection.
-"""
-type EpgProgramEdge {
-	"""
-	The item at the end of the edge
-	"""
-	node: EpgProgram!
-	"""
-	A cursor for use in pagination
-	"""
-	cursor: String!
-}
-
-"""
 One episode a request names.
 """
 type EpisodeNumber {
@@ -3342,64 +3287,6 @@ type LinkedServer {
 	"""
 	syncedUntil: DateTime
 	createdAt: DateTime!
-}
-
-"""
-A channel discovered from a Live TV source.
-"""
-type LiveTvChannel {
-	id: ID!
-	sourceId: ID!
-	externalId: String!
-	name: String!
-	number: String
-	group: String
-	enabled: Boolean!
-	"""
-	Same-origin URL of the channel's logo (proxied and cached by the
-	server, so the strict image CSP allows it); null without a logo.
-	"""
-	logoUrl: String
-}
-
-type LiveTvChannelConnection {
-	"""
-	Information to aid in pagination.
-	"""
-	pageInfo: PageInfo!
-	"""
-	A list of edges.
-	"""
-	edges: [LiveTvChannelEdge!]!
-	"""
-	A list of nodes.
-	"""
-	nodes: [LiveTvChannel!]!
-}
-
-"""
-An edge in a connection.
-"""
-type LiveTvChannelEdge {
-	"""
-	The item at the end of the edge
-	"""
-	node: LiveTvChannel!
-	"""
-	A cursor for use in pagination
-	"""
-	cursor: String!
-}
-
-"""
-An administrator-configured M3U playlist and optional XMLTV guide.
-"""
-type LiveTvSource {
-	id: ID!
-	name: String!
-	enabled: Boolean!
-	lastRefreshAt: DateTime
-	lastError: String
 }
 
 type LoadAverage {
@@ -4867,18 +4754,6 @@ type Mutation {
 	server knows the device is still there.
 	"""
 	reportDeviceState(deviceId: ID!, playback: DevicePlaybackInput): Boolean!
-	createLiveTvSource(input: CreateLiveTvSourceInput!): LiveTvSource!
-	updateLiveTvSource(id: ID!, input: UpdateLiveTvSourceInput!): LiveTvSource!
-	"""
-	Delete a source with its channels and guide. Returns it, or null when
-	the id didn't exist. Admin only.
-	"""
-	deleteLiveTvSource(id: ID!): LiveTvSource
-	refreshLiveTvSource(id: ID!): LiveTvSource!
-	startLiveTvChannel(channelId: ID!): PlaybackSession!
-	scheduleRecording(channelId: ID!, programId: ID, startAt: DateTime!, endAt: DateTime!, paddingBeforeSecs: Int! = 0, paddingAfterSecs: Int! = 0): RecordingSchedule!
-	cancelRecordingSchedule(id: ID!): RecordingSchedule!
-	deleteRecording(id: ID!, deleteFile: Boolean!): Recording!
 	"""
 	Download what `provider` offered as `handle` in a recent
 	`searchSubtitles` for this media file. It becomes one of the file's
@@ -5454,8 +5329,7 @@ type Mutation {
 """
 The viewer's own arrangement of the navigation, on every device they
 use. Ids are the clients' stable names for destinations: `home`,
-`search`, `discover`, `photos`, `collections`, `live-tv`,
-`watch-together`, and `category:` with a `ContentCategory` for each
+`search`, `discover`, `photos`, `collections`, `watch-together`, and `category:` with a `ContentCategory` for each
 category (`category:MOVIES`). A client ignores ids it doesn't know,
 puts a destination the order leaves out where it goes by default (after
 the destination it follows by default), and skips one that isn't
@@ -7676,7 +7550,7 @@ type PlaybackSession {
 	sessionId: ID!
 	"""
 	Expiring grant to report only this playback's progress without a login
-	credential. Absent for sessionless callers and live TV.
+	credential. Absent for sessionless callers.
 	"""
 	progressToken: String
 	route: PlaybackRouteKind!
@@ -9165,30 +9039,6 @@ type Query {
 	The caller's devices and which can be controlled now.
 	"""
 	connectDevices: [ConnectDevice!]!
-	liveTvSources: [LiveTvSource!]!
-	"""
-	Enabled channels, optionally of one source, in id order.
-	`first` defaults to 50, max 100.
-	"""
-	liveTvChannels(sourceId: ID, first: Int, after: String): LiveTvChannelConnection!
-	"""
-	Programmes on `channelIds` overlapping `[start, end)`, ordered by
-	start time. At most 200 channels and a 14-day window per request;
-	`first` defaults to 500, max 2000.
-	"""
-	liveTvGuide(channelIds: [ID!]!, start: DateTime!, end: DateTime!, first: Int, after: String): EpgProgramConnection!
-	"""
-	A user's recording schedules, newest first. `owner` defaults to
-	the caller; naming anyone else requires admin. `first` defaults
-	to 50, max 100.
-	"""
-	recordingSchedules(owner: ID, first: Int, after: String): RecordingScheduleConnection!
-	"""
-	A user's recordings, newest first. `owner` defaults to the
-	caller; naming anyone else requires admin. `first` defaults to
-	50, max 100.
-	"""
-	recordings(owner: ID, first: Int, after: String): RecordingConnection!
 	"""
 	Users ranked by watched time over `range`. Admin only.
 	`utcOffsetMinutes` aligns the window to the viewer's day.
@@ -9617,106 +9467,6 @@ type Rating {
 	when `display` already says, as a percentage does.
 	"""
 	outOf: String
-}
-
-type Recording {
-	id: ID!
-	scheduleId: ID
-	ownerId: ID!
-	channelId: ID
-	status: RecordingStatus!
-	error: String
-	sizeBytes: Int
-	startedAt: DateTime
-	completedAt: DateTime
-	createdAt: DateTime!
-	updatedAt: DateTime!
-}
-
-type RecordingConnection {
-	"""
-	Information to aid in pagination.
-	"""
-	pageInfo: PageInfo!
-	"""
-	A list of edges.
-	"""
-	edges: [RecordingEdge!]!
-	"""
-	A list of nodes.
-	"""
-	nodes: [Recording!]!
-}
-
-"""
-An edge in a connection.
-"""
-type RecordingEdge {
-	"""
-	The item at the end of the edge
-	"""
-	node: Recording!
-	"""
-	A cursor for use in pagination
-	"""
-	cursor: String!
-}
-
-type RecordingSchedule {
-	id: ID!
-	ownerId: ID!
-	channelId: ID!
-	programId: ID
-	startAt: DateTime!
-	endAt: DateTime!
-	paddingBeforeSecs: Int!
-	paddingAfterSecs: Int!
-	status: RecordingScheduleStatus!
-	createdAt: DateTime!
-	updatedAt: DateTime!
-}
-
-type RecordingScheduleConnection {
-	"""
-	Information to aid in pagination.
-	"""
-	pageInfo: PageInfo!
-	"""
-	A list of edges.
-	"""
-	edges: [RecordingScheduleEdge!]!
-	"""
-	A list of nodes.
-	"""
-	nodes: [RecordingSchedule!]!
-}
-
-"""
-An edge in a connection.
-"""
-type RecordingScheduleEdge {
-	"""
-	The item at the end of the edge
-	"""
-	node: RecordingSchedule!
-	"""
-	A cursor for use in pagination
-	"""
-	cursor: String!
-}
-
-enum RecordingScheduleStatus {
-	SCHEDULED
-	CANCELLED
-	TRIGGERED
-}
-
-enum RecordingStatus {
-	SCHEDULED
-	RUNNING
-	COMPLETED
-	FAILED
-	CANCELLED
 }
 
 """
@@ -10662,8 +10412,7 @@ type ServerRuntime {
 
 """
 NoFlex's own traffic, counted where it passes through the server.
-Not counted: what ffmpeg reads itself (a live TV tuner's stream) and
-what the OS reads from network filesystems.
+Not counted: what the OS reads from network filesystems.
 """
 type ServerTraffic {
 	"""
@@ -11032,7 +10781,7 @@ A folder the server keeps something in.
 """
 enum StorageFolderKey {
 	"""
-	The database, signing key, recordings, and by default optimized
+	The database, signing key, and by default optimized
 	versions. Moved with everything in it when the server restarts.
 	"""
 	DATA
@@ -11104,7 +10853,6 @@ enum StorageLocationKind {
 	TRANSCODE_CACHE
 	IMAGE_CACHE
 	EMBED_CACHE
-	RECORDINGS
 	LIBRARY_ROOT
 }
 
@@ -11144,7 +10892,7 @@ type StreamActivity {
 	"""
 	viewer: String!
 	"""
-	The work's title; null for live TV.
+	The work's title; null when the work is gone.
 	"""
 	title: String
 	"""
@@ -11769,7 +11517,6 @@ enum TranscodeReason {
 	AUDIO_CHANNELS_NOT_SUPPORTED
 	CONTAINER_BITRATE_EXCEEDS_LIMIT
 	SUBTITLE_BURN_IN
-	LIVE_SOURCE
 	AUDIO_TRACK_CHOSEN
 }
 
@@ -11859,14 +11606,6 @@ type TrickplaySheet {
 	index: Int!
 	tileCount: Int!
 	url: String!
-}
-
-input UpdateLiveTvSourceInput {
-	name: String
-	playlistUrl: String
-	epgUrl: String
-	clearEpgUrl: Boolean
-	enabled: Boolean
 }
 
 input UpdatePhotoAlbumInput {

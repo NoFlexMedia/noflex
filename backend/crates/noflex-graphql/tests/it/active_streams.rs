@@ -13,7 +13,8 @@ use noflex_graphql::{
 use noflex_storage::{RequestUser, Storage, domain::User};
 use noflex_storage_turso::TursoStore;
 use noflex_transcoder::{
-    AudioPlan, Encoder, HlsSegmentContainer, PlaybackDecisionInfo, TranscodePlan, VideoPlan,
+    AudioPlan, Encoder, HlsSegmentContainer, PlaybackDecision, PlaybackDecisionInfo, PlaybackRoute,
+    ProbeReport, TranscodePlan, TranscodeReasons, VideoPlan,
 };
 use time::OffsetDateTime;
 
@@ -61,12 +62,22 @@ fn record(user: UserId, id: &str) -> ActiveStreamRecord {
         user_id: user,
         work_id: None,
         media_file_id: MediaFileId::new(),
-        channel_id: None,
         device: Some("Firefox".into()),
         started_at: now,
         last_active_at: now,
         position_ms: Some(1_000),
-        decision: PlaybackDecisionInfo::live(&plan, Encoder::Vaapi264, None),
+        decision: PlaybackDecisionInfo::new(
+            &ProbeReport::default(),
+            &PlaybackDecision {
+                route: PlaybackRoute::Transcoding {
+                    plan,
+                    reasons: TranscodeReasons::VideoCodecNotSupported,
+                },
+                audio_stream: None,
+            },
+            Encoder::Vaapi264,
+            None,
+        ),
         transcode: Some(TranscodeProgress {
             job_id: async_graphql::ID(id.to_string()),
             status: "running".into(),
@@ -152,7 +163,10 @@ async fn active_streams_is_admin_only_and_resolves_users() {
     assert_eq!(s["device"], "Firefox");
     assert_eq!(s["positionMs"], 1000);
     assert_eq!(s["decision"]["plan"], "TRANSCODE_VIDEO");
-    assert_eq!(s["decision"]["reasons"][0]["code"], "LIVE_SOURCE");
+    assert_eq!(
+        s["decision"]["reasons"][0]["code"],
+        "VIDEO_CODEC_NOT_SUPPORTED"
+    );
     assert_eq!(s["decision"]["encoder"], "h264_vaapi");
     assert_eq!(s["transcode"]["status"], "running");
     assert_eq!(s["transcode"]["hardware"], true);

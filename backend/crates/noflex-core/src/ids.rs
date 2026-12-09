@@ -110,20 +110,6 @@ typed_id!(
     "Identifier for one viewing in the play history."
 );
 typed_id!(
-    LiveTvSourceId,
-    "Identifier for a Live TV playlist and guide source."
-);
-typed_id!(ChannelId, "Identifier for a Live TV channel.");
-typed_id!(
-    EpgProgramId,
-    "Identifier for an electronic programme guide entry."
-);
-typed_id!(
-    RecordingScheduleId,
-    "Identifier for a DVR recording schedule."
-);
-typed_id!(RecordingId, "Identifier for a DVR recording.");
-typed_id!(
     PhotoImportId,
     "Identifier for an import into a Photos library: a Google Takeout or a server folder."
 );

@@ -9,8 +9,8 @@
   import { poll } from "$lib/ui.svelte.js";
   import { color, radius, type, weight } from "../../theme.js";
 
-  interface Props { x: number; y: number; playback: Playback; quality?: string; stats: () => PlayerStats | null; buffered: () => number; live: boolean }
-  let { x, y, playback, quality, stats, buffered, live }: Props = $props();
+  interface Props { x: number; y: number; playback: Playback; quality?: string; stats: () => PlayerStats | null; buffered: () => number }
+  let { x, y, playback, quality, stats, buffered }: Props = $props();
 
   const WIDTH = 860;
   const LABEL = 170;
@@ -29,7 +29,7 @@
 
   const rows = $derived.by(() => {
     const decision = playback.decision;
-    const list: [string, string][] = [["Mode", decision ? PLAN_LABELS[decision.plan] ?? decision.plan : live ? "Live transcode" : "—"]];
+    const list: [string, string][] = [["Mode", decision ? PLAN_LABELS[decision.plan] ?? decision.plan : "—"]];
     if (decision) {
       decision.reasons.forEach((reason, index) => list.push([index ? "" : "Why", reason.description]));
       list.push(["Container", flow(decision.source.container ?? "?", decision.target.container ?? "?")]);

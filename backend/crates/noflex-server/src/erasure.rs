@@ -98,7 +98,7 @@ impl PurgeWorker {
 /// and the configuration are nowhere in it.
 #[derive(Debug, Clone)]
 pub struct ResetPaths {
-    /// Emptied of everything: the caches, export copies and recordings.
+    /// Emptied of everything: the caches and export copies.
     pub emptied: Vec<PathBuf>,
     /// Where optimized versions go. An operator may have chosen a folder that
     /// holds their own files, so only what the worker names its files goes.
@@ -120,7 +120,6 @@ impl ResetPaths {
                 cfg.embed_dir(),
                 cfg.subtitle_dir(),
                 cfg.download_dir(),
-                cfg.recordings_dir(),
             ],
             optimized: vec![cfg.optimized_dir()],
             keys: vec![

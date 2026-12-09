@@ -499,22 +499,20 @@ class _Transport extends SignalWidget {
     if (player.isGuest.value || (_isDesktop && !compact)) {
       return const SizedBox.shrink();
     }
-    final live = getIt<PlaybackService>().current.value?.live ?? false;
     final step = getIt<PlaybackService>().skipStep.value;
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        if (!live)
-          NfIconButton(
-            glyph: SkipGlyph(
-              seconds: step,
-              forward: false,
-              size: compact ? 28 : 32,
-            ),
-            label: 'Back $step seconds',
-            size: compact ? 48 : 56,
-            onPressed: () => player.skipByStep(forward: false),
+        NfIconButton(
+          glyph: SkipGlyph(
+            seconds: step,
+            forward: false,
+            size: compact ? 28 : 32,
           ),
+          label: 'Back $step seconds',
+          size: compact ? 48 : 56,
+          onPressed: () => player.skipByStep(forward: false),
+        ),
         SizedBox(width: compact ? 22 : 18),
         NfIconButton(
           icon: player.playing.value
@@ -527,17 +525,16 @@ class _Transport extends SignalWidget {
           onPressed: player.toggle,
         ),
         SizedBox(width: compact ? 22 : 18),
-        if (!live)
-          NfIconButton(
-            glyph: SkipGlyph(
-              seconds: step,
-              forward: true,
-              size: compact ? 28 : 32,
-            ),
-            label: 'Forward $step seconds',
-            size: compact ? 48 : 56,
-            onPressed: () => player.skipByStep(forward: true),
+        NfIconButton(
+          glyph: SkipGlyph(
+            seconds: step,
+            forward: true,
+            size: compact ? 28 : 32,
           ),
+          label: 'Forward $step seconds',
+          size: compact ? 48 : 56,
+          onPressed: () => player.skipByStep(forward: true),
+        ),
       ],
     );
   }
@@ -670,25 +667,6 @@ class _Scrubber extends SignalWidget {
   Widget build(BuildContext context) {
     final length = player.duration.value;
     final position = player.position.value;
-    if (current.live) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Row(
-          children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: const BoxDecoration(
-                color: NfColors.danger,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text('LIVE', style: nfText(12, weight: 700, letterSpacing: 1)),
-          ],
-        ),
-      );
-    }
     double fraction(int ms) => length > 0 ? (ms / length).clamp(0.0, 1.0) : 0;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1119,18 +1097,16 @@ class _BottomBar extends SignalWidget {
             iconSize: 24,
             onPressed: player.toggle,
           ),
-          if (!current.live) ...[
-            NfIconButton(
-              glyph: SkipGlyph(seconds: step, forward: false),
-              label: 'Back $step seconds',
-              onPressed: () => player.skipByStep(forward: false),
-            ),
-            NfIconButton(
-              glyph: SkipGlyph(seconds: step, forward: true),
-              label: 'Forward $step seconds',
-              onPressed: () => player.skipByStep(forward: true),
-            ),
-          ],
+          NfIconButton(
+            glyph: SkipGlyph(seconds: step, forward: false),
+            label: 'Back $step seconds',
+            onPressed: () => player.skipByStep(forward: false),
+          ),
+          NfIconButton(
+            glyph: SkipGlyph(seconds: step, forward: true),
+            label: 'Forward $step seconds',
+            onPressed: () => player.skipByStep(forward: true),
+          ),
         ],
         if (player.nextUp.value != null && player.countdown.value == null)
           NfIconButton(
@@ -1140,9 +1116,7 @@ class _BottomBar extends SignalWidget {
           ),
         const SizedBox(width: 6),
         Expanded(
-          child: current.live
-              ? const SizedBox.shrink()
-              : _TimeReadout(position: position, length: length, size: 13),
+          child: _TimeReadout(position: position, length: length, size: 13),
         ),
         if (audio.length > 1)
           NfIconButton(
@@ -1221,109 +1195,104 @@ Future<void> _chooseAudio(
 }
 
 /// This device's choices for the player, as on the web's settings menu.
-Future<void> _openSettings(PlayerController player) =>
-    getIt<NavService>().openSheet<void>(
-      (context) => SignalBuilder(
-        builder: (context) {
-          final service = getIt<PlaybackService>();
-          final current = service.current.value;
-          final qualities =
-              current != null &&
-              !current.live &&
-              !player.isGuest.value &&
-              current.qualities.isNotEmpty;
-          return SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Settings', style: NfType.sectionTitle),
-                const SizedBox(height: 10),
-                AccountToggle(
-                  title: 'Keep playing in a mini player',
-                  detail: 'Leaving the player shrinks it while you browse',
-                  value: service.keepMini.value,
-                  onChanged: (value) =>
-                      unawaited(service.rememberKeepMini(value)),
-                ),
-                AccountToggle(
-                  title: 'Blurred background',
-                  detail:
-                      'The title’s art around the picture, rather than black',
-                  value: service.backdrop.value,
-                  onChanged: (value) =>
-                      unawaited(service.rememberBackdrop(value)),
-                ),
-                if (current != null && !current.live && !player.isGuest.value)
-                  const _SkipSteps(),
-                if (qualities)
-                  InkWell(
-                    borderRadius: BorderRadius.circular(NfRadii.s),
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      unawaited(_chooseQuality(player, current));
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Quality',
-                              style: nfText(14.5, weight: 550),
-                            ),
-                          ),
-                          Text(_qualityName(current), style: NfType.small),
-                          const SizedBox(width: 6),
-                          const Icon(
-                            PhosphorIconsRegular.caretRight,
-                            size: 16,
-                            color: NfColors.text3,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                if (_reportable(current))
-                  InkWell(
-                    borderRadius: BorderRadius.circular(NfRadii.s),
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      unawaited(_reportProblem(player, current!));
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Report a problem',
-                              style: nfText(14.5, weight: 550),
-                            ),
-                          ),
-                          const Icon(
-                            PhosphorIconsRegular.caretRight,
-                            size: 16,
-                            color: NfColors.text3,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
+Future<void> _openSettings(
+  PlayerController player,
+) => getIt<NavService>().openSheet<void>(
+  (context) => SignalBuilder(
+    builder: (context) {
+      final service = getIt<PlaybackService>();
+      final current = service.current.value;
+      final qualities =
+          current != null &&
+          !player.isGuest.value &&
+          current.qualities.isNotEmpty;
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Settings', style: NfType.sectionTitle),
+            const SizedBox(height: 10),
+            AccountToggle(
+              title: 'Keep playing in a mini player',
+              detail: 'Leaving the player shrinks it while you browse',
+              value: service.keepMini.value,
+              onChanged: (value) => unawaited(service.rememberKeepMini(value)),
             ),
-          );
-        },
-      ),
-    );
+            AccountToggle(
+              title: 'Blurred background',
+              detail: 'The title’s art around the picture, rather than black',
+              value: service.backdrop.value,
+              onChanged: (value) => unawaited(service.rememberBackdrop(value)),
+            ),
+            if (current != null && !player.isGuest.value) const _SkipSteps(),
+            if (qualities)
+              InkWell(
+                borderRadius: BorderRadius.circular(NfRadii.s),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  unawaited(_chooseQuality(player, current));
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Quality',
+                          style: nfText(14.5, weight: 550),
+                        ),
+                      ),
+                      Text(_qualityName(current), style: NfType.small),
+                      const SizedBox(width: 6),
+                      const Icon(
+                        PhosphorIconsRegular.caretRight,
+                        size: 16,
+                        color: NfColors.text3,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (_reportable(current))
+              InkWell(
+                borderRadius: BorderRadius.circular(NfRadii.s),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  unawaited(_reportProblem(player, current!));
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Report a problem',
+                          style: nfText(14.5, weight: 550),
+                        ),
+                      ),
+                      const Icon(
+                        PhosphorIconsRegular.caretRight,
+                        size: 16,
+                        color: NfColors.text3,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    },
+  ),
+);
 
-/// A title from the home server the viewer may report, rather than live TV
-/// or a linked server's.
+/// A title from the home server the viewer may report, rather than a linked
+/// server's.
 bool _reportable(ActivePlayback? current) {
   final work = current?.work;
   return work != null &&
-      !current!.live &&
       work.server == null &&
       getIt<ReportsService>().allowed.value &&
       const {'MOVIE', 'EPISODE'}.contains(work.kind);
@@ -1534,7 +1503,7 @@ class _InfoPanel extends SignalWidget {
           'Encoder',
           '${decision!.encoder}${decision.hardware ? ' (hardware)' : ''}',
         ),
-      if (current != null && current.session != null && !current.live)
+      if (current != null && current.session != null)
         (
           'Quality',
           [
@@ -1749,23 +1718,22 @@ class _UprightState extends State<_Upright>
                       ),
                     ),
                   ),
-                  if (!current.live)
-                    // The preview of a scrub rises over the picture rather
-                    // than pushing the page down.
-                    SizedBox(
-                      height: 28,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Positioned(
-                            left: 12,
-                            right: 12,
-                            bottom: 0,
-                            child: _Scrubber(player: player, current: current),
-                          ),
-                        ],
-                      ),
+                  // The preview of a scrub rises over the picture rather
+                  // than pushing the page down.
+                  SizedBox(
+                    height: 28,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Positioned(
+                          left: 12,
+                          right: 12,
+                          bottom: 0,
+                          child: _Scrubber(player: player, current: current),
+                        ),
+                      ],
                     ),
+                  ),
                   Expanded(
                     child: _UprightDetails(
                       player: player,
@@ -1916,13 +1884,11 @@ class _UprightChrome extends SignalWidget {
                     children: [
                       const SizedBox(width: 10),
                       Expanded(
-                        child: current.live
-                            ? const SizedBox.shrink()
-                            : _TimeReadout(
-                                position: position,
-                                length: length,
-                                size: 12,
-                              ),
+                        child: _TimeReadout(
+                          position: position,
+                          length: length,
+                          size: 12,
+                        ),
                       ),
                       if (audio.length > 1)
                         NfIconButton(
@@ -2015,7 +1981,7 @@ class _UprightDetails extends SignalWidget {
     final overview = detail?.overview ?? work?.overview;
 
     final edition = current.edition;
-    final stops = current.live ? const <Stop>[] : chapterStops(edition);
+    final stops = chapterStops(edition);
     final credits = now?.credits.value ?? const <Credit>[];
     final tabs = [
       if (work?.isEpisode ?? false) (_UprightTab.episodes, 'Episodes'),
@@ -2025,8 +1991,7 @@ class _UprightDetails extends SignalWidget {
           edition?.chapters.isNotEmpty ?? false ? 'Chapters' : 'Scenes',
         ),
       if (credits.isNotEmpty) (_UprightTab.cast, 'Cast'),
-      if (work != null && !current.live)
-        (_UprightTab.similar, 'More like this'),
+      if (work != null) (_UprightTab.similar, 'More like this'),
     ];
     final wanted = tab.value;
     final chosen = tabs.any((entry) => entry.$1 == wanted)

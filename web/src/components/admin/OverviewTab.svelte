@@ -80,7 +80,7 @@
     }
     for (const stream of transcoding) {
       if (stream.transcode?.error) out.push({ tone: "bad", icon: Play, title: `Transcode failed for ${stream.user.name}`, detail: stream.transcode.error, tab: "playback" });
-      else if (stream.transcode?.speed != null && stream.transcode.speed < 1 && stream.transcode.status === "running") out.push({ tone: "warn", icon: Play, title: `Transcode below realtime (${stream.transcode.speed.toFixed(2)}×)`, detail: `${stream.user.name} · ${stream.work?.title ?? "Live TV"} — playback will buffer.`, tab: "playback" });
+      else if (stream.transcode?.speed != null && stream.transcode.speed < 1 && stream.transcode.status === "running") out.push({ tone: "warn", icon: Play, title: `Transcode below realtime (${stream.transcode.speed.toFixed(2)}×)`, detail: `${stream.user.name} · ${stream.work?.title ?? "Unknown title"} — playback will buffer.`, tab: "playback" });
     }
     return out.sort((a, b) => (a.tone === b.tone ? 0 : a.tone === "bad" ? -1 : 1));
   });
@@ -103,7 +103,7 @@
   const BACKEND = { software: "Software", vaapi: "VAAPI", nvenc: "NVENC", qsv: "Quick Sync", amf: "AMF", videotoolbox: "VideoToolbox", mf: "Media Foundation" };
 
   function place(location) {
-    return ({ DATA: "Data folder", CACHE: "Cache folder", TRANSCODE_CACHE: "Transcode cache", IMAGE_CACHE: "Image cache", EMBED_CACHE: "Embedding cache", RECORDINGS: "Recordings folder" })[location.kind] ?? `${location.libraryName ?? "Library"} folder`;
+    return ({ DATA: "Data folder", CACHE: "Cache folder", TRANSCODE_CACHE: "Transcode cache", IMAGE_CACHE: "Image cache", EMBED_CACHE: "Embedding cache" })[location.kind] ?? `${location.libraryName ?? "Library"} folder`;
   }
 </script>
 
@@ -209,7 +209,7 @@
           {#each active.slice(0, 5) as stream (stream.id)}
             <li>
               <Avatar user={stream.user} />
-              <span class="what"><strong>{stream.work?.title ?? (stream.channelId ? "Live TV" : "Unknown title")}</strong><small>{stream.user.name}{stream.device ? ` · ${stream.device}` : ""} · started {ago(stream.startedAt)}</small></span>
+              <span class="what"><strong>{stream.work?.title ?? "Unknown title"}</strong><small>{stream.user.name}{stream.device ? ` · ${stream.device}` : ""} · started {ago(stream.startedAt)}</small></span>
               {#if stream.decision.route === "DIRECT"}
                 <Chip label="Direct" tone="success" />
               {:else}

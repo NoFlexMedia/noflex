@@ -280,8 +280,7 @@ pub struct NetworkTotals {
 }
 
 /// NoFlex's own traffic, counted where it passes through the server.
-/// Not counted: what ffmpeg reads itself (a live TV tuner's stream) and
-/// what the OS reads from network filesystems.
+/// Not counted: what the OS reads from network filesystems.
 #[derive(SimpleObject, Debug, Clone, Copy, Default)]
 pub struct ServerTraffic {
     /// Bytes over connections to the server's HTTP listener, headers
@@ -349,7 +348,6 @@ pub enum StorageLocationKind {
     TranscodeCache,
     ImageCache,
     EmbedCache,
-    Recordings,
     LibraryRoot,
 }
 

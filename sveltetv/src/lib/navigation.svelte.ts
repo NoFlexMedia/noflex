@@ -20,7 +20,6 @@ const FIXED: Record<string, Omit<Destination, "id" | "hidden">> = {
   search: { href: "/search", label: "Search", icon: "magnifying-glass" },
   discover: { href: "/discover", label: "Discover", icon: "compass" },
   collections: { href: "/collections", label: "Collections", icon: "cards-three" },
-  "live-tv": { href: "/live-tv", label: "Live TV", icon: "television" },
 };
 
 function describe(id: string): Omit<Destination, "id" | "hidden"> | null {

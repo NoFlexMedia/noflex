@@ -55,7 +55,7 @@
   let strained = $derived(pressure && pressure.overall !== "NORMAL");
 
   const RESOURCE = { CPU: "CPU", MEMORY: "Memory", DISK: "Disk", NETWORK: "Network" };
-  const KIND = { DATA: "Data", CACHE: "Cache", TRANSCODE_CACHE: "Transcode cache", IMAGE_CACHE: "Image cache", EMBED_CACHE: "Embedding cache", RECORDINGS: "Recordings", LIBRARY_ROOT: "Library" };
+  const KIND = { DATA: "Data", CACHE: "Cache", TRANSCODE_CACHE: "Transcode cache", IMAGE_CACHE: "Image cache", EMBED_CACHE: "Embedding cache", LIBRARY_ROOT: "Library" };
   const memLimit = (m) => m.cgroupLimitBytes ?? m.totalBytes;
 </script>
 
@@ -192,7 +192,7 @@
           <div><dt>Received</dt><dd>{size(traffic.clients.rxTotalBytes)}</dd></div>
           <div><dt>Plugins fetched</dt><dd>{size(traffic.plugins.rxTotalBytes)}</dd></div>
         </dl>
-        <p class="note">Counted on NoFlex's own connections, so it includes clients on this machine, such as a reverse proxy, which the interfaces above don't. A live TV tuner's stream and network-mounted libraries aren't counted.</p>
+        <p class="note">Counted on NoFlex's own connections, so it includes clients on this machine, such as a reverse proxy, which the interfaces above don't. Network-mounted libraries aren't counted.</p>
       </section>
     </div>
 

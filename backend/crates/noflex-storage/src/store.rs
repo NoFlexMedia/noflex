@@ -4,13 +4,12 @@ use std::{collections::HashMap, future::Future};
 
 use async_trait::async_trait;
 use noflex_core::{
-    AlbumCommentId, AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId,
-    DownloadedSubtitleId, EditionId, EmbeddingTarget, EpgProgramId, ExportJobId, ExternalId,
-    ImageKind, InviteId, LibraryId, LinkedServerId, LiveTvSourceId, MediaFileId, MediaRequestId,
-    NotificationId, OptimizedVersionId, PhotoClusterId, PhotoDetectionId, PhotoFolderId,
-    PhotoImportId, PlaySessionId, PlayTarget, PlaylistId, ProblemReportId, RecordingId,
-    RecordingScheduleId, Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId,
-    WatchRoomId, WorkId, WorkKind,
+    AlbumCommentId, AlbumId, ApiKeyId, CollectionId, DeviceCodeId, DeviceId, DownloadedSubtitleId,
+    EditionId, EmbeddingTarget, ExportJobId, ExternalId, ImageKind, InviteId, LibraryId,
+    LinkedServerId, MediaFileId, MediaRequestId, NotificationId, OptimizedVersionId,
+    PhotoClusterId, PhotoDetectionId, PhotoFolderId, PhotoImportId, PlaySessionId, PlayTarget,
+    PlaylistId, ProblemReportId, Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget,
+    UserId, WatchRoomId, WorkId, WorkKind,
 };
 use time::OffsetDateTime;
 use tokio::io::AsyncWrite;
@@ -19,14 +18,13 @@ use crate::{
     domain::{
         AccountPurge, ActivityEntry, ActivityKind, ApiKey, AudioPrints, BookGroup, ChaptersSource,
         Collection, ContentCategoryCount, Device, DeviceCode, DeviceSeriesSubscription,
-        DownloadedSubtitle, Edition, EditionBook, EmbeddingEndpoint, EmbeddingModel, EpgProgram,
+        DownloadedSubtitle, Edition, EditionBook, EmbeddingEndpoint, EmbeddingModel,
         EpisodeAudioPrints, ExportFormat, ExportJob, ExportJobStatus, ExternalIdentity,
         HistoryPage, Image, ImageSource, ImageTarget, InferenceDevice, Invite, Library,
-        LinkedServer, LiveTvChannel, LiveTvSource, LocalEmbeddingModel, MediaFile,
-        OptimizedVersion, OptimizedVersionStats, OptimizedVersionStatus, PlaySession, Playlist,
-        PluginCollectionSync, PluginDataRemoval, PluginKvApply, PluginKvEntry, PluginKvOp,
-        PluginKvScope, PluginKvUsage, PluginOverrideRow, PluginSettingWrite, PluginTaskPayload,
-        PluginTaskState, PluginWebhook, ProviderTag, Recording, RecordingSchedule, RecordingStatus,
+        LinkedServer, LocalEmbeddingModel, MediaFile, OptimizedVersion, OptimizedVersionStats,
+        OptimizedVersionStatus, PlaySession, Playlist, PluginCollectionSync, PluginDataRemoval,
+        PluginKvApply, PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage, PluginOverrideRow,
+        PluginSettingWrite, PluginTaskPayload, PluginTaskState, PluginWebhook, ProviderTag,
         RefreshTokenLookup, ScanEvent, SegmentFetch, ServerReset, Session, SmartTranscodeMark,
         SmartTranscodeOutcome, SmartTranscodingSettings, SourceTag, Tag, TagAssignment,
         TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData, UserPluginSecret,
@@ -3025,131 +3023,6 @@ pub trait Storage: Send + Sync + 'static {
         id: PlaylistId,
         items: &[PlayTarget],
     ) -> StorageResult<()>;
-
-    // ---- Live TV / DVR --------------------------------------------------
-    async fn upsert_live_tv_source(&self, source: &LiveTvSource) -> StorageResult<()>;
-    async fn get_live_tv_source(&self, id: LiveTvSourceId) -> StorageResult<Option<LiveTvSource>>;
-    async fn list_live_tv_sources(&self) -> StorageResult<Vec<LiveTvSource>>;
-    async fn delete_live_tv_source(&self, id: LiveTvSourceId) -> StorageResult<()>;
-    /// Atomically replaces `source`'s lineup and guide with one fetched
-    /// snapshot. Channels are matched by `(source, external_id)` and keep
-    /// their stored id; channels absent from `channels` are disabled, not
-    /// deleted. Programs are matched by `(channel, external_id,
-    /// start_at)`; every guide row of the source absent from `programs` is
-    /// deleted. Each program's `channel_id` must be the id of an entry in
-    /// `channels`, else [`StorageError::InvalidInput`]. Sets
-    /// `last_refresh_at` and clears `last_error`; an unknown source is
-    /// [`StorageError::NotFound`].
-    async fn apply_live_tv_refresh(
-        &self,
-        source: LiveTvSourceId,
-        channels: &[LiveTvChannel],
-        programs: &[EpgProgram],
-        refreshed_at: OffsetDateTime,
-    ) -> StorageResult<()>;
-    /// Records a failed refresh attempt on `source`. Ignored when the
-    /// source is unknown or already records a later attempt.
-    async fn record_live_tv_refresh_error(
-        &self,
-        source: LiveTvSourceId,
-        error: &str,
-        attempted_at: OffsetDateTime,
-    ) -> StorageResult<()>;
-    async fn get_live_tv_channel(&self, id: ChannelId) -> StorageResult<Option<LiveTvChannel>>;
-    /// Enabled channels, optionally of one source, keyset-paginated by id.
-    /// `limit` is clamped to `1..=ITEM_PAGE_MAX`; a malformed cursor is
-    /// [`StorageError::InvalidInput`].
-    async fn list_live_tv_channels(
-        &self,
-        source: Option<LiveTvSourceId>,
-        limit: u32,
-        cursor: Option<PageCursor>,
-    ) -> StorageResult<ItemPage<LiveTvChannel>>;
-    /// Keyset page of programs on any of `channels` overlapping
-    /// `[start, end)`, ordered by `(start_at, id)` across all channels.
-    /// Duplicate and unknown channel ids are ignored; `limit` is raised
-    /// to at least one. A malformed cursor is
-    /// [`StorageError::InvalidInput`](crate::StorageError::InvalidInput).
-    async fn list_live_tv_guide(
-        &self,
-        channels: &[ChannelId],
-        start: OffsetDateTime,
-        end: OffsetDateTime,
-        limit: u32,
-        cursor: Option<PageCursor>,
-    ) -> StorageResult<ItemPage<EpgProgram>>;
-    async fn get_epg_program(&self, id: EpgProgramId) -> StorageResult<Option<EpgProgram>>;
-    async fn create_recording_schedule(&self, schedule: &RecordingSchedule) -> StorageResult<()>;
-    async fn get_recording_schedule(
-        &self,
-        id: RecordingScheduleId,
-    ) -> StorageResult<Option<RecordingSchedule>>;
-    /// An owner's schedules, newest id first. `limit` is clamped to
-    /// `1..=ITEM_PAGE_MAX`; a malformed cursor is
-    /// [`StorageError::InvalidInput`].
-    async fn list_recording_schedules(
-        &self,
-        owner: UserId,
-        limit: u32,
-        cursor: Option<PageCursor>,
-    ) -> StorageResult<ItemPage<RecordingSchedule>>;
-    /// Cancels an owner's schedule: a `Scheduled` one directly, a
-    /// `Triggered` one by cancelling its `Running` recording at `now`.
-    /// Returns the updated schedule, or `None` when the schedule is
-    /// missing, owned by someone else, or has nothing left to cancel.
-    async fn cancel_recording_schedule(
-        &self,
-        id: RecordingScheduleId,
-        owner: UserId,
-        now: OffsetDateTime,
-    ) -> StorageResult<Option<RecordingSchedule>>;
-    /// Atomically moves the earliest-starting `Scheduled` schedule whose
-    /// `start_at - padding_before_secs <= now` to `Triggered` and creates its
-    /// `Running` recording with `started_at = now`. Each schedule is
-    /// claimed at most once; `None` when nothing is due.
-    async fn claim_due_recording(
-        &self,
-        now: OffsetDateTime,
-    ) -> StorageResult<Option<(RecordingSchedule, Recording)>>;
-    async fn get_recording(&self, id: RecordingId) -> StorageResult<Option<Recording>>;
-    async fn recording_for_schedule(
-        &self,
-        schedule: RecordingScheduleId,
-    ) -> StorageResult<Option<Recording>>;
-    /// An owner's recordings, newest id first. `limit` is clamped to
-    /// `1..=ITEM_PAGE_MAX`; a malformed cursor is
-    /// [`StorageError::InvalidInput`].
-    async fn list_recordings(
-        &self,
-        owner: UserId,
-        limit: u32,
-        cursor: Option<PageCursor>,
-    ) -> StorageResult<ItemPage<Recording>>;
-    /// Moves a `Running` recording to `status`, which must be `Completed`
-    /// or `Failed` (else [`StorageError::InvalidInput`]), stamping
-    /// `completed_at = at`. `true` iff this call made the transition;
-    /// `false` when the recording is missing or already terminal (e.g. a
-    /// concurrent cancellation won).
-    async fn finish_recording(
-        &self,
-        id: RecordingId,
-        status: RecordingStatus,
-        path: Option<&str>,
-        error: Option<&str>,
-        size_bytes: Option<u64>,
-        at: OffsetDateTime,
-    ) -> StorageResult<bool>;
-    /// Deletes an owner's finished recording row (not its file) and
-    /// returns it. `None` when missing or owned by someone else; a
-    /// `Scheduled` or `Running` recording is a [`StorageError::Conflict`].
-    async fn delete_recording(
-        &self,
-        id: RecordingId,
-        owner: UserId,
-    ) -> StorageResult<Option<Recording>>;
-    /// Marks every `Running` recording `Failed` with `error` at `at`;
-    /// returns how many changed. For startup recovery after a crash.
-    async fn fail_running_recordings(&self, at: OffsetDateTime, error: &str) -> StorageResult<u64>;
 }
 
 /// A transaction handle. Mirrors a subset of `Storage`'s mutation methods so

@@ -15,7 +15,6 @@
 
 pub mod artwork_candidates;
 pub mod attributions;
-pub mod channel_logos;
 pub mod cli;
 pub mod config;
 pub mod database_encryption;
@@ -31,8 +30,6 @@ pub mod graphql_ws;
 pub mod hwaccel;
 pub mod images;
 pub mod library_watchers;
-pub mod live_tv;
-pub mod live_tv_runtime;
 pub mod local_network;
 pub mod metrics;
 pub mod models;

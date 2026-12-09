@@ -8,7 +8,6 @@ export interface VideoSource {
   url: string;
   /** Adaptive (server-encoded or remuxed), so it needs an HLS engine; else a plain file. */
   hls: boolean;
-  live: boolean;
   /** Index among the audio streams of a version that lists them all. */
   audioStream?: number | null;
   /**

@@ -80,8 +80,9 @@ List<ActivityEntry> activityRings({
     return detail.isEmpty ? step(run) : detail;
   }
 
-  String watchers(Iterable<StreamRow> rows) =>
-      rows.map((row) => '${row.viewer} · ${row.title ?? 'Live TV'}').join(', ');
+  String watchers(Iterable<StreamRow> rows) => rows
+      .map((row) => '${row.viewer} · ${row.title ?? 'Unknown title'}')
+      .join(', ');
   // By the job, not the route: a stream outlives ffmpeg once the output is
   // finished.
   final transcoding = streams.where((row) => row.transcoding);

@@ -37,13 +37,12 @@ pub mod work_cards;
 pub use access::{CallerSession, RequestUser};
 pub use domain::{
     ActivityEntry, ActivityKind, ArtworkPreference, BackgroundPriority, BookGroup, Chapter,
-    Collection, Edition, EpgProgram, ExportFormat, ExportJob, ExportJobStatus, HistoryPage,
-    HistoryRow, Image, ImageSource, ImageTarget, Library, LibraryConfig, LibraryKind,
-    LibraryScanStatus, LiveTvChannel, LiveTvSource, MediaFile, MediaUrlSigner, PLUGIN_KV_MAX_BYTES,
-    PLUGIN_KV_MAX_RECORDS, Playlist, PluginKvApply, PluginKvEntry, PluginKvOp, PluginKvScope,
-    PluginKvUsage, PluginTaskPayload, PluginTaskState, Recording, RecordingSchedule,
-    RecordingScheduleStatus, RecordingStatus, ScanEvent, ScanState, ScanSummary, Session, Tag,
-    TagSummary, TrickplayAsset, TrickplayChapterCue, TrickplaySheet, User, UserData, Work,
+    Collection, Edition, ExportFormat, ExportJob, ExportJobStatus, HistoryPage, HistoryRow, Image,
+    ImageSource, ImageTarget, Library, LibraryConfig, LibraryKind, LibraryScanStatus, MediaFile,
+    MediaUrlSigner, PLUGIN_KV_MAX_BYTES, PLUGIN_KV_MAX_RECORDS, Playlist, PluginKvApply,
+    PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage, PluginTaskPayload, PluginTaskState,
+    ScanEvent, ScanState, ScanSummary, Session, Tag, TagSummary, TrickplayAsset,
+    TrickplayChapterCue, TrickplaySheet, User, UserData, Work,
 };
 pub use error::{StorageError, StorageResult};
 pub use indexing::{IndexingProgress, IndexingStage};

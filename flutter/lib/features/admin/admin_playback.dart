@@ -408,9 +408,7 @@ class _StreamCard extends StatelessWidget {
         const Duration(minutes: 1);
     final name = stream.user.name;
     final isTranscode = decision.route == GPlaybackRouteKind.TRANSCODE;
-    final title =
-        work?.title ??
-        (stream.channelId != null ? 'Live TV channel' : 'Unknown title');
+    final title = work?.title ?? 'Unknown title';
     return NfPanel(
       padding: const EdgeInsets.all(16),
       child: AdminStack(

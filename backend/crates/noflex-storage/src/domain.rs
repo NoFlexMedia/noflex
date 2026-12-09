@@ -7,11 +7,11 @@
 use async_graphql::{Enum, SimpleObject, connection::Connection};
 pub use noflex_core::events::PluginEventId;
 use noflex_core::{
-    ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId, DownloadedSubtitleId, EditionId,
-    EpgProgramId, ExportJobId, ExternalId, ExternalIdView, IdScope, IdSubject, ImageKind, InviteId,
-    LibraryId, LinkedServerId, LiveTvSourceId, MediaFileId, MetadataStatus, OptimizedVersionId,
-    PlaySessionId, PlayTargetKind, PlaylistId, RecordingId, RecordingScheduleId, SessionId,
-    SubtitleCodec, TagId, TagTarget, UserId, VideoCodec, WatchRoomId, WorkField, WorkId, WorkKind,
+    ApiKeyId, CollectionId, DeviceCodeId, DeviceId, DownloadedSubtitleId, EditionId, ExportJobId,
+    ExternalId, ExternalIdView, IdScope, IdSubject, ImageKind, InviteId, LibraryId, LinkedServerId,
+    MediaFileId, MetadataStatus, OptimizedVersionId, PlaySessionId, PlayTargetKind, PlaylistId,
+    SessionId, SubtitleCodec, TagId, TagTarget, UserId, VideoCodec, WatchRoomId, WorkField, WorkId,
+    WorkKind,
     events::{DomainEvent, EventChange},
 };
 use serde::{Deserialize, Serialize};
@@ -278,14 +278,6 @@ pub trait MediaUrlSigner: Send + Sync {
         user: UserId,
         session: Option<SessionId>,
         target: ImageTarget,
-    ) -> Result<String, String>;
-    /// Token for a Live TV channel's proxied logo, deterministic like
-    /// [`MediaUrlSigner::sign_image_token`].
-    fn sign_channel_logo_token(
-        &self,
-        user: UserId,
-        session: Option<SessionId>,
-        channel: ChannelId,
     ) -> Result<String, String>;
     /// Token for a user's picture, deterministic like
     /// [`MediaUrlSigner::sign_image_token`].
@@ -845,7 +837,7 @@ impl User {
 pub struct AccountPurge {
     /// The user, who no longer exists.
     pub user_id: UserId,
-    /// Their export copies and recordings, as stored. An export copy another
+    /// Their export copies and photos, as stored. An export copy another
     /// user's job shares is still theirs, and stays.
     pub files: Vec<String>,
     pub requested_at: OffsetDateTime,
@@ -3980,20 +3972,6 @@ impl Playlist {
     }
 }
 
-/// An administrator-configured M3U playlist and optional XMLTV guide.
-#[derive(Debug, Clone, Serialize, Deserialize, SimpleObject)]
-pub struct LiveTvSource {
-    pub id: LiveTvSourceId,
-    pub name: String,
-    pub enabled: bool,
-    pub last_refresh_at: Option<OffsetDateTime>,
-    pub last_error: Option<String>,
-    #[graphql(skip)]
-    pub playlist_url: String,
-    #[graphql(skip)]
-    pub epg_url: Option<String>,
-}
-
 /// One admin-set dispatch priority, persisted so it survives restarts.
 /// `hook`/`work_kind` are the manifest's kebab-case spellings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4014,111 +3992,6 @@ pub struct PluginSettingWrite {
     pub value: Option<String>,
     /// Whether the value is a secret, which is kept apart and never listed.
     pub secret: bool,
-}
-
-/// A channel discovered from a Live TV source.
-#[derive(Debug, Clone, Serialize, Deserialize, SimpleObject)]
-#[graphql(complex)]
-pub struct LiveTvChannel {
-    pub id: ChannelId,
-    pub source_id: LiveTvSourceId,
-    pub external_id: String,
-    pub name: String,
-    pub number: Option<String>,
-    /// The playlist's `tvg-logo`, fetched server-side; clients get the
-    /// same-origin proxy URL from `logoUrl` instead.
-    #[graphql(skip)]
-    pub logo_url: Option<String>,
-    pub group: Option<String>,
-    pub enabled: bool,
-    #[graphql(skip)]
-    pub stream_url: String,
-}
-
-#[async_graphql::ComplexObject]
-impl LiveTvChannel {
-    /// Same-origin URL of the channel's logo (proxied and cached by the
-    /// server, so the strict image CSP allows it); null without a logo.
-    #[graphql(name = "logoUrl")]
-    async fn logo_proxy_url(
-        &self,
-        ctx: &async_graphql::Context<'_>,
-    ) -> async_graphql::Result<Option<String>> {
-        if self.logo_url.is_none() {
-            return Ok(None);
-        }
-        let path = format!("/live-tv/channels/{}/logo", self.id);
-        let Some(signer) = ctx.data_opt::<std::sync::Arc<dyn MediaUrlSigner>>() else {
-            return Ok(Some(path));
-        };
-        let user = crate::access::request_user(ctx)?;
-        let token = signer
-            .sign_channel_logo_token(user.user_id, crate::access::caller_session(ctx), self.id)
-            .map_err(async_graphql::Error::new)?;
-        Ok(Some(format!("{path}?token={}", percent_encode(&token))))
-    }
-}
-
-/// One bounded electronic programme guide entry.
-#[derive(Debug, Clone, Serialize, Deserialize, SimpleObject)]
-pub struct EpgProgram {
-    pub id: EpgProgramId,
-    pub channel_id: ChannelId,
-    pub external_id: String,
-    pub title: String,
-    pub subtitle: Option<String>,
-    pub description: Option<String>,
-    pub category: Option<String>,
-    pub start_at: OffsetDateTime,
-    pub end_at: OffsetDateTime,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Enum)]
-pub enum RecordingScheduleStatus {
-    Scheduled,
-    Cancelled,
-    Triggered,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, SimpleObject)]
-pub struct RecordingSchedule {
-    pub id: RecordingScheduleId,
-    pub owner_id: UserId,
-    pub channel_id: ChannelId,
-    pub program_id: Option<EpgProgramId>,
-    pub start_at: OffsetDateTime,
-    pub end_at: OffsetDateTime,
-    pub padding_before_secs: u32,
-    pub padding_after_secs: u32,
-    pub status: RecordingScheduleStatus,
-    pub created_at: OffsetDateTime,
-    pub updated_at: OffsetDateTime,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Enum)]
-pub enum RecordingStatus {
-    Scheduled,
-    Running,
-    Completed,
-    Failed,
-    Cancelled,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, SimpleObject)]
-pub struct Recording {
-    pub id: RecordingId,
-    pub schedule_id: Option<RecordingScheduleId>,
-    pub owner_id: UserId,
-    pub channel_id: Option<ChannelId>,
-    pub status: RecordingStatus,
-    #[graphql(skip)]
-    pub path: Option<String>,
-    pub error: Option<String>,
-    pub size_bytes: Option<u64>,
-    pub started_at: Option<OffsetDateTime>,
-    pub completed_at: Option<OffsetDateTime>,
-    pub created_at: OffsetDateTime,
-    pub updated_at: OffsetDateTime,
 }
 
 #[cfg(test)]

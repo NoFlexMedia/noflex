@@ -70,7 +70,7 @@
   let video = $state();
   let hls = null;
   let alternate = null;
-  // Only prepared versions offer these: a live transcode carries one track.
+  // Only prepared versions offer these: a transcode carries one track.
   let audioTracks = $state([]);
   let audioTrack = $state(-1);
   /** The file's own audio streams; any other than what's playing comes in a new session. */
@@ -191,19 +191,17 @@
   let edition = $derived(playback.edition);
   let trick = $derived(edition?.trickplay);
   let chapters = $derived(edition?.trickplay?.chapterCues?.length ? edition.trickplay.chapterCues : edition?.chapters ?? []);
-  let live = $derived(playback.live || !playback.workId);
   let speed = $state(1);
   // While paused the end slips later as time passes, so the estimate follows
   // the clock as well as the position.
   let clock = $state(Date.now());
   $effect(() => {
-    if (live) return;
     const tick = setInterval(() => (clock = Date.now()), 15_000);
     return () => clearInterval(tick);
   });
   let ends = $derived.by(() => {
     clock;
-    return live || !duration ? "" : endsAt((duration - current) * 1000, Date.now(), speed);
+    return !duration ? "" : endsAt((duration - current) * 1000, Date.now(), speed);
   });
   let isGuest = $derived(playback.room && !playback.room.isHost);
   // A transcode's time zero is `startPositionMs` into the source; everything
@@ -227,9 +225,7 @@
   let skipStep = $state(readSkipStep());
   // The title's art, blurred, where the picture leaves bars; off for pure black.
   let backdrop = $state(readBackdrop());
-  // Live sessions started elsewhere may only carry the job id, which is
-  // the session id on the transcode route.
-  let sessionId = $derived(playback.sessionId ?? playback.jobId);
+  let sessionId = $derived(playback.sessionId);
   let choice = $derived(playback.quality ?? { kind: "original" });
   // One per title, so leaving the original holds across the sessions Auto opens.
   let auto = $derived.by(() => { playback.mediaFileId; return new AutoQuality(); });
@@ -277,7 +273,7 @@
   }
 
   async function report(state) {
-    if (!playback.workId || live || restarting != null) return;
+    if (!playback.workId || restarting != null) return;
     const workId = playback.workId;
     try {
       const data = await request(new ReportProgressStore(), { id: workId, position: positionMs(), state });
@@ -309,7 +305,7 @@
         // A linear transcode's playlist grows as it encodes, which hls.js would take for a
         // live stream and join at the edge; its time zero is the offset, so this is where to start.
         const start = Math.max(0, (playback.resumeMs ?? 0) / 1000 - offset);
-        hls = new Hls(hlsOptions(live ? undefined : start));
+        hls = new Hls(hlsOptions(start));
         hls.loadSource(url);
         hls.attachMedia(video);
         // AirPlay sends the target to fetch the stream itself, and Safari offers that for a
@@ -378,7 +374,7 @@
   });
 
   $effect(() => {
-    if (!playback.work || live) return;
+    if (!playback.work) return;
     let stale = false;
     nextSibling(playback.work).then((item) => { if (!stale) next = item; });
     return () => { stale = true; };
@@ -638,7 +634,7 @@
 
   function pageExit(event) {
     if (event.persisted || finalized) return;
-    if (playback.workId && !live) reportOnExit(new ReportProgressStore(), { id: playback.workId, position: positionMs(), state: "STOPPED" });
+    if (playback.workId) reportOnExit(new ReportProgressStore(), { id: playback.workId, position: positionMs(), state: "STOPPED" });
     if (sessionId) reportOnExit(new StopPlaybackStore(), { session: sessionId });
   }
 
@@ -680,7 +676,7 @@
   }
   function onEnded() {
     // The server infers completion from progress, but only with a known runtime.
-    if (playback.workId && !live) {
+    if (playback.workId) {
       const workId = playback.workId;
       request(new MarkPlayedStore(), { id: workId }).then((data) => writeUserData(workId, data.markPlayed)).catch(() => {});
     }
@@ -695,7 +691,7 @@
     if (feedback) pulse(video.paused ? Pause : Play);
   }
   function seekTo(seconds) {
-    if (!video || isGuest || live) return;
+    if (!video || isGuest) return;
     seekMedia(seconds);
   }
   // Within what the transcoder has produced (plus a little it will reach
@@ -726,7 +722,7 @@
   }
   /** The viewer's own skips, which the seek bubble counts; a seek from anywhere else goes through `seekTo`. */
   function skip(seconds, feedback = true) {
-    if (!video || isGuest || live) return;
+    if (!video || isGuest) return;
     seekTo(mediaTime() + seconds);
     seekBubble.add(seconds);
     // The scrubber has to be up for the bubble to be seen; the idle timer outlasts the run.
@@ -788,7 +784,7 @@
     const rect = stage.getBoundingClientRect();
     const side = event.clientX - rect.left < rect.width / 2 ? -1 : 1;
     const streak = taps && taps.side === side && event.timeStamp - taps.at < (taps.total ? 2 * TAP_GAP : TAP_GAP);
-    if (!streak || live || isGuest) {
+    if (!streak || isGuest) {
       taps = { side, at: event.timeStamp, total: 0 };
       if (chromeVisible) hideChrome(); else showChrome();
       return;
@@ -832,7 +828,7 @@
   let audioOptions = $derived(
     audioTracks.length > 1
       ? audioTracks.map((track) => ({ value: track.id, label: track.label, hint: undefined }))
-      : !live && !isGuest ? audioChoices(audioStreams).map((choice) => ({ ...choice, value: Number(choice.value) })) : [],
+      : !isGuest ? audioChoices(audioStreams).map((choice) => ({ ...choice, value: Number(choice.value) })) : [],
   );
   let audioPlaying = $derived(audioTracks.length > 1 ? audioTrack : playback.audioStream ?? Math.max(0, audioStreams.findIndex((stream) => stream.default)));
 
@@ -910,7 +906,7 @@
   }
   // Auto moves between the original and the ladder; along the ladder, hls.js adapts.
   $effect(() => {
-    if (choice.kind !== "auto" || live || playback.room) return;
+    if (choice.kind !== "auto" || playback.room) return;
     return poll(() => {
       if (switching || restarting != null || !video || video.paused) return;
       // Once the original has been left, a session that still isn't a ladder had none to give.
@@ -1050,7 +1046,7 @@
 
   // ---- chapters -----------------------------------------------------------
   const STOP_WIDTH = 208;
-  let stops = $derived(live ? [] : chapterStops(chapters, !!trick?.sheets?.length, edition?.runtimeMs));
+  let stops = $derived(chapterStops(chapters, !!trick?.sheets?.length, edition?.runtimeMs));
   let stripOpen = $state(false);
   let strip = $state();
   let currentStop = $derived(stops.reduce((found, stop, index) => (stop.positionMs <= current * 1000 ? index : found), 0));
@@ -1143,7 +1139,7 @@
       stop: () => { void close(); },
       finish,
       state: () => {
-        if (!playback.workId || live) return null;
+        if (!playback.workId) return null;
         return { workId: playback.workId, state: waiting ? "BUFFERING" : paused ? "PAUSED" : "PLAYING", positionMs: positionMs(), durationMs: duration > 0 ? Math.round(duration * 1000) : null };
       },
     };
@@ -1189,7 +1185,7 @@
   <aside class="info" aria-label="Playback info">
     <div class="info-head"><strong>Playback info</strong><button class="ctl small" aria-label="Close playback info" onclick={() => (infoOpen = false)}><X size={16} /></button></div>
     <dl>
-      <dt>Mode</dt><dd>{decision ? PLAN_LABELS[decision.plan] ?? decision.plan : live ? "Live transcode" : "—"}</dd>
+      <dt>Mode</dt><dd>{decision ? PLAN_LABELS[decision.plan] ?? decision.plan  : "—"}</dd>
       {#if decision?.reasons?.length}<dt>Why</dt><dd><ul>{#each decision.reasons as reason (reason.code)}<li>{reason.description}</li>{/each}</ul></dd>{/if}
       {#if decision}
         <dt>Container</dt><dd>{flow(decision.source.container ?? "?", decision.target.container ?? "?")}</dd>
@@ -1198,7 +1194,7 @@
         {#if decision.encoder}<dt>Encoder</dt><dd>{decision.encoder}{decision.hardware ? " (hardware)" : ""}{decision.audioEncoder ? ` · audio ${decision.audioEncoder}` : ""}{decision.tonemap ? " · HDR → SDR tonemap" : ""}</dd>{/if}
         {#if rate(decision.target.bitrateBps)}<dt>Bitrate</dt><dd>{rate(decision.target.bitrateBps)}</dd>{/if}
       {/if}
-      {#if !live}<dt>Quality</dt><dd>{choice.kind === "auto" ? "Auto" : choice.kind === "original" ? "Original" : "Pinned"}{stepName ? ` · ${stepName}${level?.bitrate ? ` at ${megabits(level.bitrate)}` : ""}` : ""}</dd>{/if}
+      <dt>Quality</dt><dd>{choice.kind === "auto" ? "Auto" : choice.kind === "original" ? "Original" : "Pinned"}{stepName ? ` · ${stepName}${level?.bitrate ? ` at ${megabits(level.bitrate)}` : ""}` : ""}</dd>
       {#if stats}
         <dt>Decoded</dt><dd class="tabular">{stats.size}</dd>
         <dt>Dropped</dt><dd class="tabular">{stats.dropped}</dd>
@@ -1219,7 +1215,7 @@
 
 <!-- Subtitles and Settings sit in the bottom bar, or at the top of a phone's upright picture. -->
 {#snippet subtitleMenu(side)}
-  {#if !live && !isGuest}
+  {#if !isGuest}
     <Menu portal={root} {side} width={260}>
       {#snippet trigger(props)}<button {...props} class="ctl" class:on={subtitleIndex != null} aria-label="Subtitles"><Subtitles size={20} /></button>{/snippet}
       <div class="nf-menu-label">Subtitles</div>
@@ -1252,7 +1248,7 @@
         <DropdownMenu.Item class="nf-menu-item" data-current={on || undefined} onSelect={() => setQuality({ kind: "pinned", bitrateBps: quality.bitrateBps })}><span class="quality">{quality.label}<small>{megabits(quality.bitrateBps)}</small></span><Check size={17} class="tick {on ? 'on' : ''}" /></DropdownMenu.Item>
       {/each}
     {:else}
-      {#if !live && !isGuest && playback.qualities?.length}
+      {#if !isGuest && playback.qualities?.length}
         <DropdownMenu.Item class="nf-menu-item" data-opens="quality" closeOnSelect={false} onSelect={() => showSettings("quality")}>
           <SlidersHorizontal size={17} /><span>Quality</span><small>{qualityName}</small><CaretRight size={15} class="caret" />
         </DropdownMenu.Item>
@@ -1262,8 +1258,8 @@
       <MenuItem icon={backdrop ? Check : ImageSquare} onSelect={() => (backdrop = !backdrop)}>Blurred background</MenuItem>
       <MenuItem icon={miniPlayer.enabled ? Check : ArrowsInSimple} onSelect={() => setMiniPlayer(!miniPlayer.enabled)}>Keep playing when I go back</MenuItem>
       {#if canLockRotation && !rotationRefused}<MenuItem icon={rotationLocked ? Check : DeviceRotate} onSelect={toggleRotationLock}>Lock rotation</MenuItem>{/if}
-      {#if !live && canReport(playback.work, !!servers.active)}<div class="nf-menu-sep"></div><MenuItem icon={Flag} onSelect={reportHere}>Report a problem</MenuItem>{/if}
-      {#if !live && !isGuest}
+      {#if canReport(playback.work, !!servers.active)}<div class="nf-menu-sep"></div><MenuItem icon={Flag} onSelect={reportHere}>Report a problem</MenuItem>{/if}
+      {#if !isGuest}
         <div class="nf-menu-sep"></div>
         <div class="nf-menu-label">Skip by</div>
         <!-- One row, for the same reason Quality opens in place. -->
@@ -1347,14 +1343,14 @@
       </div>
     {/if}
 
-    {#if pageMode && !live}<span class="line-progress" aria-hidden="true" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
+    {#if pageMode}<span class="line-progress" aria-hidden="true" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
     {#if mini}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div class="mini-ui" class:revealed={miniHovered || miniRevealed}
         onpointerenter={(event) => { if (event.pointerType !== "touch") miniHovered = true; }}
         onpointerleave={(event) => { if (event.pointerType !== "touch") miniHovered = false; }}
         onpointerdown={miniDown} onpointermove={miniMove} onpointerup={miniUp} onpointercancel={miniCancel} onclickcapture={miniClick}>
-        {#if !live}<span class="mini-progress" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
+        <span class="mini-progress" style:width="{duration ? (current / duration) * 100 : 0}%"></span>
         <span class="grip" aria-hidden="true"></span>
         <button class="mini-btn expand" aria-label="Expand player" onclick={() => resize(false)}><CornersOut size={22} /></button>
         <div class="mini-text"><strong>{playback.title}</strong>{#if playback.subtitle}<small>{playback.subtitle}</small>{/if}</div>
@@ -1378,9 +1374,9 @@
     {#if !isGuest}
       <!-- Touch screens play, pause and skip from the middle, where thumbs are. -->
       <div class="middle chrome">
-        {#if !live}<button class="ctl" aria-label="Back {skipStep} seconds" onclick={() => skip(-skipStep, false)}><SkipIcon seconds={skipStep} back size={30} /></button>{/if}
+        <button class="ctl" aria-label="Back {skipStep} seconds" onclick={() => skip(-skipStep, false)}><SkipIcon seconds={skipStep} back size={30} /></button>
         <button class="ctl play" aria-label={paused ? "Play" : "Pause"} onclick={() => toggle(false)}>{#if waiting && !error}<span class="loader"></span>{:else if paused}<Play size={34} weight="fill" />{:else}<Pause size={34} weight="fill" />{/if}</button>
-        {#if !live}<button class="ctl" aria-label="Forward {skipStep} seconds" onclick={() => skip(skipStep, false)}><SkipIcon seconds={skipStep} size={30} /></button>{/if}
+        <button class="ctl" aria-label="Forward {skipStep} seconds" onclick={() => skip(skipStep, false)}><SkipIcon seconds={skipStep} size={30} /></button>
       </div>
     {/if}
 
@@ -1411,33 +1407,29 @@
           {/each}
         </ol>
       {/if}
-      {#if !live}
-        <div class="scrub" bind:this={bar} role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(current)} aria-valuetext={timecode(current * 1000)}
-          onpointermove={scrubMove} onpointerleave={() => { if (!scrubbing) hover = null; }} onpointerdown={scrubDown} onpointerup={scrubUp} onkeydown={scrubKey} class:active={scrubbing || hover}>
-          <div class="rail">
-            <span class="buffer" style:width="{duration ? (buffered / duration) * 100 : 0}%"></span>
-            <span class="played" style:width="{duration ? (current / duration) * 100 : 0}%"></span>
-            {#each chapters as chapter}{#if duration && chapter.positionMs > 0}<span class="tick" style:left="{(chapter.positionMs / 1000 / duration) * 100}%"></span>{/if}{/each}
-            {#if duration}{#each segments as segment, index (`${segment.kind}:${segment.startMs}:${index}`)}<span class="segment-zone" style:left="{(segment.startMs / 1000 / duration) * 100}%" style:width="{((segment.endMs - segment.startMs) / 1000 / duration) * 100}%"></span>{/each}{/if}
-            <span class="knob" class:bubble={bubble.phase === "holding"} class:settling={bubble.phase === "settling"} style:--at={duration ? (current / duration) * 100 : 0} style:--label="{labelWidth}px" aria-hidden="true"><span class="label tabular" bind:offsetWidth={labelWidth}>{bubble.label}</span></span>
-          </div>
-          {#if hover}
-            <div class="preview" style:left="clamp(90px, {hover.x}%, calc(100% - 90px))">
-              {#if preview}<span class="sprite" style:width="{preview.w}px" style:height="{preview.h}px" style:background-image="url({preview.url})" style:background-position="-{preview.x}px -{preview.y}px"></span>{/if}
-              {#if hoverChapter?.title}<small>{hoverChapter.title}</small>{/if}
-              <strong class="tabular">{timecode(hover.time * 1000)}</strong>
-            </div>
-          {/if}
+      <div class="scrub" bind:this={bar} role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(current)} aria-valuetext={timecode(current * 1000)}
+        onpointermove={scrubMove} onpointerleave={() => { if (!scrubbing) hover = null; }} onpointerdown={scrubDown} onpointerup={scrubUp} onkeydown={scrubKey} class:active={scrubbing || hover}>
+        <div class="rail">
+          <span class="buffer" style:width="{duration ? (buffered / duration) * 100 : 0}%"></span>
+          <span class="played" style:width="{duration ? (current / duration) * 100 : 0}%"></span>
+          {#each chapters as chapter}{#if duration && chapter.positionMs > 0}<span class="tick" style:left="{(chapter.positionMs / 1000 / duration) * 100}%"></span>{/if}{/each}
+          {#if duration}{#each segments as segment, index (`${segment.kind}:${segment.startMs}:${index}`)}<span class="segment-zone" style:left="{(segment.startMs / 1000 / duration) * 100}%" style:width="{((segment.endMs - segment.startMs) / 1000 / duration) * 100}%"></span>{/each}{/if}
+          <span class="knob" class:bubble={bubble.phase === "holding"} class:settling={bubble.phase === "settling"} style:--at={duration ? (current / duration) * 100 : 0} style:--label="{labelWidth}px" aria-hidden="true"><span class="label tabular" bind:offsetWidth={labelWidth}>{bubble.label}</span></span>
         </div>
-      {/if}
+        {#if hover}
+          <div class="preview" style:left="clamp(90px, {hover.x}%, calc(100% - 90px))">
+            {#if preview}<span class="sprite" style:width="{preview.w}px" style:height="{preview.h}px" style:background-image="url({preview.url})" style:background-position="-{preview.x}px -{preview.y}px"></span>{/if}
+            {#if hoverChapter?.title}<small>{hoverChapter.title}</small>{/if}
+            <strong class="tabular">{timecode(hover.time * 1000)}</strong>
+          </div>
+        {/if}
+      </div>
 
       <div class="controls">
         {#if !isGuest}
           <Tip portal={root} text={paused ? "Play" : "Pause"} hint="k">{#snippet children(props)}<button {...props} class="ctl big pointer" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={24} weight="fill" />{:else}<Pause size={24} weight="fill" />{/if}</button>{/snippet}</Tip>
-          {#if !live}
-            <Tip portal={root} text="Back {skipStep}s" hint="j">{#snippet children(props)}<button {...props} class="ctl pointer" aria-label="Back {skipStep} seconds" onclick={() => skip(-skipStep)}><SkipIcon seconds={skipStep} back /></button>{/snippet}</Tip>
-            <Tip portal={root} text="Forward {skipStep}s" hint="l">{#snippet children(props)}<button {...props} class="ctl pointer" aria-label="Forward {skipStep} seconds" onclick={() => skip(skipStep)}><SkipIcon seconds={skipStep} /></button>{/snippet}</Tip>
-          {/if}
+          <Tip portal={root} text="Back {skipStep}s" hint="j">{#snippet children(props)}<button {...props} class="ctl pointer" aria-label="Back {skipStep} seconds" onclick={() => skip(-skipStep)}><SkipIcon seconds={skipStep} back /></button>{/snippet}</Tip>
+          <Tip portal={root} text="Forward {skipStep}s" hint="l">{#snippet children(props)}<button {...props} class="ctl pointer" aria-label="Forward {skipStep} seconds" onclick={() => skip(skipStep)}><SkipIcon seconds={skipStep} /></button>{/snippet}</Tip>
           {#if next}<Tip portal={root} text="Next: {next.title}" hint="n">{#snippet children(props)}<button {...props} class="ctl" aria-label="Next" onclick={playNext}><SkipForward size={20} /></button>{/snippet}</Tip>{/if}
         {/if}
         <div class="volume">
@@ -1447,7 +1439,7 @@
             <Slider.Thumb index={0} class="vol-thumb" />
           </Slider.Root>
         </div>
-        <span class="time tabular">{#if live}<span class="on-air"><span class="dot live"></span>LIVE</span>{:else}{timecode(current * 1000)} <span>/ {timecode(duration * 1000)}</span>{#if ends}<span class="ends">{ends}</span>{/if}{/if}</span>
+        <span class="time tabular">{timecode(current * 1000)} <span>/ {timecode(duration * 1000)}</span>{#if ends}<span class="ends">{ends}</span>{/if}</span>
         <span class="spacer"></span>
         {#if stops.length && !pageMode}
           <Tip portal={root} text={chapters.length ? "Chapters" : "Scenes"} hint="c">{#snippet children(props)}<button {...props} class="ctl" class:on={stripOpen} aria-label={chapters.length ? "Chapters" : "Scenes"} aria-expanded={stripOpen} onclick={() => (stripOpen = !stripOpen)}><Stack size={20} /></button>{/snippet}</Tip>
@@ -1475,7 +1467,7 @@
       <PlayerDetails work={playback.work} title={playback.title} subtitle={playback.subtitle} onplay={playEpisode} {stops} scenes={!chapters.length} playingStop={currentStop} thumbAt={sprite} onseek={(stop) => seekTo(stop.positionMs / 1000)} onopen={openFromDetails} />
     </div>
   {/if}
-  {#if playback.mediaFileId && !live}
+  {#if playback.mediaFileId}
     <ReportDialog portal={root} />
     <SubtitleSearch bind:open={searchingSubtitles} mediaFileId={playback.mediaFileId} portal={root} onpick={useDownloadedSubtitle} />
   {/if}
@@ -1590,7 +1582,6 @@
   .time { margin-left: 8px; font-size: 0.9rem; font-weight: 550; }
   .time span { color: rgb(255 255 255 / 0.55); }
   .time .ends { margin-left: 12px; }
-  .on-air { display: inline-flex; align-items: center; gap: 8px; color: #fff !important; font-weight: 700; letter-spacing: 0.08em; font-size: 0.78rem; }
 
   .skip-offer { position: absolute; z-index: 3; right: clamp(16px, 3vw, 36px); bottom: 130px; display: inline-flex; align-items: center; gap: 9px; height: 46px; padding: 0 20px; border-radius: 12px; background: rgb(20 20 24 / 0.7); backdrop-filter: blur(16px); border: 1px solid rgb(255 255 255 / 0.25); font-weight: 650; animation: slide-in 420ms var(--ease-spring); transition: background var(--t); }
   .skip-offer:hover { background: #fff; color: #000; }

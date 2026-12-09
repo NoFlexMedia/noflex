@@ -1691,31 +1691,6 @@ async fn a_cancelled_start_gives_back_its_transcode_slot() {
     stop_and_wait(&service, &transcoder, user, &job_id).await;
 }
 
-#[tokio::test]
-async fn live_start_refuses_non_http_inputs() {
-    let (store, _edition, user) = seed_store().await;
-    let ffmpeg_dir = temp_dir("live-scheme-ffmpeg");
-    let transcoder = Arc::new(FfmpegJobManager::new(
-        make_mock_ffmpeg(&ffmpeg_dir),
-        ffmpeg_dir.join("cache"),
-    ));
-    let service = session_service(&store, &transcoder);
-    for bad in ["file:///etc/passwd", "concat:/a|/b", "/srv/tv.ts"] {
-        let err = service
-            .start_live(user, noflex_core::ChannelId::new(), bad)
-            .await
-            .expect_err(bad);
-        let noflex_graphql::PlaybackError::Internal(cause) = err else {
-            panic!("{bad}: {err:?}");
-        };
-        assert!(
-            cause.to_string().contains("http or https"),
-            "{bad}: {cause}"
-        );
-    }
-    assert!(service.active_streams().await.expect("streams").is_empty());
-}
-
 // ---- on-demand sessions ---------------------------------------------------
 
 /// The source time of the first frame `segment` holds, read back through

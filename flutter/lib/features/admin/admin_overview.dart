@@ -311,11 +311,7 @@ class _OverviewSectionState extends State<OverviewSection> {
                   children: [
                     for (final stream in streams.take(5))
                       AccountRow(
-                        title:
-                            stream.work?.title ??
-                            (stream.channelId != null
-                                ? 'Live TV'
-                                : 'Unknown title'),
+                        title: stream.work?.title ?? 'Unknown title',
                         detail: [
                           stream.user.name,
                           if (stream.device != null) stream.device!,

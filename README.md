@@ -2,7 +2,7 @@
 
 _Your media, your server_
 
-NoFlex is a self-hosted media server for movies, shows, music, live TV and photos, written from scratch in Rust.
+NoFlex is a self-hosted media server for movies, shows, music and photos, written from scratch in Rust.
 
 **[noflex.dev](https://noflex.dev)** · [Get NoFlex](https://noflex.dev/download) · [Support](https://noflex.dev/support)
 
@@ -46,7 +46,6 @@ NoFlex is a self-hosted media server for movies, shows, music, live TV and photo
 - **Every screen:** a web client built into the server, one Flutter app for phones, tablets, foldables and desktops, and one [Svelte TV app](sveltetv/) with sideload previews for Android TV, compatible Fire OS devices, LG webOS and Samsung Tizen. [noflex.dev](https://noflex.dev/#apps) lists where each app stands.
 - **NoFlex Connect:** send a title to the TV and steer it from your phone, plus AirPlay and Google Cast from the browser (Cast is untested on real devices).
 - **Shared devices:** "Who's watching?" profiles, PINs enforced by the server, and QR-code sign-in on TVs.
-- **Live TV and DVR** from M3U and XMLTV sources.
 - **HDR10, HDR10+, HLG and Dolby Vision,** tone-mapped on the GPU where a screen can't show them.
 - **Skip intros, recaps and credits,** found from the audio a show's episodes share, from chapter titles, and from credits on screen; skipped with one button or automatically, and correctable by hand. Up Next waits for a scene after the credits.
 - **Subtitles and audio tracks** that transcode only when they must, trickplay thumbnails, and chapters.

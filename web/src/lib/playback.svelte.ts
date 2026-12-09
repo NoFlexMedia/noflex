@@ -59,7 +59,6 @@ export interface Playback extends Session {
   resumeMs?: number;
   edition?: any;
   mediaFileId?: string;
-  live?: boolean;
   room?: { id: string; isHost: boolean } | null;
   /** Index among the file's audio streams, for restarts and multi-track versions. */
   audioStream?: number | null;

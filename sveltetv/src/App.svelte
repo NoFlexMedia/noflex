@@ -21,7 +21,6 @@
   import Library from "$pages/Library.svelte";
   import Collections from "$pages/Collections.svelte";
   import Search from "$pages/Search.svelte";
-  import LiveTv from "$pages/LiveTv.svelte";
   import Title from "$pages/Title.svelte";
   import Account from "$pages/Account.svelte";
   import Discover from "$pages/discover/Discover.svelte";
@@ -81,7 +80,6 @@
     { path: "libraries/:id", component: Library },
     { path: "collections", component: Collections },
     { path: "search", component: Search },
-    { path: "live-tv", component: LiveTv },
     { path: "works/:id", component: Title },
     { path: "account", component: Account },
     { path: "discover", component: Discover },

@@ -25,7 +25,7 @@
   <meta name="description" content="NoFlex is software you run yourself. The apps send nothing to us, and this page explains where your data lives and who can see it." />
 </svelte:head>
 
-<Doc eyebrow="Legal" title="Privacy policy" lede="NoFlex is software you run yourself. Your library, your account and what you watch live on a server you or someone you know controls, never with us." updated="6 December 2026" {toc}>
+<Doc eyebrow="Legal" title="Privacy policy" lede="NoFlex is software you run yourself. Your library, your account and what you watch live on a server you or someone you know controls, never with us." updated="8 December 2026" {toc}>
   <h2 id="summary">The short version</h2>
   <ul>
     <li><strong>We don't collect anything through the apps.</strong> No analytics, no crash reporting, no advertising, no tracking, and no account with us.</li>
@@ -94,7 +94,6 @@
     <li><strong>OMDb:</strong> if the operator adds an OMDb API key, the server sends OMDb each title's IMDb ID with that key, along with the server's IP address, to fetch its IMDb, Rotten Tomatoes and Metacritic ratings. Nothing about you or your account is sent. <a href="https://www.omdbapi.com/legal.htm">OMDb's terms</a> apply.</li>
     <li><strong>Webhooks:</strong> events such as what's playing, including usernames and titles, go to the address the operator configured.</li>
     <li><strong>A remote embedding service:</strong> NoFlex understands searches with a model that runs on the server itself. If an operator points it at an outside service instead, synopses and the searches people type are sent there.</li>
-    <li><strong>Live TV:</strong> channel lists, programme guides and channel logos are fetched from the sources the operator adds.</li>
     <li><strong>The map in Photos:</strong> if the operator turns it on, the server fetches the map's tiles from <a href="https://openfreemap.org/">OpenFreeMap</a> for the parts of the world people look at in Places, along with the server's IP address, and keeps them for everyone. Your device loads the map from your server, and no photo, and no place a photo was taken, is sent.</li>
     <li><strong>Google Cast:</strong> if the operator turns it on, the web client loads Google's Cast software from Google when you use it in Chrome, and a Cast device you play to receives the stream's address, the title and its artwork. NoFlex's receiver also receives a limited playback token to report your place directly to your server while you watch, even after the sender disconnects; it does not receive your sign-in or refresh token. <a href="https://policies.google.com/privacy">Google's privacy policy</a> applies.</li>
   </ul>

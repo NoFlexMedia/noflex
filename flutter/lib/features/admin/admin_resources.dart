@@ -44,7 +44,6 @@ const _storageKinds = {
   'TRANSCODE_CACHE': 'Transcode cache',
   'IMAGE_CACHE': 'Image cache',
   'EMBED_CACHE': 'Embedding cache',
-  'RECORDINGS': 'Recordings',
   'LIBRARY_ROOT': 'Library',
 };
 
@@ -301,7 +300,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
                       ),
                     ]),
                     Text(
-                      "Counted on NoFlex's own connections, so it includes clients on this machine, such as a reverse proxy, which the interfaces above don't. A live TV tuner's stream and network-mounted libraries aren't counted.",
+                      "Counted on NoFlex's own connections, so it includes clients on this machine, such as a reverse proxy, which the interfaces above don't. Network-mounted libraries aren't counted.",
                       style: NfType.caption,
                     ),
                   ],

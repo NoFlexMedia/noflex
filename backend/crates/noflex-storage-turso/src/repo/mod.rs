@@ -15,7 +15,6 @@ pub(crate) mod images;
 pub(crate) mod libraries;
 pub(crate) mod library_access;
 pub(crate) mod list_works;
-pub(crate) mod live_tv;
 pub(crate) mod media_files;
 pub(crate) mod media_streams;
 pub(crate) mod multi_server;

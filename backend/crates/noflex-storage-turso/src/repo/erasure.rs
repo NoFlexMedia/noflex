@@ -67,7 +67,6 @@ pub(crate) async fn delete_account(
     let mut rows = conn
         .query(
             "SELECT output_path FROM export_jobs WHERE user_id = ?1 AND output_path IS NOT NULL \
-             UNION SELECT path FROM recordings WHERE owner_id = ?1 AND path IS NOT NULL \
              UNION SELECT m.path FROM photo_libraries pl \
                  JOIN works w ON w.library_id = pl.library_id \
                  JOIN editions e ON e.work_id = w.id \

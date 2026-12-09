@@ -40,9 +40,6 @@ import SetPlaybackSpeedArtifact, { type SetPlaybackSpeed } from '$houdini/artifa
 import SetFavoriteArtifact, { type SetFavorite } from '$houdini/artifacts/SetFavorite';
 import MarkPlayedArtifact, { type MarkPlayed } from '$houdini/artifacts/MarkPlayed';
 import MarkUnplayedArtifact, { type MarkUnplayed } from '$houdini/artifacts/MarkUnplayed';
-import LiveChannelsArtifact, { type LiveChannels } from '$houdini/artifacts/LiveChannels';
-import LiveGuideArtifact, { type LiveGuide } from '$houdini/artifacts/LiveGuide';
-import StartLiveChannelArtifact, { type StartLiveChannel } from '$houdini/artifacts/StartLiveChannel';
 import ServerActivityArtifact, { type ServerActivity } from '$houdini/artifacts/ServerActivity';
 import ServerActivityUpdatesArtifact, { type ServerActivityUpdates } from '$houdini/artifacts/ServerActivityUpdates';
 import DeviceCommandsArtifact, { type DeviceCommands } from '$houdini/artifacts/DeviceCommands';
@@ -123,9 +120,6 @@ export const SET_PLAYBACK_SPEED = document<SetPlaybackSpeed>(SetPlaybackSpeedArt
 export const SET_FAVORITE = document<SetFavorite>(SetFavoriteArtifact);
 export const MARK_PLAYED = document<MarkPlayed>(MarkPlayedArtifact);
 export const MARK_UNPLAYED = document<MarkUnplayed>(MarkUnplayedArtifact);
-export const LIVE_CHANNELS = document<LiveChannels>(LiveChannelsArtifact);
-export const LIVE_GUIDE = document<LiveGuide>(LiveGuideArtifact);
-export const START_LIVE = document<StartLiveChannel>(StartLiveChannelArtifact);
 export const SERVER_ACTIVITY = document<ServerActivity>(ServerActivityArtifact);
 export const SERVER_ACTIVITY_UPDATES = document<ServerActivityUpdates>(ServerActivityUpdatesArtifact);
 export const DEVICE_COMMANDS = document<DeviceCommands>(DeviceCommandsArtifact);

@@ -16,7 +16,7 @@ use crate::{
 /// A folder the server keeps something in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
 pub enum StorageFolderKey {
-    /// The database, signing key, recordings, and by default optimized
+    /// The database, signing key, and by default optimized
     /// versions. Moved with everything in it when the server restarts.
     Data,
     /// Artwork, search embeddings, subtitles and, by default, transcodes.

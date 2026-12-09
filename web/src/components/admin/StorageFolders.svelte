@@ -22,7 +22,7 @@
   const restartServer = new RestartServerStore();
 
   const ABOUT = {
-    DATA: { title: "Data", icon: Database, text: "The database, sign-in keys, recordings and optimized copies. Moves with everything in it." },
+    DATA: { title: "Data", icon: Database, text: "The database, sign-in keys and optimized copies. Moves with everything in it." },
     CACHE: { title: "Cache", icon: Lightning, text: "Artwork, search and subtitles. Nothing moves: it fills again as needed." },
     TRANSCODE: { title: "Transcodes", icon: FilmReel, text: "Video being converted for playback. A fast disk with room helps." },
   };

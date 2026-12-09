@@ -6,7 +6,7 @@ The server reads its settings from three layers; a later one overrides an earlie
 2. `$XDG_CONFIG_HOME/noflex/config.toml`, falling back to `~/.config/noflex/config.toml`, or the file `NOFLEX_CONFIG_FILE` names. The admin UI writes changes here.
 3. `NOFLEX_*` environment variables.
 
-Every scalar key has one variable: `NOFLEX_` and the key path upper-cased, with `.` replaced by `_` (`live_tv.recording_concurrency` is `NOFLEX_LIVE_TV_RECORDING_CONCURRENCY`). The server matches variables against an explicit table, since key names contain `_`, and ignores any `NOFLEX_*` variable not in it. Arrays and maps are TOML-only, except:
+Every scalar key has one variable: `NOFLEX_` and the key path upper-cased, with `.` replaced by `_` (`external_auth.auto_provision` is `NOFLEX_EXTERNAL_AUTH_AUTO_PROVISION`). The server matches variables against an explicit table, since key names contain `_`, and ignores any `NOFLEX_*` variable not in it. Arrays and maps are TOML-only, except:
 
 - `NOFLEX_PLUGIN_SEARCH_PATH` sets `plugin.search_path` as the platform's path list (`:`-separated, `;` on Windows).
 - `NOFLEX_LOCAL_URLS` sets `local_urls`, separated by commas or spaces.
@@ -56,10 +56,10 @@ local_urls = ["http://192.168.1.10:28793", "https://nas.lan"]
 
 | Key                        | Default                          | Description                                                                                                                                                                               |
 | -------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `data_dir`                 | `~/.local/share/noflex` on Linux | The database (`noflex.db`) and, when it's encrypted, its key (`database.key`), the session signing key (`jwt.key`), `server.id`, and `optimized/`, `recordings/`, `downloads/` and `models/`, administrators' models and the [models](#models) the server downloaded. |
+| `data_dir`                 | `~/.local/share/noflex` on Linux | The database (`noflex.db`) and, when it's encrypted, its key (`database.key`), the session signing key (`jwt.key`), `server.id`, and `optimized/`, `downloads/` and `models/`, administrators' models and the [models](#models) the server downloaded. |
 | `cache_dir`                | `~/.cache/noflex` on Linux       | Parent of the caches below, which the server rebuilds as needed. Not worth backing up.                                                                                                    |
 | `cache.transcode_dir`      | `transcode/` under `cache_dir`   | Transcode output. When set, it also holds offline copies, which otherwise go in `downloads/` under `data_dir`.                                                                            |
-| `cache.image_dir`          | `image/` under `cache_dir`       | Downloaded artwork, thumbnails, trickplay and channel logos.                                                                                                                              |
+| `cache.image_dir`          | `image/` under `cache_dir`       | Downloaded artwork, thumbnails and trickplay.                                                                                                                              |
 | `cache.embed_dir`          | `embed/` under `cache_dir`       | Search embeddings.                                                                                                                                                                        |
 | `cache.subtitle_dir`       | `subtitles/` under `cache_dir`   | Subtitles viewers downloaded from a subtitle plugin. The server never writes subtitles into the media folder.                                                                             |
 | `cache.subtitle_keep_days` | `30`                             | Days a downloaded subtitle is kept once nobody plays it (serving or burning it in counts). A sweep at startup and every six hours removes older ones, and those whose media file is gone. |
@@ -349,11 +349,3 @@ A running optimized version continues. Work someone is waiting on (searches, ide
 ### Taking turns
 
 Trickplay, episode thumbnails, film art, intro and credits detection, and plugins' media analysis each read media files whole. On a spinning disk two at once only slow each other, so they take turns, one item at a time across all of them, and none starts while a library scans: a new library's titles appear first. Episode thumbnails and film art go first, as they're quick and the first thing anyone sees; the rest alternate item by item. An optimized version starts only when none of them is waiting. Administration → Indexing shows a task waiting its turn or for a scan as *Queued*.
-
-## Live TV
-
-| Key                             | Default | Description                                                                                                                      |
-| ------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `live_tv.recording_concurrency` | `2`     | Recordings that may run at once, each an ffmpeg process. A due recording waits for a slot and records what's left of its window. |
-
-Administrators add M3U and XMLTV sources in the web client. They must be HTTP or HTTPS and may point at LAN tuners or other private addresses: the server doesn't block private ranges, so add only sources you trust it to contact. Redirects are refused, response bodies are capped, and requests time out.

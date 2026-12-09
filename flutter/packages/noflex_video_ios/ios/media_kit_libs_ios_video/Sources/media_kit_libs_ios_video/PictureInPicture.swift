@@ -14,7 +14,6 @@ struct PlaybackState {
   var canSeek = false
   /// Seconds a skip moves by: the viewer's step.
   var step = 10
-  var live = false
   var title: String?
   /// Seconds into the title, at `at` (CACurrentMediaTime).
   var position = 0.0
@@ -28,7 +27,6 @@ struct PlaybackState {
     canPause = args["canPause"] as? Bool ?? false
     canSeek = args["canSeek"] as? Bool ?? false
     step = args["step"] as? Int ?? 10
-    live = args["live"] as? Bool ?? false
     title = args["title"] as? String
     position = ((args["position"] as? NSNumber)?.doubleValue ?? 0) / 1000
     duration = ((args["duration"] as? NSNumber)?.doubleValue ?? 0) / 1000
@@ -41,7 +39,7 @@ struct PlaybackState {
     return duration > 0 ? min(moved, duration) : moved
   }
 
-  var seekable: Bool { canSeek && !live && duration > 0 }
+  var seekable: Bool { canSeek && duration > 0 }
 }
 
 /// The system's picture-in-picture for one surface, and the Now Playing it
@@ -284,14 +282,11 @@ private final class NowPlaying {
     var info: [String: Any] = [
       MPNowPlayingInfoPropertyPlaybackRate: state.playing ? 1.0 : 0.0,
       MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
-      MPNowPlayingInfoPropertyIsLiveStream: state.live,
       MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
     ]
     if let title = state.title { info[MPMediaItemPropertyTitle] = title }
-    if !state.live {
-      info[MPMediaItemPropertyPlaybackDuration] = state.duration
-      info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = state.now
-    }
+    info[MPMediaItemPropertyPlaybackDuration] = state.duration
+    info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = state.now
     Self.owner = self
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
   }

@@ -24,7 +24,6 @@ enum ShellTab { home, browse, photos, search, downloads, account }
 abstract final class NavPlace {
   static const discover = 'discover';
   static const collections = 'collections';
-  static const liveTv = 'live-tv';
   static const watchRooms = 'watch-rooms';
   static const administration = 'administration';
   static String category(String name) => 'category:$name';

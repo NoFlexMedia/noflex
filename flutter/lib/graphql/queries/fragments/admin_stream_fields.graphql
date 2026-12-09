@@ -7,7 +7,6 @@ fragment AdminStreamFields on ActiveStream {
   user { id name avatarUrl }
   work { id title kind year runtimeMs parentId }
   mediaFileId
-  channelId
   device
   startedAt
   lastActiveAt

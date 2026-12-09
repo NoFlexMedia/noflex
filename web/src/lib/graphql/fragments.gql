@@ -165,14 +165,6 @@ fragment ExportJobFields on ExportJob {
   work { title }
 }
 
-fragment LiveTvSourceFields on LiveTvSource {
-  id
-  name
-  enabled
-  lastRefreshAt
-  lastError
-}
-
 fragment ScanStatusFields on LibraryScanStatus {
   state
   startedAt

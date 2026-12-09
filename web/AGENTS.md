@@ -16,7 +16,7 @@ npm run build   # writes build/, which the next noflex-server build embeds
 ## Layout
 
 - `src/routes/` — one route per page; `+page.ts` loaders start the query so hover-preloaded links paint from the cache.
-- `src/components/` — shell, cards, rails, `Player.svelte`, and one folder per feature (`admin/`, `account/`, `books/`, `detail/`, `livetv/`, `filters/`, `onboarding/`, `reader/`).
+- `src/components/` — shell, cards, rails, `Player.svelte`, and one folder per feature (`admin/`, `account/`, `books/`, `detail/`, `filters/`, `onboarding/`, `reader/`).
 - `src/components/ui/` — bits-ui primitives in the app's styles. Use these before writing a new control.
 - `src/lib/` — session, playback and UI state, plus helpers: `ui.svelte.ts` (`toast`, `attempt`, `confirmAction`, `poll`), `graphql.ts`, `format.ts`.
 - `src/lib/graphql/*.gql` — documents shared by loaders and `lib/`. Component-only documents sit inline in `graphql(...)`.

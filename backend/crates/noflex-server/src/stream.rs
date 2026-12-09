@@ -22,13 +22,13 @@ use axum::{
 };
 use noflex_auth::{JwtConfig, Principal, issue_media_token, verify_media_token};
 use noflex_core::{
-    AudioCodec, ChannelId, DomainEvent, DomainEventBus, EditionId, MediaFileId, PlayTarget,
-    SessionId, SubtitleCodec, UserId, VideoCodec, WorkId,
+    AudioCodec, DomainEvent, DomainEventBus, EditionId, MediaFileId, PlayTarget, SessionId,
+    SubtitleCodec, UserId, VideoCodec, WorkId,
 };
 use noflex_graphql::{
     ActiveStreamRecord, PhotoPlaybackStart, PhotoViewer, PlaybackError, PlaybackProgress,
-    PlaybackRouteKind, PlaybackSession, PlaybackSessionService, PlaybackStart, PlaybackState,
-    SmartDownloadFile, StreamQuality, SubtitleDelivery, TranscodeProgress,
+    PlaybackSession, PlaybackSessionService, PlaybackStart, PlaybackState, SmartDownloadFile,
+    StreamQuality, SubtitleDelivery, TranscodeProgress,
 };
 use noflex_plugin_host::SubtitleService;
 use noflex_storage::{
@@ -36,12 +36,11 @@ use noflex_storage::{
     domain::{MediaFile, OptimizedVersion, OptimizedVersionStatus, SubtitleTrack},
 };
 use noflex_transcoder::{
-    AudioPlan, ClientCapabilities, DecideOptions, EncodedVideo, Encoder, FetchError, Fetched,
-    FfmpegJobManager, HlsSegmentContainer, HwBackend, JobHandle, JobStatus, LadderEntry,
-    PlaybackDecision, PlaybackDecisionInfo, PlaybackRoute, PlaylistType, SegmentConfig,
-    TranscodeInput, TranscodeJobRegistry, TranscodePlan, TranscodeReasons, TranscodeRequest,
-    Transcoder, VaapiTonemap, VideoPlan, decide, fit_pixels, hls::HlsVariant, hwdecode::HwDecoder,
-    optimize::version_plays, probe::ProbeReport, scaled_bitrate_kbps, subtitles,
+    ClientCapabilities, DecideOptions, EncodedVideo, Encoder, FetchError, Fetched,
+    FfmpegJobManager, HwBackend, JobHandle, JobStatus, LadderEntry, PlaybackDecision,
+    PlaybackDecisionInfo, PlaybackRoute, TranscodeInput, TranscodeJobRegistry, Transcoder,
+    VaapiTonemap, VideoPlan, decide, fit_pixels, hwdecode::HwDecoder, optimize::version_plays,
+    probe::ProbeReport, scaled_bitrate_kbps, subtitles,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -225,22 +224,6 @@ impl noflex_storage::MediaUrlSigner for JwtMediaUrlSigner {
         .map_err(|error| error.to_string())
     }
 
-    fn sign_channel_logo_token(
-        &self,
-        user: UserId,
-        session: Option<SessionId>,
-        channel: ChannelId,
-    ) -> Result<String, String> {
-        noflex_auth::issue_bucketed_media_token(
-            &self.jwt,
-            user,
-            session,
-            &channel_logo_token_target(&channel.to_string()),
-            time::OffsetDateTime::now_utc(),
-        )
-        .map_err(|error| error.to_string())
-    }
-
     fn sign_avatar_token(
         &self,
         user: UserId,
@@ -344,11 +327,6 @@ pub fn artwork_candidate_token_target(candidate: &str) -> String {
 /// Token target for a user's picture.
 pub fn avatar_token_target(user: &str) -> String {
     format!("img:avatar:{user}")
-}
-
-/// Token target for a Live TV channel's proxied logo.
-pub fn channel_logo_token_target(channel: &str) -> String {
-    format!("img:channel:{channel}")
 }
 
 /// Token target naming every image of `target`.
@@ -645,7 +623,6 @@ struct ActiveSession {
     work: Option<WorkId>,
     edition: Option<EditionId>,
     media_file: MediaFileId,
-    channel: Option<ChannelId>,
     device: Option<String>,
     started_at: OffsetDateTime,
     last_active_at: OffsetDateTime,
@@ -723,7 +700,6 @@ pub struct ServerPlaybackSessions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackJobTarget {
     Work(WorkId),
-    LiveChannel(ChannelId),
     /// A photo's video, as `viewer` may play it.
     Photo {
         work: WorkId,
@@ -1378,108 +1354,6 @@ impl ServerPlaybackSessions {
             })
             .collect())
     }
-
-    /// Start a live-channel transcode. `input` is the channel's stream
-    /// URL; anything but http(s) is refused before ffmpeg sees it.
-    pub async fn start_live(
-        &self,
-        user: UserId,
-        channel: ChannelId,
-        input: &str,
-    ) -> Result<PlaybackSession, PlaybackError> {
-        let input = TranscodeInput::url(input).map_err(|e| PlaybackError::Internal(e.into()))?;
-        let policy = self.policy_for(user).await?;
-        let reservation = self
-            .reserve_transcode(user, policy.max_concurrent_transcodes)
-            .await?;
-        // Tuner feeds are re-encoded to the ladder; their probe isn't known up
-        // front, and broadcast tops out at 1080p.
-        let ladder = pick_ladder(
-            &self.cfg.ladder,
-            VideoCodec::H264,
-            1920 * 1080,
-            policy.max_stream_bitrate_bps,
-        );
-        let (width, height) = fit_pixels(1920, 1080, ladder.max_pixels);
-        let plan = TranscodePlan {
-            segment_container: HlsSegmentContainer::Ts,
-            video: VideoPlan::Encode {
-                codec: VideoCodec::H264,
-                width,
-                height,
-                tonemap: false,
-                profile: noflex_core::VideoProfile::H264High,
-            },
-            audio: AudioPlan::Encode {
-                codec: AudioCodec::Aac,
-                channels: 2,
-            },
-        };
-        let encoder = pick_encoder(self.backend, VideoCodec::H264);
-        let encoded = EncodedVideo {
-            width: even(width),
-            height,
-            bitrate_bps: u64::from(scaled_bitrate_kbps(
-                &ladder,
-                u64::from(width) * u64::from(height),
-            )) * 1000,
-        };
-        let mut request = TranscodeRequest::new(input, "index.m3u8", plan, encoder, ladder);
-        request.reasons = TranscodeReasons::LiveSource;
-        request.segment = SegmentConfig {
-            playlist_type: PlaylistType::Live,
-            ..SegmentConfig::default()
-        };
-        request.vaapi_device = self.vaapi_device.clone();
-        request.variant = HlsVariant::for_plan(
-            &ProbeReport::default(),
-            &plan,
-            None,
-            Some(encoded),
-            "index.m3u8",
-        );
-        let media_file = MediaFileId::new();
-        let handle = self.transcoder.start_job(media_file, request).await?;
-        reservation.into_job(handle.id.clone(), PlaybackJobTarget::LiveChannel(channel));
-        let token = self.media_token(user, None, &format!("job:{}", handle.id))?;
-        let decision = PlaybackDecisionInfo::live(&plan, encoder, Some(encoded));
-        let now = OffsetDateTime::now_utc();
-        self.register(
-            handle.id.clone(),
-            ActiveSession {
-                user,
-                login: None,
-                work: None,
-                edition: None,
-                media_file,
-                channel: Some(channel),
-                device: None,
-                started_at: now,
-                last_active_at: now,
-                position_ms: None,
-                paused: false,
-                stopped: false,
-                decision: decision.clone(),
-                job: Some(handle.id.clone()),
-                photo: None,
-                hold: None,
-            },
-        )
-        .await;
-        Ok(PlaybackSession {
-            session_id: ID::from(handle.id.clone()),
-            progress_token: None,
-            route: PlaybackRouteKind::Transcode,
-            url: format!("/stream/job/{}/master.m3u8?token={token}", handle.id),
-            file_url: None,
-            job_id: Some(ID::from(handle.id)),
-            start_position_ms: 0,
-            decision,
-            subtitles: Vec::new(),
-            qualities: Vec::new(),
-            adaptive: false,
-        })
-    }
 }
 
 #[async_trait::async_trait]
@@ -1500,7 +1374,6 @@ impl PlaybackJobAuthorizer for ServerPlaybackSessions {
             return Err(StatusCode::NOT_FOUND);
         }
         match access.target {
-            PlaybackJobTarget::LiveChannel(_) => {}
             PlaybackJobTarget::Photo { work, viewer } => {
                 let allowed = match &self.photos {
                     Some(photos) => photos.allowed(viewer, work).await,
@@ -1787,7 +1660,6 @@ impl PlaybackSessionService for ServerPlaybackSessions {
                 user_id: s.user,
                 work_id: s.work,
                 media_file_id: s.media_file,
-                channel_id: s.channel,
                 device: s.device,
                 started_at: s.started_at,
                 last_active_at: s.last_active_at,

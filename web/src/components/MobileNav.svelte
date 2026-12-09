@@ -14,7 +14,7 @@
     { href: "/account", label: "You", icon: User },
   ]);
   // Labels that fit a fifth of a phone.
-  const SHORT = { "live-tv": "Live", "watch-together": "Watch" };
+  const SHORT = { "watch-together": "Watch" };
   const isActive = (href) => (href === "/" ? page.url.pathname === "/" : page.url.pathname.startsWith(href));
 </script>
 

@@ -153,7 +153,6 @@ impl ServerPlaybackSessions {
             work: None,
             edition: None,
             media_file: media.id,
-            channel: None,
             device: None,
             started_at: now,
             last_active_at: now,

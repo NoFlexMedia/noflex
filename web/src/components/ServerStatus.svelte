@@ -38,7 +38,7 @@
   });
 
   const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-  const watcher = (stream) => [stream.viewer, stream.title ?? "Live TV"].join(" · ");
+  const watcher = (stream) => [stream.viewer, stream.title ?? "Unknown title"].join(" · ");
 
   let unreachable = $derived(watching && !!activity.error);
   let status = $derived(watching && !unreachable ? activity.data?.serverActivity : null);

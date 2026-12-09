@@ -23,7 +23,7 @@ docker compose up -d
 | Volume    | Holds                                                      |
 | --------- | ---------------------------------------------------------- |
 | `/config` | `noflex/config.toml`, `noflex/plugins/`, `noflex/secrets/` |
-| `/data`   | the database, optimized versions, recordings, added models |
+| `/data`   | the database, optimized versions, added models |
 | `/cache`  | transcodes, images and embeddings, all rebuilt as needed   |
 | `/media`  | your library, mounted read-only                            |
 
@@ -253,9 +253,9 @@ The face model is in `<dir>` too; placing it is accepting its terms. Copying `<d
 
 Anyone can delete their own account, from Account in the web client or You in the apps, and an administrator can delete anyone's.
 
-- The account goes at once with everything that's theirs: sessions and API keys, watch history, devices, playlists, invites, linked services and servers, picture, and their Photos library. Their activity log entries, offline copies, recordings and photo files are cleared in the background, or at the next start if the server stops first.
+- The account goes at once with everything that's theirs: sessions and API keys, watch history, devices, playlists, invites, linked services and servers, picture, and their Photos library. Their activity log entries, offline copies and photo files are cleared in the background, or at the next start if the server stops first.
 - Backups and log files made earlier keep what they hold until they're pruned or rotated.
-- **The last administrator deleting their account erases the server.** The apps and the web client warn twice first. Everyone is signed out, and the server restarts to empty its database, the transcode, image and embedding caches, `downloads/` and `recordings/` in `data_dir`, and the optimized versions it made, then waits at first-run setup. Media files, the config file and backups stay. An erasure interrupted by a stop finishes at the next start, before anything else runs.
+- **The last administrator deleting their account erases the server.** The apps and the web client warn twice first. Everyone is signed out, and the server restarts to empty its database, the transcode, image and embedding caches, `downloads/` in `data_dir`, and the optimized versions it made, then waits at first-run setup. Media files, the config file and backups stay. An erasure interrupted by a stop finishes at the next start, before anything else runs.
 - Point each cache setting only at a folder that holds nothing else: erasure empties it whole.
 
 ## Account recovery
@@ -325,7 +325,7 @@ Set `public_url` to the proxy's address, and register `https://media.example.com
 public_url = "https://media.example.com"
 ```
 
-- Everything uses one port: `/graphql` for the API, `/graphql/ws` for subscriptions (`graphql-transport-ws`), and `/stream/*`, `/images/*`, `/trickplay/*` and `/live-tv/channels/*/logo` for media.
+- Everything uses one port: `/graphql` for the API, `/graphql/ws` for subscriptions (`graphql-transport-ws`), and `/stream/*`, `/images/*` and `/trickplay/*` for media.
 - Players that can't set headers authenticate media requests with a `?token=` or `?api_key=` query parameter. The proxy must forward query strings (the default), and logs credentials unless you filter them.
 - Rate-limit `/graphql` at the proxy: the `login` mutation is where passwords get guessed.
 - Set [`local_urls`](CONFIGURATION.md#local_urls) so clients at home skip the router.
@@ -348,5 +348,5 @@ Only forward a port that serves TLS you terminate elsewhere. Never expose the pl
 - `/healthz/deep`: storage, plugin host and ffmpeg; `503` if any fails.
 - `/metrics`: Prometheus metrics, `noflex_host_pressure_level` among them.
 - `/graphql`: the API, with GraphiQL on `GET`.
-- Administration → Resources: CPU, memory, network and disks, live. Folder sizes are walked in the background, every minute and every 15 minutes for library folders, and a folder past two million files shows a lower bound. NoFlex's traffic counts its own connections and plugins' requests, so a live TV tuner's stream and network-mounted libraries aren't in it. When the host is under [pressure](CONFIGURATION.md#host-pressure), a banner shows each resource's level and why, and background work waits.
+- Administration → Resources: CPU, memory, network and disks, live. Folder sizes are walked in the background, every minute and every 15 minutes for library folders, and a folder past two million files shows a lower bound. NoFlex's traffic counts its own connections and plugins' requests, so network-mounted libraries aren't in it. When the host is under [pressure](CONFIGURATION.md#host-pressure), a banner shows each resource's level and why, and background work waits.
 - Logs: `journalctl -u noflex` under systemd, `docker compose logs` in a container, `%ProgramData%\NoFlex\logs\noflex.log` on Windows, and Administration → Logs everywhere.

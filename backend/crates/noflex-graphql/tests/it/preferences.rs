@@ -216,13 +216,13 @@ async fn navigation_is_one_record_on_every_device_and_stays_out_of_the_generic_a
     .await;
     assert!(errors.is_empty(), "{errors:?}");
     let (data, errors) = run(
-        r#"mutation { setNavigationPreferences(input: { hidden: ["live-tv"] }) { order hidden } }"#,
+        r#"mutation { setNavigationPreferences(input: { hidden: ["watch-together"] }) { order hidden } }"#,
     )
     .await;
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(
         data["setNavigationPreferences"],
-        serde_json::json!({ "order": ["home", "category:MOVIES", "photos"], "hidden": ["live-tv"] })
+        serde_json::json!({ "order": ["home", "category:MOVIES", "photos"], "hidden": ["watch-together"] })
     );
 
     let (data, _) = run(r#"{ preferences { key } }"#).await;

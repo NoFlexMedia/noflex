@@ -753,7 +753,6 @@ pub(crate) async fn read_active_streams(
             user,
             work,
             media_file_id: ID(record.media_file_id.to_string()),
-            channel_id: record.channel_id.map(|c| ID(c.to_string())),
             device: record.device,
             started_at: record.started_at,
             last_active_at: record.last_active_at,

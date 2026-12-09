@@ -2,8 +2,8 @@
 
 const embedded = [
   "BackgroundRun", "BackgroundTask", "Chapter", "CollectionConnection", "ContentCategoryCount",
-  "Credit", "DeviceCodeInfo", "DeviceCommand", "EpgProgramConnection", "Image", "IndexScanRun",
-  "LiveTvChannelConnection", "LoginResult", "OptimizingActivity", "PageInfo", "PlaybackDecisionInfo",
+  "Credit", "DeviceCodeInfo", "DeviceCommand", "Image", "IndexScanRun",
+  "LoginResult", "OptimizingActivity", "PageInfo", "PlaybackDecisionInfo",
   "PlaybackPreferences", "PlaybackReason", "PlaybackSession", "Rating", "RememberedProfile",
   "ScanActivity", "SearchHitConnection", "SearchHitEdge", "Segment", "SegmentFetch", "SegmentSkip", "ServerActivity", "ServerInfo",
   "SmartTranscodeMark", "StreamQuality", "StreamSummary", "SubtitleDelivery", "SubtitleTrack",

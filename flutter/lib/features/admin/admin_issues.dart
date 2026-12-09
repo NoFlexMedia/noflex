@@ -50,7 +50,6 @@ String storagePlace(GSystemStatusFields_storage location) =>
       GStorageLocationKind.TRANSCODE_CACHE => 'Transcode cache',
       GStorageLocationKind.IMAGE_CACHE => 'Image cache',
       GStorageLocationKind.EMBED_CACHE => 'Embedding cache',
-      GStorageLocationKind.RECORDINGS => 'Recordings folder',
       _ => '${location.libraryName ?? 'Library'} folder',
     };
 
@@ -268,7 +267,7 @@ List<AdminIssue> adminIssues({
         PhosphorIconsRegular.play,
         'Transcode below realtime (${speed.toStringAsFixed(2)}×)',
         detail:
-            '${stream.user.name} · ${stream.work?.title ?? 'Live TV'} — playback will buffer.',
+            '${stream.user.name} · ${stream.work?.title ?? 'Unknown title'} — playback will buffer.',
       );
     }
   }

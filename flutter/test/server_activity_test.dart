@@ -6,7 +6,7 @@ import 'package:noflex/features/admin/background_tasks.dart';
 import 'package:noflex/features/shell/server_activity.dart';
 
 void main() {
-  test('streams divide by the job, and live TV has no title to name', () {
+  test('streams divide by the job, and one without a title says so', () {
     final rings = activityRings(
       scanning: const [],
       streams: const [
@@ -19,7 +19,7 @@ void main() {
       ActivityKind.playing,
     ]);
     expect(rings.first.detail, 'ada · Heat');
-    expect(rings.last.detail, 'bo · Live TV');
+    expect(rings.last.detail, 'bo · Unknown title');
     expect(rings.first.section, AdminSection.playback);
   });
 

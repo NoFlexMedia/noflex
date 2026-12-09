@@ -12,6 +12,8 @@
   <body class="idle">
     <video id="media" class="castMediaElement"></video>
     <div class="art" aria-hidden="true"><img id="backdrop" alt="" /></div>
+    <!-- Music has no picture: its cover takes the screen. -->
+    <div class="cover" aria-hidden="true"><img id="cover" alt="" /></div>
 
     <section class="splash" aria-label="Ready to cast">
       <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
@@ -39,8 +41,10 @@
         </div>
       </div>
       <div class="touch">
+        <button id="previous" class="music-only" aria-label="Previous track"><svg viewBox="0 0 256 256"><path d="M200,48V208a8,8,0,0,1-12.28,6.76L72,140.44V208a8,8,0,0,1-16,0V48a8,8,0,0,1,16,0v67.56L187.72,41.24A8,8,0,0,1,200,48Z" /></svg></button>
         <button id="back" aria-label="Back 10 seconds"><svg viewBox="0 0 256 256"><path d="M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z" /></svg></button>
         <button id="toggle" class="big" aria-label="Pause"><svg viewBox="0 0 256 256"><path id="toggle-glyph" /></svg></button>
+        <button id="next" class="music-only" aria-label="Next track"><svg viewBox="0 0 256 256"><path d="M200,48V208a8,8,0,0,1-16,0V140.44L68.28,214.76A8,8,0,0,1,56,208V48a8,8,0,0,1,12.28-6.76L184,115.56V48a8,8,0,0,1,16,0Z" /></svg></button>
         <button id="forward" aria-label="Forward 10 seconds"><svg viewBox="0 0 256 256"><path d="M240,56v48a8,8,0,0,1-8,8H184a8,8,0,0,1,0-16H211.4L184.81,71.64l-.25-.24a80,80,0,1,0-1.67,114.78,8,8,0,0,1,11,11.63A95.44,95.44,0,0,1,128,224h-1.32A96,96,0,1,1,195.75,60L224,85.8V56a8,8,0,1,1,16,0Z" /></svg></button>
       </div>
       <div class="timeline">

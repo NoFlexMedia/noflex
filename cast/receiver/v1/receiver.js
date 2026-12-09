@@ -91,11 +91,34 @@ function badges() {
   return chips;
 }
 
+/** Whether `media` is a music track rather than something with a picture. */
+function isMusic(media) {
+  const metadata = (media && media.metadata) || {};
+  return metadata.metadataType === messages.MetadataType.MUSIC_TRACK || !!(media && media.customData && media.customData.music);
+}
+
+let coverTimer;
 function drawNowPlaying(media = player.getMediaInformation()) {
   const metadata = (media && media.metadata) || {};
+  const music = isMusic(media);
+  body.classList.toggle("music", music);
   $("title").textContent = metadata.title || "";
-  $("subtitle").textContent = metadata.subtitle || "";
+  $("subtitle").textContent = music
+    ? [metadata.artist || metadata.albumArtist, metadata.albumName].filter(Boolean).join(" · ")
+    : metadata.subtitle || "";
   const poster = metadata.images && metadata.images[0] && metadata.images[0].url;
+  if (music) {
+    const cover = $("cover");
+    if ((poster || "") !== (cover.getAttribute("src") || "")) {
+      const frame = document.querySelector(".cover");
+      frame.classList.add("changing");
+      clearTimeout(coverTimer);
+      coverTimer = setTimeout(() => {
+        if (poster) cover.src = poster; else cover.removeAttribute("src");
+        frame.classList.remove("changing");
+      }, 240);
+    }
+  }
   if (poster) $("poster").src = poster; else $("poster").removeAttribute("src");
   const backdrop = (loaded && loaded.backdrop) || poster;
   if (backdrop) $("backdrop").src = backdrop; else $("backdrop").removeAttribute("src");
@@ -426,13 +449,17 @@ function togglePlay() {
 $("toggle").addEventListener("click", togglePlay);
 $("back").addEventListener("click", () => seekBy(-10));
 $("forward").addEventListener("click", () => seekBy(10));
+$("previous").addEventListener("click", () => jump(-1));
+$("next").addEventListener("click", () => jump(1));
 document.addEventListener("pointerdown", (event) => { if (!event.target.closest("button")) showChrome(); });
 // A TV with Cast built in can hand its remote's D-pad to the page.
 document.addEventListener("keydown", (event) => {
   if (!loaded) return;
   const handled = {
     Enter: togglePlay, " ": togglePlay, MediaPlayPause: togglePlay,
-    ArrowLeft: () => seekBy(-10), ArrowRight: () => seekBy(10),
+    ArrowLeft: () => (body.classList.contains("music") ? jump(-1) : seekBy(-10)),
+    ArrowRight: () => (body.classList.contains("music") ? jump(1) : seekBy(10)),
+    MediaTrackPrevious: () => jump(-1), MediaTrackNext: () => jump(1),
     ArrowUp: () => toggleStats(), ArrowDown: showChrome,
   }[event.key];
   if (!handled) return;
@@ -441,6 +468,51 @@ document.addEventListener("keydown", (event) => {
 });
 
 // ---- the player -------------------------------------------------------------
+
+/** How long before a track ends the next one starts loading. */
+const QUEUE_PRELOAD_S = 20;
+
+/** Gain as the element's volume: only ever down, as an element can't go past 1. */
+const volumeFor = (gainDb) => (Number.isFinite(gainDb) ? Math.min(1, Math.pow(10, Math.min(0, gainDb) / 20)) : 1);
+
+/**
+ * Take `media` as what's playing: its customData says what to draw and how to
+ * report it. A queue's next track arrives without a LOAD of its own, so this
+ * runs again as each one starts.
+ */
+function adopt(media, resumeSeconds) {
+  const data = media.customData || {};
+  const offsetMs = Number.isFinite(data.offsetMs) ? Math.max(0, data.offsetMs) : 0;
+  const resumeMs = Number.isFinite(resumeSeconds) ? Math.max(0, resumeSeconds * 1000) : 0;
+  loaded = {
+    contentId: media.contentId || media.contentUrl || null,
+    offsetMs, durationMs: data.durationMs || null, backdrop: data.backdrop || null,
+    stream: data.stream || null, level: null, started: false, workId: data.workId || null,
+    progress: progressGrant(data.progress), reportingStarted: false,
+    lastPositionMs: Math.min(2147483647, Math.round(offsetMs + resumeMs)),
+    lastDurationMs: data.durationMs || null, ended: false, warningPending: false, warningShown: false,
+  };
+  // Loudness leveling, from the sender: what it's asked to lose, this element loses.
+  $("media").volume = volumeFor(data.gainDb);
+}
+
+/** Whether a loaded queue has a track after this one. */
+function queueContinues() {
+  const queue = player.getQueueManager && player.getQueueManager();
+  if (!queue) return false;
+  const items = queue.getItems() || [];
+  const index = queue.getCurrentItemIndex();
+  return Number.isInteger(index) && index >= 0 && index < items.length - 1;
+}
+
+/** Move through a loaded queue, as a smart display's own buttons do. */
+function jump(by) {
+  const request = new messages.QueueUpdateRequestData();
+  request.jump = by;
+  player.sendLocalMediaRequest(request);
+  pulse($(by > 0 ? "next" : "previous").querySelector("path").getAttribute("d"));
+  showChrome();
+}
 
 player.setMessageInterceptor(messages.MessageType.LOAD, (request) => {
   const media = request.media;
@@ -452,17 +524,14 @@ player.setMessageInterceptor(messages.MessageType.LOAD, (request) => {
   }
   captureProgress(loaded);
   finishProgress(loaded);
-  const offsetMs = Number.isFinite(data.offsetMs) ? Math.max(0, data.offsetMs) : 0;
-  const resumeMs = Number.isFinite(request.currentTime) ? Math.max(0, request.currentTime * 1000) : 0;
-  loaded = {
-    offsetMs, durationMs: data.durationMs || null, backdrop: data.backdrop || null,
-    stream: data.stream || null, level: null, started: false, workId: data.workId || null,
-    progress: progressGrant(data.progress), reportingStarted: false,
-    lastPositionMs: Math.min(2147483647, Math.round(offsetMs + resumeMs)),
-    lastDurationMs: data.durationMs || null, ended: false, warningPending: false, warningShown: false,
-  };
+  adopt(media, request.currentTime);
   // A growing transcode is still a film, not a live stream: seeking and the timeline must work.
   media.streamType = messages.StreamType.BUFFERED;
+  // A queue of tracks: each preloads before the one before it ends, so they run on near gapless.
+  for (const item of (request.queueData && request.queueData.items) || []) {
+    if (item.media) item.media.streamType = messages.StreamType.BUFFERED;
+    if (!Number.isFinite(item.preloadTime)) item.preloadTime = QUEUE_PRELOAD_S;
+  }
   if (/mpegurl/i.test(media.contentType || "") && data.stream) {
     const fmp4 = data.stream.container === "fmp4";
     media.hlsSegmentFormat = fmp4 ? messages.HlsSegmentFormat.FMP4 : messages.HlsSegmentFormat.TS;
@@ -479,6 +548,14 @@ player.setMessageInterceptor(messages.MessageType.SEEK, (request) => {
 });
 
 player.addEventListener(EventType.PLAYER_LOAD_COMPLETE, () => {
+  const media = player.getMediaInformation();
+  const id = media && (media.contentId || media.contentUrl || null);
+  if (media && (!loaded || loaded.contentId !== id)) {
+    // The queue moved on by itself: the next track is a playback of its own.
+    captureProgress(loaded);
+    finishProgress(loaded);
+    adopt(media, 0);
+  }
   if (loaded) loaded.started = true;
   playbackProgress();
   drawNowPlaying();
@@ -516,8 +593,10 @@ player.addEventListener(EventType.MEDIA_FINISHED, (event) => {
   if (loaded && loaded.reportingStarted && Number.isFinite(event.currentMediaTime) && event.currentMediaTime > 0) {
     loaded.lastPositionMs = Math.min(2147483647, Math.round(loaded.offsetMs + event.currentMediaTime * 1000));
   }
-  finishProgress(loaded, event.endedReason === cast.framework.events.EndedReason.END_OF_STREAM);
-  loaded = null;
+  const natural = event.endedReason === cast.framework.events.EndedReason.END_OF_STREAM;
+  finishProgress(loaded, natural);
+  // A queue with more to play keeps the screen as it is until the next track takes it.
+  if (!(natural && queueContinues())) loaded = null;
   drawState();
 });
 

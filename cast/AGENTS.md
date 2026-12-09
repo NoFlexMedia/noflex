@@ -19,6 +19,14 @@
 - `customData.progress` gives the receiver the server's GraphQL URL and a six-hour `progressToken` bound to that playback, never an account's access or refresh token.
 - **The sender stays the fallback.** A receiver report lets senders stand down for 30 s; a failed or stale one leaves them reporting. Reports can overlap, and failure never interrupts playback.
 
+### Music
+
+- **Music loads as a CAF queue** (`LOAD` with `queueData`), each item `MusicTrackMediaMetadata` (title, artist, albumName, the cover first in `images`) and its own `customData`: `music: true`, `progress` (that track's playback grant), `durationMs`, `stream`, and `gainDb`, the loudness leveling the sender chose.
+- **The receiver adopts each item as it starts** (`adopt`, on `PLAYER_LOAD_COMPLETE`): a queue's next track arrives without a `LOAD`, so per-track state and progress reporting follow the item, not the load.
+- **Leveling only attenuates**: `gainDb` above 0 is played at 0, since an element's volume stops at 1.
+- **Items preload 20 s before the one before ends** (`QUEUE_PRELOAD_S`), so tracks run on near gapless. One media element can't overlap two tracks, so Cast plays no sweet fades; a sender treats every transition as plain.
+- **The server's play queue stays the truth.** The sender loads a window of it, reports `playQueuePosition` as the device's current item changes, and inserts what the server adds (radio refills, autoplay, the guest DJ) with `QUEUE_INSERT`. The receiver never calls the server's queue API.
+
 ## Senders
 
 `web/src/lib/cast.svelte.ts` is the browser's side, for Chrome with the server's `cast_sdk` on (`docs/CONFIGURATION.md`). `flutter/lib/features/cast/` speaks CASTV2 itself (see [its `AGENTS.md`](../flutter/lib/features/cast/AGENTS.md)) and sends the same messages, so the receiver can't tell the senders apart.

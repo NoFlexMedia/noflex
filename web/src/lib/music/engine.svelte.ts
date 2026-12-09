@@ -166,7 +166,8 @@ function release(keep: Set<number>): void {
 function lineUpAhead(): void {
   const info = music.queue;
   const current = music.current;
-  if (!info || !current) return;
+  // A device elsewhere lines up its own.
+  if (!info || !current || music.remote) return;
   const keep = new Set([current.itemId]);
   for (let step = 1; step <= AHEAD; step++) {
     const item = following(music.items, current.itemId, info.repeat === "ONE" ? "OFF" : info.repeat, step);
@@ -378,7 +379,8 @@ function tick(): void {
   const length = segment && Number.isFinite(segment.placement.end) ? segment.placement.end - segment.placement.start : deck().file ? deck().chain.element.duration : NaN;
   if (Number.isFinite(length) && length > 0) music.durationMs = length * 1000;
   const left = music.durationMs / 1000 - at.offset;
-  if (planned !== music.current.itemId && left < LEAD_S) void planNext();
+  // The spare deck is still fading the last track out until a crossfade finishes.
+  if (planned !== music.current.itemId && left < LEAD_S && !finishing) void planNext();
   positionState();
 }
 

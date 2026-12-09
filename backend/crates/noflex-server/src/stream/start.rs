@@ -11,14 +11,16 @@ use noflex_core::{
     DomainEvent, LibraryId, SessionId, SubtitleCodec, UserId, VideoCodec, WorkId, WorkKind,
 };
 use noflex_graphql::{
-    PlaybackError, PlaybackRouteKind, PlaybackSession, PlaybackStart, SubtitleDelivery,
+    AudioDelivery, AudioSource, PlaybackError, PlaybackRouteKind, PlaybackSession, PlaybackStart,
+    SubtitleDelivery,
 };
 use noflex_storage::domain::{MediaFile, OptimizedVersion, SubtitleTrack, UserRestrictions};
 use noflex_transcoder::{
-    AudioPlan, ClientCapabilities, DecideOptions, EncodedVideo, Encoder, JobHandle, LadderEntry,
-    PlaybackDecision, PlaybackDecisionInfo, PlaybackRoute, SegmentConfig, SegmentGrid,
+    AudioDecisionError, AudioPlan, AudioPlaybackOptions, AudioRoute, ClientCapabilities,
+    DecideOptions, EncodedVideo, Encoder, JobHandle, LadderEntry, PlaybackDecision,
+    PlaybackDecisionInfo, PlaybackReason, PlaybackRoute, SegmentConfig, SegmentGrid,
     SegmentedRequest, SubtitleBurnSource, TonemapOptions, TranscodeInput, TranscodePlan,
-    TranscodeReasons, TranscodeRequest, Transcoder, VideoPlan, decide,
+    TranscodeReasons, TranscodeRequest, Transcoder, VideoPlan, decide, decide_audio,
     ffmpeg_argv::dialogue_boost_filter,
     hls::HlsVariant,
     hwdecode::HwAccel,
@@ -67,6 +69,8 @@ pub(super) struct PreparedStart {
     pub(super) start_offset_ms: Option<i64>,
     /// Whether the client asked for every rung at once.
     pub(super) adaptive: bool,
+    /// How to deliver a file with no video, when the client said.
+    pub(super) audio: Option<AudioPlaybackOptions>,
     /// The session as it registers, before a route fills in how it plays.
     pub(super) active: ActiveSession,
     /// A photo's video, which is lent to ffmpeg rather than read from disk.
@@ -138,6 +142,31 @@ impl ServerPlaybackSessions {
         request: PlaybackStart,
     ) -> Result<PlaybackSession, PlaybackError> {
         let mut start = self.prepare_start(user, login, request).await?;
+        let mut session = match &start.audio {
+            Some(options) if start.probe.video.is_none() && !start.probe.audio.is_empty() => {
+                self.start_audio(&start, options).await?
+            }
+            _ => self.start_video(&mut start).await?,
+        };
+        session.progress_token = login
+            .map(|_| {
+                self.media_token(
+                    user,
+                    login,
+                    &format!("progress:{}", session.session_id.as_str()),
+                )
+            })
+            .transpose()?;
+        self.emit_started(user, &start.media).await;
+        Ok(session)
+    }
+
+    /// Deliver `start` by the playback decision: a ready optimized version,
+    /// the file itself, or an HLS transcode.
+    async fn start_video(
+        &self,
+        start: &mut PreparedStart,
+    ) -> Result<PlaybackSession, PlaybackError> {
         // Burned-in subtitles are the one thing a prepared version can't
         // offer. Dialogue boost transcodes the audio whatever plays, so a
         // version is worth it only for a picture the file's would encode.
@@ -153,37 +182,141 @@ impl ServerPlaybackSessions {
         if start.dialogue_boost
             && let Some(version) = prepared.take()
         {
-            self.transcode_version(&mut start, &version)?;
+            self.transcode_version(start, &version)?;
         }
-        let mut session = match (&start.decision.route, prepared) {
-            (_, Some(version)) => self.start_optimized(&start, &version).await?,
-            (PlaybackRoute::Direct, None) => self.start_direct(&start).await?,
+        Ok(match (&start.decision.route, prepared) {
+            (_, Some(version)) => self.start_optimized(start, &version).await?,
+            (PlaybackRoute::Direct, None) => self.start_direct(start).await?,
             (PlaybackRoute::Transcoding { plan, reasons }, None) => {
-                let result = self.start_transcode(&start, plan, *reasons).await;
-                if let (Some(bus), Some((library, kind))) = (&self.events, start.event_scope) {
-                    bus.emit(DomainEvent::TranscodeAttempted {
-                        user,
-                        library,
-                        work: start.work,
-                        media_file: start.media.id,
-                        kind,
-                        started: result.is_ok(),
-                    });
-                }
+                let result = self.start_transcode(start, plan, *reasons).await;
+                self.tell_transcode_attempted(start, result.is_ok());
                 result?
             }
-        };
-        session.progress_token = login
-            .map(|_| {
-                self.media_token(
-                    user,
-                    login,
-                    &format!("progress:{}", session.session_id.as_str()),
+        })
+    }
+
+    /// Tell plugins a start tried to transcode, and whether it began.
+    fn tell_transcode_attempted(&self, start: &PreparedStart, started: bool) {
+        if let (Some(bus), Some((library, kind))) = (&self.events, start.event_scope) {
+            bus.emit(DomainEvent::TranscodeAttempted {
+                user: start.user,
+                library,
+                work: start.work,
+                media_file: start.media.id,
+                kind,
+                started,
+            });
+        }
+    }
+
+    /// Deliver a file with no video as one progressive file, by `options`:
+    /// the file itself from its ranged route, or a remux or encode the audio
+    /// cache starts making now, whether or not anyone fetches it yet. A
+    /// remux or encode isn't counted against the user's concurrent
+    /// transcodes: it lasts seconds and is kept, and counting it would let a
+    /// queue's prefetches refuse the track about to play. A user allowed no
+    /// transcodes still gets none.
+    async fn start_audio(
+        &self,
+        start: &PreparedStart,
+        options: &AudioPlaybackOptions,
+    ) -> Result<PlaybackSession, PlaybackError> {
+        if start.dialogue_boost {
+            return Err(PlaybackError::ProgressiveDialogueBoost);
+        }
+        let stream = start.decision.audio_stream.unwrap_or(0);
+        let plan = decide_audio(
+            &start.probe,
+            stream,
+            options,
+            start.capabilities.max_bitrate_bps,
+        )
+        .map_err(|error| match error {
+            AudioDecisionError::NoStream => PlaybackError::AudioNotFound,
+            AudioDecisionError::NoFormat => PlaybackError::NoAudioFormat,
+        })?;
+        let media = start.media.id;
+        let (route, url) = match plan.route {
+            AudioRoute::Direct => {
+                let token = self.media_token(start.user, start.login, &format!("file:{media}"))?;
+                (
+                    PlaybackRouteKind::Direct,
+                    format!("/stream/{media}/file?token={token}"),
                 )
-            })
-            .transpose()?;
-        self.emit_started(user, &start.media).await;
-        Ok(session)
+            }
+            AudioRoute::Remux | AudioRoute::Transcode => {
+                let refused = plan.route == AudioRoute::Transcode
+                    && start.policy.max_concurrent_transcodes == Some(0);
+                if refused {
+                    self.tell_transcode_attempted(start, false);
+                    return Err(PlaybackError::TranscodeLimit);
+                }
+                let cache = self
+                    .audio
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("no audio cache to remux or encode into"))?;
+                let name = cache.prepare(&start.media, &start.probe, &plan);
+                if plan.route == AudioRoute::Transcode {
+                    self.tell_transcode_attempted(start, true);
+                }
+                let token = self.media_token(start.user, start.login, &format!("audio:{media}"))?;
+                (
+                    PlaybackRouteKind::Transcode,
+                    format!("/stream/{media}/audio/{name}?token={token}"),
+                )
+            }
+        };
+        let source = &start.probe.audio[stream];
+        let delivery = AudioDelivery {
+            url: url.clone(),
+            route: plan.route,
+            transcode_reasons: plan
+                .reasons
+                .codes()
+                .into_iter()
+                .map(|code| PlaybackReason {
+                    code,
+                    description: code.description().to_string(),
+                })
+                .collect(),
+            container: plan.container,
+            codec: plan.codec,
+            sample_rate: plan.sample_rate,
+            channels: plan.channels,
+            bit_depth: plan.bit_depth,
+            lossless: plan.lossless(),
+            bitrate_bps: plan.bitrate_bps,
+            encoder_delay_samples: plan.gapless.encoder_delay,
+            padding_samples: plan.gapless.padding,
+            duration_samples: plan.gapless.duration_samples,
+            source: AudioSource {
+                codec: source.codec.clone(),
+                sample_rate: source.sample_rate,
+                channels: source.channels,
+                bit_depth: source.bit_depth,
+                bitrate_bps: source.bit_rate.or(start.probe.format_bit_rate),
+            },
+        };
+        let mut active = start.active.clone();
+        active.decision = PlaybackDecisionInfo::for_audio(&start.probe, &plan);
+        active.queued = true;
+        let session_id = uuid::Uuid::now_v7().to_string();
+        let decision = active.decision.clone();
+        self.register(session_id.clone(), active).await;
+        Ok(PlaybackSession {
+            session_id: ID::from(session_id),
+            progress_token: None,
+            route,
+            url,
+            file_url: None,
+            job_id: None,
+            start_position_ms: 0,
+            decision,
+            subtitles: Vec::new(),
+            qualities: Vec::new(),
+            adaptive: false,
+            audio: Some(delivery),
+        })
     }
 
     /// Everything a start settles before choosing a route: the file and the
@@ -204,6 +337,7 @@ impl ServerPlaybackSessions {
             audio_stream,
             adaptive,
             dialogue_boost,
+            audio,
         } = request;
         let media = self
             .storage
@@ -288,6 +422,7 @@ impl ServerPlaybackSessions {
             job: None,
             photo: None,
             hold: None,
+            queued: false,
         };
         Ok(PreparedStart {
             user,
@@ -308,6 +443,7 @@ impl ServerPlaybackSessions {
             subtitles,
             start_offset_ms: start_position_ms.filter(|ms| *ms > 0),
             adaptive,
+            audio,
             active,
             photo: None,
         })
@@ -496,6 +632,7 @@ impl ServerPlaybackSessions {
             subtitles: start.subtitles.clone(),
             qualities: start.ladder.iter().map(LadderStep::quality).collect(),
             adaptive: false,
+            audio: None,
         }
     }
 
@@ -611,6 +748,7 @@ impl ServerPlaybackSessions {
             subtitles: start.subtitles.clone(),
             qualities: start.ladder.iter().map(LadderStep::quality).collect(),
             adaptive: started.adaptive,
+            audio: None,
         })
     }
 

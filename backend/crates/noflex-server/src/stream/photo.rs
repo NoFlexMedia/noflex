@@ -164,6 +164,7 @@ impl ServerPlaybackSessions {
             job: None,
             photo: Some((viewer, work)),
             hold: None,
+            queued: false,
         };
         Ok(PreparedStart {
             user,
@@ -184,6 +185,7 @@ impl ServerPlaybackSessions {
             subtitles: Vec::new(),
             start_offset_ms: start_position_ms.filter(|ms| *ms > 0),
             adaptive,
+            audio: None,
             active,
             photo: Some(PhotoStart {
                 viewer,

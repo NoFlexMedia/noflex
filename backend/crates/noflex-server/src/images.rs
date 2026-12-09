@@ -157,6 +157,7 @@ pub async fn serve_image(
         ServeOpts {
             content_disposition: None,
             cache_control: Some("private, max-age=86400"),
+            content_type: None,
         },
     )
     .await

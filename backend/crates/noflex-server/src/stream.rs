@@ -52,8 +52,11 @@ use crate::{
     photos::PhotoStreams,
 };
 
+mod audio;
 mod photo;
 mod start;
+
+pub use audio::{AudioCache, names_media as audio_names_media};
 
 // Header-less players fetch the minted URLs directly, so the TTL spans a
 // long viewing session.
@@ -639,6 +642,11 @@ const FINISHED_TRANSCODE_IDLE: time::Duration = time::Duration::minutes(5);
 /// this long was left paused or abandoned, and goes with its segments.
 const ON_DEMAND_IDLE: time::Duration = time::Duration::minutes(30);
 
+/// An audio session a player started ahead for a track it has queued is
+/// kept this long before its first progress report: a queue prepares the
+/// next few tracks, and the one playing can run long.
+const QUEUED_AUDIO_IDLE: time::Duration = time::Duration::minutes(30);
+
 /// One registered playback, keyed by session id.
 #[derive(Debug, Clone)]
 struct ActiveSession {
@@ -663,6 +671,9 @@ struct ActiveSession {
     /// What the session keeps alive until it ends: a photo's file lent to
     /// its transcode.
     hold: Option<Held>,
+    /// An audio session nothing has reported progress for yet: a track a
+    /// player prepared ahead, which nobody is listening to.
+    queued: bool,
 }
 
 /// Something a session keeps alive for as long as it lasts.
@@ -714,6 +725,9 @@ pub struct ServerPlaybackSessions {
     subtitles: Option<Arc<SubtitleService>>,
     /// Photos' videos; none play without it.
     photos: Option<Arc<PhotoStreams>>,
+    /// Audio remuxed or encoded for audio sessions, which only play as
+    /// stored without it.
+    audio: Option<Arc<AudioCache>>,
     /// Synchronous so a [`TranscodeReservation`] can release in `Drop`; never
     /// held across an `.await`.
     transcode_accounting: Mutex<TranscodeAccounting>,
@@ -925,6 +939,7 @@ impl ServerPlaybackSessions {
             events: None,
             subtitles: None,
             photos: None,
+            audio: None,
             transcode_accounting: Mutex::new(TranscodeAccounting::default()),
             active: Mutex::new(HashMap::new()),
         }
@@ -973,6 +988,12 @@ impl ServerPlaybackSessions {
     /// What plays photos' videos.
     pub fn with_photos(mut self, photos: Arc<PhotoStreams>) -> Self {
         self.photos = Some(photos);
+        self
+    }
+
+    /// Where audio sessions' remuxes and encodes are made and kept.
+    pub fn with_audio(mut self, audio: Arc<AudioCache>) -> Self {
+        self.audio = Some(audio);
         self
     }
 
@@ -1119,7 +1140,9 @@ impl ServerPlaybackSessions {
         let now = OffsetDateTime::now_utc();
         let playing = active
             .values()
-            .filter(|s| !s.stopped && !s.paused && now - s.last_active_at < DIRECT_SESSION_IDLE)
+            .filter(|s| {
+                !s.stopped && !s.paused && !s.queued && now - s.last_active_at < DIRECT_SESSION_IDLE
+            })
             .count();
         Some(u32::try_from(playing).unwrap_or(u32::MAX))
     }
@@ -1128,14 +1151,15 @@ impl ServerPlaybackSessions {
     /// whose job died, was stopped, or finished and went quiet.
     async fn prune(&self) {
         let now = OffsetDateTime::now_utc();
-        let snapshot: Vec<(String, Option<String>, OffsetDateTime)> = lock(&self.active)
+        let snapshot: Vec<(String, Option<String>, OffsetDateTime, bool)> = lock(&self.active)
             .iter()
-            .map(|(id, s)| (id.clone(), s.job.clone(), s.last_active_at))
+            .map(|(id, s)| (id.clone(), s.job.clone(), s.last_active_at, s.queued))
             .collect();
         let mut dead = Vec::new();
-        for (id, job, last) in snapshot {
+        for (id, job, last, queued) in snapshot {
             let idle = now - last;
             let alive = match job {
+                None if queued => idle < QUEUED_AUDIO_IDLE,
                 None => idle < DIRECT_SESSION_IDLE,
                 Some(job) => match self
                     .transcoder
@@ -1211,6 +1235,7 @@ impl ServerPlaybackSessions {
                     continue;
                 }
                 matched = true;
+                session.queued = false;
                 session.last_active_at = now;
                 session.position_ms = Some(position_ms);
                 let paused = match state {
@@ -1655,10 +1680,11 @@ impl PlaybackSessionService for ServerPlaybackSessions {
     async fn active_streams(&self) -> Result<Vec<ActiveStreamRecord>, PlaybackError> {
         self.prune().await;
         // A photo's video is its viewer's own: administrators see that
-        // something plays only in the host's load.
+        // something plays only in the host's load. A queued track plays
+        // once its player reports it.
         let sessions: Vec<(String, ActiveSession)> = lock(&self.active)
             .iter()
-            .filter(|(_, s)| s.photo.is_none())
+            .filter(|(_, s)| s.photo.is_none() && !s.queued)
             .map(|(id, s)| (id.clone(), s.clone()))
             .collect();
         let mut out = Vec::with_capacity(sessions.len());

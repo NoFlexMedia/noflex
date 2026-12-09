@@ -368,6 +368,12 @@ pub struct CacheConfig {
     pub subtitle_dir: String,
     /// Days a downloaded subtitle nobody plays is kept.
     pub subtitle_keep_days: u32,
+    /// Audio remuxed or encoded for playback, kept whole for ranges and
+    /// replays.
+    pub audio_dir: String,
+    /// Gigabytes the audio cache keeps; past it, the least recently played
+    /// go first.
+    pub audio_max_gb: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -429,6 +435,8 @@ impl Default for Config {
                 embed_dir: String::new(),
                 subtitle_dir: String::new(),
                 subtitle_keep_days: 30,
+                audio_dir: String::new(),
+                audio_max_gb: 10,
             },
             external_auth: ExternalAuthConfig::default(),
             photos: PhotosConfig::default(),
@@ -526,6 +534,17 @@ impl Config {
     /// `cache_dir`.
     pub fn subtitle_dir(&self) -> PathBuf {
         cache_subdir(&self.cache.subtitle_dir, &self.cache_dir, "subtitles")
+    }
+
+    /// Audio delivered as one file: `cache.audio_dir`, or `audio/` under
+    /// `cache_dir`.
+    pub fn audio_dir(&self) -> PathBuf {
+        cache_subdir(&self.cache.audio_dir, &self.cache_dir, "audio")
+    }
+
+    /// The audio cache's budget in bytes.
+    pub fn audio_cache_bytes(&self) -> u64 {
+        self.cache.audio_max_gb.saturating_mul(1 << 30)
     }
 
     /// How long a downloaded subtitle nobody plays is kept.
@@ -757,6 +776,8 @@ pub const ENV_KEYS: &[(&str, &str)] = &[
     ("CACHE_EMBED_DIR", "cache.embed_dir"),
     ("CACHE_SUBTITLE_DIR", "cache.subtitle_dir"),
     ("CACHE_SUBTITLE_KEEP_DAYS", "cache.subtitle_keep_days"),
+    ("CACHE_AUDIO_DIR", "cache.audio_dir"),
+    ("CACHE_AUDIO_MAX_GB", "cache.audio_max_gb"),
     (
         "EXTERNAL_AUTH_AUTO_PROVISION",
         "external_auth.auto_provision",

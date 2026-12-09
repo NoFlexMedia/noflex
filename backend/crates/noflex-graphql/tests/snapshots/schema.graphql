@@ -735,6 +735,10 @@ enum AudioCodec {
 	TRUEHD
 	DTS
 	PCM
+	"""
+	Apple Lossless, in MP4 or M4A.
+	"""
+	ALAC
 }
 
 """
@@ -744,6 +748,178 @@ count is accepted.
 input AudioCodecSupport {
 	codec: AudioCodec!
 	maxChannels: Int
+}
+
+"""
+A container an audio file is in, as a client names what it plays.
+"""
+enum AudioContainer {
+	FLAC
+	OGG
+	MP3
+	"""
+	ISO BMFF as a whole file, its index up front: `.m4a`, `.mp4`, `.m4b`.
+	"""
+	M4A
+	"""
+	Fragmented ISO BMFF, what Media Source Extensions append.
+	"""
+	FMP4
+	"""
+	Matroska and WebM, which ffprobe doesn't tell apart.
+	"""
+	MATROSKA
+	WAV
+	"""
+	Bare AAC frames.
+	"""
+	ADTS
+}
+
+"""
+The one file an audio session plays, and where its real audio is among
+the samples it decodes to, so a player can trim each track and play them
+back to back without a gap. Sample counts are at `sampleRate`.
+"""
+type AudioDelivery {
+	"""
+	Where the file is: ranged once it's whole. While a remux or encode is
+	still being written, a request for all of it from the start streams
+	it as it grows, and any other range waits until it's whole.
+	"""
+	url: String!
+	route: AudioRoute!
+	"""
+	Why the file isn't played as stored; empty for `DIRECT`.
+	"""
+	transcodeReasons: [PlaybackReason!]!
+	container: AudioContainer!
+	codec: AudioCodec!
+	sampleRate: Int!
+	channels: Int!
+	"""
+	Bits a sample; absent for lossy audio.
+	"""
+	bitDepth: Int
+	lossless: Boolean!
+	"""
+	An encode's target, or the file's own where it says; absent otherwise.
+	"""
+	bitrateBps: Int
+	"""
+	Samples decoded before the first real one: Opus pre-skip, AAC priming,
+	an MP3's encoder delay and its decoder's 529, counted from the first
+	packet. An MP4's edit list and an Opus header say the same, so a
+	decoder honouring those has already dropped them.
+	"""
+	encoderDelaySamples: Int!
+	"""
+	Samples decoded after the last real one; absent where nothing says.
+	"""
+	paddingSamples: Int
+	"""
+	The real audio's length; absent where nothing says.
+	"""
+	durationSamples: Int
+	"""
+	The stream as stored, for a player to show what became of it.
+	"""
+	source: AudioSource!
+}
+
+"""
+One container a client plays and the codecs it plays in it.
+"""
+input AudioFormatSupport {
+	container: AudioContainer!
+	codecs: [AudioCodec!]!
+}
+
+"""
+How a client wants a file with no video delivered: progressively, as
+one file, rather than over HLS.
+"""
+input AudioPlaybackOptions {
+	quality: AudioQuality! = ORIGINAL
+	"""
+	What the client plays, preferred first: a remux or encode goes into
+	the first that carries its codec.
+	"""
+	formats: [AudioFormatSupport!]!
+	"""
+	Highest sample rate it plays; above it, audio is resampled.
+	"""
+	maxSampleRate: Int
+	"""
+	Deepest lossless audio it plays, in bits; deeper is requantized.
+	"""
+	maxBitDepth: Int
+	"""
+	Most channels it plays; more are downmixed.
+	"""
+	maxChannels: Int
+}
+
+"""
+How much of a track a client wants sent.
+"""
+enum AudioQuality {
+	"""
+	The file as stored wherever the client plays it, lossless staying
+	lossless; otherwise the closest the client takes.
+	"""
+	ORIGINAL
+	"""
+	256 kb/s.
+	"""
+	HIGH
+	"""
+	160 kb/s.
+	"""
+	MEDIUM
+	"""
+	96 kb/s.
+	"""
+	LOW
+	"""
+	64 kb/s.
+	"""
+	MINIMUM
+}
+
+"""
+How a delivered audio file is made.
+"""
+enum AudioRoute {
+	"""
+	The file as stored.
+	"""
+	DIRECT
+	"""
+	Its audio copied into another container.
+	"""
+	REMUX
+	"""
+	Its audio encoded again.
+	"""
+	TRANSCODE
+}
+
+"""
+An audio stream as stored.
+"""
+type AudioSource {
+	"""
+	ffprobe's codec name (`flac`, `alac`, `pcm_s24le`, `opus`, …).
+	"""
+	codec: String!
+	sampleRate: Int
+	channels: Int!
+	"""
+	Bits a sample of lossless audio.
+	"""
+	bitDepth: Int
+	bitrateBps: Int
 }
 
 type AutomaticDownloadCandidate {
@@ -4218,7 +4394,10 @@ type Mutation {
 	resuming or seeking far ahead doesn't wait for ffmpeg to catch
 	up; the session's `startPositionMs` is the offset actually used:
 	`0` for a video encode, whose playlist covers the whole title from
-	the start and which the player seeks in itself.
+	the start and which the player seeks in itself. A caller may hold any
+	number of sessions at once, so a music player starts its next tracks'
+	sessions ahead of time: an `audio` session begins its remux or encode
+	at once, and the file is cached by the time it plays.
 	"""
 	startPlaybackSession(		mediaFileId: ID!,		capabilities: ClientCapabilities!,		burnSubtitle: Int,		startPositionMs: Int,
 		"""
@@ -4232,7 +4411,11 @@ type Mutation {
 		"""
 		Filter the audio for dialogue boost, transcoding it to stereo. Only for a device that can't shape the sound itself.
 		"""
-		dialogueBoost: Boolean! = false
+		dialogueBoost: Boolean! = false,
+		"""
+		For a file with no video, deliver one progressive file by this policy rather than HLS: the file as stored, its stream copied into a container the client plays, or a whole encode, cached. `audio` on the session says which, and how to trim it gaplessly.
+		"""
+		audio: AudioPlaybackOptions
 	): PlaybackSession!
 	"""
 	End a session started by `startPlaybackSession`, stopping its
@@ -7745,6 +7928,11 @@ type PlaybackSession {
 	the player's own adaptive bitrate moves along.
 	"""
 	adaptive: Boolean!
+	"""
+	What `url` delivers, when the start asked for `audio` and the file
+	has no video: one progressive file, never HLS.
+	"""
+	audio: AudioDelivery
 }
 
 """
@@ -11727,6 +11915,9 @@ enum TranscodeReason {
 	SUBTITLE_BURN_IN
 	AUDIO_TRACK_CHOSEN
 	DIALOGUE_BOOST
+	AUDIO_SAMPLE_RATE_NOT_SUPPORTED
+	AUDIO_BIT_DEPTH_NOT_SUPPORTED
+	AUDIO_BITRATE_EXCEEDS_LIMIT
 }
 
 type TranscoderInfo {

@@ -745,6 +745,11 @@ async fn run(
                 .any(|rung| rung.video_codec == *codec)
         })
         .collect::<Vec<_>>();
+    let audio_cache = stream::AudioCache::new(
+        cfg.audio_dir(),
+        cfg.audio_cache_bytes(),
+        ffmpeg_path.clone(),
+    );
     let playback_sessions = Arc::new(
         stream::ServerPlaybackSessions::new(
             storage.clone(),
@@ -765,7 +770,8 @@ async fn run(
         .with_subtitles(subtitles.clone())
         .with_photos(Arc::new(noflex_server::photos::PhotoStreams::new(
             photo_ingest.clone(),
-        ))),
+        )))
+        .with_audio(audio_cache.clone()),
     );
     let client_traffic = noflex_server::traffic::TrafficCounter::new();
     let admin_status = noflex_server::system_status::SystemStatusService::start(
@@ -992,6 +998,7 @@ async fn run(
             transcode_cache_dir: transcode_dir,
             image_cache_dir,
             subtitles: Some(subtitles.clone()),
+            audio: Some(audio_cache),
         },
     );
     let artwork_candidate_routes = noflex_server::artwork_candidates::routes(

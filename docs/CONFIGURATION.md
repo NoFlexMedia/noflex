@@ -63,6 +63,8 @@ local_urls = ["http://192.168.1.10:28793", "https://nas.lan"]
 | `cache.embed_dir`          | `embed/` under `cache_dir`       | Search embeddings.                                                                                                                                                                        |
 | `cache.subtitle_dir`       | `subtitles/` under `cache_dir`   | Subtitles viewers downloaded from a subtitle plugin. The server never writes subtitles into the media folder.                                                                             |
 | `cache.subtitle_keep_days` | `30`                             | Days a downloaded subtitle is kept once nobody plays it (serving or burning it in counts). A sweep at startup and every six hours removes older ones, and those whose media file is gone. |
+| `cache.audio_dir`          | `audio/` under `cache_dir`       | Music remuxed or encoded for a player, one file a track, kept so ranges, replays and a queue's next tracks need no new encode. |
+| `cache.audio_max_gb`       | `10`                             | Gigabytes the audio cache keeps. Past it, the least recently played files go first, after each encode and at startup. |
 
 Give each cache a folder of its own: erasing the server, when its last administrator deletes their account, empties them whole.
 

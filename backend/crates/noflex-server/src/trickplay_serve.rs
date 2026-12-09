@@ -67,6 +67,7 @@ pub async fn serve_vtt(
         ServeOpts {
             content_disposition: None,
             cache_control: Some("private, max-age=3600"),
+            content_type: None,
         },
     )
     .await
@@ -134,6 +135,7 @@ pub async fn serve_sheet(
         ServeOpts {
             content_disposition: None,
             cache_control: Some("private, max-age=86400"),
+            content_type: None,
         },
     )
     .await

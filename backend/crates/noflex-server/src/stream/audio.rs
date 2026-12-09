@@ -1,0 +1,576 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// Audio remuxed or encoded for playback, one whole file a track, kept in a
+// cache of its own. A session's start makes the file at once, so a player
+// preparing its next tracks finds them made; the route serves a file whole
+// with ranges, or follows one ffmpeg is still writing.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
+};
+
+use axum::{
+    body::{Body, Bytes},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use noflex_core::MediaFileId;
+use noflex_storage::domain::MediaFile;
+use noflex_transcoder::{AudioContainer, AudioDeliveryPlan, TranscodeInput, probe::ProbeReport};
+use sha2::Digest as _;
+use tokio::{
+    io::AsyncReadExt as _,
+    sync::{Semaphore, watch},
+};
+
+use super::lock;
+use crate::file_serve::{RootCapability, ServeOpts, serve_file};
+
+/// Remuxes and encodes running at once, server-wide. Each is one ffmpeg
+/// thread or two for a second or so a track; a queue's prefetches wait
+/// their turn rather than crowd out video.
+const CONCURRENT_ENCODES: usize = 4;
+/// How often a file being written is looked at for what's new. A reader
+/// sees new bytes this much after ffmpeg writes them, at most.
+const GROWTH_POLL: Duration = Duration::from_millis(25);
+/// What a reader following a file reads at a time.
+const CHUNK: usize = 64 * 1024;
+/// How much of a failed ffmpeg's stderr is logged.
+const STDERR_TAIL: usize = 2048;
+
+/// How much of a file ffmpeg has written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Written {
+    /// Still writing, this many bytes so far.
+    Growing(u64),
+    /// Whole, at this length, and moved to its final name.
+    Done(u64),
+    Failed,
+}
+
+/// A file the cache knows how to make.
+struct Variant {
+    /// ffmpeg's arguments, writing to the variant's `.part` file.
+    args: Vec<String>,
+    /// The write under way, until it's whole or fails.
+    writing: Option<watch::Receiver<Written>>,
+    /// Its last write failed, so a request won't start another.
+    failed: bool,
+}
+
+/// Where [`AudioCache::find`] found a file.
+enum Found {
+    Whole(PathBuf),
+    Growing {
+        part: PathBuf,
+        written: watch::Receiver<Written>,
+    },
+    Missing,
+}
+
+/// Files made for audio sessions, named by what made them, trimmed to a
+/// byte budget least recently played first. A file's name holds its media
+/// file's id, so the route can check the caller may play that.
+pub struct AudioCache {
+    dir: PathBuf,
+    max_bytes: u64,
+    ffmpeg: PathBuf,
+    encodes: Arc<Semaphore>,
+    /// Never held across an `.await`.
+    variants: Mutex<HashMap<String, Variant>>,
+}
+
+impl AudioCache {
+    /// A cache in `dir`, kept to `max_bytes`, making files with `ffmpeg`.
+    /// Creates `dir`, and in the background removes files left half
+    /// written by a server that stopped and trims what's over the budget.
+    pub fn new(dir: PathBuf, max_bytes: u64, ffmpeg: PathBuf) -> Arc<Self> {
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            tracing::warn!(%error, dir = %dir.display(), "audio cache: folder not made");
+        }
+        let cache = Arc::new(Self {
+            dir,
+            max_bytes,
+            ffmpeg,
+            encodes: Arc::new(Semaphore::new(CONCURRENT_ENCODES)),
+            variants: Mutex::new(HashMap::new()),
+        });
+        let (dir, max_bytes) = (cache.dir.clone(), cache.max_bytes);
+        tokio::task::spawn_blocking(move || {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if entry.path().extension().is_some_and(|ext| ext == "part") {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+            trim(&dir, max_bytes);
+        });
+        cache
+    }
+
+    /// The name `plan`'s file for `media` has: its media file's id, then a
+    /// hash of everything that shapes its bytes (the file's size and mtime,
+    /// so a replaced file is made afresh), then its container's extension.
+    pub fn name_for(media: &MediaFile, plan: &AudioDeliveryPlan) -> String {
+        let recipe = format!(
+            "{}|{}|{}|{:?}|{}|{:?}|{:?}|{}|{}|{:?}|{:?}",
+            media.id,
+            media.size_bytes,
+            media.mtime.unix_timestamp_nanos(),
+            plan.route,
+            plan.stream,
+            plan.container,
+            plan.codec,
+            plan.sample_rate,
+            plan.channels,
+            plan.bit_depth,
+            plan.bitrate_bps,
+        );
+        let hash = sha2::Sha256::digest(recipe.as_bytes());
+        let hex: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
+        format!("{}-{hex}.{}", media.id, plan.container.extension())
+    }
+
+    /// Make `plan`'s file of `media` unless it's made or being made, and
+    /// name it. Returns at once: the remux or encode runs on its own task,
+    /// whoever asked, so a prefetched track keeps being made after the
+    /// request that asked for it ends.
+    pub fn prepare(
+        self: &Arc<Self>,
+        media: &MediaFile,
+        probe: &ProbeReport,
+        plan: &AudioDeliveryPlan,
+    ) -> String {
+        let name = Self::name_for(media, plan);
+        let input = TranscodeInput::File(PathBuf::from(&media.path));
+        let args = plan.ffmpeg_args(&input, probe, &self.part_path(&name));
+        let started = {
+            let mut variants = lock(&self.variants);
+            let variant = variants.entry(name.clone()).or_insert_with(|| Variant {
+                args: Vec::new(),
+                writing: None,
+                failed: false,
+            });
+            variant.args = args;
+            variant.failed = false;
+            variant.writing.is_some() || self.start_unless_whole(&name, variant)
+        };
+        if !started {
+            touch(&self.dir.join(&name));
+        }
+        name
+    }
+
+    /// Start writing `variant` unless its file is whole already, which
+    /// returns `false` without starting anything. Called under the lock, so
+    /// one name is never written twice at once.
+    fn start_unless_whole(self: &Arc<Self>, name: &str, variant: &mut Variant) -> bool {
+        if self.dir.join(name).is_file() {
+            return false;
+        }
+        let (sender, receiver) = watch::channel(Written::Growing(0));
+        variant.writing = Some(receiver);
+        let cache = self.clone();
+        let (name, args) = (name.to_string(), variant.args.clone());
+        tokio::spawn(async move { cache.write(name, args, sender).await });
+        true
+    }
+
+    fn part_path(&self, name: &str) -> PathBuf {
+        self.dir.join(format!("{name}.part"))
+    }
+
+    /// Run ffmpeg for `name`, telling `progress` how far it's got, then move
+    /// the file to its name and trim the cache.
+    async fn write(
+        self: Arc<Self>,
+        name: String,
+        args: Vec<String>,
+        progress: watch::Sender<Written>,
+    ) {
+        let part = self.part_path(&name);
+        let whole = self.dir.join(&name);
+        let outcome = match self.encodes.clone().acquire_owned().await {
+            Ok(_permit) => run_ffmpeg(&self.ffmpeg, &args, &part, &progress).await,
+            Err(_) => Err("encode queue closed".to_string()),
+        };
+        let written = match outcome {
+            Ok(()) => match tokio::fs::rename(&part, &whole).await {
+                Ok(()) => tokio::fs::metadata(&whole)
+                    .await
+                    .map_or(Written::Failed, |meta| Written::Done(meta.len())),
+                Err(error) => {
+                    tracing::warn!(%error, file = %name, "audio cache: finished file not moved");
+                    Written::Failed
+                }
+            },
+            Err(error) => {
+                tracing::warn!(%error, file = %name, "audio cache: ffmpeg failed");
+                let _ = tokio::fs::remove_file(&part).await;
+                Written::Failed
+            }
+        };
+        progress.send_replace(written);
+        if let Some(variant) = lock(&self.variants).get_mut(&name) {
+            variant.writing = None;
+            variant.failed = written == Written::Failed;
+        }
+        if matches!(written, Written::Done(_)) {
+            let (dir, max_bytes) = (self.dir.clone(), self.max_bytes);
+            let _ = tokio::task::spawn_blocking(move || trim(&dir, max_bytes)).await;
+        }
+    }
+
+    /// Where `name` is: whole, being written, or nowhere. A known file that
+    /// was evicted is made again.
+    fn find(self: &Arc<Self>, name: &str) -> Found {
+        let whole = self.dir.join(name);
+        let mut variants = lock(&self.variants);
+        if let Some(variant) = variants.get_mut(name) {
+            if let Some(written) = &variant.writing {
+                return match *written.borrow() {
+                    Written::Done(_) => Found::Whole(whole),
+                    Written::Failed => Found::Missing,
+                    Written::Growing(_) => Found::Growing {
+                        part: self.part_path(name),
+                        written: written.clone(),
+                    },
+                };
+            }
+            if !variant.failed && self.start_unless_whole(name, variant) {
+                return match &variant.writing {
+                    Some(written) => Found::Growing {
+                        part: self.part_path(name),
+                        written: written.clone(),
+                    },
+                    None => Found::Missing,
+                };
+            }
+        }
+        if whole.is_file() {
+            Found::Whole(whole)
+        } else {
+            Found::Missing
+        }
+    }
+
+    /// Serve cached file `name` with `range`. A whole file is served as any
+    /// other, with ranges. One still being written is followed as it grows
+    /// for a request of all of it from the start (no range, or `bytes=0-`),
+    /// so playback starts on its first bytes; any other range waits until
+    /// it's whole, which a track is in a second or two, rather than restart
+    /// anything. An M4A is only ever served whole, as its index moves to
+    /// its front at the end.
+    pub async fn serve(self: &Arc<Self>, name: &str, range: Option<&str>) -> Response {
+        let Some(container) = container_of(name) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        let opts = ServeOpts {
+            content_type: Some(container.mime_type()),
+            ..ServeOpts::default()
+        };
+        // A file can finish between the lookup and opening its `.part`.
+        for _ in 0..2 {
+            match self.find(name) {
+                Found::Whole(path) => return self.serve_whole(&path, range, opts).await,
+                Found::Missing => return StatusCode::NOT_FOUND.into_response(),
+                Found::Growing { part, mut written } => {
+                    let from_start = range.is_none_or(|range| range.trim() == "bytes=0-");
+                    if !(from_start && container.streams_while_written()) {
+                        match written
+                            .wait_for(|w| !matches!(w, Written::Growing(_)))
+                            .await
+                        {
+                            Ok(_) => continue,
+                            Err(_) => return StatusCode::NOT_FOUND.into_response(),
+                        }
+                    }
+                    // The `.part` exists once ffmpeg, which may be queued
+                    // behind other encodes, writes its first bytes.
+                    let started = written
+                        .wait_for(|w| *w != Written::Growing(0))
+                        .await
+                        .is_ok_and(|w| matches!(*w, Written::Growing(_)));
+                    if !started {
+                        continue;
+                    }
+                    match tokio::fs::File::open(&part).await {
+                        Ok(file) => return follow(file, written, container),
+                        Err(_) => continue,
+                    }
+                }
+            }
+        }
+        StatusCode::NOT_FOUND.into_response()
+    }
+
+    async fn serve_whole(&self, path: &Path, range: Option<&str>, opts: ServeOpts) -> Response {
+        let root = match RootCapability::new(&self.dir).await {
+            Ok(root) => root,
+            Err(error) => {
+                tracing::error!(%error, "audio cache folder unavailable");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
+        match root.open(path).await {
+            Ok(opened) => {
+                touch(path);
+                serve_file(opened, range, opts).await
+            }
+            Err(error) => {
+                tracing::debug!(%error, "audio cache: file gone");
+                StatusCode::NOT_FOUND.into_response()
+            }
+        }
+    }
+}
+
+/// The container a cached file's name says it's in.
+fn container_of(name: &str) -> Option<AudioContainer> {
+    let extension = name.rsplit_once('.')?.1;
+    [
+        AudioContainer::Flac,
+        AudioContainer::Ogg,
+        AudioContainer::M4a,
+        AudioContainer::Fmp4,
+    ]
+    .into_iter()
+    .find(|container| container.extension() == extension)
+}
+
+/// Whether `name` could be a cached file of media file `media`: its id, a
+/// dash, hex and an extension, nothing that could leave the folder.
+pub fn names_media(name: &str, media: MediaFileId) -> bool {
+    name.strip_prefix(&media.to_string())
+        .and_then(|rest| rest.strip_prefix('-'))
+        .and_then(|rest| rest.split_once('.'))
+        .is_some_and(|(hash, extension)| {
+            !hash.is_empty()
+                && hash.bytes().all(|b| b.is_ascii_hexdigit())
+                && extension.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+}
+
+/// Run ffmpeg with `args`, telling `progress` how much of `part` it has
+/// written until it exits. Its error is the tail of its stderr.
+async fn run_ffmpeg(
+    ffmpeg: &Path,
+    args: &[String],
+    part: &Path,
+    progress: &watch::Sender<Written>,
+) -> Result<(), String> {
+    let mut child = tokio::process::Command::new(ffmpeg)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        // Dies with the task, which dies with the server.
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| format!("spawn: {error}"))?;
+    let mut stderr = child.stderr.take();
+    let read_stderr = tokio::spawn(async move {
+        let mut out = Vec::new();
+        if let Some(stderr) = stderr.as_mut() {
+            let _ = stderr.read_to_end(&mut out).await;
+        }
+        out
+    });
+    let mut tick = tokio::time::interval(GROWTH_POLL);
+    let status = loop {
+        tokio::select! {
+            status = child.wait() => break status.map_err(|error| format!("wait: {error}"))?,
+            _ = tick.tick() => {
+                if let Ok(meta) = tokio::fs::metadata(part).await {
+                    progress.send_if_modified(|written| {
+                        let grown = matches!(written, Written::Growing(at) if *at < meta.len());
+                        if grown {
+                            *written = Written::Growing(meta.len());
+                        }
+                        grown
+                    });
+                }
+            }
+        }
+    };
+    if status.success() {
+        return Ok(());
+    }
+    let stderr = read_stderr.await.unwrap_or_default();
+    let tail = &stderr[stderr.len().saturating_sub(STDERR_TAIL)..];
+    Err(format!(
+        "{status}: {}",
+        String::from_utf8_lossy(tail).trim()
+    ))
+}
+
+/// A response following `file` as ffmpeg writes it, to its end. Its length
+/// isn't known yet, so it has none.
+fn follow(
+    file: tokio::fs::File,
+    written: watch::Receiver<Written>,
+    container: AudioContainer,
+) -> Response {
+    let body = futures::stream::unfold(
+        (file, written, 0_u64),
+        |(mut file, mut written, sent)| async move {
+            loop {
+                let state = *written.borrow_and_update();
+                let end = match state {
+                    Written::Growing(at) | Written::Done(at) => at,
+                    Written::Failed => {
+                        let error = std::io::Error::other("audio encode failed");
+                        return Some((Err(error), (file, written, sent)));
+                    }
+                };
+                if sent < end {
+                    let want = usize::try_from(end - sent).unwrap_or(CHUNK).min(CHUNK);
+                    let mut chunk = vec![0; want];
+                    return match file.read(&mut chunk).await {
+                        Ok(0) => None,
+                        Ok(read) => {
+                            chunk.truncate(read);
+                            let sent = sent + read as u64;
+                            Some((Ok(Bytes::from(chunk)), (file, written, sent)))
+                        }
+                        Err(error) => Some((Err(error), (file, written, sent))),
+                    };
+                }
+                if matches!(state, Written::Done(_)) {
+                    return None;
+                }
+                if written.changed().await.is_err() {
+                    return None;
+                }
+            }
+        },
+    );
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(container.mime_type()),
+    );
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    (StatusCode::OK, headers, Body::from_stream(body)).into_response()
+}
+
+/// Mark `path` just used, which is what eviction goes by.
+fn touch(path: &Path) {
+    let touched = std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .and_then(|file| file.set_modified(SystemTime::now()));
+    if let Err(error) = touched {
+        tracing::debug!(%error, path = %path.display(), "audio cache: not touched");
+    }
+}
+
+/// Remove the least recently used whole files in `dir` until what's left
+/// fits `max_bytes`. A file being read stays readable to whoever has it
+/// open; files being written aren't counted.
+fn trim(dir: &Path, max_bytes: u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
+        .flatten()
+        .filter(|entry| entry.path().extension().is_none_or(|ext| ext != "part"))
+        .filter_map(|entry| {
+            let meta = entry.metadata().ok().filter(std::fs::Metadata::is_file)?;
+            Some((meta.modified().ok()?, meta.len(), entry.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+    files.sort();
+    for (_, size, path) in files {
+        if total <= max_bytes {
+            break;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => total -= size,
+            Err(error) => {
+                tracing::debug!(%error, path = %path.display(), "audio cache: not evicted")
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_belongs_to_its_media_file_alone() {
+        let media = MediaFileId::new();
+        assert!(names_media(&format!("{media}-0a1b2c3d4e5f6071.ogg"), media));
+        assert!(!names_media(&format!("{media}-../../etc.ogg"), media));
+        assert!(!names_media(&format!("{media}-.ogg"), media));
+        assert!(!names_media(
+            &format!("{}-0a1b.ogg", MediaFileId::new()),
+            media
+        ));
+        assert!(!names_media(&format!("{media}-0a1b.og/g"), media));
+    }
+
+    #[tokio::test]
+    async fn a_reader_follows_a_file_to_its_end_as_it_grows() {
+        let dir =
+            std::env::temp_dir().join(format!("noflex-audio-follow-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("a.ogg.part");
+        std::fs::write(&part, b"first ").unwrap();
+        let (progress, written) = watch::channel(Written::Growing(6));
+        let response = follow(
+            tokio::fs::File::open(&part).await.unwrap(),
+            written,
+            AudioContainer::Ogg,
+        );
+        assert!(response.headers().get(header::CONTENT_LENGTH).is_none());
+        let writer = tokio::spawn({
+            let part = part.clone();
+            async move {
+                for chunk in [&b"second "[..], b"third"] {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    let mut file = std::fs::OpenOptions::new()
+                        .append(true)
+                        .open(&part)
+                        .unwrap();
+                    std::io::Write::write_all(&mut file, chunk).unwrap();
+                    let len = file.metadata().unwrap().len();
+                    progress.send_replace(Written::Growing(len));
+                }
+                let len = std::fs::metadata(&part).unwrap().len();
+                progress.send_replace(Written::Done(len));
+            }
+        });
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        writer.await.unwrap();
+        assert_eq!(&body[..], b"first second third");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn trimming_goes_least_recently_used_first() {
+        let dir = std::env::temp_dir().join(format!("noflex-audio-trim-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("old.ogg");
+        let new = dir.join("new.ogg");
+        let part = dir.join("writing.ogg.part");
+        for path in [&old, &new, &part] {
+            std::fs::write(path, vec![0; 100]).unwrap();
+        }
+        let file = std::fs::OpenOptions::new().append(true).open(&old).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        trim(&dir, 150);
+        assert!(!old.exists(), "the least recently used goes");
+        assert!(new.exists());
+        assert!(part.exists(), "a file being written isn't counted");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

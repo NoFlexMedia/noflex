@@ -20,7 +20,7 @@ use noflex_storage::{
     ListWorksQuery, Storage,
     domain::{ActivityKind, UserData},
 };
-use noflex_transcoder::ClientCapabilities;
+use noflex_transcoder::{AudioPlaybackOptions, ClientCapabilities};
 use time::OffsetDateTime;
 
 use crate::{
@@ -568,7 +568,10 @@ impl PlaybackMutation {
     /// resuming or seeking far ahead doesn't wait for ffmpeg to catch
     /// up; the session's `startPositionMs` is the offset actually used:
     /// `0` for a video encode, whose playlist covers the whole title from
-    /// the start and which the player seeks in itself.
+    /// the start and which the player seeks in itself. A caller may hold any
+    /// number of sessions at once, so a music player starts its next tracks'
+    /// sessions ahead of time: an `audio` session begins its remux or encode
+    /// at once, and the file is cached by the time it plays.
     // Each parameter is one GraphQL field argument.
     #[allow(clippy::too_many_arguments)]
     async fn start_playback_session(
@@ -591,6 +594,10 @@ impl PlaybackMutation {
                     device that can't shape the sound itself."
         )]
         dialogue_boost: bool,
+        #[graphql(
+            desc = "For a file with no video, deliver one progressive file by this policy rather than HLS: the file as stored, its stream copied into a container the client plays, or a whole encode, cached. `audio` on the session says which, and how to trim it gaplessly."
+        )]
+        audio: Option<AudioPlaybackOptions>,
     ) -> async_graphql::Result<PlaybackSession> {
         let user = authed_user(ctx)?;
         let service = ctx
@@ -623,6 +630,7 @@ impl PlaybackMutation {
                     audio_stream,
                     adaptive,
                     dialogue_boost,
+                    audio,
                 },
             )
             .await

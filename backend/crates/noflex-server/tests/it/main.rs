@@ -9,6 +9,7 @@
 
 mod artwork_candidates;
 mod attributions;
+mod audio_delivery;
 mod download;
 mod episode_thumbs;
 mod erasure;

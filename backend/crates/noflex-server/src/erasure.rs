@@ -119,6 +119,7 @@ impl ResetPaths {
                 cfg.image_dir(),
                 cfg.embed_dir(),
                 cfg.subtitle_dir(),
+                cfg.audio_dir(),
                 cfg.download_dir(),
             ],
             optimized: vec![cfg.optimized_dir()],

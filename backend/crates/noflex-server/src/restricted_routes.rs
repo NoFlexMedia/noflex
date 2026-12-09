@@ -26,6 +26,8 @@ pub struct RestrictedRouteState {
     pub image_cache_dir: PathBuf,
     /// Downloaded subtitles; without it their tracks are `404`.
     pub subtitles: Option<Arc<noflex_plugin_host::SubtitleService>>,
+    /// Audio sessions' remuxes and encodes; without it they're `404`.
+    pub audio: Option<Arc<stream::AudioCache>>,
 }
 
 pub fn routes(state: RestrictedRouteState) -> Router {
@@ -34,6 +36,7 @@ pub fn routes(state: RestrictedRouteState) -> Router {
     Router::new()
         .route("/avatars/{user_id}", get(avatar))
         .route("/stream/{media_file_id}/file", get(stream_file))
+        .route("/stream/{media_file_id}/audio/{name}", get(stream_audio))
         .route(
             "/stream/{media_file_id}/subtitles/{index}",
             get(stream_subtitle),
@@ -139,6 +142,46 @@ async fn stream_file(
         .get(header::RANGE)
         .and_then(|value| value.to_str().ok());
     stream::serve_media_file(&state.storage, id, range).await
+}
+
+/// An audio session's remux or encode of a media file, to whoever may play
+/// that file: whole with ranges, or followed as ffmpeg writes it.
+async fn stream_audio(
+    State(state): State<RestrictedRouteState>,
+    axum::Extension(principal): axum::Extension<Principal>,
+    Path((id, name)): Path<(String, String)>,
+    Query(query): Query<stream::TokenQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(id) = parse_path_id(&id, noflex_core::MediaFileId::from_uuid) else {
+        return invalid_id_response(&id);
+    };
+    let (principal, _) = match stream::byte_route_principal(
+        state.storage.as_ref(),
+        &principal,
+        &state.jwt,
+        query.token.as_deref(),
+        &format!("audio:{id}"),
+    )
+    .await
+    {
+        Ok(resolved) => resolved,
+        Err(status) => return status.into_response(),
+    };
+    if let Err(status) = stream::media_access(state.storage.as_ref(), &principal, id).await {
+        return status.into_response();
+    }
+    let Some(audio) = state
+        .audio
+        .as_ref()
+        .filter(|_| stream::audio_names_media(&name, id))
+    else {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    };
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok());
+    audio.serve(&name, range).await
 }
 
 /// The caller of an optimized-version route and the version, once they're

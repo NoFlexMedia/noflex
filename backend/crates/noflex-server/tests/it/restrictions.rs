@@ -417,6 +417,7 @@ fn router(
         transcode_cache_dir: fixture.root.path().join("jobs"),
         image_cache_dir: fixture.root.path().join("image"),
         subtitles: None,
+        audio: None,
     })
 }
 

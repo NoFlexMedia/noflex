@@ -111,9 +111,10 @@ pub use photos::{
     events::{PhotoEventsBus, PhotoLibraryConversion, PhotoLibraryUpdate, PhotoLibraryUpdateKind},
 };
 pub use playback_session::{
-    ActiveStream, ActiveStreamRecord, PhotoPlaybackStart, PhotoViewer, PlaybackError,
-    PlaybackProgress, PlaybackRouteKind, PlaybackSession, PlaybackSessionService, PlaybackStart,
-    PlaybackState, SmartDownloadFile, StreamQuality, SubtitleDelivery, TranscodeProgress,
+    ActiveStream, ActiveStreamRecord, AudioDelivery, AudioSource, PhotoPlaybackStart, PhotoViewer,
+    PlaybackError, PlaybackProgress, PlaybackRouteKind, PlaybackSession, PlaybackSessionService,
+    PlaybackStart, PlaybackState, SmartDownloadFile, StreamQuality, SubtitleDelivery,
+    TranscodeProgress,
 };
 pub use plugin_links::{LinkablePlugin, PluginLink, PluginLinkChallenge, PluginLinkService};
 pub use plugin_webhooks::{PluginWebhook, PluginWebhookUrl, PublicUrl, UNKNOWN_PLUGIN_WEBHOOK};

@@ -1194,6 +1194,7 @@ impl PlaybackSessionService for StubPlaybackSessions {
             subtitles: Vec::new(),
             qualities: Vec::new(),
             adaptive: false,
+            audio: None,
         })
     }
 

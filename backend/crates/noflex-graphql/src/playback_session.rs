@@ -7,10 +7,15 @@
 // active-stream registry; the schema only shapes what it hands back.
 
 use async_graphql::{ID, SimpleObject};
-use noflex_core::{MediaFileId, PlayTarget, SessionId, ShareLinkId, SubtitleCodec, UserId, WorkId};
+use noflex_core::{
+    AudioCodec, MediaFileId, PlayTarget, SessionId, ShareLinkId, SubtitleCodec, UserId, WorkId,
+};
 use noflex_storage::domain::{User, Work};
 pub use noflex_transcoder::PlaybackRouteKind;
-use noflex_transcoder::{ClientCapabilities, PlaybackDecisionInfo};
+use noflex_transcoder::{
+    AudioContainer, AudioPlaybackOptions, AudioRoute, ClientCapabilities, PlaybackDecisionInfo,
+    PlaybackReason,
+};
 use time::OffsetDateTime;
 
 pub use crate::playback::PlaybackState;
@@ -68,6 +73,55 @@ pub struct PlaybackSession {
     /// Whether `url` is a ladder of every quality up to the one chosen, which
     /// the player's own adaptive bitrate moves along.
     pub adaptive: bool,
+    /// What `url` delivers, when the start asked for `audio` and the file
+    /// has no video: one progressive file, never HLS.
+    pub audio: Option<AudioDelivery>,
+}
+
+/// The one file an audio session plays, and where its real audio is among
+/// the samples it decodes to, so a player can trim each track and play them
+/// back to back without a gap. Sample counts are at `sampleRate`.
+#[derive(SimpleObject, Debug, Clone, PartialEq)]
+pub struct AudioDelivery {
+    /// Where the file is: ranged once it's whole. While a remux or encode is
+    /// still being written, a request for all of it from the start streams
+    /// it as it grows, and any other range waits until it's whole.
+    pub url: String,
+    pub route: AudioRoute,
+    /// Why the file isn't played as stored; empty for `DIRECT`.
+    pub transcode_reasons: Vec<PlaybackReason>,
+    pub container: AudioContainer,
+    pub codec: AudioCodec,
+    pub sample_rate: u32,
+    pub channels: u8,
+    /// Bits a sample; absent for lossy audio.
+    pub bit_depth: Option<u8>,
+    pub lossless: bool,
+    /// An encode's target, or the file's own where it says; absent otherwise.
+    pub bitrate_bps: Option<u64>,
+    /// Samples decoded before the first real one: Opus pre-skip, AAC priming,
+    /// an MP3's encoder delay and its decoder's 529, counted from the first
+    /// packet. An MP4's edit list and an Opus header say the same, so a
+    /// decoder honouring those has already dropped them.
+    pub encoder_delay_samples: u32,
+    /// Samples decoded after the last real one; absent where nothing says.
+    pub padding_samples: Option<u32>,
+    /// The real audio's length; absent where nothing says.
+    pub duration_samples: Option<u64>,
+    /// The stream as stored, for a player to show what became of it.
+    pub source: AudioSource,
+}
+
+/// An audio stream as stored.
+#[derive(SimpleObject, Debug, Clone, PartialEq, Eq)]
+pub struct AudioSource {
+    /// ffprobe's codec name (`flac`, `alac`, `pcm_s24le`, `opus`, …).
+    pub codec: String,
+    pub sample_rate: Option<u32>,
+    pub channels: u8,
+    /// Bits a sample of lossless audio.
+    pub bit_depth: Option<u8>,
+    pub bitrate_bps: Option<u64>,
 }
 
 /// One step of the transcode ladder a session offers.
@@ -173,6 +227,9 @@ pub struct PlaybackStart {
     pub adaptive: bool,
     /// Filter the audio for dialogue boost, which transcodes it to stereo.
     pub dialogue_boost: bool,
+    /// For a file with no video, deliver one progressive file by this
+    /// policy rather than HLS; ignored for a file with video.
+    pub audio: Option<AudioPlaybackOptions>,
 }
 
 impl PlaybackStart {
@@ -187,6 +244,7 @@ impl PlaybackStart {
             audio_stream: None,
             adaptive: false,
             dialogue_boost: false,
+            audio: None,
         }
     }
 }
@@ -208,6 +266,13 @@ pub enum PlaybackError {
     /// `maxConcurrentTranscodes`.
     #[error("concurrent transcode limit reached")]
     TranscodeLimit,
+    /// The client declared no audio format the file plays as or the server
+    /// can write.
+    #[error("no audio format the client plays can be delivered")]
+    NoAudioFormat,
+    /// Progressive audio delivery and HLS audio filtering are mutually exclusive.
+    #[error("dialogue boost requires HLS playback; omit the audio delivery options")]
+    ProgressiveDialogueBoost,
     /// The caller has no session with that id.
     #[error("session not found")]
     SessionNotFound,

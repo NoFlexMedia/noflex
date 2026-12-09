@@ -438,6 +438,8 @@ pub struct ServeOpts {
     /// e.g. `attachment; filename="movie.mp4"` for downloads.
     pub content_disposition: Option<String>,
     pub cache_control: Option<&'static str>,
+    /// Overrides the type guessed from the file's extension.
+    pub content_type: Option<&'static str>,
 }
 
 /// Serve an already-open file, honoring `range_header`: 200 with the full
@@ -454,7 +456,7 @@ pub async fn serve_file(
     let mut headers = HeaderMap::new();
     headers.insert(
         axum::http::header::CONTENT_TYPE,
-        HeaderValue::from_static(content_type_for(&path)),
+        HeaderValue::from_static(opts.content_type.unwrap_or_else(|| content_type_for(&path))),
     );
     headers.insert(
         axum::http::header::ACCEPT_RANGES,
@@ -739,6 +741,7 @@ mod tests {
             ServeOpts {
                 content_disposition: Some("attachment; filename=\"movie.mp4\"".to_string()),
                 cache_control: Some("public, max-age=86400"),
+                content_type: None,
             },
         )
         .await;

@@ -91,6 +91,7 @@ pub async fn serve_download_job(
         ServeOpts {
             content_disposition: Some(format!("attachment; filename=\"{filename}\"")),
             cache_control: None,
+            content_type: None,
         },
     )
     .await

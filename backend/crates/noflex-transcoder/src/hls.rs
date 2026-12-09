@@ -146,7 +146,7 @@ pub fn copied_video_codecs(
 /// the argv builder so the playlist's BANDWIDTH matches the output.
 pub fn audio_bitrate_bps(codec: AudioCodec, channels: u8) -> u64 {
     let per_channel = match codec {
-        AudioCodec::Flac | AudioCodec::Pcm => 700_000,
+        AudioCodec::Flac | AudioCodec::Pcm | AudioCodec::Alac => 700_000,
         _ => 64_000,
     };
     (per_channel * u64::from(channels.max(1))).min(640_000)
@@ -389,6 +389,8 @@ mod tests {
                 forced: false,
                 title: None,
                 audio_object_type: None,
+                bit_rate: None,
+                timing: Default::default(),
             }],
             subtitle: vec![],
             format_bit_rate: Some(25_000_000),

@@ -234,6 +234,8 @@ fn arb_audio_stream() -> impl Strategy<Value = AudioStreamProbe> {
                 forced: false,
                 title: None,
                 audio_object_type: object_str,
+                bit_rate: None,
+                timing: Default::default(),
             }
         })
 }

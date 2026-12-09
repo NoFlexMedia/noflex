@@ -268,6 +268,8 @@ mod tests {
                 forced: false,
                 title: None,
                 audio_object_type: None,
+                bit_rate: None,
+                timing: Default::default(),
             }],
             subtitle: vec![],
             format_bit_rate: Some(50_000_000),

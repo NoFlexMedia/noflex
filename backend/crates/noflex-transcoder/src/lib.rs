@@ -48,7 +48,7 @@ pub use hls::EncodedVideo;
 pub use hwdetect::HwDetect;
 pub use job::{FfmpegJobManager, JobProgress, JobStatus, TranscodeJob, TranscodeJobRegistry};
 pub use probe::{
-    AudioStreamProbe, MasteringDisplay, ProbeError, ProbeReport, ProbeSideData,
+    AudioStreamProbe, AudioTiming, MasteringDisplay, ProbeError, ProbeReport, ProbeSideData,
     SubtitleStreamProbe, VideoStreamProbe, map_audio_codec, map_video_codec,
     map_video_profile_for_codec,
 };

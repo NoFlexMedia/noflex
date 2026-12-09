@@ -195,9 +195,11 @@ pub fn audio_for_runs(
     let container = plan.segment_container;
     let channels = match codec {
         AudioCodec::Aac => channels.clamp(1, 8),
-        AudioCodec::Vorbis | AudioCodec::Truehd | AudioCodec::Dts | AudioCodec::Pcm => {
-            channels.clamp(1, 2)
-        }
+        AudioCodec::Vorbis
+        | AudioCodec::Truehd
+        | AudioCodec::Dts
+        | AudioCodec::Pcm
+        | AudioCodec::Alac => channels.clamp(1, 2),
         _ => {
             return AudioPlan::Encode {
                 codec,

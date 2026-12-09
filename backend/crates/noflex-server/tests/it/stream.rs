@@ -136,6 +136,8 @@ fn web_matching_probe() -> ProbeReport {
             forced: false,
             title: None,
             audio_object_type: None,
+            bit_rate: None,
+            timing: Default::default(),
         }],
         subtitle: vec![],
         format_bit_rate: Some(5_000_000),

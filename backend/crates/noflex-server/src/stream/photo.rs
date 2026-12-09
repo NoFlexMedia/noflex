@@ -274,6 +274,8 @@ mod tests {
             forced: false,
             title: None,
             audio_object_type: None,
+            bit_rate: None,
+            timing: Default::default(),
         };
         let iphone = ProbeReport {
             audio: vec![track(1, "none"), track(2, "aac")],

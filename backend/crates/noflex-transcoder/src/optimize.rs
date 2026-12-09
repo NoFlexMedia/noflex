@@ -502,6 +502,8 @@ mod tests {
             forced: false,
             title: None,
             audio_object_type: None,
+            bit_rate: None,
+            timing: Default::default(),
         }
     }
 

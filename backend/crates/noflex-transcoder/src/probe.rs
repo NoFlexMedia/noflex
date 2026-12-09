@@ -106,6 +106,37 @@ pub struct AudioStreamProbe {
     pub forced: bool,
     pub title: Option<String>,
     pub audio_object_type: Option<String>,
+    /// The stream's own bitrate; Matroska and Ogg rarely say.
+    #[serde(default)]
+    pub bit_rate: Option<u64>,
+    /// Where the real audio sits among the samples the stream decodes to.
+    #[serde(default)]
+    pub timing: AudioTiming,
+}
+
+/// What the container and codec say about an audio stream's priming and
+/// length, in samples at its own rate, for gapless playback. ffmpeg's
+/// demuxers apply some of it themselves, which shows here: an MP3's LAME
+/// delay moves `start_samples`, an MP4 edit list or an MP3's LAME padding
+/// shortens `duration_samples`, an Ogg's last granule cuts its end.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioTiming {
+    /// `start_time`: where the first sample the demuxer hands out is
+    /// presented. An MP3 with a LAME header starts at its encoder delay plus
+    /// the decoder's 529, which ffmpeg skips.
+    pub start_samples: Option<i64>,
+    /// `duration` as the demuxer reports it: trimmed by an MP4 edit list, an
+    /// MP3's LAME header or an Ogg's end granule, but counting Opus pre-skip.
+    pub duration_samples: Option<u64>,
+    /// `initial_padding`: AAC priming an MP4 edit list skips, or Opus
+    /// pre-skip. `None` for none.
+    pub initial_padding: Option<u32>,
+    /// `nb_frames`, where the container counts packets.
+    pub frames: Option<u64>,
+    /// The stream's `Skip Samples` side data: samples to drop at its start
+    /// and end.
+    pub skip_samples: Option<u32>,
+    pub discard_padding: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -385,14 +416,24 @@ fn parse_audio_stream(raw: &serde_json::Value) -> Result<AudioStreamProbe, Probe
         .get("profile")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    let bit_depth = raw
-        .get("bits_per_sample")
-        .and_then(parse_int_as_u64)
+    // FLAC and ALAC report their depth only as `bits_per_raw_sample`, and
+    // lossy codecs a `bits_per_sample` of 0, which says nothing.
+    let bit_depth = ["bits_per_raw_sample", "bits_per_sample"]
+        .into_iter()
+        .filter_map(|key| raw.get(key).and_then(parse_int_as_u64))
+        .find(|bits| *bits > 0)
         .and_then(|v| u8::try_from(v).ok());
     let sample_rate = raw
         .get("sample_rate")
         .and_then(|v| v.as_str())
         .and_then(|s| s.parse::<u32>().ok());
+    let bit_rate = raw
+        .get("bit_rate")
+        .and_then(parse_int_as_u64)
+        .filter(|bps| *bps > 0);
+    let timing = sample_rate
+        .map(|rate| parse_audio_timing(raw, rate))
+        .unwrap_or_default();
     let channels = raw
         .get("channels")
         .and_then(parse_int_as_u64)
@@ -443,7 +484,76 @@ fn parse_audio_stream(raw: &serde_json::Value) -> Result<AudioStreamProbe, Probe
         forced,
         title,
         audio_object_type,
+        bit_rate,
+        timing,
     })
+}
+
+/// `raw`'s timing in samples at `rate`: from its exact `start_pts` and
+/// `duration_ts` in `time_base` where it has them, else its rounded seconds.
+fn parse_audio_timing(raw: &serde_json::Value, rate: u32) -> AudioTiming {
+    let time_base = raw
+        .get("time_base")
+        .and_then(|v| v.as_str())
+        .and_then(|tb| tb.split_once('/'))
+        .and_then(|(num, den)| {
+            Some((
+                num.trim().parse::<i128>().ok()?,
+                den.trim().parse::<i128>().ok()?,
+            ))
+        })
+        .filter(|(num, den)| *num > 0 && *den > 0);
+    let in_samples = |ticks: i128| {
+        let (num, den) = time_base?;
+        let scaled = ticks * i128::from(rate) * num;
+        // Rounded to the nearest sample, halves away from zero.
+        let rounded = (scaled.abs() * 2 + den) / (den * 2);
+        i64::try_from(if scaled < 0 { -rounded } else { rounded }).ok()
+    };
+    let seconds = |key: &str| {
+        raw.get(key)
+            .and_then(parse_f64)
+            .filter(|secs| secs.is_finite())
+            .map(|secs| (secs * f64::from(rate)).round() as i64)
+    };
+    let start_samples = raw
+        .get("start_pts")
+        .and_then(|v| v.as_i64())
+        .and_then(|pts| in_samples(i128::from(pts)))
+        .or_else(|| seconds("start_time"));
+    let duration_samples = raw
+        .get("duration_ts")
+        .and_then(parse_int_as_u64)
+        .and_then(|ts| in_samples(i128::from(ts)))
+        .or_else(|| seconds("duration"))
+        .and_then(|samples| u64::try_from(samples).ok());
+    let mut timing = AudioTiming {
+        start_samples,
+        duration_samples,
+        initial_padding: raw
+            .get("initial_padding")
+            .and_then(parse_int_as_u64)
+            .filter(|samples| *samples > 0)
+            .and_then(|samples| u32::try_from(samples).ok()),
+        frames: raw.get("nb_frames").and_then(parse_int_as_u64),
+        skip_samples: None,
+        discard_padding: None,
+    };
+    let side_data = raw.get("side_data_list").and_then(|v| v.as_array());
+    for entry in side_data.into_iter().flatten() {
+        if entry.get("side_data_type").and_then(|v| v.as_str()) == Some("Skip Samples") {
+            let samples = |key: &str| {
+                entry
+                    .get(key)
+                    .and_then(parse_int_as_u64)
+                    .filter(|samples| *samples > 0)
+                    .and_then(|samples| u32::try_from(samples).ok())
+            };
+            timing.skip_samples = samples("skip_samples");
+            timing.discard_padding = samples("discard_padding");
+        }
+    }
+    timing
 }
 
 /// `None`, with a warning, for a stream whose codec ffprobe couldn't name
@@ -682,7 +792,7 @@ pub fn map_video_profile_for_codec(codec: VideoCodec, name: &str) -> Option<Vide
 
 /// ffprobe's open-ended audio codec names onto the closed enum the
 /// capability model speaks. `None` for codecs no client declares
-/// (DTS-HD MA still maps to `Dts`; ALAC, WMA, … don't map).
+/// (DTS-HD MA still maps to `Dts`; WMA, WavPack, … don't map).
 pub fn map_audio_codec(name: &str) -> Option<AudioCodec> {
     Some(match name {
         "aac" => AudioCodec::Aac,
@@ -692,6 +802,7 @@ pub fn map_audio_codec(name: &str) -> Option<AudioCodec> {
         "opus" => AudioCodec::Opus,
         "vorbis" => AudioCodec::Vorbis,
         "flac" => AudioCodec::Flac,
+        "alac" => AudioCodec::Alac,
         "truehd" | "mlp" => AudioCodec::Truehd,
         "dts" => AudioCodec::Dts,
         pcm if pcm.starts_with("pcm_") => AudioCodec::Pcm,
@@ -780,6 +891,79 @@ mod tests {
         let v = serde_json::json!({});
         let err = parse(v).expect_err("parse should fail");
         assert!(matches!(err, ProbeError::Parse(_)));
+    }
+
+    /// The audio stream of a real ffprobe run, with `fields` over it.
+    fn audio_stream(fields: serde_json::Value) -> AudioStreamProbe {
+        let mut stream = serde_json::json!({
+            "index": 0, "codec_type": "audio", "channels": 2, "bits_per_sample": 0,
+        });
+        if let (Some(into), Some(from)) = (stream.as_object_mut(), fields.as_object()) {
+            into.extend(from.clone());
+        }
+        let mut report = parse(serde_json::json!({ "streams": [stream] })).expect("parse");
+        report.audio.remove(0)
+    }
+
+    #[test]
+    fn flac_depth_comes_from_its_raw_sample_bits() {
+        let flac = audio_stream(serde_json::json!({
+            "codec_name": "flac", "sample_rate": "96000", "bits_per_raw_sample": "24",
+            "time_base": "1/96000", "start_pts": 0, "duration_ts": 288000,
+        }));
+        assert_eq!(flac.bit_depth, Some(24));
+        assert_eq!(flac.timing.duration_samples, Some(288_000));
+        assert_eq!(flac.timing.initial_padding, None);
+        let aac = audio_stream(serde_json::json!({"codec_name": "aac", "sample_rate": "44100"}));
+        assert_eq!(aac.bit_depth, None, "a lossy stream has no depth");
+    }
+
+    #[test]
+    fn opus_pre_skip_and_length_in_samples() {
+        let opus = audio_stream(serde_json::json!({
+            "codec_name": "opus", "sample_rate": "48000", "initial_padding": 312,
+            "time_base": "1/48000", "start_pts": 0, "start_time": "0.000000",
+            "duration_ts": 144312, "duration": "3.006500",
+        }));
+        assert_eq!(opus.timing.initial_padding, Some(312));
+        assert_eq!(opus.timing.duration_samples, Some(144_312));
+        assert_eq!(opus.timing.start_samples, Some(0));
+    }
+
+    #[test]
+    fn mp3_lame_delay_shows_as_its_start() {
+        // ffmpeg's own LAME encode of 3 s at 44.1 kHz: 576 + 529 samples in.
+        let mp3 = audio_stream(serde_json::json!({
+            "codec_name": "mp3", "sample_rate": "44100", "bit_rate": "256000",
+            "time_base": "1/14112000", "start_pts": 353600, "start_time": "0.025057",
+            "duration_ts": 42336000, "duration": "3.000000",
+        }));
+        assert_eq!(mp3.timing.start_samples, Some(1105));
+        assert_eq!(mp3.timing.duration_samples, Some(132_300));
+        assert_eq!(mp3.bit_rate, Some(256_000));
+    }
+
+    #[test]
+    fn aac_priming_frames_and_skip_side_data() {
+        let aac = audio_stream(serde_json::json!({
+            "codec_name": "aac", "sample_rate": "44100", "initial_padding": 1024,
+            "time_base": "1/44100", "start_pts": 0, "duration_ts": 132300, "nb_frames": "131",
+            "side_data_list": [{"side_data_type": "Skip Samples", "skip_samples": 1024, "discard_padding": 820}],
+        }));
+        assert_eq!(aac.timing.initial_padding, Some(1024));
+        assert_eq!(aac.timing.frames, Some(131));
+        assert_eq!(aac.timing.skip_samples, Some(1024));
+        assert_eq!(aac.timing.discard_padding, Some(820));
+    }
+
+    #[test]
+    fn timing_falls_back_to_seconds_without_a_time_base() {
+        let opus = audio_stream(serde_json::json!({
+            "codec_name": "opus", "sample_rate": "48000",
+            "start_time": "-0.006500", "duration": "3.006500",
+        }));
+        assert_eq!(opus.timing.start_samples, Some(-312));
+        assert_eq!(opus.timing.duration_samples, Some(144_312));
     }
 
     #[test]
@@ -1249,7 +1433,8 @@ mod tests {
     fn map_audio_codec_covers_ffprobe_names() {
         assert_eq!(map_audio_codec("eac3"), Some(AudioCodec::Eac3));
         assert_eq!(map_audio_codec("pcm_s24le"), Some(AudioCodec::Pcm));
-        assert_eq!(map_audio_codec("alac"), None);
+        assert_eq!(map_audio_codec("alac"), Some(AudioCodec::Alac));
+        assert_eq!(map_audio_codec("wavpack"), None);
     }
 
     #[test]

@@ -357,6 +357,8 @@ pub enum AudioCodec {
     Truehd,
     Dts,
     Pcm,
+    /// Apple Lossless, in MP4 or M4A.
+    Alac,
 }
 
 impl AudioCodec {
@@ -372,6 +374,7 @@ impl AudioCodec {
             AudioCodec::Truehd => "truehd",
             AudioCodec::Dts => "dts",
             AudioCodec::Pcm => "pcm",
+            AudioCodec::Alac => "alac",
         }
     }
 }
@@ -391,6 +394,7 @@ impl FromStr for AudioCodec {
             "truehd" => AudioCodec::Truehd,
             "dts" => AudioCodec::Dts,
             "pcm" => AudioCodec::Pcm,
+            "alac" => AudioCodec::Alac,
             other => return Err(format!("unknown audio codec {other}")),
         })
     }

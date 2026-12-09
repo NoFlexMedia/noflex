@@ -27,6 +27,7 @@ const taskLabels = {
   'ACCOUNT_PURGE': 'Deleted accounts',
   'PLUGIN_EVENT_RETENTION': 'Plugin event cleanup',
   'MUSIC_LOUDNESS': 'Music loudness',
+  'MUSIC_SONIC': 'Music sound analysis',
 };
 
 const taskAbout = {
@@ -73,6 +74,9 @@ const taskAbout = {
   'MUSIC_LOUDNESS':
       'Measures each track’s loudness, so music plays at one level and '
       'sweet fades follow how tracks end and begin.',
+  'MUSIC_SONIC':
+      'Listens to each track to find music that sounds alike, and the '
+      'moods and styles it hears.',
 };
 
 const stepLabels = {
@@ -106,6 +110,7 @@ const stepLabels = {
   'PURGING_ACCOUNTS': 'Removing what deleted accounts left',
   'PRUNING_PLUGIN_EVENTS': 'Pruning plugin events',
   'MEASURING_LOUDNESS': 'Measuring loudness',
+  'ANALYSING_MUSIC': 'Listening to music',
 };
 
 /// The title a run has in hand, as its label needs it.

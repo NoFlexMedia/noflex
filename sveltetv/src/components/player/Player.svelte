@@ -63,6 +63,11 @@
   const CAPTION_PAD = 10;
   const fadeAlpha = { alpha: motion.out };
   const slide = { y: motion.out };
+  const tint = { color: motion.fast };
+  /** Skip intro: its room from the right edge, height and even inset. */
+  const OFFER_ROOM = 640;
+  const OFFER_HEIGHT = 68;
+  const OFFER_INSET = 28;
   const topScrim = gradient([0x000000cc, 0x00000000], toward.down);
   const bottomScrim = gradient([0x00000000, 0x000000a6, 0x000000eb, 0x000000f2], toward.down, [0, (SCRIM * 0.45) / (SCRIM + LIFT), (SCRIM * 0.8) / (SCRIM + LIFT), 1]);
 
@@ -871,10 +876,10 @@
             >
               <TransportButton id="transport-play" primary icon={paused ? "play" : "pause"} label={paused ? "Play" : "Pause"} onPress={toggle} />
               {#if !live}
-                <TransportButton id="transport-back" icon="arrow-counter-clockwise" label="Back" announce={`Back ${settings.skipStep} seconds`}
-                  iconText={String(settings.skipStep)} onPress={() => skipBy(-settings.skipStep)} />
-                <TransportButton id="transport-forward" icon="arrow-clockwise" label="Forward" announce={`Forward ${settings.skipStep} seconds`}
-                  iconText={String(settings.skipStep)} onPress={() => skipBy(settings.skipStep)} />
+                <TransportButton id="transport-back" icon={`seek-back-${settings.skipStep}`} label="Back" announce={`Back ${settings.skipStep} seconds`}
+                  onPress={() => skipBy(-settings.skipStep)} />
+                <TransportButton id="transport-forward" icon={`seek-forward-${settings.skipStep}`} label="Forward" announce={`Forward ${settings.skipStep} seconds`}
+                  onPress={() => skipBy(settings.skipStep)} />
               {/if}
               {#if next}
                 <TransportButton icon="skip-forward" label="Next" onPress={() => void playNext()} />
@@ -900,7 +905,7 @@
                 <TransportButton icon="translate" label="Audio" open={menu === "audio"} onPress={() => openMenu("audio")} />
               {/if}
               {#if !live && playback?.subtitleTracks?.length}
-                <TransportButton icon="subtitles" label="Subtitles" on={subtitleIndex != null} open={menu === "subtitle"} onPress={() => openMenu("subtitle")} />
+                <TransportButton icon={subtitleIndex != null ? "subtitles-fill" : "subtitles"} label="Subtitles" on={subtitleIndex != null} open={menu === "subtitle"} onPress={() => openMenu("subtitle")} />
               {/if}
               <TransportButton icon="gear" label="Settings" open={menu === "settings" || menu === "quality" || menu === "skip" || menu === "speed" || menu === "fineSpeed"} onPress={() => openMenu("settings")} />
             </Row>
@@ -941,18 +946,20 @@
 
     <!-- Neither offer depends on the transport being visible. -->
     {#if skipping}
-      {@const width = 110 + skipping.label.length * 15}
+      {@const lit = !controlsFocused && !chaptersOpen}
+      <!-- Right-aligned, so the flex row sizes itself to its label and pads both sides alike. -->
       <view
-        x={SCREEN.width - GUTTER - width} y={(chrome ? TIMELINE_Y - 110 : SCREEN.height - 140) + lift}
-        {width} height={76} borderRadius={38} color={controlsFocused || chaptersOpen ? 0xffffff24 : color.light}
-        transition={richMotion() ? slide : undefined} skipFocus
+        x={SCREEN.width - GUTTER - OFFER_ROOM} y={(chrome ? TIMELINE_Y - 120 : SCREEN.height - 150) + lift} width={OFFER_ROOM} height={OFFER_HEIGHT}
+        display="flex" justifyContent="flexEnd" flexBoundary="fixed" transition={richMotion() ? slide : undefined} skipFocus
       >
-        <view x={30} y={22} width={32} height={32}>
-          <Icon name="skip-forward" size={32} color={controlsFocused || chaptersOpen ? color.text : color.lightInk} />
+        <view height={OFFER_HEIGHT} display="flex" flexDirection="row" alignItems="center" padding={OFFER_INSET} gap={14}
+          borderRadius={radius.m} color={lit ? color.light : 0x141418d9} border={lit ? undefined : { width: 2, color: color.lineStrong }}
+          transition={richMotion() ? tint : undefined}>
+          <Icon name="skip-forward" size={28} color={lit ? color.lightInk : color.text} />
+          <text height={OFFER_HEIGHT} lineHeight={OFFER_HEIGHT} maxLines={1} fontSize={type.body} fontWeight={weight.semibold} color={lit ? color.lightInk : color.text}>{skipping.label}</text>
         </view>
-        <text x={76} height={76} lineHeight={76} fontSize={type.body} fontWeight={weight.semibold} color={controlsFocused || chaptersOpen ? color.text : color.lightInk}>{skipping.label}</text>
         {#if markerCredit}
-          <text x={width - 600} y={88} width={600 - 12} contain="width" maxLines={1} textAlign="right" fontSize={20} color={color.text3}>{markerCredit}</text>
+          <text flexItem={false} y={OFFER_HEIGHT + 12} width={OFFER_ROOM} contain="width" maxLines={1} textAlign="right" fontSize={20} color={color.text3}>{markerCredit}</text>
         {/if}
       </view>
     {/if}

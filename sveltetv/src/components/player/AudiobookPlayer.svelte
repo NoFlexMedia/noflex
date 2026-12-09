@@ -141,9 +141,9 @@
         onUp={() => { if (!audiobook.sleep || !sleepRow) return false; sleepRow.setFocus(); return true; }}>
         <TransportButton id="book-chapters" icon="list-bullets" label="Chapters" onPress={() => { if (book.chapters.length) menu = "chapters"; }} />
         <TransportButton id="book-previous" icon="skip-back" label="Previous" announce="Previous chapter" onPress={() => stepChapter(-1)} />
-        <TransportButton id="book-back" icon="arrow-counter-clockwise" label="Back" announce="Back 15 seconds" iconText="15" onPress={() => skip(-15)} />
+        <TransportButton id="book-back" icon="seek-back-15" label="Back" announce="Back 15 seconds" onPress={() => skip(-15)} />
         <TransportButton id="book-play" icon={audiobook.playing ? "pause" : "play"} label={audiobook.playing ? "Pause" : "Play"} onPress={toggle} />
-        <TransportButton id="book-forward" icon="arrow-clockwise" label="Forward" announce="Forward 30 seconds" iconText="30" onPress={() => skip(30)} />
+        <TransportButton id="book-forward" icon="seek-forward-30" label="Forward" announce="Forward 30 seconds" onPress={() => skip(30)} />
         <TransportButton id="book-next" icon="skip-forward" label="Next" announce="Next chapter" onPress={() => stepChapter(1)} />
         <TransportButton id="book-speed" icon="gauge" label={audiobook.rate === 1 ? "Speed" : speedLabel(audiobook.rate)} announce="Speed" onPress={() => { menu = "speed"; }} />
         <TransportButton id="book-sleep" icon="moon" label={sleepLabel} announce="Sleep timer" onPress={openSleep} />

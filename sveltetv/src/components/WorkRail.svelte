@@ -6,27 +6,30 @@
   import WorkCard from "$components/WorkCard.svelte";
   import { useLocation } from "svelte-tv-native/primitives/router";
   import { createRollout } from "$lib/rollout.js";
-  import { color, GUTTER, PAGE_WIDTH, POSTER, RAIL_GAP, RAIL_HEADING, railHeight, SQUARE, type, weight, WIDE } from "$theme";
+  import { color, COMPACT_POSTER, GUTTER, MATCH_LINE, PAGE_WIDTH, POSTER, RAIL_GAP, RAIL_HEADING, railHeight, SQUARE, type, weight, WIDE } from "$theme";
 
   /** @typedef {import('$lib/types.js').Work} Work */
-  /** @type {{title: string, works: readonly Work[], onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, id?: string, onMore?: () => void}} */
-  let { title, works, onOpen, onMenu, wide = false, square = false, id, onMore } = $props();
+  /** `matchFor`: why search found a card, drawn under it (search's rails).
+   * @type {{title: string, works: readonly Work[], onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, compact?: boolean, width?: number, id?: string, onMore?: () => void, matchFor?: (work: Work) => string | undefined}} */
+  let { title, works, onOpen, onMenu, wide = false, square = false, compact = false, width = PAGE_WIDTH, id, onMore, matchFor } = $props();
   const railId = $derived(id ?? `rail:${title}`);
-  const size = $derived(wide ? WIDE : square ? SQUARE : POSTER);
+  const size = $derived(wide ? WIDE : square ? SQUARE : compact ? COMPACT_POSTER : POSTER);
+  const matches = $derived(!!matchFor && works.some((work) => matchFor(work)));
+  const slot = $derived(size.total + (matches ? MATCH_LINE : 0));
   const location = useLocation();
   const roll = untrack(() => createRollout(location().key, `rail:${railId}`, title,
-    works.slice(0, Math.ceil((PAGE_WIDTH - GUTTER) / (size.width + RAIL_GAP))).map((work) => work.id)));
+    works.slice(0, Math.ceil((width - GUTTER) / (size.width + RAIL_GAP))).map((work) => work.id)));
 </script>
 
 {#if works.length || onMore}
-  <View id={railId} width={PAGE_WIDTH} height={railHeight(square ? "square" : wide)} forwardFocus={0} announceContext={title}>
-    <Row id={`${railId}:items`} y={RAIL_HEADING} width={PAGE_WIDTH - GUTTER} height={size.total}
+  <View id={railId} {width} height={railHeight(square ? "square" : compact ? "compact" : wide) + slot - size.total} forwardFocus={0} announceContext={title}>
+    <Row id={`${railId}:items`} y={RAIL_HEADING} width={width - GUTTER} height={slot}
       gap={RAIL_GAP} scroll="auto" endOffset={GUTTER}>
       {#each works as work (work.id)}
-        <view id={`${railId}:slot:${work.id}`} width={size.width} height={size.total} forwardFocus={0}>
-          <view width={size.width} height={size.total} forwardFocus={0}
+        <view id={`${railId}:slot:${work.id}`} width={size.width} height={slot} forwardFocus={0}>
+          <view width={size.width} height={slot} forwardFocus={0}
             in:roll|global={work.id}>
-            <WorkCard id={`${railId}:${work.id}`} {work} {wide} {square} {onOpen} {onMenu} />
+            <WorkCard id={`${railId}:${work.id}`} {work} {wide} {square} {compact} match={matchFor?.(work)} {onOpen} {onMenu} />
           </view>
         </view>
       {/each}
@@ -38,7 +41,7 @@
         </View>
       {/if}
     </Row>
-    <Text width={PAGE_WIDTH - GUTTER} height={56} lineHeight={56} contain="both" maxLines={1}
+    <Text width={width - GUTTER} height={56} lineHeight={56} contain="both" maxLines={1}
       fontSize={type.lead} fontWeight={weight.semibold} color={color.text}>{title}</Text>
   </View>
 {/if}

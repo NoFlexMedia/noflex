@@ -39,15 +39,18 @@ viewer gets a separate cache without requiring SvelteKit.
 
 With Discover enabled, type a query, or speak it on an Android host that supports
 voice search. The TV should ask only the library until you press **Search outside
-your library**. Press Down from that action to browse the Discover rail. Repeat
-from a query with no library hits, and change the query while Discover is still
+your library**. With library hits too, the results become two labelled rails,
+**In your library** above **Not in your library**, both on screen: Down from the
+actions reaches the library rail, and Down again the outside one. Repeat from a
+query with no library hits, and change the query while Discover is still
 loading: the old rail must not appear.
 
 From the keyboard, move Up to **Filters** (through the microphone if present).
 Choose a media type, visible library and exact year, then press Back to apply.
 Focus returns to Filters even if nothing matches. Moving into the grid should
 hide the keyboard and widen the grid; Left from its first column restores typing.
-Check that only meaning-only hits have the **Meaning match** caption, a credit's
+A focused card's title that doesn't fit scrolls after a moment.
+Check that only meaning-only hits have the accent **Meaning match** line, a credit's
 Search link still searches literally, and audiobooks are included but ebooks are not.
 
 ## Android TV preview
@@ -84,7 +87,7 @@ just tv package webos
 (cd sveltetv && npx ares-install --device YOUR_TV ../dist/tv/dev.noflex.tv.svelte_0.0.1_all.ipk)
 ```
 
-The preview appears as **NoFlex (Svelte)**. `just tv install` is
+The preview appears as **NoFlex**. `just tv install` is
 Android-only. On webOS the packaged app runs from `file://` with a `null` origin.
 Leave the server's `cross_origin` setting enabled (the default), and create the
 first account in a browser before connecting the TV: the server won't answer

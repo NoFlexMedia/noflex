@@ -142,7 +142,8 @@
   .caption { display: grid; gap: 2px; padding: 0 2px; min-width: 0; }
   .caption strong, .wide-title strong { font-weight: 600; font-size: 0.92rem; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color var(--t); }
   .caption small, .wide-title small { color: var(--text-3); font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .caption .match { color: var(--text-2); }
+  /* Why search found it, in the accent as every client marks it. */
+  .caption .match { color: var(--accent); font-weight: 600; }
   .hit:hover .caption strong { color: #fff; }
   .wide-title { position: absolute; inset: auto 0 0 0; display: grid; gap: 1px; padding: 40px 14px 14px; border-radius: 0 0 var(--r) var(--r); background: linear-gradient(to top, rgb(0 0 0 / 0.85), transparent); pointer-events: none; }
   .watched { position: absolute; top: 8px; left: 8px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); box-shadow: var(--shadow-1); }

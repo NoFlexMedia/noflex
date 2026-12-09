@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "vendor": "NoFlex",
   "type": "web",
-  "title": "NoFlex (Svelte)",
+  "title": "NoFlex",
   "main": "index.html",
   "icon": "icon.png",
   "largeIcon": "largeIcon.png",

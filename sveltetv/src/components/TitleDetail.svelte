@@ -37,13 +37,19 @@
   import { missingLine, requestMissingLabel, seasonEntries, toRequest } from "$lib/seasons.js";
   import type { DiscoverTitle } from "$lib/types.js";
   import { openReport, REPORTABLE, reporting } from "$lib/reports.svelte.js";
-  import { chip, color, GUTTER, PAGE_WIDTH, PAGE_X, radius, SCREEN, SHEET_PAD, SHEET_WIDTH, type, weight } from "../theme.js";
+  import { chip, color, GUTTER, motion, PAGE_WIDTH, PAGE_X, radius, richMotion, SCREEN, type, weight } from "../theme.js";
 
   let { work, editions, refetch }: { work: Work; editions: Edition[]; refetch: () => Promise<void> } = $props();
   const navigate = useNavigate();
   const location = useLocation();
   const scene = getContext<CatalogScene | undefined>(CATALOG_SCENE);
   const HERO_HEIGHT = 760;
+  const ACTIONS_Y = 596;
+  const PICKER_HEIGHT = 64;
+  /** Under the first row: room for a focused icon's name and Play's progress. */
+  const ROW_GAP = 52;
+  const TIP_WIDTH = 320;
+  const tipFade = { alpha: motion.fast };
   const HERO_TOP = 72;
   const HERO_ART = 510;
   const POSTER_WIDTH = 340;
@@ -73,6 +79,8 @@
   const audio = $derived(pickedAudio && pickedAudio.fileId === file?.id ? pickedAudio.index : preferredAudio(audioStreams, app.playbackPrefs));
   const subtitle = $derived(pickedSubtitle && pickedSubtitle.fileId === file?.id ? pickedSubtitle.index : preferredSubtitle(subtitleTracks, app.playbackPrefs));
   const chosenAudio = $derived(audioStreams[audio ?? 0]);
+  const subtitleShown = $derived(subtitle == null ? "Subtitles off" : subtitleChoices(subtitleTracks).find((choice) => choice.value === String(subtitle))?.label ?? "Subtitles");
+  const audioShown = $derived(audioChoices(audioStreams)[audio ?? 0]?.label ?? "Audio");
 
   const parent = createQuery(WORK_CRUMB, () => work.parentId ? { id: work.parentId } : null);
   const season = $derived(work.kind === "EPISODE" && work.parentId !== work.seriesId ? work.parentId : null);
@@ -102,6 +110,9 @@
   const episodic = $derived(work.kind === "SERIES" || work.kind === "SEASON");
   const length = $derived(edition?.runtimeMs ?? work.runtimeMs ?? 0);
   const progress = $derived(length ? Math.min(1, resumeMs / length) : 0);
+  const pickers = $derived(editions.length > 1 || (playable && (files.length > 1 || audioStreams.length > 1 || subtitleTracks.length > 0)));
+  const actionsHeight = $derived(76 + ROW_GAP + (pickers ? PICKER_HEIGHT : 0));
+  const heroHeight = $derived(Math.max(HERO_HEIGHT, ACTIONS_Y + actionsHeight + 36));
   const genres = $derived(work.tags?.filter((tag) => tag.namespace === "genre").map((tag) => tag.display).slice(0, 4) ?? []);
   const parental = $derived(work.tags?.find((tag) => tag.namespace === "parental")?.display);
   const meta = $derived([subtitleFor(work) !== String(work.year) ? subtitleFor(work) : "", work.year, runtime(length), parental].filter(Boolean).join("  ·  "));
@@ -196,7 +207,7 @@
 
   interface Picker {
     title: string;
-    choices: { value: string; label: string }[];
+    choices: { value: string; label: string; hint?: string }[];
     value: string;
     pick: (value: string) => void;
   }
@@ -218,14 +229,19 @@
   <View {id} width={76} height={76} forwardFocus={0}
     onFocusChanged={(has) => { if (has) tipId = id; else if (tipId === id) tipId = undefined; }}>
     <Button label={actionLabels[id]} {icon} {onPress} {primary} {autofocus} iconOnly height={76} />
+    <!-- Names itself underneath while focused, as the player's buttons do. -->
+    <text x={(76 - TIP_WIDTH) / 2} y={76 + 14} width={TIP_WIDTH} contain="width" maxLines={1} textAlign="center"
+      fontSize={22} fontWeight={weight.semibold} color={color.text2} alpha={tipId === id ? 1 : 0}
+      transition={richMotion() ? tipFade : undefined} skipFocus>{actionLabels[id]}</text>
   </View>
 {/snippet}
 
 <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
   <Column id="title-content" width={PAGE_WIDTH} height={SCREEN.height} scroll="always" gap={8}>
-    <view width={PAGE_WIDTH} height={HERO_HEIGHT} forwardFocus={0}>
-      <view x={INFO_X - ACTION_LIFT} y={590} width={INFO_WIDTH + ACTION_LIFT} height={92} clipping forwardFocus={0}>
-        <Row ref={(node) => { actions = node; }} x={ACTION_LIFT} y={6} width={INFO_WIDTH} height={80} gap={18}
+    <view width={PAGE_WIDTH} height={heroHeight} forwardFocus={0}>
+      <view x={INFO_X - ACTION_LIFT} y={ACTIONS_Y - ACTION_LIFT} width={INFO_WIDTH + ACTION_LIFT} height={actionsHeight + 2 * ACTION_LIFT} clipping forwardFocus={0}>
+        <Column x={ACTION_LIFT} y={ACTION_LIFT} width={INFO_WIDTH} height={actionsHeight} gap={ROW_GAP} scroll="none">
+        <Row ref={(node) => { actions = node; }} width={INFO_WIDTH} height={76} gap={18}
           scroll="auto" endOffset={GUTTER + ACTION_LIFT}>
           {#if playable}
             <Button id="title-play" height={76} label={player.preparing === work.id ? "Starting…" : playLabel(resumeMs)} icon="play" primary autofocus onPress={() => start(false)} />
@@ -261,11 +277,17 @@
           {#if reporting.allowed && REPORTABLE.includes(work.kind)}
             {@render iconAction("title-report", "flag", () => openReport({ work, editionId: edition?.id, mediaFileId: file?.id, version: file ? fileLabel(file) : null }))}
           {/if}
-          {#if editions.length > 1}<Button height={76} label={edition?.name || "Edition"} icon="stack" onPress={() => openPicker("edition")} />{/if}
-          {#if playable && files.length > 1}<Button height={76} label="Version" icon="film-strip" onPress={() => openPicker("version")} />{/if}
-          {#if playable && audioStreams.length > 1}<Button height={76} label="Audio" icon="translate" onPress={() => openPicker("audio")} />{/if}
-          {#if playable && subtitleTracks.length}<Button height={76} label="Subtitles" icon="subtitles" onPress={() => openPicker("subtitle")} />{/if}
         </Row>
+        {#if pickers}
+          <!-- What plays, under Play, as the web's track pickers are: each shows its current choice. -->
+          <Row width={INFO_WIDTH} height={PICKER_HEIGHT} gap={14} scroll="auto" endOffset={GUTTER + ACTION_LIFT}>
+            {#if playable && subtitleTracks.length}<Button height={PICKER_HEIGHT} quiet label={subtitleShown} announce={`Subtitles, ${subtitleShown}`} icon={subtitle == null ? "subtitles" : "subtitles-fill"} onPress={() => openPicker("subtitle")} />{/if}
+            {#if playable && audioStreams.length > 1}<Button height={PICKER_HEIGHT} quiet label={audioShown} announce={`Audio, ${audioShown}`} icon="translate" onPress={() => openPicker("audio")} />{/if}
+            {#if playable && files.length > 1}<Button height={PICKER_HEIGHT} quiet label={file ? fileLabel(file) : "Version"} announce={`Version, ${file ? fileLabel(file) : ""}`} icon="film-strip" onPress={() => openPicker("version")} />{/if}
+            {#if editions.length > 1}<Button height={PICKER_HEIGHT} quiet label={edition?.name || "Edition"} announce={`Edition, ${edition?.name ?? ""}`} icon="stack" onPress={() => openPicker("edition")} />{/if}
+          </Row>
+        {/if}
+        </Column>
       </view>
       <view y={HERO_TOP + HERO_ART - posterHeight} width={POSTER_WIDTH} height={posterHeight} skipFocus>
         <Artwork work={posterWork} kind={posterKind} {poster} width={POSTER_WIDTH} height={posterHeight} />
@@ -302,12 +324,9 @@
         {/if}
       </view>
       {#if playable && progress > 0}
-        <view x={INFO_X + 28} y={684} width={PROGRESS_WIDTH} height={6} borderRadius={3} color={color.surface3} skipFocus>
+        <view x={INFO_X + 28} y={ACTIONS_Y + 76 + 12} width={PROGRESS_WIDTH} height={6} borderRadius={3} color={color.surface3} skipFocus>
           <view width={PROGRESS_WIDTH * progress} height={6} borderRadius={3} color={color.accent} />
         </view>
-      {/if}
-      {#if tipId}
-        <text x={INFO_X} y={704} width={INFO_WIDTH} contain="width" maxLines={1} fontSize={22} color={color.text2} skipFocus>{actionLabels[tipId]}</text>
       {/if}
     </view>
     {#if episodic || work.kind === "ARTIST" || work.kind === "ALBUM"}
@@ -333,11 +352,7 @@
 
 {#if sheet}
   {@const open = sheet}
-  <Sheet title={open.title} onDismiss={() => { sheet = null; }}>
-    {#each open.choices as choice, index (choice.value)}
-      <Button width={SHEET_WIDTH - 2 * SHEET_PAD} label={choice.label} primary={choice.value === open.value}
-        autofocus={choice.value === open.value || (index === 0 && !open.choices.some((item) => item.value === open.value))}
-        onPress={() => { open.pick(choice.value); sheet = null; }} />
-    {/each}
-  </Sheet>
+  <!-- Rows with the pick ticked and each track's detail, as the player's menus show them. -->
+  <Sheet title={open.title} choices={open.choices} value={open.value}
+    onPick={(value) => { open.pick(value); sheet = null; }} onDismiss={() => { sheet = null; }} />
 {/if}

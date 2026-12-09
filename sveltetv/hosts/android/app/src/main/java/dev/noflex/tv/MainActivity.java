@@ -189,7 +189,8 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    // Google TV offers two recognizers, so an open intent asks which.
+    // Google TV offers two recognizers, so an open intent asks which. Google's speech app
+    // answers with what it heard; Google TV 14's Katniss (7.55) hears it and never returns.
     private static final String GOOGLE_SPEECH = "com.google.android.tts";
     private static final String TV_VOICE_SEARCH = "com.google.android.katniss";
 
@@ -198,13 +199,13 @@ public class MainActivity extends Activity {
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt);
-        boolean hasGoogleSpeech = false;
+        boolean hasTvVoiceSearch = false;
         for (ResolveInfo found : getPackageManager().queryIntentActivities(intent, 0)) {
             String packageName = found.activityInfo.packageName;
-            if (TV_VOICE_SEARCH.equals(packageName)) return intent.setPackage(TV_VOICE_SEARCH);
-            if (GOOGLE_SPEECH.equals(packageName)) hasGoogleSpeech = true;
+            if (GOOGLE_SPEECH.equals(packageName)) return intent.setPackage(GOOGLE_SPEECH);
+            if (TV_VOICE_SEARCH.equals(packageName)) hasTvVoiceSearch = true;
         }
-        return hasGoogleSpeech ? intent.setPackage(GOOGLE_SPEECH) : intent;
+        return hasTvVoiceSearch ? intent.setPackage(TV_VOICE_SEARCH) : intent;
     }
 
     @Override

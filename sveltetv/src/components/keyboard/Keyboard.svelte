@@ -9,7 +9,7 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { activeElement, Column, type ElementNode, type ViewProps } from "svelte-tv-native";
+  import { activeElement, Column, isElementNode, type ElementNode, type ViewProps } from "svelte-tv-native";
   import { suppressKeyUntilRelease } from "svelte-tv-native/focusManager";
   import EntryKey from "./EntryKey.svelte";
   import KeyRow from "./KeyRow.svelte";
@@ -47,7 +47,17 @@
   });
   $effect(() => { const position = at; untrack(() => onCaret(position)); });
 
-  export function focus() { keyboard?.setFocus(); }
+  /**
+   * `resume`: back on the key focus last left from, for a return from beside the keyboard.
+   * Otherwise each row picks the key under where focus comes from, which suits Up and Down,
+   * but from something laid over another column it lands on a key the viewer never left.
+   */
+  export function focus(resume = false) {
+    const row = resume ? keyboard?.children[keyboard.selected ?? 0] : undefined;
+    const key = row && isElementNode(row) ? row.children[row.selected ?? 0] : undefined;
+    if (key && isElementNode(key) && !key.skipFocus) key.setFocus();
+    else keyboard?.setFocus();
+  }
 
   function change(next: string, index: number) {
     if (disabled) return;

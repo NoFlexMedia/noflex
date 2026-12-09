@@ -406,7 +406,7 @@ void main() {
       final cards = tester.widgetList<WorkCard>(find.byType(WorkCard));
       expect(
         cards
-            .where((card) => card.meta?.startsWith('Meaning match') ?? false)
+            .where((card) => card.match == 'Meaning match')
             .map((card) => card.work.title),
         unorderedEquals(['Only meaning', 'Linked meaning']),
       );

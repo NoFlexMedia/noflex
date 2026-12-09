@@ -56,12 +56,6 @@ export const chip = {
 } as const;
 export const badge = { font: 20, line: 24, insetY: 3, insetX: 8 } as const;
 
-/** Inter's cap height, which its figures share, as a fraction of the font size. */
-export const CAP_HEIGHT = 2048 / 2816;
-// The renderer centres the mean of the cap and x heights, including SDF padding.
-const OPTICAL_ANCHOR = (34 + 26) / 2 / 42;
-export const baselineIn = (fontSize: number, lineHeight: number) => (lineHeight + OPTICAL_ANCHOR * fontSize) / 2;
-
 export const ease = { out: "cubic-bezier(0.16, 1, 0.3, 1)", inOut: "cubic-bezier(0.65, 0, 0.35, 1)", spring: "cubic-bezier(0.34, 1.56, 0.64, 1)" } as const;
 export const duration = { fast: 140, base: 240, slow: 520 } as const;
 
@@ -101,12 +95,15 @@ export const PAGE_WIDTH = SCREEN.width - PAGE_X;
 export const POSTER = { width: 240, height: 360, total: 460 } as const;
 /** Search's posters: smaller, so a screen of results holds more of them. */
 export const COMPACT_POSTER = { width: 200, height: 300, total: 384 } as const;
+/** Room under a search result for why it matched (`WorkCard`'s `match`). */
+export const MATCH_LINE = 40;
 export const WIDE = { width: 448, height: 252, total: 252 } as const;
 /** An audiobook's cover is square. */
 export const SQUARE = { width: 300, height: 300, total: 400 } as const;
 export const RAIL_HEADING = 72;
 export const RAIL_GAP = 32;
-export const railHeight = (wide: boolean | "square" = false) => RAIL_HEADING + (wide === "square" ? SQUARE.total : wide ? WIDE.total : POSTER.total) + 48;
+export const railHeight = (wide: boolean | "square" | "compact" = false) =>
+  RAIL_HEADING + (wide === "square" ? SQUARE.total : wide === "compact" ? COMPACT_POSTER.total : wide ? WIDE.total : POSTER.total) + 48;
 export const SHEET_WIDTH = 860;
 export const SHEET_PAD = 40;
 export const SHEET_ROW = 92;

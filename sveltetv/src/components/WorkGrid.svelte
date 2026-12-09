@@ -1,8 +1,4 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<script module lang="ts">
-  export const GRID_CAPTION_HEIGHT = 40;
-</script>
-
 <script lang="ts">
   import { untrack } from "svelte";
   import { VirtualGrid, type KeyHandler, type NavigableElement } from "svelte-tv-native";
@@ -11,14 +7,14 @@
   import { createRollout } from "$lib/rollout.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
   import type { Work } from "$lib/types.js";
-  import { color, COMPACT_POSTER, POSTER, SQUARE, type } from "$theme";
+  import { COMPACT_POSTER, MATCH_LINE, POSTER, SQUARE } from "$theme";
 
   let { items, columns = 6, rows = 2, id = "works-grid", square = false, compact = false, gap = 36, captionFor, onEndReached }: {
     items: Work[]; columns?: number; rows?: number; id?: string; square?: boolean; compact?: boolean; gap?: number;
     captionFor?: (work: Work) => string | undefined; onEndReached?: () => void;
   } = $props();
   const size = $derived(square ? SQUARE : compact ? COMPACT_POSTER : POSTER);
-  const height = $derived(size.total + (captionFor ? GRID_CAPTION_HEIGHT : 0));
+  const height = $derived(size.total + (captionFor ? MATCH_LINE : 0));
   const navigate = useNavigate();
   const location = useLocation();
   // Search mounts a fresh grid for new input; only that batch's visible rows roll in.
@@ -49,12 +45,9 @@
   {#snippet children(work)}
     {@const caption = captionFor?.(work)}
     <view width={size.width} {height} forwardFocus={0}>
-      <view width={size.width} {height} forwardFocus={0} announceContext={caption}
-        in:roll|global={work.id}>
-        <WorkCard id={`work-${work.id}`} {work} {square} {compact} onOpen={() => navigate(`/works/${work.id}`)} onMenu={() => openWorkMenu(work)} />
-        {#if caption}
-          <text y={size.total + 8} width={size.width} contain="width" maxLines={1} fontSize={type.caption} color={color.text2}>{caption}</text>
-        {/if}
+      <view width={size.width} {height} forwardFocus={0} in:roll|global={work.id}>
+        <WorkCard id={`work-${work.id}`} {work} {square} {compact} match={caption}
+          onOpen={() => navigate(`/works/${work.id}`)} onMenu={() => openWorkMenu(work)} />
       </view>
     </view>
   {/snippet}

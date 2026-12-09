@@ -54,11 +54,21 @@ void openWorkById(
 /// A poster, or a wide thumbnail for shelves like Continue Watching. Shows
 /// progress and watched state as they change on this device.
 class WorkCard extends StatefulWidget {
-  const WorkCard({super.key, required this.work, this.wide = false, this.meta});
+  const WorkCard({
+    super.key,
+    required this.work,
+    this.wide = false,
+    this.meta,
+    this.match,
+  });
 
   final WorkSummary work;
   final bool wide;
   final String? meta;
+
+  /// Why search found it, where that's worth saying: drawn in the accent
+  /// ahead of the card's line, as every client marks it.
+  final String? match;
 
   @override
   State<WorkCard> createState() => _WorkCardState();
@@ -94,7 +104,7 @@ class _WorkCardState extends State<WorkCard> {
   }
 
   Widget _card(BuildContext context, WorkSummary work) {
-    final WorkCard(:wide, :meta) = widget;
+    final WorkCard(:wide, :meta, :match) = widget;
     final line =
         meta ??
         [
@@ -137,7 +147,7 @@ class _WorkCardState extends State<WorkCard> {
               left: 12,
               right: 12,
               bottom: 12,
-              child: _Caption(heading: work.heading, line: line),
+              child: _Caption(heading: work.heading, line: line, match: match),
             ),
           _WatchOverlay(work: work),
           DecoratedBox(
@@ -192,7 +202,11 @@ class _WorkCardState extends State<WorkCard> {
     );
     return Semantics(
       button: true,
-      label: [work.heading, line].where((part) => part.isNotEmpty).join(', '),
+      label: [
+        work.heading,
+        ?match,
+        line,
+      ].where((part) => part.isNotEmpty).join(', '),
       customSemanticsActions: {
         const CustomSemanticsAction(label: 'More actions'): () =>
             openWorkMenu(work),
@@ -225,7 +239,7 @@ class _WorkCardState extends State<WorkCard> {
                 children: [
                   frame,
                   const SizedBox(height: 8),
-                  _Caption(heading: work.heading, line: line),
+                  _Caption(heading: work.heading, line: line, match: match),
                 ],
               ),
       ),
@@ -234,9 +248,10 @@ class _WorkCardState extends State<WorkCard> {
 }
 
 class _Caption extends StatelessWidget {
-  const _Caption({required this.heading, required this.line});
+  const _Caption({required this.heading, required this.line, this.match});
   final String heading;
   final String line;
+  final String? match;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -249,9 +264,21 @@ class _Caption extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: nfText(13.5, weight: 600, height: 1.25),
       ),
-      if (line.isNotEmpty)
-        Text(
-          line,
+      if (match != null || line.isNotEmpty)
+        Text.rich(
+          TextSpan(
+            children: [
+              if (match case final match?)
+                TextSpan(
+                  text: line.isEmpty ? match : '$match · ',
+                  style: const TextStyle(
+                    color: NfColors.accent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              TextSpan(text: line),
+            ],
+          ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: nfText(12, color: NfColors.text3, height: 1.3),

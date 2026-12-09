@@ -12,14 +12,15 @@
   import WorkCard from "$components/WorkCard.svelte";
   import ScriptText from "$components/ScriptText.svelte";
   import StatusChip from "$components/StatusChip.svelte";
-  import { chip, color, motion, POSTER, radius, richMotion, type, weight } from "$theme";
+  import { chip, color, COMPACT_POSTER, motion, POSTER, radius, richMotion, type, weight } from "$theme";
 
   /**
    * A title from a discovery provider or the watchlist. One the viewer can play
    * is the library's own card; the rest open their page in Discover, and
    * holding OK offers to request them or keep them on the watchlist.
    */
-  let { item, id, meta, autofocus = false }: { item: DiscoverItem | WatchlistItem; id: string; meta?: string; autofocus?: boolean } = $props();
+  let { item, id, meta, autofocus = false, compact = false }: { item: DiscoverItem | WatchlistItem; id: string; meta?: string; autofocus?: boolean; compact?: boolean } = $props();
+  const size = $derived(compact ? COMPACT_POSTER : POSTER);
   const navigate = useNavigate();
   let focused = $state(false);
   let pressed = $state(false);
@@ -61,9 +62,9 @@
 </script>
 
 {#if item.work}
-  <WorkCard {id} work={item.work} {autofocus} onOpen={(work) => navigate(`/works/${work.id}`)} onMenu={openWorkMenu} />
+  <WorkCard {id} work={item.work} {autofocus} {compact} onOpen={(work) => navigate(`/works/${work.id}`)} onMenu={openWorkMenu} />
 {:else}
-  <View {id} width={POSTER.width} height={POSTER.total} {autofocus}
+  <View {id} width={size.width} height={size.total} {autofocus}
     announce={line ? `${item.title}, ${line}` : item.title}
     scale={focused ? (pressed ? 1.02 : 1.07) : 1} zIndex={focused ? 5 : 1}
     transition={richMotion() ? lift : undefined}
@@ -75,19 +76,19 @@
       if (!event.repeat) menu();
       return true;
     }}>
-    <Artwork work={art} width={POSTER.width} height={POSTER.height} />
+    <Artwork work={art} width={size.width} height={size.height} />
     {#if req}
-      <StatusChip request={req} x={12} y={POSTER.height - 12 - (chip.compact.line + 2 * chip.compact.insetY)} solid maxWidth={POSTER.width - 24} />
+      <StatusChip request={req} x={12} y={size.height - 12 - (chip.compact.line + 2 * chip.compact.insetY)} solid maxWidth={size.width - 24} />
     {/if}
     {#if saved}
-      <View x={POSTER.width - 52} y={12} width={40} height={40} borderRadius={20} color={0x07080bd9} skipFocus>
+      <View x={size.width - 52} y={12} width={40} height={40} borderRadius={20} color={0x07080bd9} skipFocus>
         <Icon name="bookmark-simple-fill" size={24} x={8} y={8} color={color.accent} />
       </View>
     {/if}
-    <ScriptText y={POSTER.height + 16} width={POSTER.width} text={item.title} alternatives={["originalTitle" in item ? item.originalTitle : null]}
-      fontSize={type.caption} fontWeight={weight.semibold} color={focused ? color.text : color.text2} />
-    <Text y={POSTER.height + 50} width={POSTER.width} contain="width" maxLines={1} fontSize={22} color={color.text3}>{line}</Text>
-    <View x={-RING} y={-RING} width={POSTER.width + 2 * RING} height={POSTER.height + 2 * RING}
+    <ScriptText y={size.height + 16} width={size.width} text={item.title} alternatives={["originalTitle" in item ? item.originalTitle : null]}
+      fontSize={type.caption} fontWeight={weight.semibold} color={focused ? color.text : color.text2} marquee={focused} />
+    <Text y={size.height + 50} width={size.width} contain="width" maxLines={1} fontSize={22} color={color.text3}>{line}</Text>
+    <View x={-RING} y={-RING} width={size.width + 2 * RING} height={size.height + 2 * RING}
       color={color.clear} borderRadius={radius.m + RING} border={{ width: 4, color: ART_FOCUS }}
       alpha={focused ? 1 : 0} transition={richMotion() ? { alpha: motion.fast } : undefined} skipFocus />
   </View>

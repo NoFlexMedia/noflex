@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { Text, View } from "svelte-tv-native";
+  import { Marquee } from "svelte-tv-native/primitives";
   import { canDrawRuns, drawRun } from "$lib/canvasText.js";
   import { atlasCovers, drawableName } from "$lib/scripts.js";
   import { color as palette, type as sizes, weight as weights } from "$theme";
@@ -11,14 +12,16 @@
    * Thai, Devanagari…) is drawn by the platform's fonts and tinted like text
    * (`$lib/scripts.ts`). Where nothing can draw it, the first of `alternatives`
    * the atlas can (an original or sort title) shows instead, never a blank.
-   * One line by default, ending in an ellipsis past `width`.
+   * One line by default, ending in an ellipsis past `width`. With `marquee`
+   * (a focused card's title), a line that overflows scrolls instead.
    */
   let {
     text, alternatives = [], x, y, width, maxLines = 1, fontSize = sizes.body, fontWeight = weights.regular, lineHeight,
-    color = palette.text, textAlign = "left", announce,
+    color = palette.text, textAlign = "left", announce, marquee = false,
   }: {
     text: string; alternatives?: readonly (string | null | undefined)[]; x?: number; y?: number; width: number; maxLines?: number;
     fontSize?: number; fontWeight?: number; lineHeight?: number; color?: number; textAlign?: "left" | "center" | "right"; announce?: string;
+    marquee?: boolean;
   } = $props();
 
   // The atlas's line: Inter's ascender to descender, as the renderer lays a line out.
@@ -31,6 +34,10 @@
 
 {#if run}
   <View x={(x ?? 0) + offset} {y} width={run.width} height={run.height} texture={run.texture as never} {color} announce={announce ?? shown} skipFocus />
+{:else if marquee && maxLines === 1}
+  <!-- Mounted only while asked: each one clips, which costs the renderer a batch. -->
+  <Marquee {x} {y} {width} height={line} marquee speed={120} delay={900} scrollGap={64}
+    textProps={{ text: shown, fontSize, fontWeight, lineHeight, color }} />
 {:else}
   <Text {x} {y} {width} contain="width" {maxLines} {fontSize} {fontWeight} lineHeight={lineHeight} {color} {textAlign}>{shown}</Text>
 {/if}

@@ -3,10 +3,15 @@
   import { onDestroy } from "svelte";
   import { isElementText, Text, View } from "svelte-tv-native";
   import Icon from "$components/Icon.svelte";
-  import { baselineIn, CAP_HEIGHT, color, duration, motion, richMotion, type, weight } from "../theme.js";
+  import { color, duration, motion, richMotion, type, weight } from "../theme.js";
 
-  /** @type {{label: string, onPress: () => void, primary?: boolean, disabled?: boolean, width?: number, height?: number, icon?: string, iconOnly?: boolean, iconSize?: number, iconText?: string, autofocus?: boolean, id?: string}} */
-  let { label, onPress, primary = false, disabled = false, width, height = 64, icon, iconOnly = false, iconSize, iconText, autofocus = false, id } = $props();
+  /**
+   * `quiet`: a lower-key fill for a row of secondary choices beside the actions.
+   * `announce`: what's spoken, where the label alone wouldn't say what the button is for.
+   * `ref`: hands over the focusable node, for a page that moves focus to it.
+   * @type {{label: string, onPress: () => void, primary?: boolean, quiet?: boolean, disabled?: boolean, width?: number, height?: number, icon?: string, iconOnly?: boolean, iconSize?: number, autofocus?: boolean, id?: string, announce?: string, ref?: (node: import('svelte-tv-native').ElementNode) => void}}
+   */
+  let { label, onPress, primary = false, quiet = false, disabled = false, width, height = 64, icon, iconOnly = false, iconSize, autofocus = false, id, announce = label, ref } = $props();
   /** @type {import('svelte-tv-native').ElementNode | undefined} */
   let node = $state.raw();
   let focused = $state(false);
@@ -27,11 +32,8 @@
   const buttonWidth = $derived(width ?? (hasLabel ? textX + naturalWidth + pad : height));
   const iconX = $derived(hasLabel ? pad : (buttonWidth - glyph) / 2);
   const iconY = $derived((height - glyph) / 2);
-  // Centre the figures, not their line box, below the arrowhead inside the skip icon.
-  const figureSize = $derived(glyph * 0.3);
-  const figureY = $derived(iconY + glyph * 0.56 - baselineIn(figureSize, figureSize) + CAP_HEIGHT * figureSize / 2);
-  const fill = $derived(focused ? color.focus : primary ? color.accent : color.lineStrong);
-  const ink = $derived(focused ? color.lightInk : primary ? color.accentInk : color.text);
+  const fill = $derived(focused ? color.focus : primary ? color.accent : quiet ? color.surface2 : color.lineStrong);
+  const ink = $derived(focused ? color.lightInk : primary ? color.accentInk : quiet ? color.text2 : color.text);
   const transition = { scale: motion.spring, color: motion.fast };
   /** @type {import('svelte-tv-native').OnEvent} */
   const measureLabel = {
@@ -42,6 +44,7 @@
     },
   };
 
+  $effect(() => { if (node) ref?.(node); });
   // The row needs to reflow after the atlas reports this label's natural width.
   $effect(() => { if (buttonWidth > 0) node?.parent?.updateLayout(); });
   onDestroy(() => clearTimeout(release));
@@ -62,15 +65,11 @@
   scale={pressed ? 0.98 : focused ? 1.06 : 1}
   transition={richMotion() ? transition : undefined}
   autofocus={autofocus && !disabled} skipFocus={disabled && !focused}
-  announce={label} onEnter={press}
+  {announce} onEnter={press}
   onEnterRelease={() => { pressed = false; return true; }}
   onFocusChanged={(has) => { focused = has; if (!has) pressed = false; }}>
   {#if icon}
     <Icon name={icon} size={glyph} x={iconX} y={iconY} color={ink} />
-    {#if iconText}
-      <Text x={iconX} y={figureY} maxWidth={glyph} maxHeight={figureSize} contain="both" maxLines={1} textAlign="center"
-        lineHeight={figureSize} fontSize={figureSize} fontWeight={weight.bold} color={ink}>{iconText}</Text>
-    {/if}
   {/if}
   {#if hasLabel}
     <!-- Even contain="none" infers a maxWidth from the parent at mount. Leave contain unset to measure an unconstrained line. -->

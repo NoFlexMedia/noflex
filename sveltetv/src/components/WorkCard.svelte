@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { getContext, onDestroy } from "svelte";
-  import { useHold, View } from "svelte-tv-native";
+  import { Text, useHold, View } from "svelte-tv-native";
   import { useLocation } from "svelte-tv-native/primitives/router";
   import { titleCase } from "$format";
   import { pickImage } from "$lib/images.js";
@@ -16,8 +16,9 @@
   import { color, COMPACT_POSTER, gradient, motion, POSTER, radius, richMotion, SQUARE, toward, type, weight, WIDE } from "$theme";
 
   /** @typedef {import('$lib/types.js').Work} Work */
-  /** @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, compact?: boolean, id?: string, autofocus?: boolean}} */
-  let { work, onOpen, onMenu, wide = false, square = false, compact = false, id, autofocus = false } = $props();
+  /** `match`: why search found it, in the accent under the card's line, as every client marks it.
+   * @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, compact?: boolean, id?: string, autofocus?: boolean, match?: string}} */
+  let { work, onOpen, onMenu, wide = false, square = false, compact = false, id, autofocus = false, match } = $props();
   let focused = $state(false);
   let pressed = $state(false);
   let node = $state.raw(/** @type {import('svelte-tv-native').ElementNode | undefined} */ (undefined));
@@ -78,7 +79,7 @@
 </script>
 
 <View id={card} bind:ref={node} width={size.width} height={size.total} {autofocus}
-  announce={subtitle ? `${title}, ${subtitle}` : title}
+  announce={[title, match, subtitle].filter(Boolean).join(', ')}
   scale={focused ? (pressed ? 1.02 : 1.07) : 1} zIndex={focused ? 5 : 1}
   transition={richMotion() ? lift : undefined}
   onFocusChanged={focusChanged}
@@ -93,8 +94,9 @@
     if (!event.repeat) menu();
     return true;
   }}>
-  <!-- Focus lifts the card off the page: the shadow it casts fades in under it. -->
-  <View y={10} width={size.width} height={size.height - 10} borderRadius={radius.m} color={color.black}
+  <!-- Focus lifts the card off the page: the shadow it casts fades in under it. The caster
+       is the page's own colour, so art that's still loading (or a placeholder) doesn't go black. -->
+  <View y={10} width={size.width} height={size.height - 10} borderRadius={radius.m} color={color.bg}
     shadow={{ color: 0x000000c0, x: 0, y: 22, blur: 48, spread: -4 }}
     alpha={focused ? 1 : 0} transition={richMotion() ? ringFade : undefined} skipFocus />
   <Artwork {work} {poster} kind={wide ? 'thumb' : 'poster'} width={size.width} height={size.height} />
@@ -111,12 +113,16 @@
     <View y={size.height - 110} width={size.width} height={110}
       borderRadius={[0, 0, radius.m, radius.m]} linearGradient={scrim} />
     <ScriptText x={18} y={size.height - 88} width={size.width - 36} text={title} alternatives={otherNames}
-      fontSize={type.caption} fontWeight={weight.semibold} color={color.text} />
+      fontSize={type.caption} fontWeight={weight.semibold} color={color.text} marquee={focused} />
     <ScriptText x={18} y={size.height - 54} width={size.width - 36} text={subtitle} fontSize={22} color={color.text2} />
   {:else}
     <ScriptText y={size.height + 16} width={size.width} text={title} alternatives={otherNames} fontSize={type.caption}
-      fontWeight={weight.semibold} color={focused ? color.text : color.text2} />
+      fontWeight={weight.semibold} color={focused ? color.text : color.text2} marquee={focused} />
     <ScriptText y={size.height + 50} width={size.width} text={subtitle} fontSize={22} color={color.text3} />
+    {#if match}
+      <Text y={size.height + 82} width={size.width} contain="width" maxLines={1} fontSize={22} fontWeight={weight.semibold}
+        color={color.accent}>{match}</Text>
+    {/if}
   {/if}
   <View x={-RING} y={-RING} width={size.width + 2 * RING} height={size.height + 2 * RING}
     color={color.clear} borderRadius={radius.m + RING} border={{ width: 4, color: ART_FOCUS }}

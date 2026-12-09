@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
-  import { Column, hasFocus, View, type ElementNode, type NavigableElement } from "svelte-tv-native";
+  import { Column, hasFocus, Row, View, type ElementNode } from "svelte-tv-native";
   import { useNavigate, type RouteProps } from "svelte-tv-native/primitives/router";
+  import { openWorkMenu } from "$lib/workMenu.svelte.js";
   import { DISCOVER, DISCOVER_SEARCH, SEARCH } from "$lib/graphql/documents.js";
   import { cacheEpoch, request } from "$lib/graphql.svelte.js";
   import { host } from "$lib/host.js";
@@ -15,8 +16,9 @@
   import Keyboard, { KEYBOARD_WIDTH } from "$components/keyboard/Keyboard.svelte";
   import TextField from "$components/keyboard/TextField.svelte";
   import Sheet, { type SheetChoice } from "$components/Sheet.svelte";
-  import WorkGrid, { GRID_CAPTION_HEIGHT } from "$components/WorkGrid.svelte";
-  import { color, COMPACT_POSTER, GUTTER, motion, PAGE_WIDTH, PAGE_X, railHeight, richMotion, SCREEN, type, weight } from "$theme";
+  import WorkGrid from "$components/WorkGrid.svelte";
+  import WorkRail from "$components/WorkRail.svelte";
+  import { color, COMPACT_POSTER, MATCH_LINE, motion, PAGE_WIDTH, PAGE_X, RAIL_HEADING, railHeight, richMotion, SCREEN, type, weight } from "$theme";
 
   let { location, isAlive }: RouteProps = $props();
   const navigate = useNavigate();
@@ -30,10 +32,10 @@
   const RESULTS_WIDTH = PAGE_WIDTH - RESULTS_X;
   const BODY_Y = 180;
   const BODY_HEIGHT = SCREEN.height - BODY_Y;
-  const FILTER_WIDTH = 244;
-  const OUTSIDE_WIDTH = 488;
+  const CONTROL_GAP = 24;
   const LIFT_X = 28;
-  const LIFT_Y = 20;
+  // A focused card grows by its scale and draws its ring outside that: room for both under the field.
+  const LIFT_Y = 34;
   const GRID_GAP = 28;
   const CELL = COMPACT_POSTER.width + GRID_GAP;
   // Beside the keyboard while typing; the whole width under the field once browsing.
@@ -69,29 +71,33 @@
   let keyboard: Keyboard | undefined;
   let mic: ElementNode | undefined;
   let panel: ElementNode | undefined;
-  let resultsColumn: NavigableElement | undefined;
   let filterControl: ElementNode | undefined;
   let outsideControl: ElementNode | undefined;
-  let outsideFocused = $state(false);
   let results = $state.raw<Work[]>([]);
   let meaning = $state.raw(new Set<string>());
   let outsideReply = $state.raw<{ scope: string; state: "loading" | "done" | "error"; items: DiscoverItem[] } | null>(null);
   const reply = $derived(canSearchOutside && outsideReply?.scope === scope ? outsideReply : null);
   const outside = $derived(reply?.items ?? []);
   const outsideNote = $derived(reply?.state === "error" ? "Couldn’t search outside your library. Try again."
-    : reply?.state !== "done" ? "" : !outside.length ? "No titles found outside your library."
-      : outsideFocused ? "Press Down to browse outside titles." : "");
+    : reply?.state === "done" && !outside.length ? "No titles found outside your library." : "");
   let error = $state("");
   let pending = $state(false);
   let retries = $state(0);
   let browsing = $state(false);
   const columns = $derived(browsing ? WIDE_COLUMNS : NARROW_COLUMNS);
   const panelWidth = $derived(browsing ? WIDE_WIDTH : RESULTS_WIDTH);
-  const gridRows = $derived(Math.max(1, Math.min(outside.length ? 2 : 3, Math.ceil(results.length / columns))));
-  const gridHeight = $derived(gridRows * (COMPACT_POSTER.total + GRID_GAP + (meaning.size ? GRID_CAPTION_HEIGHT : 0)) + LIFT_Y);
+  const gridRows = $derived(Math.max(1, Math.min(3, Math.ceil(results.length / columns))));
+  const gridHeight = $derived(gridRows * (COMPACT_POSTER.total + GRID_GAP + (meaning.size ? MATCH_LINE : 0)) + LIFT_Y);
   const emptyHeight = $derived(error ? 248 : 128);
-  const contentHeight = $derived(outside.length ? (results.length ? gridHeight : emptyHeight) + railHeight() : BODY_HEIGHT);
-  const captionFor = (work: Work) => meaning.has(work.id) ? "Meaning match" : undefined;
+  // With titles outside the library too, each kind gets its own labelled rail, one above the
+  // other, both on screen: Down always moves from one to the next.
+  const split = $derived(results.length > 0 && outside.length > 0);
+  // Tighter than Home's rails, so the second clears the bottom's title-safe edge.
+  const SPLIT_RISE = 16;
+  const SPLIT_GAP = 28;
+  const libraryHeight = $derived(RAIL_HEADING + COMPACT_POSTER.total + (meaning.size ? MATCH_LINE : 0) + SPLIT_GAP);
+  const contentHeight = $derived(outside.length && !split ? emptyHeight + railHeight("compact") : BODY_HEIGHT);
+  const matchFor = (work: Work) => meaning.has(work.id) ? "Meaning match" : undefined;
   let destroyed = false;
   onDestroy(() => { destroyed = true; });
 
@@ -102,11 +108,6 @@
   }
   function focusKeyboard() { keyboard?.focus(); return true; }
   function enterResults() { return focus(panel) || focusKeyboard(); }
-  function enterOutside() {
-    if (!outside.length || !resultsColumn?.scrollToIndex) return enterResults();
-    resultsColumn.scrollToIndex(1);
-    return true;
-  }
 
   function replaceQuery(query: URLSearchParams) {
     const search = query.toString();
@@ -307,17 +308,17 @@
     clipping forwardFocus={0} transition={richMotion() ? slide : undefined}
     ref={(node) => { panel = node; }} skipFocus={!results.length && !outside.length && !error}
     onFocusChanged={(has) => { browsing = has && results.length + outside.length > 0; }}
-    onUp={() => (!results.length && outside.length > 0 && focus(outsideControl)) || focus(filterControl)} onLeft={focusKeyboard}>
-    <Column x={LIFT_X} y={LIFT_Y} width={panelWidth} height={contentHeight} scroll={outside.length ? "auto" : "none"} gap={0}
-      ref={(node) => { resultsColumn = node as NavigableElement; }}>
-      {#if results.length}
+    onUp={() => (!results.length && outside.length > 0 && focus(outsideControl)) || focus(filterControl)} onLeft={() => { keyboard?.focus(true); return true; }}>
+    <Column x={LIFT_X} y={split ? LIFT_Y - SPLIT_RISE : LIFT_Y} width={panelWidth} height={contentHeight} scroll="none" gap={0}>
+      {#if split}
+        <View width={panelWidth} height={libraryHeight} forwardFocus={0}>
+          <WorkRail id="search-library" title="In your library" works={results} compact width={panelWidth}
+            matchFor={meaning.size ? matchFor : undefined} onOpen={(work) => navigate(`/works/${work.id}`)} onMenu={openWorkMenu} />
+        </View>
+      {:else if results.length}
         <View width={panelWidth} height={gridHeight} forwardFocus={0}>
-          <View x={-LIFT_X} y={-LIFT_Y} width={panelWidth + 2 * LIFT_X} height={gridHeight} clipping={outside.length > 0} forwardFocus={0}>
-            <View x={LIFT_X} y={LIFT_Y} width={panelWidth} height={gridHeight} forwardFocus={0}>
-              <WorkGrid id="search-grid" items={results} compact gap={GRID_GAP} rows={gridRows} {columns}
-                captionFor={meaning.size ? captionFor : undefined} />
-            </View>
-          </View>
+          <WorkGrid id="search-grid" items={results} compact gap={GRID_GAP} rows={gridRows} {columns}
+            captionFor={meaning.size ? matchFor : undefined} />
         </View>
       {:else}
         <View width={panelWidth} height={emptyHeight} forwardFocus={0} skipFocus={!error}>
@@ -340,7 +341,7 @@
         </View>
       {/if}
       {#if outside.length}
-        <DiscoverRail id="search-outside" title="Not in your library" items={outside} width={panelWidth + GUTTER} />
+        <DiscoverRail id="search-outside" title="Not in your library" items={outside} width={panelWidth} compact />
       {/if}
     </Column>
   </View>
@@ -352,22 +353,21 @@
       <Button width={MIC} height={MIC} icon="microphone" label="Voice search" iconOnly onPress={() => void listen()} />
     </View>
   {/if}
-  <View x={RESULTS_X} y={62} width={FILTER_WIDTH} height={MIC} forwardFocus={0}
-    ref={(node) => { filterControl = node; }} onLeft={() => focus(mic) || focusKeyboard()} onDown={enterResults}
-    onRight={() => canSearchOutside && focus(outsideControl)}>
-    <Button id="search-filters" width={FILTER_WIDTH} height={MIC} icon="funnel-simple" label={filterCount ? `Filters · ${filterCount}` : "Filters"} onPress={openFilters} />
-  </View>
-  {#if canSearchOutside}
-    <View x={RESULTS_X + FILTER_WIDTH + 24} y={62} width={OUTSIDE_WIDTH} height={MIC} forwardFocus={0}
-      ref={(node) => { outsideControl = node; }} onFocusChanged={(has) => { outsideFocused = has; }}
-      onLeft={() => focus(filterControl)} onDown={enterOutside}>
-      <Button id="search-outside-action" width={OUTSIDE_WIDTH} height={MIC} label={reply?.state === "loading" ? "Searching outside your library…" : "Search outside your library"}
-        disabled={reply?.state === "loading"} onPress={() => void searchOutside()} />
-      {#if outsideNote}
-        <text y={82} width={RESULTS_WIDTH - FILTER_WIDTH - 24} contain="width" maxLines={1} fontSize={type.caption} color={color.text2}>{outsideNote}</text>
+  <!-- Each button sizes to its label, so their padding stays even. -->
+  <View x={RESULTS_X} y={62} width={RESULTS_WIDTH} height={MIC} forwardFocus={0}
+    onLeft={() => focus(mic) || focusKeyboard()} onDown={enterResults}>
+    <Row width={RESULTS_WIDTH} height={MIC} gap={CONTROL_GAP} scroll="none">
+      <Button id="search-filters" height={MIC} icon="funnel-simple" label={filterCount ? `Filters · ${filterCount}` : "Filters"}
+        ref={(node) => { filterControl = node; }} onPress={openFilters} />
+      {#if canSearchOutside}
+        <Button id="search-outside-action" height={MIC} label={reply?.state === "loading" ? "Searching outside your library…" : "Search outside your library"}
+          ref={(node) => { outsideControl = node; }} disabled={reply?.state === "loading"} onPress={() => void searchOutside()} />
       {/if}
-    </View>
-  {/if}
+    </Row>
+    {#if outsideNote}
+      <text y={82} width={RESULTS_WIDTH} contain="width" maxLines={1} fontSize={type.caption} color={color.text2}>{outsideNote}</text>
+    {/if}
+  </View>
 </View>
 
 {#if sheet}

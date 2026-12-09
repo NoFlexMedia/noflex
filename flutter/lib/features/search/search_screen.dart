@@ -30,7 +30,6 @@ import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../services/tokens.dart';
 import '../../theme.dart';
-import '../../utils/format.dart';
 import '../../utils/merge.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_chip.dart';
@@ -38,7 +37,6 @@ import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/work_grid.dart';
-import '../books/books.dart';
 import '../discover/discover_widgets.dart';
 import '../discover/requests.dart';
 import '../photos/intelligence/search_page.dart';
@@ -666,8 +664,8 @@ class _SearchScreenState extends State<SearchScreen>
                         pager: pager,
                         emptyTitle: emptyTitle,
                         emptyMessage: emptyMessage,
-                        meta: (work) =>
-                            meaning.contains(work) ? _meaningLine(work) : null,
+                        match: (work) =>
+                            meaning.contains(work) ? 'Meaning match' : null,
                       ),
                     if (showOutside) ..._outsideSlivers(gutter, requests),
                   ],
@@ -683,15 +681,6 @@ class _SearchScreenState extends State<SearchScreen>
 
 typedef _Outside = ({List<Discovered> items, bool loading, bool failed});
 typedef _Hit = ({WorkSummary work, bool meaning, bool words});
-
-String _meaningLine(WorkSummary work) => [
-  'Meaning match',
-  work.subtitle,
-  work.episodeTitle,
-  if (!work.isEpisode)
-    isBookKind(work.kind) ? bookKindLabel(work.kind) : titleCase(work.kind),
-  ?work.server?.name,
-].where((part) => part.isNotEmpty).join(' · ');
 
 enum _Media {
   films('Films', [GWorkKind.MOVIE]),

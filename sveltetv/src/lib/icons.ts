@@ -86,6 +86,14 @@ import play from "@phosphor-icons/core/assets/fill/play-fill.svg?vector";
 import plus from "@phosphor-icons/core/assets/regular/plus.svg?vector";
 import prohibit from "@phosphor-icons/core/assets/regular/prohibit.svg?vector";
 import queue from "@phosphor-icons/core/assets/regular/queue.svg?vector";
+import seekBack5 from "../icons/seek-back-5.svg?vector";
+import seekBack10 from "../icons/seek-back-10.svg?vector";
+import seekBack15 from "../icons/seek-back-15.svg?vector";
+import seekBack30 from "../icons/seek-back-30.svg?vector";
+import seekForward5 from "../icons/seek-forward-5.svg?vector";
+import seekForward10 from "../icons/seek-forward-10.svg?vector";
+import seekForward15 from "../icons/seek-forward-15.svg?vector";
+import seekForward30 from "../icons/seek-forward-30.svg?vector";
 import shieldCheck from "@phosphor-icons/core/assets/regular/shield-check.svg?vector";
 import signOut from "@phosphor-icons/core/assets/regular/sign-out.svg?vector";
 import skipBack from "@phosphor-icons/core/assets/fill/skip-back-fill.svg?vector";
@@ -95,6 +103,7 @@ import sparkle from "@phosphor-icons/core/assets/regular/sparkle.svg?vector";
 import stack from "@phosphor-icons/core/assets/regular/stack.svg?vector";
 import star from "@phosphor-icons/core/assets/fill/star-fill.svg?vector";
 import subtitles from "@phosphor-icons/core/assets/regular/subtitles.svg?vector";
+import subtitlesFill from "@phosphor-icons/core/assets/fill/subtitles-fill.svg?vector";
 import tag from "@phosphor-icons/core/assets/duotone/tag-duotone.svg?vector";
 import television from "@phosphor-icons/core/assets/regular/television.svg?vector";
 import televisionSimple from "@phosphor-icons/core/assets/regular/television-simple.svg?vector";
@@ -198,6 +207,14 @@ export const ICON_VECTORS = {
   plus,
   prohibit,
   queue,
+  "seek-back-5": seekBack5,
+  "seek-back-10": seekBack10,
+  "seek-back-15": seekBack15,
+  "seek-back-30": seekBack30,
+  "seek-forward-5": seekForward5,
+  "seek-forward-10": seekForward10,
+  "seek-forward-15": seekForward15,
+  "seek-forward-30": seekForward30,
   "shield-check": shieldCheck,
   "sign-out": signOut,
   "skip-back": skipBack,
@@ -207,6 +224,7 @@ export const ICON_VECTORS = {
   stack,
   star,
   subtitles,
+  "subtitles-fill": subtitlesFill,
   tag,
   television,
   "television-simple": televisionSimple,

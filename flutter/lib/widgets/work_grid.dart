@@ -20,6 +20,7 @@ class SliverWorkGrid extends StatelessWidget {
     this.emptyTitle = 'Nothing here yet',
     this.emptyMessage,
     this.meta,
+    this.match,
   });
 
   final Pager<WorkSummary> pager;
@@ -28,6 +29,9 @@ class SliverWorkGrid extends StatelessWidget {
 
   /// The line under a card's title, where it isn't the card's own.
   final String? Function(WorkSummary work)? meta;
+
+  /// Why search found a card, drawn in the accent ahead of its line.
+  final String? Function(WorkSummary work)? match;
 
   @override
   Widget build(BuildContext context) {
@@ -105,6 +109,7 @@ class SliverWorkGrid extends StatelessWidget {
                           child: WorkCard(
                             work: items[index],
                             meta: meta?.call(items[index]),
+                            match: match?.call(items[index]),
                           ),
                         );
                       },

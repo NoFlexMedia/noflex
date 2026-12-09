@@ -37,7 +37,9 @@
   const fill = $derived(focused ? color.focus : onLight ? 0x0b0c0f1a : solid ? 0x07080bc7 : look === "outline" ? color.clear : toned.fill);
   const ink = $derived(focused || onLight ? color.lightInk : solid ? color.text : toned.ink);
   const mark = $derived(focused || onLight ? color.lightInk : toned.ink);
-  const border = $derived(look === "outline" && !focused ? { width: chip.border, color: onLight ? 0x0b0c0f33 : color.lineStrong } : undefined);
+  // Inside the edge, where the inset counts it: the renderer draws a border outside by
+  // default, and the chip's own clipping would then cut all but its corners away.
+  const border = $derived(look === "outline" && !focused ? { width: chip.border, color: onLight ? 0x0b0c0f33 : color.lineStrong, align: "inside" as const } : undefined);
   const room = $derived(maxWidth === undefined ? undefined : Math.max(1, maxWidth - 2 * m.insetX - (icon ? m.icon + m.gap : 0)));
   // The renderer lays a text with a maxWidth out at that width, which would
   // stretch the row to it: measure the label unconstrained, and cap it only

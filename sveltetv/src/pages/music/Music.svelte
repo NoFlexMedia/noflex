@@ -181,7 +181,7 @@
 {#snippet tabs(primary: View)}
   <Row width={PAGE_WIDTH} height={68} gap={14} scroll="none" selected={TABS.findIndex((tab) => tab.value === primary)}>
     {#each TABS as tab (tab.value)}
-      <Button id={`music-tab-${tab.value}`} label={tab.label} primary={tab.value === primary} onPress={() => show(tab.value)} />
+      <Button id={`music-tab-${tab.value}`} label={tab.label} primary={tab.value === primary} autofocus={tab.value === primary} onPress={() => show(tab.value)} />
     {/each}
     {#if music.current}
       <Button id="music-now-playing" label="Now playing" icon="equalizer" quiet onPress={() => { music.expanded = true; }} />

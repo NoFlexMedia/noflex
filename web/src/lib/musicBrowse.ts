@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// How Music's pages group and name what the server sends: an album's discs,
+// an artist's releases by type, a track's featured artists, what the radio
+// launchers offer, and a smart playlist's stored rules read back into the
+// rule editor's terms. Pure, so the node tests hold it.
+
+export interface ArtistCreditLike { role: string; artist: { id: string; title: string } }
+export interface TrackLike { id: string; parentIndex?: number | null; indexNumber?: number | null; musicTrack?: { artists?: ArtistCreditLike[] | null } | null }
+
+/** An album's tracks by disc, in the order given. */
+export function discs<T extends TrackLike>(tracks: readonly T[]): { disc: number; tracks: T[] }[] {
+  const out: { disc: number; tracks: T[] }[] = [];
+  for (const track of tracks) {
+    const disc = track.parentIndex ?? 1;
+    const last = out.at(-1);
+    if (last && last.disc === disc) last.tracks.push(track);
+    else out.push({ disc, tracks: [track] });
+  }
+  return out;
+}
+
+/** The artists a track features, beside its main ones. */
+export const featured = (track: TrackLike): ArtistCreditLike["artist"][] =>
+  (track.musicTrack?.artists ?? []).filter((credit) => credit.role === "FEATURED").map((credit) => credit.artist);
+
+/** What a release's type reads as beside its year; nothing for a plain album. */
+export function albumTypeLabel(type: string | null | undefined): string | null {
+  const labels: Record<string, string> = { EP: "EP", SINGLE: "Single", LIVE: "Live", COMPILATION: "Compilation", SOUNDTRACK: "Soundtrack", REMIX: "Remix" };
+  return type ? labels[type] ?? null : null;
+}
+
+interface AlbumLike { id: string; musicAlbum?: { albumType?: string | null } | null }
+
+const SECTIONS: { key: string; title: string; types: string[] }[] = [
+  { key: "albums", title: "Albums", types: ["ALBUM"] },
+  { key: "eps", title: "EPs and singles", types: ["EP", "SINGLE"] },
+  { key: "live", title: "Live", types: ["LIVE"] },
+  { key: "compilations", title: "Compilations", types: ["COMPILATION"] },
+  { key: "other", title: "More releases", types: ["SOUNDTRACK", "REMIX", "OTHER"] },
+];
+
+/** An artist's releases grouped by type, in the artist page's order; empty groups left out. */
+export function releaseSections<T extends AlbumLike>(albums: readonly T[]): { key: string; title: string; albums: T[] }[] {
+  return SECTIONS.map((section) => ({
+    key: section.key,
+    title: section.title,
+    albums: albums.filter((album) => section.types.includes(album.musicAlbum?.albumType ?? "ALBUM")),
+  })).filter((section) => section.albums.length);
+}
+
+/** Albums of recently played music, newest first: a track stands for its album. */
+export function recentAlbumIds(played: readonly { id: string; kind: string; parentId?: string | null }[], limit = 24): string[] {
+  const ids: string[] = [];
+  for (const work of played) {
+    const id = work.kind === "ALBUM" ? work.id : work.kind === "TRACK" ? work.parentId : null;
+    if (id && !ids.includes(id)) ids.push(id);
+    if (ids.length >= limit) break;
+  }
+  return ids;
+}
+
+export interface Choice { value: string; label: string; count: number }
+export interface RadioChoices { genre: Choice[]; mood: Choice[]; style: Choice[]; decades: number[]; earliest: number | null }
+
+/** The genres, moods and styles albums carry, most common first, and the decades they span. */
+export function radioChoices(albums: readonly { year?: number | null; tags?: { namespace: string; slug: string; display: string }[] | null }[]): RadioChoices {
+  const counts = { genre: new Map<string, Choice>(), mood: new Map<string, Choice>(), style: new Map<string, Choice>() };
+  const decades = new Set<number>();
+  let earliest: number | null = null;
+  for (const album of albums) {
+    if (album.year) {
+      decades.add(Math.floor(album.year / 10) * 10);
+      earliest = earliest == null ? album.year : Math.min(earliest, album.year);
+    }
+    for (const tag of album.tags ?? []) {
+      const map = counts[tag.namespace as keyof typeof counts];
+      if (!map) continue;
+      const known = map.get(tag.slug) ?? { value: tag.slug, label: tag.display, count: 0 };
+      known.count++;
+      map.set(tag.slug, known);
+    }
+  }
+  const ranked = (map: Map<string, Choice>) => [...map.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  return { genre: ranked(counts.genre), mood: ranked(counts.mood), style: ranked(counts.style), decades: [...decades].sort((a, b) => b - a), earliest };
+}
+
+// ---- smart playlists ----------------------------------------------------------------------
+
+/** `TitleAsc` → `TITLE_ASC`: the server keeps a smart playlist's rules as its own names. */
+export const screaming = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase();
+
+export interface OperatorLike { id: string; match: string; input: string; encode?: (inputs: string[]) => string[] }
+export interface RuleLike { facet: string; op: string; inputs: string[] }
+export interface GroupLike { match: string; items: (RuleLike | GroupLike)[] }
+
+/** The inputs that would give `values` under `operator`, or null when it can't. */
+function inputsFor(operator: OperatorLike, values: string[]): string[] | null {
+  const first = values[0] ?? "";
+  const guesses: Record<string, string[]> = {
+    none: [],
+    pick: values,
+    text: [first],
+    number: [first],
+    days: [first],
+    year: [first.replace(/-/g, "")],
+    years: first.split("-"),
+  };
+  const inputs = guesses[operator.input];
+  if (!inputs) return null;
+  const encoded = operator.encode ? operator.encode(inputs) : inputs;
+  return encoded.length === values.length && encoded.every((value, index) => value === values[index]) ? inputs : null;
+}
+
+/**
+ * A smart playlist's stored rules (`smartRules.rules`) as the rule editor's
+ * tree: each condition gets the first of its field's operators that says the
+ * same, a pick list last since it takes any values as they are. A facet the
+ * client doesn't know is left out.
+ */
+export function treeFromStored(stored: any, operatorsOf: (facet: string) => OperatorLike[] | null): GroupLike {
+  const rules = (stored?.rules ?? []).flatMap((rule: any): RuleLike[] => {
+    const facet = screaming(String(rule.facet ?? ""));
+    const match = screaming(String(rule.mode ?? rule.match ?? "Any"));
+    const values: string[] = (rule.values ?? []).map(String);
+    const operators = (operatorsOf(facet) ?? []).filter((operator) => operator.match === match);
+    const ordered = [...operators.filter((operator) => operator.input !== "pick"), ...operators.filter((operator) => operator.input === "pick")];
+    for (const operator of ordered) {
+      const inputs = inputsFor(operator, values);
+      if (inputs) return [{ facet, op: operator.id, inputs }];
+    }
+    return [];
+  });
+  const groups = (stored?.groups ?? []).map((group: any) => treeFromStored(group, operatorsOf));
+  return { match: screaming(String(stored?.mode ?? stored?.match ?? "All")), items: [...rules, ...groups] };
+}

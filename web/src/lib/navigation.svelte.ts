@@ -56,7 +56,9 @@ export const PHONE_SLOTS = 2;
 function describe(id: string): Destination | null {
   if (FIXED[id]) return { id, ...FIXED[id] };
   const category = CATEGORIES.find((item) => categoryId(item.value) === id);
-  return category ? { id, href: `/browse/${category.slug}`, label: category.label, icon: category.icon } : null;
+  // Music is a destination of its own, with its own tabs.
+  const href = category?.value === "MUSIC" ? "/music" : `/browse/${category?.slug}`;
+  return category ? { id, href, label: category.label, icon: category.icon } : null;
 }
 
 /**

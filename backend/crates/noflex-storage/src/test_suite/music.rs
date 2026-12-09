@@ -18,6 +18,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     music_facets_filter_tracks(store).await;
     every_listen_counts(store).await;
     a_category_lists_the_kinds_asked_for_at_any_depth(store).await;
+    music_facets_count_the_kinds_asked_for(store).await;
 }
 
 struct Catalog {
@@ -536,5 +537,66 @@ async fn a_category_lists_the_kinds_asked_for_at_any_depth<S: Storage + ?Sized>(
     // Without kinds, a category is its top level: the artists.
     let top = ids(store.list_works(&listed(vec![])).await.unwrap());
     assert!(top.contains(&c.artist) && !top.contains(&c.album));
+    store.delete_library(c.library).await.unwrap();
+}
+
+async fn music_facets_count_the_kinds_asked_for<S: Storage + ?Sized>(store: &S) {
+    use crate::{
+        domain::{ContentCategory, Tag},
+        query::{WorkFacet, WorkFacetsQuery},
+    };
+
+    let c = catalog(store, "music-category-facets").await;
+    let genre = store
+        .upsert_tag(&Tag {
+            id: noflex_core::TagId::new(),
+            namespace: "genre".into(),
+            parent_id: None,
+            slug: "category-facets-shoegaze".into(),
+            display: "Shoegaze".into(),
+            metadata: async_graphql::Json(serde_json::json!({})),
+        })
+        .await
+        .unwrap();
+    store
+        .assign_tag(genre, noflex_core::TagTarget::Work(c.track), 1.0, "test")
+        .await
+        .unwrap();
+    let edition = store.editions_for_work(c.track).await.unwrap()[0].id;
+    let mut file = store.media_files_for_edition(edition).await.unwrap()[0].clone();
+    file.probe = serde_json::json!({ "audio": [{ "codec": "flac", "channels": 2 }] }).into();
+    store.upsert_media_file(&file).await.unwrap();
+
+    let facets = |kinds: Vec<WorkKind>| WorkFacetsQuery {
+        category: Some(ContentCategory::Music),
+        kinds,
+        ..Default::default()
+    };
+    let count = |all: &[crate::query::WorkFacetValues], facet: WorkFacet, value: &str| {
+        all.iter()
+            .find(|f| f.facet == facet)
+            .and_then(|f| f.values.iter().find(|v| v.value == value))
+            .map(|v| v.work_count)
+    };
+    let tracks = store
+        .work_facets(&facets(vec![WorkKind::Track]))
+        .await
+        .unwrap();
+    assert_eq!(
+        count(&tracks, WorkFacet::Genre, "category-facets-shoegaze"),
+        Some(1),
+        "a track's genre counts among Music's tracks"
+    );
+    assert!(
+        count(&tracks, WorkFacet::AudioCodec, "flac").is_some_and(|n| n >= 1),
+        "a track's own file counts for it"
+    );
+    // The top level is the artists, which carry no genre of their own.
+    let artists = store.work_facets(&facets(vec![])).await.unwrap();
+    assert_eq!(
+        count(&artists, WorkFacet::Genre, "category-facets-shoegaze"),
+        None
+    );
+
     store.delete_library(c.library).await.unwrap();
 }

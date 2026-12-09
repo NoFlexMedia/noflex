@@ -26,7 +26,7 @@ use turso::{Connection, Value};
 use crate::{
     convert::{col_blob, col_int, col_text, dt_to_text, uuid_to_blob},
     error::map_turso,
-    repo::list_works::{push_access_filter, push_category_filter},
+    repo::list_works::{push_access_filter, push_category},
 };
 
 /// Each costs a scan per page, so this bounds what one request can make the server do.
@@ -574,7 +574,7 @@ fn scope(q: &WorkFacetsQuery) -> (String, Vec<Value>) {
         None => clauses.push(crate::repo::restrictions::outside_photo_libraries("works")),
     }
     match q.category {
-        Some(category) => push_category_filter(&mut clauses, &mut params, category),
+        Some(category) => push_category(&mut clauses, &mut params, category, &q.kinds),
         None => clauses.push("parent_id IS NULL".to_string()),
     }
     (
@@ -711,7 +711,8 @@ pub(crate) async fn facets(
     let mut rows = conn
         .query(
             &format!(
-                "SELECT s.kind, s.codec, s.language, v.resolution, v.dynamic_range, a.layout, w.root_id \
+                "SELECT s.kind, s.codec, s.language, v.resolution, v.dynamic_range, a.layout, \
+                 w.id, w.parent_id, w.root_id \
                  FROM media_streams s LEFT JOIN video_streams v ON v.stream_id = s.id \
                  LEFT JOIN audio_streams a ON a.stream_id = s.id{STREAM_LINEAGE}"
             ),
@@ -720,11 +721,20 @@ pub(crate) async fn facets(
         .await
         .map_err(map_turso)?;
     while let Some(row) = rows.next().await.map_err(map_turso)? {
-        let root = row.get_value(6).map_err(map_turso)?;
-        let root = col_blob(&root)?;
-        if !in_scope.contains(root) {
-            continue;
+        // A file counts for the nearest work in scope: a movie or a series
+        // at the top level, or the track or album when those were asked for.
+        let mut owner = None;
+        for column in 6..=8 {
+            if let Value::Blob(id) = row.get_value(column).map_err(map_turso)?
+                && in_scope.contains(id.as_slice())
+            {
+                owner = Some(id);
+                break;
+            }
         }
+        let Some(owner) = owner else {
+            continue;
+        };
         let kind = row.get_value(0).map_err(map_turso)?;
         let (codec, language) = match col_text(&kind)? {
             "video" => (WorkFacet::VideoCodec, None),
@@ -744,7 +754,7 @@ pub(crate) async fn facets(
                 streams
                     .entry((facet, value))
                     .or_default()
-                    .insert(root.to_vec());
+                    .insert(owner.clone());
             }
         }
     }

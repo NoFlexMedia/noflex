@@ -327,14 +327,18 @@ impl BrowseQuery {
     }
 
     /// The values worth offering as `WorkRuleInput`s among the top-level works
-    /// the caller can access, optionally in one library or category. Facets with
-    /// nothing to offer are left out. Walks every file in scope, so ask for it
-    /// when someone opens the filters rather than with each page.
+    /// the caller can access, optionally in one library or category. With a
+    /// `category` and `kinds` it holds below its top level, those works count
+    /// instead, as `works` lists them: Music's tracks carry its genres and
+    /// moods. Facets with nothing to offer are left out. Walks every file in
+    /// scope, so ask for it when someone opens the filters rather than with
+    /// each page.
     async fn work_facets(
         &self,
         ctx: &Context<'_>,
         library_id: Option<LibraryId>,
         category: Option<ContentCategory>,
+        kinds: Option<Vec<WorkKind>>,
     ) -> async_graphql::Result<Vec<WorkFacetValues>> {
         let storage = ctx
             .data::<Arc<dyn Storage>>()
@@ -345,6 +349,7 @@ impl BrowseQuery {
                 access_user_id: request_user.access_user_id(),
                 library: library_id,
                 category,
+                kinds: kinds.unwrap_or_default(),
             })
             .await
             .map_err(gql_err)

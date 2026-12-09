@@ -247,18 +247,7 @@ async fn push_conditions(
         None => clauses.push(outside_photo_libraries("works")),
     }
     if let Some(category) = q.category {
-        // Music's albums and tracks are below the category's top level.
-        let nested: Vec<WorkKind> = q
-            .kinds
-            .iter()
-            .copied()
-            .filter(|kind| category.kinds().contains(kind))
-            .collect();
-        if nested.is_empty() {
-            push_category_filter(clauses, params, category);
-        } else {
-            push_category_scope(clauses, params, category, &nested);
-        }
+        push_category(clauses, params, category, &q.kinds);
     }
     if let Some(parent) = q.parent {
         clauses.push(format!("parent_id = ?{}", params.len() + 1));
@@ -355,6 +344,27 @@ pub(crate) fn push_category_filter(
 ) {
     clauses.push("parent_id IS NULL".to_string());
     push_category_scope(clauses, params, category, category.kinds());
+}
+
+/// `category`'s top level, or where `kinds` names kinds the category holds
+/// (Music's albums and tracks beneath its artists), its works of those
+/// kinds at any depth.
+pub(crate) fn push_category(
+    clauses: &mut Vec<String>,
+    params: &mut Vec<Value>,
+    category: ContentCategory,
+    kinds: &[WorkKind],
+) {
+    let nested: Vec<WorkKind> = kinds
+        .iter()
+        .copied()
+        .filter(|kind| category.kinds().contains(kind))
+        .collect();
+    if nested.is_empty() {
+        push_category_filter(clauses, params, category);
+    } else {
+        push_category_scope(clauses, params, category, &nested);
+    }
 }
 
 /// `category`'s works of `kinds` at any depth: an album or a track of

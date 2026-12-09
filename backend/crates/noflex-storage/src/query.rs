@@ -298,6 +298,9 @@ pub struct WorkFacetsQuery {
     pub access_user_id: Option<UserId>,
     pub library: Option<LibraryId>,
     pub category: Option<crate::domain::ContentCategory>,
+    /// With `category`, kinds it holds below its top level count instead of
+    /// it, as [`ListWorksQuery::category`] lists them: Music's tracks.
+    pub kinds: Vec<WorkKind>,
 }
 
 /// A value a facet can take among some works.

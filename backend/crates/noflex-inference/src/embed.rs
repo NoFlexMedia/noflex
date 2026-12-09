@@ -12,8 +12,9 @@ use ort::{
 use crate::InferenceError;
 
 /// What an embedding graph calls its pooled vector: sentence-transformers'
-/// exports, then a CLIP-style tower's.
-const SENTENCE_OUTPUTS: [&str; 2] = ["sentence_embedding", "pooler_output"];
+/// exports, then a CLIP-style tower's projection into the space it shares
+/// with another tower (CLAP's text tower gives only that), then its pooler.
+const SENTENCE_OUTPUTS: [&str; 3] = ["sentence_embedding", "text_embeds", "pooler_output"];
 
 // Keep the full 64-input search batch at the administrator's 2048-token limit.
 const MAX_ROWS: usize = 64;

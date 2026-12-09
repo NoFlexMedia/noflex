@@ -431,6 +431,10 @@ pub enum EmbeddingPurpose {
     /// Queries compared with pictures: the text tower of the image model
     /// Photos analyses with, whose `namespace` is that model's.
     Photos,
+    /// Queries and tag prompts compared with sound: the text tower of the
+    /// audio model music's sonic analysis runs, whose `namespace` is that
+    /// model's.
+    Music,
 }
 
 /// The `[inference]` table: what a plugin's models need of the hardware that

@@ -387,7 +387,7 @@ impl ProviderContext {
                     candidate: Candidate {
                         plugin_id: id.clone(),
                         minor,
-                        embedding: embedding.map(embedding_model),
+                        embedding: embedding.and_then(embedding_model),
                     },
                     idempotent,
                 });
@@ -429,22 +429,30 @@ fn compatible<'a>(
         RATINGS if plugin.standard_ratings => Some((0, true, None)),
         EMBEDDINGS if plugin.standard_embeddings => {
             let claim = plugin.embedding.as_ref()?;
-            (claim.dimensions > 0).then_some((0, true, Some(claim)))
+            // The ABI names no music purpose: a music embedder's vectors are
+            // for the server's sonic index alone.
+            (claim.dimensions > 0 && claim.purpose != crate::EmbeddingPurpose::Music).then_some((
+                0,
+                true,
+                Some(claim),
+            ))
         }
         _ => None,
     }
 }
 
-fn embedding_model(claim: &EmbeddingClaim) -> EmbeddingModel {
-    EmbeddingModel {
+/// `claim` as the ABI describes it; `None` for a purpose the ABI doesn't name.
+fn embedding_model(claim: &EmbeddingClaim) -> Option<EmbeddingModel> {
+    Some(EmbeddingModel {
         namespace: claim.namespace.clone(),
         model_id: claim.model_id.clone(),
         dimensions: claim.dimensions,
         purpose: match claim.purpose {
             crate::EmbeddingPurpose::Works => EmbeddingPurpose::Works,
             crate::EmbeddingPurpose::Photos => EmbeddingPurpose::Photos,
+            crate::EmbeddingPurpose::Music => return None,
         },
-    }
+    })
 }
 
 fn same_model(a: &EmbeddingClaim, b: &EmbeddingModel) -> bool {

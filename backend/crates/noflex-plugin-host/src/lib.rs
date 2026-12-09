@@ -102,6 +102,15 @@ pub const PHOTO_SEARCH_WORKLOAD: noflex_inference::Workload = noflex_inference::
     description: "Turns a search of Photos into the picture model's terms (SigLIP 2's text tower).",
     needs: noflex_inference::Needs::ANY,
 };
+/// Music searches' and tag prompts' text embeddings: CLAP's text tower,
+/// which an embedder plugin whose `[embedding] purpose` is `music` runs
+/// through `host-inference`.
+pub const MUSIC_SEARCH_WORKLOAD: noflex_inference::Workload = noflex_inference::Workload {
+    id: "music.search",
+    label: "Music: search",
+    description: "Turns a search of music, and the moods and styles tracks are tagged with, into the sound model's terms (CLAP's text tower).",
+    needs: noflex_inference::Needs::ANY,
+};
 pub use local_model::ProbeError;
 pub use manifest::{
     EmbeddingClaim, EmbeddingPurpose, HookKind, ManifestParseError, PluginManifest, PriorityKey,
@@ -126,8 +135,8 @@ pub use providers::{
 };
 pub use reclaim::spawn_reclaimer;
 pub use registry::{
-    EmbedOutcome, Plugin, PluginRegistry, PluginTaskHealth, embed_inputs, embed_photo_query,
-    metadata_fanout, metadata_fetch, metadata_payload_from_wit, to_wit_id,
+    EmbedOutcome, Plugin, PluginRegistry, PluginTaskHealth, embed_inputs, embed_music_texts,
+    embed_photo_query, metadata_fanout, metadata_fetch, metadata_payload_from_wit, to_wit_id,
 };
 pub use remote_embedder::{RemoteEmbedError, RemoteEmbedder};
 pub use resource_limits::{MemoryGauge, PluginLimitState, PluginLimits};

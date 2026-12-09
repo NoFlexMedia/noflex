@@ -1533,6 +1533,13 @@ impl PluginRegistry {
         self.embedder_for(EmbeddingPurpose::Photos)
             .and_then(|p| p.manifest.embedding.clone())
     }
+
+    /// The claim of the plugin embedding music's queries and tag prompts,
+    /// if one is loaded. Like Photos', never an embeddings API's.
+    pub fn music_query_claim(&self) -> Option<EmbeddingClaim> {
+        self.embedder_for(EmbeddingPurpose::Music)
+            .and_then(|p| p.manifest.embedding.clone())
+    }
 }
 
 /// One completed `embed` batch: the winning plugin's claim plus one
@@ -1602,14 +1609,38 @@ pub async fn embed_photo_query(
     registry: &PluginRegistry,
     query: String,
 ) -> Result<Option<EmbedOutcome>, HostError> {
-    let Some(plugin) = registry.embedder_for(EmbeddingPurpose::Photos) else {
+    embed_queries_for(registry, EmbeddingPurpose::Photos, vec![query]).await
+}
+
+/// Embed music searches or tag prompts, one vector each in order, with the
+/// plugin whose `[embedding]` purpose is `music`. Ok(None) when none is
+/// loaded. At most 64 texts.
+pub async fn embed_music_texts(
+    registry: &PluginRegistry,
+    texts: Vec<String>,
+) -> Result<Option<EmbedOutcome>, HostError> {
+    if texts.len() > MAX_EMBED_BATCH {
+        return Err(HostError::Wasm(format!(
+            "embed batch of {} inputs exceeds the {MAX_EMBED_BATCH}-input cap",
+            texts.len()
+        )));
+    }
+    embed_queries_for(registry, EmbeddingPurpose::Music, texts).await
+}
+
+async fn embed_queries_for(
+    registry: &PluginRegistry,
+    purpose: EmbeddingPurpose,
+    queries: Vec<String>,
+) -> Result<Option<EmbedOutcome>, HostError> {
+    let Some(plugin) = registry.embedder_for(purpose) else {
         return Ok(None);
     };
     let Some(claim) = plugin.manifest.embedding.clone() else {
         return Ok(None);
     };
     let vectors = plugin
-        .call_embed(vec![EmbedInput::Query(query)])
+        .call_embed(queries.into_iter().map(EmbedInput::Query).collect())
         .await?
         .map_err(|e| HostError::Plugin {
             id: plugin.id.0.clone(),

@@ -1732,6 +1732,7 @@ impl LoadedPlugin {
             inference_needs: manifest.inference.needs(),
             inference_workload: match embedding.as_ref().map(|claim| claim.purpose) {
                 Some(crate::EmbeddingPurpose::Photos) => crate::PHOTO_SEARCH_WORKLOAD,
+                Some(crate::EmbeddingPurpose::Music) => crate::MUSIC_SEARCH_WORKLOAD,
                 _ => crate::SEARCH_WORKLOAD,
             },
             limits,

@@ -23,6 +23,8 @@
   import Headphones from "phosphor-svelte/lib/Headphones";
   import Plus from "phosphor-svelte/lib/Plus";
   import Sparkle from "phosphor-svelte/lib/Sparkle";
+  import Star from "phosphor-svelte/lib/Star";
+  import XCircle from "phosphor-svelte/lib/XCircle";
   import Television from "phosphor-svelte/lib/Television";
   import ListPlus from "phosphor-svelte/lib/ListPlus";
   import Queue from "phosphor-svelte/lib/Queue";
@@ -32,6 +34,8 @@
   import MicrophoneStage from "phosphor-svelte/lib/MicrophoneStage";
   import { addToQueue, goToAlbum, goToArtist, playNext, radioFrom, shuffle } from "$lib/music/actions.js";
   import { isMusic } from "$lib/music/player.svelte.js";
+  import { canKeep, keptLine, keptState, removeKept } from "$lib/music/offline/actions.svelte.js";
+  import { offline } from "$lib/music/offline/offline.svelte.js";
   import { goto } from "$app/navigation";
   import { CollectionMenuStore, PlaylistMenuStore, SmartMarksForWorkStore, WorkCrumbStore } from "$houdini";
   import { runtime, timecode } from "$format";
@@ -217,6 +221,16 @@
         { icon: Plus, label: "New playlist…", run: () => newListFor("playlist") },
       ];
     }
+    if (page === "rate") {
+      // Five stars are 2, 4 … 10 out of 10, as every client rates.
+      const stars = Math.round((work.userData?.rating ?? 0) / 2);
+      return [
+        { back: true, label: "Rate" },
+        { sep: true },
+        ...[5, 4, 3, 2, 1].map((count) => ({ icon: Star, fill: count <= stars, label: `${count} ${count === 1 ? "star" : "stars"}`, detail: count === stars ? "Your rating" : null, run: () => offline.rate(work, count * 2) })),
+        ...(stars ? [{ sep: true }, { icon: XCircle, label: "Clear rating", run: () => offline.rate(work, null) }] : []),
+      ];
+    }
     if (page === "collections") {
       const mine = $collections.variables?.library === work.libraryId ? $collections.data?.collections.edges.map((edge) => edge.node).filter((collection) => !collection.pluginId) ?? [] : [];
       return [
@@ -234,15 +248,26 @@
       if (work.kind !== "TRACK") list.push({ icon: Shuffle, label: "Shuffle", run: () => shuffle(work) });
       list.push({ icon: Queue, label: "Play next", run: () => playNext(work) });
       list.push({ icon: ListPlus, label: "Add to queue", run: () => addToQueue(work) });
-      list.push({ icon: Radio, label: "Start radio", run: () => radioFrom(work) });
+      // A station is the server's to make.
+      if (!offline.away) list.push({ icon: Radio, label: "Start radio", run: () => radioFrom(work) });
       list.push({ sep: true });
       if (work.kind === "TRACK" && work.parentId) list.push({ icon: Disc, label: "Go to album", run: () => goToAlbum(work) });
       if (work.kind !== "ARTIST") list.push({ icon: MicrophoneStage, label: "Go to artist", run: () => goToArtist(work) });
       if (work.kind !== "TRACK") list.push({ icon: Info, label: work.kind === "ALBUM" ? "Go to album" : "Go to artist", run: goToTitle });
       list.push({ sep: true });
-      list.push({ icon: Heart, fill: !!work.userData?.favorite, label: work.userData?.favorite ? "Remove from favorites" : "Add to favorites", run: () => toggleFavorite(work) });
-      list.push({ icon: CardsThree, label: "Add to playlist", opens: "playlists" });
-      list.push({ icon: Link, label: "Copy link", run: () => copyLink(new URL(work.kind === "TRACK" && work.parentId ? pageOf(work.parentId) : href, location.origin).href) });
+      // Kept for the server while it's away, as listens are.
+      list.push({ icon: Heart, fill: !!work.userData?.favorite, label: work.userData?.favorite ? "Remove from favorites" : "Add to favorites", run: () => offline.setFavorite(work, !work.userData?.favorite) });
+      const stars = Math.round((work.userData?.rating ?? 0) / 2);
+      list.push({ icon: Star, fill: stars > 0, label: "Rate", detail: stars ? `${stars} ${stars === 1 ? "star" : "stars"}` : null, opens: "rate" });
+      const kept = keptState(work.id);
+      const source = offline.sourceFor(work.id);
+      if (source) list.push({ icon: XCircle, label: "Remove download", detail: keptLine(kept), run: () => removeKept(source) });
+      else if (kept.kind === "reading") list.push({ note: "Getting the download ready…", busy: true });
+      else if (canKeep()) list.push({ icon: DownloadSimple, label: "Download", detail: work.kind === "TRACK" && offline.has(work.id) ? "On this device already" : null, run: () => offline.keepWork(work) });
+      if (!offline.away) {
+        list.push({ icon: CardsThree, label: "Add to playlist", opens: "playlists" });
+        list.push({ icon: Link, label: "Copy link", run: () => copyLink(new URL(work.kind === "TRACK" && work.parentId ? pageOf(work.parentId) : href, location.origin).href) });
+      }
       return list;
     }
     if (container) {

@@ -49,6 +49,7 @@ public class MainActivity extends Activity {
     private static final int PAGE = Color.parseColor("#07080b");
     private WebView webView;
     private NativePlayer player;
+    private MusicPlayer music;
     private SetUpListener setUp;
     // The page asks to be found while it waits to be set up; the TV is only found while in front.
     private String setUpClient;
@@ -133,6 +134,7 @@ public class MainActivity extends Activity {
                 else root.setBackground(null);
             }
         });
+        music = new MusicPlayer(this, json -> webView.evaluateJavascript("window.noflexMusic&&window.noflexMusic(" + json + ")", null));
         setContentView(root);
         webView.requestFocus();
         // Predictive back: from targetSdk 36 the key never reaches dispatchKeyEvent, and the
@@ -181,6 +183,8 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_MEDIA_STOP: return "MediaStop";
             case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD: return "MediaFastForward";
             case KeyEvent.KEYCODE_MEDIA_REWIND: return "MediaRewind";
+            case KeyEvent.KEYCODE_MEDIA_NEXT: return "MediaTrackNext";
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS: return "MediaTrackPrevious";
             // Fire TV's menu key and a remote's info key open a card's menu.
             case KeyEvent.KEYCODE_MENU: return "ContextMenu";
             case KeyEvent.KEYCODE_INFO: return "Info";
@@ -261,6 +265,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         setUp.stop();
         player.close();
+        music.close();
         super.onDestroy();
     }
 
@@ -395,6 +400,113 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void playerDestroy(int id) {
             runOnUiThread(() -> player.destroy(id));
+        }
+
+        // Music's decks (MusicPlayer), driven by src/lib/music/exoDecks.ts.
+        @JavascriptInterface
+        public void musicStart(String track) {
+            runOnUiThread(() -> {
+                try {
+                    music.start(new JSONObject(track));
+                } catch (JSONException malformed) {
+                    Log.w("NoFlexMusic", "bad track", malformed);
+                }
+            });
+        }
+
+        /** Whether the track joined the run; answered at once, as the page waits on it. */
+        @JavascriptInterface
+        public boolean musicAppend(String track) {
+            try {
+                JSONObject parsed = new JSONObject(track);
+                java.util.concurrent.FutureTask<Boolean> task = new java.util.concurrent.FutureTask<>(() -> music.append(parsed));
+                runOnUiThread(task);
+                return task.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (Exception failed) {
+                Log.w("NoFlexMusic", "append failed", failed);
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void musicHandover(String track) {
+            runOnUiThread(() -> {
+                try {
+                    music.handover(new JSONObject(track));
+                } catch (JSONException malformed) {
+                    Log.w("NoFlexMusic", "bad handover", malformed);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void musicCancelAfter(long key) {
+            runOnUiThread(() -> music.cancelAfter(key));
+        }
+
+        @JavascriptInterface
+        public void musicPlay() {
+            runOnUiThread(music::play);
+        }
+
+        @JavascriptInterface
+        public void musicPause() {
+            runOnUiThread(music::pause);
+        }
+
+        @JavascriptInterface
+        public void musicSeek(long ms) {
+            runOnUiThread(() -> music.seek(ms));
+        }
+
+        @JavascriptInterface
+        public void musicVolume(double volume) {
+            runOnUiThread(() -> music.setVolume(volume));
+        }
+
+        @JavascriptInterface
+        public void musicEqualizer(String eq) {
+            runOnUiThread(() -> {
+                try {
+                    music.setEqualizer(new JSONObject(eq));
+                } catch (JSONException malformed) {
+                    Log.w("NoFlexMusic", "bad equalizer", malformed);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void musicLimiterCeiling(double db) {
+            runOnUiThread(() -> music.setCeiling(db));
+        }
+
+        @JavascriptInterface
+        public void musicLevel(long key, double gainDb, boolean limiter) {
+            runOnUiThread(() -> music.setLevel(key, gainDb, limiter));
+        }
+
+        @JavascriptInterface
+        public void musicStop() {
+            runOnUiThread(music::stop);
+        }
+
+        @JavascriptInterface
+        public void musicNowPlaying(String state) {
+            runOnUiThread(() -> {
+                try {
+                    music.nowPlaying(state == null ? null : new JSONObject(state));
+                } catch (JSONException malformed) {
+                    Log.w("NoFlexMusic", "bad now playing", malformed);
+                }
+            });
+        }
+
+        /** Writes what music plays to a WAV file in the app's files, for measuring joins; debug builds only. */
+        @JavascriptInterface
+        public void musicCapture(String name) {
+            if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+            java.io.File dir = getExternalFilesDir(null);
+            runOnUiThread(() -> music.capture(name == null || dir == null ? null : new java.io.File(dir, name).getPath()));
         }
 
         /** Neither engine holds off the screensaver while playing, so the page asks. */

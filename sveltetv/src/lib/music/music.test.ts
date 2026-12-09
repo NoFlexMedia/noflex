@@ -41,7 +41,15 @@ describe("ExoPlayer's trimming", () => {
   it("leaves lossless files as they are", () => {
     expect(exoTrim({ container: "FLAC", codec: "FLAC", encoderDelaySamples: 0, paddingSamples: 0 })).toBeNull();
   });
-  it("takes the delivery's delay and padding for lossy files", () => {
-    expect(exoTrim({ container: "MP3", codec: "MP3", encoderDelaySamples: 1105, paddingSamples: 700 })).toEqual({ delay: 1105, padding: 700 });
+  // Each measured on the emulator by joining a tone split across three tracks.
+  it("takes AAC's priming and padding as the delivery says", () => {
+    expect(exoTrim({ container: "M4A", codec: "AAC", encoderDelaySamples: 1024, paddingSamples: 688 })).toEqual({ delay: 1024, padding: 688 });
+  });
+  it("leaves Opus' pre-skip to the decoder, which drops it already", () => {
+    expect(exoTrim({ container: "OGG", codec: "OPUS", encoderDelaySamples: 312, paddingSamples: 648 })).toEqual({ delay: 0, padding: 648 });
+  });
+  it("moves an MP3's window by the decoder delay Android's decoder doesn't have", () => {
+    expect(exoTrim({ container: "MP3", codec: "MP3", encoderDelaySamples: 1105, paddingSamples: null })).toEqual({ delay: 576, padding: -1, paddingMore: 529 });
+    expect(exoTrim({ container: "MP3", codec: "MP3", encoderDelaySamples: 1105, paddingSamples: 479 })).toEqual({ delay: 576, padding: 1008 });
   });
 });

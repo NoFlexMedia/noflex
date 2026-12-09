@@ -50,6 +50,7 @@ function hostTrack(track: DeckTrack) {
     sampleRate: track.delivery.sampleRate,
     trimDelay: trim?.delay ?? -1,
     trimPadding: trim?.padding ?? -1,
+    trimPaddingMore: trim?.paddingMore ?? 0,
     gainDb: track.gainDb,
     limiter: track.limiter,
   };

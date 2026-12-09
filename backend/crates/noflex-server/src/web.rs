@@ -146,6 +146,11 @@ fn is_client_route(path: &str) -> bool {
             | "/admin"
             | "/invite"
             | "/welcome"
+            | "/music"
+            | "/music/albums"
+            | "/music/artists"
+            | "/music/playlists"
+            | "/music/tracks"
     ) || has_single_parameter(path, "/browse/")
         || path
             .strip_suffix("/all")
@@ -157,6 +162,7 @@ fn is_client_route(path: &str) -> bool {
         || has_single_parameter(path, "/people/")
         || has_single_parameter(path, "/read/")
         || has_single_parameter(path, "/book-series/")
+        || has_single_parameter(path, "/music/playlists/")
         || is_discover_title(path)
 }
 

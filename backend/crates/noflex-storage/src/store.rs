@@ -245,6 +245,9 @@ pub trait Storage: Send + Sync + 'static {
         id: noflex_core::PlayQueueId,
         owner: UserId,
     ) -> StorageResult<Option<PlayQueue>>;
+    /// How many times everyone together has played each of `works`; a work
+    /// nobody has played is absent.
+    async fn play_counts(&self, works: &[WorkId]) -> StorageResult<HashMap<WorkId, u64>>;
     /// Each of `tracks`' performers in credit order; a track with none is
     /// absent.
     async fn track_artists(

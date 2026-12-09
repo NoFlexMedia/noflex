@@ -20,7 +20,7 @@ use crate::{
 
 const COLUMNS: &str = "q.id, q.owner_id, q.source_json, q.title, q.shuffle, q.repeat_mode, \
     q.current_item, q.position_ms, q.version, q.next_item_id, q.created_at, q.updated_at, \
-    (SELECT count(*) FROM play_queue_items i WHERE i.queue_id = q.id)";
+    (SELECT count(*) FROM play_queue_items i WHERE i.queue_id = q.id), q.autoplay";
 
 fn blob(id: PlayQueueId) -> Value {
     Value::Blob(uuid_to_blob(id.into_uuid()))
@@ -52,6 +52,7 @@ fn row_to_queue(row: &turso::Row) -> StorageResult<PlayQueue> {
         created_at: text_to_dt(col_text(&get(10)?)?)?,
         updated_at: text_to_dt(col_text(&get(11)?)?)?,
         length: u32_of(col_int(&get(12)?)?),
+        autoplay: col_int(&get(13)?)? != 0,
     })
 }
 
@@ -123,6 +124,7 @@ pub(crate) async fn save(
         Value::Integer(queue.position_ms),
         Value::Integer(next_item_id.into()),
         Value::Text(now.clone()),
+        Value::Integer(queue.autoplay.into()),
     ];
     match expected {
         None => {
@@ -130,8 +132,8 @@ pub(crate) async fn save(
             params.push(Value::Text(now));
             conn.execute(
                 "INSERT INTO play_queues (id, owner_id, source_json, title, shuffle, \
-                 repeat_mode, current_item, position_ms, next_item_id, updated_at, created_at, \
-                 version) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,1)",
+                 repeat_mode, current_item, position_ms, next_item_id, updated_at, autoplay, \
+                 created_at, version) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,1)",
                 params,
             )
             .await
@@ -144,8 +146,8 @@ pub(crate) async fn save(
                 .execute(
                     "UPDATE play_queues SET source_json = ?3, title = ?4, shuffle = ?5, \
                      repeat_mode = ?6, current_item = ?7, position_ms = ?8, next_item_id = ?9, \
-                     updated_at = ?10, version = version + 1 \
-                     WHERE id = ?1 AND owner_id = ?2 AND version = ?11",
+                     updated_at = ?10, autoplay = ?11, version = version + 1 \
+                     WHERE id = ?1 AND owner_id = ?2 AND version = ?12",
                     params,
                 )
                 .await

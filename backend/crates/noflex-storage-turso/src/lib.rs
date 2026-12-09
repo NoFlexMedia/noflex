@@ -465,6 +465,10 @@ impl Storage for TursoStore {
             conn, id, owner
         ))
     }
+    async fn play_counts(&self, works: &[WorkId]) -> StorageResult<HashMap<WorkId, u64>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music::play_counts(&conn, works).await
+    }
     async fn music_tracks(
         &self,
         tracks: &[WorkId],

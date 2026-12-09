@@ -205,6 +205,8 @@ CREATE TABLE IF NOT EXISTS play_queues (
     title         TEXT NOT NULL,
     shuffle       INTEGER NOT NULL DEFAULT 0,
     repeat_mode   TEXT NOT NULL DEFAULT 'off',
+    -- Keep the music going past the end with similar tracks.
+    autoplay      INTEGER NOT NULL DEFAULT 0,
     current_item  INTEGER,
     position_ms   INTEGER NOT NULL DEFAULT 0,
     version       INTEGER NOT NULL DEFAULT 0,

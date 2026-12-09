@@ -4,7 +4,7 @@
 // another of the listener's devices can pick it up or steer it. Every change
 // answers the queue as it now is and tells the queue's subscribers.
 
-use std::{pin::Pin, sync::Arc};
+use std::{collections::HashSet, pin::Pin, sync::Arc};
 
 use async_graphql::{ComplexObject, Context, ErrorExtensions, Object, OneofObject, SimpleObject};
 use futures::Stream;
@@ -21,7 +21,11 @@ use noflex_storage::{
 use time::OffsetDateTime;
 use tokio::sync::broadcast::{self, error::RecvError};
 
-use crate::{access, error::internal};
+use crate::{
+    access,
+    error::internal,
+    radio::{self, Dice, RadioInput, Station},
+};
 
 /// How many times a change without a version is retried when another
 /// device's change lands in between.
@@ -59,6 +63,8 @@ pub enum PlayQueueSourceInput {
     Playlist(PlaylistId),
     /// These works in order; an album or artist stands for its tracks.
     Works(Vec<WorkId>),
+    /// A station that never ends: the server adds more as it plays.
+    Radio(RadioInput),
 }
 
 /// One track in a queue.
@@ -99,6 +105,10 @@ pub struct PlayQueue {
     pub source: async_graphql::Json<serde_json::Value>,
     pub shuffle: bool,
     pub repeat: RepeatMode,
+    /// Once it runs out, the server keeps it going with similar tracks.
+    pub autoplay: bool,
+    /// A station: the server adds tracks as it plays, so it never ends.
+    pub radio: bool,
     /// The item playing or about to; null for an empty queue.
     pub current_item_id: Option<u32>,
     /// How far into the current item the listener is.
@@ -112,12 +122,15 @@ pub struct PlayQueue {
 
 impl From<StoredQueue> for PlayQueue {
     fn from(q: StoredQueue) -> Self {
+        let radio = Station::from_source(&q.source).is_some();
         Self {
             id: q.id,
             title: q.title,
             source: async_graphql::Json(q.source),
             shuffle: q.shuffle,
             repeat: q.repeat,
+            autoplay: q.autoplay,
+            radio,
             current_item_id: q.current,
             position_ms: q.position_ms,
             version: q.version,
@@ -296,6 +309,23 @@ async fn resolve(
     source: &PlayQueueSourceInput,
 ) -> async_graphql::Result<(Vec<WorkId>, String)> {
     let works = match source {
+        PlayQueueSourceInput::Radio(input) => {
+            let mut station = Station {
+                radio: input.clone(),
+                progress: Default::default(),
+            };
+            let tracks = radio::next(
+                storage,
+                user,
+                &mut station,
+                radio::BATCH,
+                &Default::default(),
+                &[],
+                &mut Dice::new(seed()),
+            )
+            .await?;
+            return Ok((tracks, radio::title(storage, input).await?));
+        }
         PlayQueueSourceInput::Album(id) | PlayQueueSourceInput::Artist(id) => vec![*id],
         PlayQueueSourceInput::Works(ids) => ids.clone(),
         PlayQueueSourceInput::Playlist(id) => {
@@ -483,6 +513,7 @@ impl PlayQueueMutation {
         start_index: Option<u32>,
         #[graphql(default)] shuffle: bool,
         #[graphql(default)] repeat: RepeatMode,
+        #[graphql(default)] autoplay: bool,
     ) -> async_graphql::Result<PlayQueue> {
         let user = access::request_user(ctx)?;
         let storage = storage(ctx)?;
@@ -506,6 +537,7 @@ impl PlayQueueMutation {
             title,
             shuffle,
             repeat,
+            autoplay,
             current: items.current,
             position_ms: 0,
             version: 0,
@@ -655,7 +687,32 @@ impl PlayQueueMutation {
         if queue.version != before.version {
             hub(ctx)?.changed(id);
         }
-        Ok(queue.into())
+        // A station or an autoplaying queue near its end gets more; the
+        // report stands either way.
+        match refill(ctx, user, &queue).await {
+            Ok(Some(refilled)) => Ok(refilled),
+            Ok(None) => Ok(queue.into()),
+            Err(e) => {
+                tracing::warn!(queue = %id, error = ?e.message, "play queue refill failed");
+                Ok(queue.into())
+            }
+        }
+    }
+
+    /// Keep the queue going past its end with similar tracks.
+    async fn play_queue_set_autoplay(
+        &self,
+        ctx: &Context<'_>,
+        id: PlayQueueId,
+        autoplay: bool,
+        version: Option<i64>,
+    ) -> async_graphql::Result<PlayQueue> {
+        let user = access::request_user(ctx)?;
+        change(ctx, id, user.user_id, version, |queue, _| {
+            queue.autoplay = autoplay;
+            Ok(())
+        })
+        .await
     }
 
     /// Delete one of the caller's queues, returning it; null when there was
@@ -686,6 +743,11 @@ fn source_json(source: &PlayQueueSourceInput) -> serde_json::Value {
         PlayQueueSourceInput::Works(ids) => serde_json::json!({
             "works": ids.iter().map(ToString::to_string).collect::<Vec<_>>()
         }),
+        PlayQueueSourceInput::Radio(input) => Station {
+            radio: input.clone(),
+            progress: Default::default(),
+        }
+        .to_source(),
     }
 }
 
@@ -722,4 +784,76 @@ pub(crate) async fn watch(
             }
         }
     }))
+}
+
+/// Add the next tracks to a station, or to an autoplaying queue, once the
+/// player is within [`radio::REFILL_WITHIN`] of its end. `None` when it
+/// doesn't need any, or nothing more was found.
+async fn refill(
+    ctx: &Context<'_>,
+    user: RequestUser,
+    queue: &StoredQueue,
+) -> async_graphql::Result<Option<PlayQueue>> {
+    let station = Station::from_source(&queue.source);
+    if station.is_none() && !queue.autoplay {
+        return Ok(None);
+    }
+    let storage = storage(ctx)?;
+    let items = storage
+        .play_queue_items(queue.id, 0, MAX_QUEUE_ITEMS as u32)
+        .await
+        .map_err(internal)?;
+    let at = queue
+        .current
+        .and_then(|c| items.iter().position(|i| i.id == c))
+        .unwrap_or(0);
+    if items.len().saturating_sub(at + 1) >= radio::REFILL_WITHIN {
+        return Ok(None);
+    }
+    let exclude: HashSet<WorkId> = items.iter().map(|i| i.track).collect();
+    let last: Vec<WorkId> = items.iter().rev().take(3).map(|i| i.track).collect();
+    let credits = storage.track_artists(&last).await.map_err(internal)?;
+    let recent: Vec<WorkId> = last
+        .iter()
+        .rev()
+        .filter_map(|t| credits.get(t).and_then(|c| c.first()).map(|c| c.artist))
+        .collect();
+    let mut dice = Dice::new(seed());
+    let (tracks, origin, source) = match station {
+        Some(mut station) => {
+            let tracks = radio::next(
+                storage.as_ref(),
+                user,
+                &mut station,
+                radio::BATCH,
+                &exclude,
+                &recent,
+                &mut dice,
+            )
+            .await?;
+            (tracks, QueueOrigin::Source, Some(station.to_source()))
+        }
+        None => {
+            let candidates = radio::similar_tracks(storage.as_ref(), user, &last).await?;
+            let tracks = radio::pick(candidates, radio::BATCH, &exclude, &recent, &mut dice);
+            (tracks, QueueOrigin::Autoplay, None)
+        }
+    };
+    if tracks.is_empty() {
+        return Ok(None);
+    }
+    let changed = change(ctx, queue.id, user.user_id, None, |queue, items| {
+        let fresh: Vec<WorkId> = tracks
+            .iter()
+            .copied()
+            .filter(|t| !items.items.iter().any(|i| i.track == *t))
+            .collect();
+        items.add(&fresh, QueuePlacement::Last, origin);
+        if let Some(source) = &source {
+            queue.source = source.clone();
+        }
+        Ok(())
+    })
+    .await?;
+    Ok(Some(changed))
 }

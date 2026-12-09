@@ -369,17 +369,7 @@ pub(crate) async fn top_tracks(
         return Ok(tracks);
     }
     let ids: Vec<WorkId> = tracks.iter().map(|t| t.id).collect();
-    let (filter, params) = ids_in("target_id", &ids);
-    let sql = format!(
-        "SELECT target_id, sum(play_count) FROM user_data \
-         WHERE target_kind = 'work' AND {filter} GROUP BY target_id"
-    );
-    let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
-    let mut plays: HashMap<WorkId, i64> = HashMap::new();
-    while let Some(row) = rows.next().await.map_err(map_turso)? {
-        let get = |i| row.get_value(i).map_err(map_turso);
-        plays.insert(work_id(&get(0)?)?, col_int_opt(&get(1)?)?.unwrap_or(0));
-    }
+    let plays = play_counts(conn, &ids).await?;
     tracks.sort_by(|a, b| {
         let count = |w: &Work| plays.get(&w.id).copied().unwrap_or(0);
         count(b)
@@ -388,4 +378,29 @@ pub(crate) async fn top_tracks(
     });
     tracks.truncate(limit as usize);
     Ok(tracks)
+}
+
+/// Everyone's plays of each of `works`, summed in one grouped read.
+pub(crate) async fn play_counts(
+    conn: &Connection,
+    works: &[WorkId],
+) -> StorageResult<HashMap<WorkId, u64>> {
+    let mut plays = HashMap::new();
+    // Bounded so one statement's parameters stay well inside the engine's limit.
+    for chunk in works.chunks(500) {
+        let (filter, params) = ids_in("target_id", chunk);
+        let sql = format!(
+            "SELECT target_id, sum(play_count) FROM user_data \
+             WHERE target_kind = 'work' AND {filter} GROUP BY target_id"
+        );
+        let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            let get = |i| row.get_value(i).map_err(map_turso);
+            let count = col_int_opt(&get(1)?)?.unwrap_or(0);
+            if count > 0 {
+                plays.insert(work_id(&get(0)?)?, u64::try_from(count).unwrap_or(0));
+            }
+        }
+    }
+    Ok(plays)
 }

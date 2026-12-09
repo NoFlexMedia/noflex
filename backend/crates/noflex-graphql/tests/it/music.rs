@@ -187,6 +187,23 @@ async fn fixture() -> Fixture {
         .mark_played(admin, noflex_core::PlayTarget::Work(hit), true)
         .await
         .expect("plays");
+    for (track, genre) in [(opener, "Rock"), (hit, "Rock"), (closer, "Rock")] {
+        store
+            .replace_provider_tags(
+                noflex_core::TagTarget::Work(track),
+                "provider:file",
+                &[noflex_storage::domain::ProviderTag {
+                    namespace: "genre".into(),
+                    slug: genre.to_lowercase(),
+                    display: genre.into(),
+                    metadata: json!({}),
+                    assignment: json!({}),
+                }],
+                |_, _| None,
+            )
+            .await
+            .expect("genre");
+    }
 
     let schema = build_schema(SchemaContext {
         storage: Some(store.clone()),
@@ -505,4 +522,58 @@ async fn a_smart_playlist_holds_the_tracks_its_rules_match() {
     )
     .await;
     assert!(refused.contains("rules"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_radio_and_autoplay_keep_the_music_going() {
+    let f = fixture().await;
+    let radio = run(
+        &f,
+        r#"mutation {
+            createPlayQueue(source: { radio: { kind: GENRE, value: "rock" } }) {
+                title radio length items(offset: 0) { track { title } }
+            }
+        }"#,
+        json!({}),
+    )
+    .await["createPlayQueue"]
+        .clone();
+    assert_eq!(radio["title"], json!("rock radio"));
+    assert_eq!(radio["radio"], json!(true));
+    let mut titles: Vec<_> = radio["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["track"]["title"].as_str().unwrap().to_string())
+        .collect();
+    titles.sort();
+    assert_eq!(
+        titles,
+        ["Closer", "Hit", "Opener"],
+        "every rock track, once"
+    );
+
+    // One track, autoplay on: reaching it brings similar tracks after it.
+    let queue = run(
+        &f,
+        "mutation($hit: ID!) { createPlayQueue(source: { works: [$hit] }, autoplay: true) { id length } }",
+        json!({ "hit": f.hit.to_string() }),
+    )
+    .await["createPlayQueue"]
+        .clone();
+    assert_eq!(queue["length"], json!(1));
+    let refilled = run(
+        &f,
+        "mutation($id: ID!) { playQueuePosition(id: $id, itemId: 0, positionMs: 0) {
+            length items(offset: 1) { origin track { title } }
+        } }",
+        json!({ "id": queue["id"] }),
+    )
+    .await["playQueuePosition"]
+        .clone();
+    assert_eq!(refilled["length"], json!(3));
+    for item in refilled["items"].as_array().unwrap() {
+        assert_eq!(item["origin"], json!("AUTOPLAY"));
+        assert_ne!(item["track"]["title"], json!("Hit"), "nothing repeats");
+    }
 }

@@ -1,0 +1,632 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// Radios: queues that never end. A radio is a play queue whose source names
+// how to find more, and the server adds the next few tracks whenever the
+// player nears its end. Autoplay is the same for any queue that runs out,
+// seeded from what just played. Every station keeps one artist from playing
+// twice in a row and never repeats a track already in the queue.
+
+use std::collections::{HashMap, HashSet};
+
+use async_graphql::{Enum, InputObject};
+use noflex_core::{TagTarget, WorkId, WorkKind};
+use noflex_storage::{
+    RequestUser, Storage,
+    domain::Work,
+    query::{ListWorksQuery, MatchMode, SortOrder, WorkFacet, WorkRule, WorkRules},
+};
+use serde::{Deserialize, Serialize};
+
+use crate::error::internal;
+
+/// How many tracks a station adds at a time.
+pub(crate) const BATCH: usize = 25;
+/// A radio queue gets more once the player is this close to its end.
+pub(crate) const REFILL_WITHIN: usize = 5;
+/// How many tracks a station draws its picks from.
+const CANDIDATES: u32 = 400;
+/// How many picks pass before an artist may play again.
+const ARTIST_GAP: usize = 3;
+
+/// What a radio plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RadioKind {
+    /// The library's favourites: what's played and rated most, mixed with
+    /// what hasn't been heard in a while.
+    Library,
+    /// The seed artist and those who sound like them.
+    Artist,
+    /// Tracks like the seed track.
+    Track,
+    /// Albums like the seed album, each played whole.
+    Album,
+    /// Tracks carrying the `value` mood.
+    Mood,
+    /// Tracks carrying the `value` style.
+    Style,
+    /// Tracks carrying the `value` genre.
+    Genre,
+    /// Tracks from the decade starting in year `value`, like `1990`.
+    Decade,
+    /// A walk through music history from year `value` (or the oldest),
+    /// a few tracks per year.
+    TimeTravel,
+}
+
+/// A station to play.
+#[derive(Debug, Clone, InputObject, Serialize, Deserialize)]
+pub struct RadioInput {
+    pub kind: RadioKind,
+    /// The artist, track or album it starts from.
+    pub seed: Option<WorkId>,
+    /// The mood, style or genre slug, or the decade's or start year.
+    pub value: Option<String>,
+}
+
+/// Where a station is up to, kept in its queue's source between refills.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Progress {
+    /// Time travel's next year.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<i32>,
+}
+
+/// A queue's source when it's a station.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Station {
+    pub radio: RadioInput,
+    #[serde(default)]
+    pub progress: Progress,
+}
+
+impl Station {
+    /// The station a stored queue source names, if it names one.
+    pub(crate) fn from_source(source: &serde_json::Value) -> Option<Self> {
+        serde_json::from_value(source.get("radio")?.clone())
+            .ok()
+            .map(|radio| Self {
+                radio,
+                progress: source
+                    .get("progress")
+                    .and_then(|p| serde_json::from_value(p.clone()).ok())
+                    .unwrap_or_default(),
+            })
+    }
+
+    pub(crate) fn to_source(&self) -> serde_json::Value {
+        serde_json::json!({ "radio": self.radio, "progress": self.progress })
+    }
+}
+
+/// A small, seedable picker: radios are random, tests aren't.
+pub(crate) struct Dice(u64);
+
+impl Dice {
+    pub(crate) fn new(seed: u64) -> Self {
+        Self(seed | 1)
+    }
+
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    /// A number in `0..1`.
+    fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// A candidate and how much it's wanted.
+pub(crate) struct Candidate {
+    pub track: Work,
+    /// The album artist (or the album) it would repeat, for the artist gap.
+    pub artist: Option<WorkId>,
+    pub weight: f64,
+}
+
+/// Pick up to `n` of `candidates` by weight, never one in `exclude`, and
+/// never an artist among the last [`ARTIST_GAP`] picks (counting
+/// `recent_artists`, most recent last).
+pub(crate) fn pick(
+    mut candidates: Vec<Candidate>,
+    n: usize,
+    exclude: &HashSet<WorkId>,
+    recent_artists: &[WorkId],
+    dice: &mut Dice,
+) -> Vec<WorkId> {
+    candidates.retain(|c| !exclude.contains(&c.track.id) && c.weight > 0.0);
+    let mut recent: Vec<WorkId> = recent_artists.to_vec();
+    let mut out = Vec::new();
+    while out.len() < n && !candidates.is_empty() {
+        let blocked = |c: &Candidate| {
+            c.artist
+                .is_some_and(|a| recent.iter().rev().take(ARTIST_GAP).any(|r| *r == a))
+        };
+        // When every artist left has played lately, the gap gives way.
+        let open: Vec<usize> = (0..candidates.len())
+            .filter(|&i| !blocked(&candidates[i]))
+            .collect();
+        let pool: Vec<usize> = if open.is_empty() {
+            (0..candidates.len()).collect()
+        } else {
+            open
+        };
+        let total: f64 = pool.iter().map(|&i| candidates[i].weight).sum();
+        let mut roll = dice.unit() * total;
+        let mut chosen = pool[pool.len() - 1];
+        for &i in &pool {
+            roll -= candidates[i].weight;
+            if roll <= 0.0 {
+                chosen = i;
+                break;
+            }
+        }
+        let picked = candidates.swap_remove(chosen);
+        if let Some(artist) = picked.artist {
+            recent.push(artist);
+        }
+        out.push(picked.track.id);
+    }
+    out
+}
+
+fn rule(facet: WorkFacet, value: &str) -> WorkRules {
+    WorkRules {
+        mode: MatchMode::All,
+        rules: vec![WorkRule {
+            facet,
+            values: vec![value.to_string()],
+            mode: MatchMode::Any,
+        }],
+        groups: vec![],
+    }
+}
+
+/// Up to [`CANDIDATES`] visible tracks matching `rules` (all when `None`),
+/// in `sort` order.
+async fn tracks_matching(
+    storage: &dyn Storage,
+    user: RequestUser,
+    rules: Option<WorkRules>,
+    sort: SortOrder,
+) -> async_graphql::Result<Vec<Work>> {
+    Ok(storage
+        .list_works(&ListWorksQuery {
+            access_user_id: Some(user.user_id),
+            kinds: vec![WorkKind::Track],
+            rules,
+            viewer: Some(user.user_id),
+            recursive: true,
+            sort,
+            limit: CANDIDATES,
+            ..Default::default()
+        })
+        .await
+        .map_err(internal)?
+        .items)
+}
+
+/// Weigh `tracks` by how loved they are: everyone's plays, softened, and
+/// the listener's own rating and favourites.
+async fn weighed(
+    storage: &dyn Storage,
+    user: RequestUser,
+    tracks: Vec<Work>,
+    base: f64,
+) -> async_graphql::Result<Vec<Candidate>> {
+    let ids: Vec<WorkId> = tracks.iter().map(|t| t.id).collect();
+    let plays = storage.play_counts(&ids).await.map_err(internal)?;
+    let credits = storage.track_artists(&ids).await.map_err(internal)?;
+    let mine = storage
+        .work_user_data(user.user_id, &ids)
+        .await
+        .map_err(internal)?;
+    Ok(tracks
+        .into_iter()
+        .map(|track| {
+            let played = plays.get(&track.id).copied().unwrap_or(0) as f64;
+            let own = mine.get(&track.id);
+            let rating = own
+                .and_then(|d| d.rating)
+                .map_or(1.0, |r| 0.5 + f64::from(r) / 10.0);
+            let favourite = if own.is_some_and(|d| d.favorite) {
+                1.5
+            } else {
+                1.0
+            };
+            // The first performer credited, else the album, is who mustn't
+            // come round again too soon.
+            let artist = credits
+                .get(&track.id)
+                .and_then(|c| c.first())
+                .map(|c| c.artist)
+                .or(track.parent_id);
+            Candidate {
+                artist,
+                weight: base * (1.0 + played).ln_1p() * rating * favourite + 0.05,
+                track,
+            }
+        })
+        .collect())
+}
+
+/// The genre, style and mood tags of `works`, as rules any of which a
+/// track may match: what "sounds like" means until the sonic analysis
+/// says more.
+async fn kindred_rules(
+    storage: &dyn Storage,
+    works: &[WorkId],
+) -> async_graphql::Result<Option<WorkRules>> {
+    let mut by_facet: HashMap<WorkFacet, HashSet<String>> = HashMap::new();
+    for work in works {
+        for assignment in storage
+            .tag_assignments_for_target(TagTarget::Work(*work))
+            .await
+            .map_err(internal)?
+        {
+            let facet = match assignment.tag.namespace.as_str() {
+                "genre" => WorkFacet::Genre,
+                "style" => WorkFacet::Style,
+                "mood" => WorkFacet::Mood,
+                _ => continue,
+            };
+            by_facet
+                .entry(facet)
+                .or_default()
+                .insert(assignment.tag.slug);
+        }
+    }
+    if by_facet.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(WorkRules {
+        mode: MatchMode::Any,
+        rules: by_facet
+            .into_iter()
+            .map(|(facet, values)| WorkRule {
+                facet,
+                values: values.into_iter().collect(),
+                mode: MatchMode::Any,
+            })
+            .collect(),
+        groups: vec![],
+    }))
+}
+
+/// What a seed's tags are read from: itself, and a track's album, whose
+/// genres the scanner records once for all its tracks.
+fn seeds_of(work: &Work) -> Vec<WorkId> {
+    let mut seeds = vec![work.id];
+    if let Some(parent) = work.parent_id.filter(|_| work.kind == WorkKind::Track) {
+        seeds.push(parent);
+    }
+    seeds
+}
+
+/// Tracks like `seeds` (tracks, albums or artists), weighed by how alike
+/// and how loved.
+pub(crate) async fn similar_tracks(
+    storage: &dyn Storage,
+    user: RequestUser,
+    seeds: &[WorkId],
+) -> async_graphql::Result<Vec<Candidate>> {
+    let mut seed_ids = Vec::new();
+    for work in storage.get_works(seeds).await.map_err(internal)? {
+        seed_ids.extend(seeds_of(&work));
+    }
+    let rules = kindred_rules(storage, &seed_ids).await?;
+    let tracks = tracks_matching(storage, user, rules, SortOrder::Random).await?;
+    weighed(storage, user, tracks, 1.0).await
+}
+
+/// What a station is called on a player's "playing from".
+pub(crate) async fn title(
+    storage: &dyn Storage,
+    radio: &RadioInput,
+) -> async_graphql::Result<String> {
+    let seed = match radio.seed {
+        Some(id) => storage
+            .get_work(id)
+            .await
+            .map_err(internal)?
+            .map(|w| w.title),
+        None => None,
+    };
+    let value = radio.value.clone().unwrap_or_default();
+    Ok(match radio.kind {
+        RadioKind::Library => "Library radio".to_string(),
+        RadioKind::Artist | RadioKind::Track | RadioKind::Album => {
+            format!("{} radio", seed.unwrap_or_default())
+        }
+        RadioKind::Mood | RadioKind::Style | RadioKind::Genre => format!("{value} radio"),
+        RadioKind::Decade => format!("{value}s radio"),
+        RadioKind::TimeTravel => "Time travel".to_string(),
+    })
+}
+
+/// The next `n` tracks of `station` for `user`, none of `exclude`, after
+/// `recent_artists`.
+pub(crate) async fn next(
+    storage: &dyn Storage,
+    user: RequestUser,
+    station: &mut Station,
+    n: usize,
+    exclude: &HashSet<WorkId>,
+    recent_artists: &[WorkId],
+    dice: &mut Dice,
+) -> async_graphql::Result<Vec<WorkId>> {
+    let radio = &station.radio;
+    let value = radio.value.as_deref().unwrap_or_default();
+    let candidates = match radio.kind {
+        RadioKind::Library => {
+            let tracks = tracks_matching(storage, user, None, SortOrder::Random).await?;
+            weighed(storage, user, tracks, 1.0).await?
+        }
+        RadioKind::Mood => {
+            let tracks = tracks_matching(
+                storage,
+                user,
+                Some(rule(WorkFacet::Mood, value)),
+                SortOrder::Random,
+            )
+            .await?;
+            weighed(storage, user, tracks, 1.0).await?
+        }
+        RadioKind::Style => {
+            let tracks = tracks_matching(
+                storage,
+                user,
+                Some(rule(WorkFacet::Style, value)),
+                SortOrder::Random,
+            )
+            .await?;
+            weighed(storage, user, tracks, 1.0).await?
+        }
+        RadioKind::Genre => {
+            let tracks = tracks_matching(
+                storage,
+                user,
+                Some(rule(WorkFacet::Genre, value)),
+                SortOrder::Random,
+            )
+            .await?;
+            weighed(storage, user, tracks, 1.0).await?
+        }
+        RadioKind::Decade => {
+            let start: i32 = value.parse().unwrap_or(1990) / 10 * 10;
+            let years = format!("{start}-{}", start + 9);
+            let tracks = tracks_matching(
+                storage,
+                user,
+                Some(rule(WorkFacet::Years, &years)),
+                SortOrder::Random,
+            )
+            .await?;
+            weighed(storage, user, tracks, 1.0).await?
+        }
+        RadioKind::TimeTravel => {
+            return time_travel(storage, user, station, n, exclude, dice).await;
+        }
+        RadioKind::Album => {
+            return album_radio(storage, user, station, exclude, dice).await;
+        }
+        RadioKind::Artist | RadioKind::Track => {
+            let Some(seed) = radio.seed else {
+                return Ok(Vec::new());
+            };
+            let mut candidates = similar_tracks(storage, user, &[seed]).await?;
+            // The seed's own music comes round now and then, not wall to wall.
+            let own = match radio.kind {
+                RadioKind::Artist => storage
+                    .artist_top_tracks(seed, user.user_id, 50)
+                    .await
+                    .map_err(internal)?,
+                _ => Vec::new(),
+            };
+            candidates.extend(weighed(storage, user, own, 0.5).await?);
+            candidates
+        }
+    };
+    Ok(pick(candidates, n, exclude, recent_artists, dice))
+}
+
+/// A few tracks per year, oldest first, from where the station is up to.
+async fn time_travel(
+    storage: &dyn Storage,
+    user: RequestUser,
+    station: &mut Station,
+    n: usize,
+    exclude: &HashSet<WorkId>,
+    dice: &mut Dice,
+) -> async_graphql::Result<Vec<WorkId>> {
+    const PER_YEAR: usize = 3;
+    let mut year = station
+        .progress
+        .year
+        .or_else(|| station.radio.value.as_deref().and_then(|v| v.parse().ok()));
+    let mut out = Vec::new();
+    // A handful of reads covers sparse decades without walking every year.
+    for _ in 0..8 {
+        if out.len() >= n {
+            break;
+        }
+        let from = year.map_or_else(String::new, |y| format!("{y}-"));
+        let rules = (!from.is_empty()).then(|| rule(WorkFacet::Years, &from));
+        let tracks = tracks_matching(storage, user, rules, SortOrder::YearAsc).await?;
+        let Some(first) = tracks.iter().find_map(|t| t.year) else {
+            break;
+        };
+        let mut by_year: Vec<(i32, Vec<Work>)> = Vec::new();
+        for track in tracks.into_iter().filter(|t| t.year.is_some()) {
+            let y = track.year.unwrap_or(first);
+            match by_year.last_mut() {
+                Some((last, list)) if *last == y => list.push(track),
+                _ => by_year.push((y, vec![track])),
+            }
+        }
+        for (y, tracks) in by_year {
+            if out.len() >= n {
+                break;
+            }
+            let candidates = weighed(storage, user, tracks, 1.0).await?;
+            out.extend(pick(candidates, PER_YEAR, exclude, &[], dice));
+            year = Some(y + 1);
+        }
+    }
+    station.progress.year = year;
+    out.truncate(n);
+    Ok(out)
+}
+
+/// One album like the seed's, whole, in disc order.
+async fn album_radio(
+    storage: &dyn Storage,
+    user: RequestUser,
+    station: &Station,
+    exclude: &HashSet<WorkId>,
+    dice: &mut Dice,
+) -> async_graphql::Result<Vec<WorkId>> {
+    let Some(seed) = station.radio.seed else {
+        return Ok(Vec::new());
+    };
+    let candidates = similar_tracks(storage, user, &[seed]).await?;
+    // An album is chosen through one of its tracks, so the more of it is
+    // alike, the likelier it is.
+    let mut albums: HashMap<WorkId, f64> = HashMap::new();
+    for c in &candidates {
+        if let Some(album) = c.track.parent_id.filter(|a| *a != seed) {
+            *albums.entry(album).or_default() += c.weight;
+        }
+    }
+    let mut albums: Vec<(WorkId, f64)> = albums.into_iter().collect();
+    // A stable order, so the same roll picks the same album.
+    albums.sort_by_key(|(id, _)| id.into_uuid());
+    let total: f64 = albums.iter().map(|(_, w)| w).sum();
+    let mut roll = dice.unit() * total;
+    for (album, weight) in albums {
+        roll -= weight;
+        if roll > 0.0 {
+            continue;
+        }
+        let tracks = storage
+            .list_works(&ListWorksQuery {
+                access_user_id: Some(user.user_id),
+                parent: Some(album),
+                kinds: vec![WorkKind::Track],
+                sort: SortOrder::IndexAsc,
+                limit: 200,
+                ..Default::default()
+            })
+            .await
+            .map_err(internal)?
+            .items;
+        let ids: Vec<WorkId> = tracks
+            .iter()
+            .map(|t| t.id)
+            .filter(|id| !exclude.contains(id))
+            .collect();
+        if !ids.is_empty() {
+            return Ok(ids);
+        }
+    }
+    Ok(Vec::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work(artist: WorkId) -> Work {
+        let now = time::OffsetDateTime::now_utc();
+        Work {
+            id: WorkId::new(),
+            kind: WorkKind::Track,
+            parent_id: Some(artist),
+            library_id: noflex_core::LibraryId::new(),
+            title: String::new(),
+            sort_title: String::new(),
+            year: None,
+            release_date: None,
+            overview: None,
+            external_ids: vec![],
+            index_number: None,
+            index_end: None,
+            parent_index: None,
+            metadata_status: noflex_core::MetadataStatus::Unconfirmed,
+            tagline: None,
+            original_title: None,
+            community_rating: None,
+            locked_fields: vec![],
+            metadata_provider: None,
+            scan_key: None,
+            added_at: now,
+            updated_at: now,
+        }
+    }
+
+    fn candidates(artists: &[WorkId], per: usize) -> Vec<Candidate> {
+        artists
+            .iter()
+            .flat_map(|a| {
+                (0..per).map(|_| Candidate {
+                    track: work(*a),
+                    artist: Some(*a),
+                    weight: 1.0,
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_artist_waits_their_turn_and_nothing_repeats() {
+        let artists: Vec<WorkId> = (0..4).map(|_| WorkId::new()).collect();
+        let pool = candidates(&artists, 5);
+        let by_track: HashMap<WorkId, WorkId> = pool
+            .iter()
+            .map(|c| (c.track.id, c.artist.unwrap()))
+            .collect();
+        let picked = pick(pool, 12, &HashSet::new(), &[], &mut Dice::new(7));
+        assert_eq!(picked.len(), 12);
+        let unique: HashSet<_> = picked.iter().collect();
+        assert_eq!(unique.len(), 12);
+        for window in picked.windows(ARTIST_GAP + 1) {
+            let mut seen = HashSet::new();
+            for track in window {
+                assert!(
+                    seen.insert(by_track[track]),
+                    "an artist repeated within the gap"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn excluded_tracks_never_come_back_and_the_gap_yields_when_it_must() {
+        let only = WorkId::new();
+        let pool = candidates(&[only], 3);
+        let excluded: HashSet<WorkId> = [pool[0].track.id].into();
+        let picked = pick(pool, 5, &excluded, &[only], &mut Dice::new(1));
+        assert_eq!(picked.len(), 2, "one artist left: the gap gives way");
+        assert!(!picked.iter().any(|t| excluded.contains(t)));
+    }
+
+    #[test]
+    fn a_station_survives_its_queue_source() {
+        let station = Station {
+            radio: RadioInput {
+                kind: RadioKind::TimeTravel,
+                seed: None,
+                value: Some("1965".into()),
+            },
+            progress: Progress { year: Some(1971) },
+        };
+        let back = Station::from_source(&station.to_source()).unwrap();
+        assert_eq!(back.radio.kind, RadioKind::TimeTravel);
+        assert_eq!(back.progress.year, Some(1971));
+        assert!(Station::from_source(&serde_json::json!({ "album": "x" })).is_none());
+    }
+}

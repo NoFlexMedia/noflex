@@ -112,6 +112,8 @@ pub struct PlayQueue {
     pub title: String,
     pub shuffle: bool,
     pub repeat: RepeatMode,
+    /// Once the queue runs out, the server adds similar tracks.
+    pub autoplay: bool,
     /// The item playing or about to; `None` for an empty queue.
     pub current: Option<u32>,
     /// How far into `current` the listener is.

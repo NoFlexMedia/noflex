@@ -84,6 +84,7 @@ mod plugin_settings;
 mod plugin_webhooks;
 mod preferences;
 mod profile;
+mod radio;
 mod recommend;
 mod reports;
 mod requests;

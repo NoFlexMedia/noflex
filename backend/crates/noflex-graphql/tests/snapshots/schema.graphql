@@ -5831,7 +5831,7 @@ type Mutation {
 	`startWorkId` when it's among them (else at `startIndex`, else the
 	first). Shuffled, that track plays first and the rest at random.
 	"""
-	createPlayQueue(source: PlayQueueSourceInput!, startWorkId: ID, startIndex: Int, shuffle: Boolean! = false, repeat: RepeatMode! = OFF): PlayQueue!
+	createPlayQueue(source: PlayQueueSourceInput!, startWorkId: ID, startIndex: Int, shuffle: Boolean! = false, repeat: RepeatMode! = OFF, autoplay: Boolean! = false): PlayQueue!
 	"""
 	Add `source`'s tracks to the queue, next or at the end. Tracks past
 	the queue's size limit are left out.
@@ -5865,6 +5865,10 @@ type Mutation {
 	queue's version.
 	"""
 	playQueuePosition(id: ID!, itemId: Int!, positionMs: Int!): PlayQueue!
+	"""
+	Keep the queue going past its end with similar tracks.
+	"""
+	playQueueSetAutoplay(id: ID!, autoplay: Boolean!, version: Int): PlayQueue!
 	"""
 	Delete one of the caller's queues, returning it; null when there was
 	none.
@@ -7886,6 +7890,14 @@ type PlayQueue {
 	shuffle: Boolean!
 	repeat: RepeatMode!
 	"""
+	Once it runs out, the server keeps it going with similar tracks.
+	"""
+	autoplay: Boolean!
+	"""
+	A station: the server adds tracks as it plays, so it never ends.
+	"""
+	radio: Boolean!
+	"""
 	The item playing or about to; null for an empty queue.
 	"""
 	currentItemId: Int
@@ -7952,6 +7964,10 @@ input PlayQueueSourceInput @oneOf {
 	These works in order; an album or artist stands for its tracks.
 	"""
 	works: [ID!]
+	"""
+	A station that never ends: the server adds more as it plays.
+	"""
+	radio: RadioInput
 }
 
 """
@@ -10138,6 +10154,65 @@ enum QueuePlacement {
 	At the end.
 	"""
 	LAST
+}
+
+"""
+A station to play.
+"""
+input RadioInput {
+	kind: RadioKind!
+	"""
+	The artist, track or album it starts from.
+	"""
+	seed: ID
+	"""
+	The mood, style or genre slug, or the decade's or start year.
+	"""
+	value: String
+}
+
+"""
+What a radio plays.
+"""
+enum RadioKind {
+	"""
+	The library's favourites: what's played and rated most, mixed with
+	what hasn't been heard in a while.
+	"""
+	LIBRARY
+	"""
+	The seed artist and those who sound like them.
+	"""
+	ARTIST
+	"""
+	Tracks like the seed track.
+	"""
+	TRACK
+	"""
+	Albums like the seed album, each played whole.
+	"""
+	ALBUM
+	"""
+	Tracks carrying the `value` mood.
+	"""
+	MOOD
+	"""
+	Tracks carrying the `value` style.
+	"""
+	STYLE
+	"""
+	Tracks carrying the `value` genre.
+	"""
+	GENRE
+	"""
+	Tracks from the decade starting in year `value`, like `1990`.
+	"""
+	DECADE
+	"""
+	A walk through music history from year `value` (or the oldest),
+	a few tracks per year.
+	"""
+	TIME_TRAVEL
 }
 
 """

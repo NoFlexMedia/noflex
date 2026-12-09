@@ -5,7 +5,7 @@
 // element plays (the fallback). Nothing is declared to the server that these
 // didn't say yes to.
 
-import type { Support } from "$music/delivery";
+import type { Support } from "./delivery";
 
 type MediaSourceClass = typeof MediaSource;
 

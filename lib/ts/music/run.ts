@@ -9,8 +9,8 @@
 // in only some way ahead of the playhead, what's played is evicted behind it,
 // and a full buffer waits for the music to move on.
 
-import { joins, lateSamples, mimeType, place, settle, type Placement, type Samples } from "$music/gapless";
-import { canChangeType, engine, isManaged, mediaSourceClass } from "$lib/music/support.js";
+import { joins, lateSamples, mimeType, place, settle, type Placement, type Samples } from "./gapless";
+import { canChangeType, engine, isManaged, mediaSourceClass } from "./support";
 
 /** Where a track's bytes come from: a fetch, or bytes fetched ahead. */
 export type Bytes = (signal: AbortSignal) => Promise<ReadableStream<Uint8Array>>;

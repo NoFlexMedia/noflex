@@ -32,11 +32,11 @@ import { APPENDABLE, locate } from "$music/gapless";
 import { gainLabel, inAlbumOrder, level, needsLimiter, type Level } from "$music/leveling";
 import { playableUrl, prefetch, source, type Stream, type TrackFile } from "$lib/music/media.js";
 import { following, preceding } from "$music/order";
-import { Output, type Chain } from "$lib/music/output.js";
+import { Output, type Chain } from "$music/output";
 import { LocalQueue, ServerQueue, snapshotOf, type QueueBackend, type QueueSnapshot } from "$lib/music/queue.js";
-import { MseRun } from "$lib/music/run.js";
+import { MseRun } from "$music/run";
 import { musicSettings } from "$lib/music/settings.svelte.js";
-import { probeSupport } from "$lib/music/support.js";
+import { probeSupport } from "$music/support";
 import type { GuestDj, MusicSource, QueueInfo, QueueItem, RadioInput, RepeatMode, StartOptions } from "$lib/music/player.svelte.js";
 
 export const music = $state<{

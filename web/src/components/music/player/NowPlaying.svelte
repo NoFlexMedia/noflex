@@ -179,10 +179,12 @@
   .glow img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .glow::after { content: ""; position: absolute; inset: 0; background: radial-gradient(70% 60% at 50% 30%, transparent, var(--bg) 88%); }
   .full > :not(.glow) { position: relative; z-index: 1; }
-  header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: max(14px, env(safe-area-inset-top)) 18px 6px; }
+  /* Equal sides, so "Playing from" sits in the middle whatever each side holds. */
+  header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr) minmax(0, 1fr); align-items: center; gap: 10px; padding: max(14px, env(safe-area-inset-top)) 18px 6px; }
+  header > :first-child { justify-self: start; }
   .from { display: grid; justify-items: center; text-align: center; min-width: 0; }
   .from strong { font-size: 0.86rem; font-weight: 650; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .head-actions { display: flex; gap: 2px; }
+  .head-actions { display: flex; justify-self: end; gap: 2px; }
 
   .stage { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; overflow-y: auto; padding: 8px 20px 32px; }
   .with-panel .stage { grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); gap: 28px; align-items: start; }

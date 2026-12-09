@@ -191,7 +191,12 @@ export class MseRun {
     let buffer = this.#buffer;
     if (!buffer) {
       buffer = this.#buffer = this.#source.addSourceBuffer(type);
-      buffer.mode = "segments";
+      // A bare MP3 stream has no timestamps of its own, so its buffer is in "sequence"
+      // mode for good and refuses "segments" (Chrome 158 throws); `timestampOffset`
+      // still places each track's first frame there.
+      if (buffer.mode !== "segments") {
+        try { buffer.mode = "segments"; } catch { /* generated timestamps: sequence it stays */ }
+      }
       this.#type = type;
     } else {
       await idle(buffer);

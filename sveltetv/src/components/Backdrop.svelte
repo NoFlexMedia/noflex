@@ -13,10 +13,6 @@
   let layers = $state.raw(/** @type {string[]} */ ([]));
   let shown = $state.raw(/** @type {string | undefined} */ (undefined));
   let tint = $state(AMBIENT);
-  // The shown image once its fade has ended: it covers the whole screen, so nothing
-  // under it is drawn. A TV GPU pays for every layer of every frame.
-  let settled = $state.raw(/** @type {string | undefined} */ (undefined));
-  const covered = $derived(!!shown && settled === shown);
   const ready = new Set();
   const fade = { alpha: { duration: duration.slow * 1.5, easing: ease.inOut } };
   const tintFade = { color: { duration: duration.slow * 1.5, easing: ease.inOut } };
@@ -54,10 +50,9 @@
 
   $effect(() => {
     const current = shown;
-    if (!current) { settled = undefined; return; }
+    if (!current) return;
+    // Once the shown image has faded in, the one it replaced goes: its next node loads afresh.
     const settle = () => untrack(() => {
-      settled = current;
-      // The faded-out image, still drawn at a sliver of alpha. Its next node loads afresh.
       layers = layers.filter((layer) => layer === current || layer === wanted);
       for (const layer of ready) if (!layers.includes(layer)) ready.delete(layer);
     });
@@ -77,12 +72,12 @@
 </script>
 
 <View {width} {height} skipFocus>
-  <!-- Hidden rather than unmounted: the backdrop changes with focus, and mounting
-       the ambient's tiles again held every key press that changed it. -->
-  <View {width} {height} color={alpha(shade, 0xff)} transition={richMotion() ? tintFade : undefined} alpha={covered ? 0 : 1} />
-  <BakedGradient {width} height={height / 1.6} linearGradient={ambient} alpha={covered ? 0 : 1} />
+  <!-- Drawn only where no image covers them: the images are opaque, and a TV GPU
+       would otherwise fill these under them on every frame. -->
+  <View {width} {height} color={alpha(shade, 0xff)} transition={richMotion() ? tintFade : undefined} />
+  <BakedGradient {width} height={height / 1.6} linearGradient={ambient} />
   {#each layers as layer (layer)}
-    <View {width} {height} src={layer} textureOptions={cover} transition={richMotion() ? fade : undefined}
+    <View {width} {height} src={layer} textureOptions={cover} opaque transition={richMotion() ? fade : undefined}
       alpha={shown === layer ? 1 : 0.001}
       onEvent={{ loaded: () => { ready.add(layer); if (wanted === layer) shown = layer; }, failed: () => { if (wanted === layer) shown = undefined; } }} />
   {/each}

@@ -179,6 +179,21 @@ class _MusicSettingsPanelState extends State<MusicSettingsPanel> {
                 (prefs, quality) => prefs.copyWith(downloadQuality: quality),
               ),
             ),
+            _PickRow(
+              title: 'Keep recently played',
+              value: cacheLabel(prefs.cacheBytes),
+              onTap: () => unawaited(_pickCache(prefs.cacheBytes)),
+            ),
+            const Divider(height: 24),
+            AccountToggle(
+              title: 'Autoplay',
+              detail:
+                  'When a queue runs out, keep going with music like it. '
+                  'Each queue can turn it off in Now playing.',
+              value: prefs.autoplay,
+              onChanged: (on) =>
+                  _update((prefs) => prefs.copyWith(autoplay: on)),
+            ),
             const Divider(height: 24),
             AccountToggle(
               title: 'Sweet fades',
@@ -353,6 +368,25 @@ OutputConfig _copy(
 );
 
 /// A setting that opens a picker: its name, what it's set to, and a caret.
+extension on _MusicSettingsPanelState {
+  /// How much recently streamed music stays on the device, to play again
+  /// without the network.
+  Future<void> _pickCache(int current) async {
+    final choice = await pickOption<int>(
+      title: 'Keep recently played',
+      subtitle:
+          'Tracks you’ve streamed play again from the device, '
+          'oldest let go first.',
+      selected: current,
+      options: [
+        for (final bytes in cacheChoicesBytes)
+          NfOption(bytes, cacheLabel(bytes)),
+      ],
+    );
+    if (choice != null) _update((prefs) => prefs.copyWith(cacheBytes: choice));
+  }
+}
+
 class _PickRow extends StatelessWidget {
   const _PickRow({required this.title, required this.value, this.onTap});
 

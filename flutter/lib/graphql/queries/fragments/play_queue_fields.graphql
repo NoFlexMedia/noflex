@@ -6,6 +6,9 @@ fragment PlayQueueFields on PlayQueue {
   source
   shuffle
   repeat
+  autoplay
+  radio
+  dj
   currentItemId
   currentIndex
   positionMs

@@ -21,6 +21,25 @@ const _key = 'noflex.music';
 /// The longest a sweet fade's overlap may run, and its steps.
 const overlapChoicesMs = [2000, 4000, 6000, 8000, 10000, 12000];
 
+const _mb = 1024 * 1024;
+const defaultCacheBytes = 1024 * _mb;
+
+/// What the cache of recently played music may grow to.
+const cacheChoicesBytes = [
+  0,
+  256 * _mb,
+  512 * _mb,
+  1024 * _mb,
+  2048 * _mb,
+  5120 * _mb,
+];
+
+String cacheLabel(int bytes) => bytes == 0
+    ? 'Off'
+    : bytes >= 1024 * _mb
+    ? '${bytes ~/ (1024 * _mb)} GB'
+    : '${bytes ~/ _mb} MB';
+
 class MusicPrefs {
   const MusicPrefs({
     this.wifiQuality = GAudioQuality.ORIGINAL,
@@ -32,6 +51,8 @@ class MusicPrefs {
     this.eq = const EqSettings(),
     this.output = const OutputConfig(),
     this.receive = false,
+    this.autoplay = true,
+    this.cacheBytes = defaultCacheBytes,
   });
 
   factory MusicPrefs.fromJson(Map<String, Object?> json) {
@@ -67,6 +88,8 @@ class MusicPrefs {
               matchRate: outputJson['matchRate'] == true,
             ),
       receive: json['receive'] == true,
+      autoplay: json['autoplay'] as bool? ?? true,
+      cacheBytes: (json['cacheBytes'] as num?)?.toInt() ?? defaultCacheBytes,
     );
   }
 
@@ -81,6 +104,13 @@ class MusicPrefs {
 
   /// Other devices of the listener's may play music here (Connect).
   final bool receive;
+
+  /// A queue that runs out goes on with similar tracks.
+  final bool autoplay;
+
+  /// How much recently played music is kept to play again without the
+  /// network; 0 keeps none.
+  final int cacheBytes;
 
   Map<String, Object?> toJson() => {
     'wifi': wifiQuality.name,
@@ -97,6 +127,8 @@ class MusicPrefs {
       'matchRate': output.matchRate,
     },
     'receive': receive,
+    'autoplay': autoplay,
+    'cacheBytes': cacheBytes,
   };
 
   MusicPrefs copyWith({
@@ -109,6 +141,8 @@ class MusicPrefs {
     EqSettings? eq,
     OutputConfig? output,
     bool? receive,
+    bool? autoplay,
+    int? cacheBytes,
   }) => MusicPrefs(
     wifiQuality: wifiQuality ?? this.wifiQuality,
     mobileQuality: mobileQuality ?? this.mobileQuality,
@@ -119,6 +153,8 @@ class MusicPrefs {
     eq: eq ?? this.eq,
     output: output ?? this.output,
     receive: receive ?? this.receive,
+    autoplay: autoplay ?? this.autoplay,
+    cacheBytes: cacheBytes ?? this.cacheBytes,
   );
 }
 

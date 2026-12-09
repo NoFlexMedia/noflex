@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/play_queue_fields.graphql'
+#import 'fragments/play_queue_entry_fields.graphql'
+mutation PlayQueueSetAutoplay($id: ID!, $autoplay: Boolean!) {
+  playQueueSetAutoplay(id: $id, autoplay: $autoplay) {
+    ...PlayQueueFields
+    items(first: 200) { ...PlayQueueEntryFields }
+  }
+}

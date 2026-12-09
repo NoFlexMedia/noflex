@@ -25,9 +25,11 @@ import '../../../utils/images.dart';
 import '../../../widgets/ambient_glow.dart';
 import '../../../widgets/artwork.dart';
 import '../../../widgets/nf_button.dart';
+import '../../../widgets/nf_chip.dart';
 import '../../../widgets/nf_overlays.dart';
 import '../../connect/connect_service.dart';
 import '../music_format.dart';
+import '../music_models.dart';
 import '../music_service.dart';
 import 'lyrics_view.dart';
 import 'music_menu.dart';
@@ -348,6 +350,7 @@ class _Player extends StatelessWidget {
                     const _DevicesButton(),
                   ],
                 ),
+                const _QueueModes(),
                 const SizedBox(height: 10),
                 Text(
                   currentOutputLine(music),
@@ -573,6 +576,60 @@ class _PaneButton extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// How the queue keeps going: autoplay once it runs out, and a guest DJ
+/// slipping picks in between. A station keeps itself going.
+class _QueueModes extends SignalWidget {
+  const _QueueModes();
+
+  Future<void> _pickDj(MusicService music, GGuestDj? current) async {
+    const off = '';
+    final choice = await pickOption<String>(
+      title: 'Guest DJ',
+      subtitle: 'Slips picks in between your tracks',
+      selected: current?.name ?? off,
+      options: [
+        for (final dj in GGuestDj.values)
+          NfOption(dj.name, djLabel(dj), detail: djDetail(dj)),
+        const NfOption(off, 'No DJ'),
+      ],
+    );
+    if (choice == null) return;
+    await music.setDj(choice == off ? null : GGuestDj.valueOf(choice));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final music = getIt<MusicService>();
+    final queue = music.queue.value;
+    if (queue == null || queue.local) return const SizedBox.shrink();
+    final dj = queue.dj;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        children: [
+          if (queue.radio)
+            const NfChip('Radio', icon: PhosphorIconsRegular.radio)
+          else
+            NfChip(
+              'Autoplay',
+              icon: PhosphorIconsRegular.infinity,
+              selected: queue.autoplay,
+              onTap: () => unawaited(music.setAutoplay(!queue.autoplay)),
+            ),
+          NfChip(
+            dj == null ? 'Guest DJ' : 'DJ · ${djLabel(dj)}',
+            icon: PhosphorIconsRegular.headphones,
+            selected: dj != null,
+            onTap: () => unawaited(_pickDj(music, dj)),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Where the music plays: here, or moved to another of the listener's

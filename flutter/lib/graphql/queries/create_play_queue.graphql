@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #import 'fragments/play_queue_fields.graphql'
 #import 'fragments/play_queue_entry_fields.graphql'
-mutation CreatePlayQueue($source: PlayQueueSourceInput!, $start: ID, $shuffle: Boolean! = false, $repeat: RepeatMode! = OFF) {
-  createPlayQueue(source: $source, startWorkId: $start, shuffle: $shuffle, repeat: $repeat) {
+mutation CreatePlayQueue($source: PlayQueueSourceInput!, $start: ID, $shuffle: Boolean! = false, $repeat: RepeatMode! = OFF, $autoplay: Boolean! = false) {
+  createPlayQueue(source: $source, startWorkId: $start, shuffle: $shuffle, repeat: $repeat, autoplay: $autoplay) {
     ...PlayQueueFields
     items(first: 200) { ...PlayQueueEntryFields }
   }

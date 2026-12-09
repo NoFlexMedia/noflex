@@ -10,6 +10,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:built_collection/built_collection.dart';
 import 'package:ferry/ferry.dart';
 import 'package:flutter/foundation.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -24,6 +25,8 @@ import '../../graphql/queries/__generated__/play_queue_clear_upcoming.req.gql.da
 import '../../graphql/queries/__generated__/play_queue_move.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue_position.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue_remove.req.gql.dart';
+import '../../graphql/queries/__generated__/play_queue_set_autoplay.req.gql.dart';
+import '../../graphql/queries/__generated__/play_queue_set_dj.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue_set_repeat.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue_set_shuffle.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue_updates.req.gql.dart';
@@ -60,6 +63,51 @@ GPlayQueueSourceInput playlistSource(String id) =>
 GPlayQueueSourceInput worksSource(List<String> ids) =>
     GPlayQueueSourceInput((b) => b..works.addAll(ids));
 
+/// A station of [kind]: from a [seed] work, a [value] (a tag's slug, a
+/// year), or a mix's [seeds].
+GPlayQueueSourceInput radioSource(
+  GRadioKind kind, {
+  String? seed,
+  String? value,
+  List<String>? seeds,
+}) => GPlayQueueSourceInput(
+  (b) => b.radio
+    ..kind = kind
+    ..seed = seed
+    ..value = value
+    ..seeds = seeds == null ? null : ListBuilder(seeds),
+);
+
+/// A journey from one track to another through the music between them.
+GPlayQueueSourceInput adventureSource(String from, String to, {int? steps}) =>
+    GPlayQueueSourceInput(
+      (b) => b.adventure
+        ..from = from
+        ..to = to
+        ..steps = steps,
+    );
+
+/// Tracks for a description, like "late-night 90s trip hop".
+GPlayQueueSourceInput sageSource(String text) =>
+    GPlayQueueSourceInput((b) => b..sage = text);
+
+/// The station a track, album or artist starts.
+GPlayQueueSourceInput radioOf(WorkSummary work) =>
+    radioSource(switch (work.kind) {
+      'ARTIST' => GRadioKind.ARTIST,
+      'ALBUM' => GRadioKind.ALBUM,
+      _ => GRadioKind.TRACK,
+    }, seed: work.id);
+
+/// Sends a listen's progress on: to the server, or kept for it while it's
+/// away.
+typedef ListenReport = Future<void> Function(
+  WorkSummary work,
+  int positionMs,
+  GPlaybackState state,
+  ActiveProfile profile,
+);
+
 /// Maps a queue as any operation returned it.
 PlayQueueState queueStateOf(
   GPlayQueueFields head,
@@ -84,7 +132,9 @@ class MusicService implements MediaSessionSource {
     MusicSettings? settings,
     this.followQueue = true,
     Future<Object?> Function(MediaSessionSource source)? showSession,
+    ListenReport? report,
   }) : _showSession = showSession ?? AppMediaSession.show,
+       _sendReport = report,
        _engineFactory = engine ?? MpvMusicEngine.new,
        sources = sources ?? ServerTrackSources(),
        settings = settings ?? MusicSettings() {
@@ -103,6 +153,7 @@ class MusicService implements MediaSessionSource {
   }
 
   final MusicEngine Function() _engineFactory;
+  final ListenReport? _sendReport;
   final Future<Object?> Function(MediaSessionSource source) _showSession;
 
   /// Whether the queue is followed live; tests without a socket turn it off.
@@ -186,9 +237,12 @@ class MusicService implements MediaSessionSource {
     String? startWorkId,
     bool shuffle = false,
     String? label,
+    bool? autoplay,
   }) async {
     if (preparing.value != null) return;
     preparing.value = label ?? startWorkId ?? '';
+    // A station never runs out, so it has nothing to keep going.
+    final station = source.radio != null;
     try {
       final data = await _graphql.run(
         GCreatePlayQueueReq(
@@ -196,21 +250,78 @@ class MusicService implements MediaSessionSource {
             ..source.replace(source)
             ..start = startWorkId
             ..shuffle = shuffle
-            ..repeat = GRepeatMode.OFF,
+            ..repeat = GRepeatMode.OFF
+            ..autoplay =
+                !station && (autoplay ?? settings.prefs.peek().autoplay),
         ),
       );
       final made = data.createPlayQueue;
       final state = queueStateOf(made, made.items);
+      if (state.items.isEmpty) {
+        _toasts.show('Nothing to play there yet.');
+        return;
+      }
       if (await _castQueue(state)) return;
       await _load(state, positionMs: 0, play: true);
     } on SessionExpired {
       return;
+    } on ServerUnreachable {
+      // What's on the device still plays while the server is away.
+      final local = await offlineFallback?.call(source, startWorkId);
+      if (local == null || local.tracks.isEmpty) {
+        _toasts.show(
+          'Can’t reach your server, and none of this is downloaded.',
+          kind: ToastKind.error,
+        );
+        return;
+      }
+      await playLocal(
+        local.tracks,
+        title: local.title,
+        start: startWorkId == null
+            ? 0
+            : local.tracks.indexWhere((t) => t.id == startWorkId),
+        shuffle: shuffle,
+      );
     } on Exception catch (error) {
       _toasts.show(error.toString(), kind: ToastKind.error);
     } finally {
       preparing.value = null;
     }
   }
+
+  /// Set by downloads: what of [source] is on this device, for playing
+  /// while the server is away.
+  Future<({String title, List<MusicTrack> tracks})?> Function(
+    GPlayQueueSourceInput source,
+    String? startWorkId,
+  )?
+  offlineFallback;
+
+  /// [tracks] as a queue kept here, for when the server is away: nothing
+  /// of it reaches the server but the listens, which wait for it.
+  Future<void> playLocal(
+    List<MusicTrack> tracks, {
+    required String title,
+    int start = 0,
+    bool shuffle = false,
+  }) async {
+    if (tracks.isEmpty) return;
+    var order = [...tracks];
+    var at = start.clamp(0, order.length - 1);
+    if (shuffle) {
+      final first = order.removeAt(at);
+      order = [first, ...(order..shuffle())];
+      at = 0;
+    }
+    var state = PlayQueueState.local(order, title: title, start: at);
+    if (shuffle) state = state.copyWith(shuffle: true);
+    await _load(state, positionMs: 0, play: true);
+  }
+
+  /// A station from [work]: a track's, an album's or an artist's.
+  Future<void> startRadio(WorkSummary work) =>
+      playSource(radioOf(work), label: 'radio:${work.id}');
 
   /// [work] as music: a track within its album, or an album's or artist's
   /// tracks from the top.
@@ -286,7 +397,7 @@ class MusicService implements MediaSessionSource {
     _profile = getIt<TokenStore>().profile;
     await _clearPlayback();
     queue.value = state;
-    if (followQueue) _follow(state.id);
+    if (followQueue && !state.local) _follow(state.id);
     final first =
         state.current ??
         state.items.where((entry) => entry.track != null).firstOrNull;
@@ -507,6 +618,7 @@ class MusicService implements MediaSessionSource {
   /// The next item when the window held none: further on, or the first on
   /// repeat.
   Future<QueueEntry?> _fetchAfter(PlayQueueState state, QueueEntry now) async {
+    if (state.local) return null;
     final wraps = state.repeat == GRepeatMode.ALL;
     final atEnd = now.index >= state.length - 1;
     if (atEnd && !wraps) return null;
@@ -542,18 +654,50 @@ class MusicService implements MediaSessionSource {
     return byIndex.values.toList()..sort((x, y) => x.index.compareTo(y.index));
   }
 
+  /// Set by downloads: how two kept tracks join while the server is away.
+  EngineJoin? Function(String from, String to, int maxOverlapMs)? storedJoin;
+
+  /// Set by downloads: told each join the server plans, to keep it.
+  void Function(String from, String to, int maxOverlapMs, EngineJoin join)?
+  onTransition;
+
   Future<EngineJoin> _joinFor(PreparedTrack from, PreparedTrack to) async {
     final prefs = settings.prefs.peek();
     if (!prefs.sweetFades || !prefs.output.crossfades) {
       return const GaplessJoin();
     }
+    final join = await _askJoin(from, to, prefs.maxOverlapMs);
+    if (join != null) {
+      onTransition?.call(
+        from.mediaFileId,
+        to.mediaFileId,
+        prefs.maxOverlapMs,
+        join,
+      );
+      return join;
+    }
+    return storedJoin?.call(
+          from.mediaFileId,
+          to.mediaFileId,
+          prefs.maxOverlapMs,
+        ) ??
+        const GaplessJoin();
+  }
+
+  /// The server's plan for joining two files; null when it can't be asked.
+  Future<EngineJoin?> _askJoin(
+    PreparedTrack from,
+    PreparedTrack to,
+    int maxOverlapMs,
+  ) async {
+    if (queue.peek()?.local ?? false) return null;
     try {
       final data = await _graphql.run(
         GMusicTransitionReq(
           (b) => b.vars
             ..from = from.mediaFileId
             ..to = to.mediaFileId
-            ..maxOverlapMs = prefs.maxOverlapMs,
+            ..maxOverlapMs = maxOverlapMs,
         ),
       );
       final plan = data.musicTransition;
@@ -568,8 +712,9 @@ class MusicService implements MediaSessionSource {
         overlapMs: plan.overlapMs,
       );
     } on Exception {
-      // Without a plan, the tracks simply follow each other.
-      return const GaplessJoin();
+      // Without a plan, a kept one stands in, or the tracks simply follow
+      // each other.
+      return null;
     }
   }
 
@@ -733,9 +878,33 @@ class MusicService implements MediaSessionSource {
     unawaited(_planNext());
   }
 
+  /// Changes a local queue: its items are all here, so the change is too.
+  void _changeLocal(PlayQueueState next) {
+    queue.value = next.copyWith(
+      items: renumbered(next.items),
+      length: next.items.length,
+      version: next.version + 1,
+    );
+    unawaited(_planNext(force: true));
+  }
+
   Future<void> setShuffle(bool on) async {
     final state = queue.peek();
     if (state == null) return;
+    if (state.local) {
+      final at = state.items.indexWhere(
+        (e) => e.itemId == currentItemId.peek(),
+      );
+      final head = state.items.sublist(0, at + 1);
+      final rest = state.items.sublist(at + 1);
+      if (on) {
+        rest.shuffle();
+      } else {
+        rest.sort((a, b) => a.itemId.compareTo(b.itemId));
+      }
+      _changeLocal(state.copyWith(shuffle: on, items: [...head, ...rest]));
+      return;
+    }
     final data = await _toasts.attempt(
       () => _graphql.run(
         GPlayQueueSetShuffleReq(
@@ -758,6 +927,10 @@ class MusicService implements MediaSessionSource {
       GRepeatMode.ALL => GRepeatMode.ONE,
       _ => GRepeatMode.OFF,
     };
+    if (state.local) {
+      _changeLocal(state.copyWith(repeat: next));
+      return;
+    }
     final data = await _toasts.attempt(
       () => _graphql.run(
         GPlayQueueSetRepeatReq(
@@ -777,6 +950,38 @@ class MusicService implements MediaSessionSource {
     final state = queue.peek();
     if (state == null) {
       await playSource(source);
+      return;
+    }
+    if (state.local) {
+      final found = await offlineFallback?.call(source, null);
+      if (found == null || found.tracks.isEmpty) {
+        _toasts.show('That isn’t downloaded.');
+        return;
+      }
+      var serial = state.items.fold(
+        0,
+        (top, e) => e.itemId > top ? e.itemId : top,
+      );
+      final adding = [
+        for (final track in found.tracks)
+          QueueEntry(
+            itemId: ++serial,
+            index: 0,
+            origin: GQueueOrigin.ADDED,
+            track: track,
+          ),
+      ];
+      final items = [...state.items];
+      var at = items.length;
+      if (next) {
+        at = items.indexWhere((e) => e.itemId == currentItemId.peek()) + 1;
+        while (at < items.length && items[at].origin == GQueueOrigin.ADDED) {
+          at++;
+        }
+      }
+      items.insertAll(at, adding);
+      _changeLocal(state.withItems(items));
+      _toasts.show(next ? 'Playing next' : 'Added to the queue');
       return;
     }
     final data = await _toasts.attempt(
@@ -805,6 +1010,10 @@ class MusicService implements MediaSessionSource {
       for (final entry in state.items)
         if (!ids.contains(entry.itemId)) entry,
     ]);
+    if (state.local) {
+      _changeLocal(queue.peek()!);
+      return;
+    }
     final data = await _toasts.attempt(
       () => _graphql.run(
         GPlayQueueRemoveReq(
@@ -833,6 +1042,10 @@ class MusicService implements MediaSessionSource {
         : rest.indexWhere((entry) => entry.itemId == afterItemId) + 1;
     rest.insert(at.clamp(0, rest.length), moving);
     queue.value = state.withItems(rest);
+    if (state.local) {
+      _changeLocal(queue.peek()!);
+      return;
+    }
     final data = await _toasts.attempt(
       () => _graphql.run(
         GPlayQueueMoveReq(
@@ -850,11 +1063,55 @@ class MusicService implements MediaSessionSource {
   Future<void> clearUpcoming() async {
     final state = queue.peek();
     if (state == null) return;
+    if (state.local) {
+      final at = state.items.indexWhere(
+        (e) => e.itemId == currentItemId.peek(),
+      );
+      _changeLocal(state.withItems(state.items.sublist(0, at + 1)));
+      return;
+    }
     final data = await _toasts.attempt(
       () =>
           _graphql.run(GPlayQueueClearUpcomingReq((b) => b.vars.id = state.id)),
     );
     final changed = data?.playQueueClearUpcoming;
+    if (changed != null) _changed(changed, changed.items);
+  }
+
+  /// Keeps the queue going past its end with similar tracks, or not.
+  Future<void> setAutoplay(bool on) async {
+    final state = queue.peek();
+    if (state == null || state.local) return;
+    queue.value = state.copyWith(autoplay: on);
+    final data = await _toasts.attempt(
+      () => _graphql.run(
+        GPlayQueueSetAutoplayReq(
+          (b) => b.vars
+            ..id = state.id
+            ..autoplay = on,
+        ),
+      ),
+    );
+    final changed = data?.playQueueSetAutoplay;
+    if (changed != null) _changed(changed, changed.items);
+  }
+
+  /// Brings a guest DJ in to slip picks between tracks, or sends them off.
+  Future<void> setDj(GGuestDj? dj) async {
+    final state = queue.peek();
+    if (state == null || state.local) return;
+    queue.value = state.copyWith(dj: () => dj);
+    final data = await _toasts.attempt(
+      () => _graphql.run(
+        GPlayQueueSetDjReq(
+          (b) => b.vars
+            ..id = state.id
+            ..dj = dj,
+        ),
+      ),
+      success: dj == null ? 'The DJ has left' : '${djLabel(dj)} DJ is in',
+    );
+    final changed = data?.playQueueSetDj;
     if (changed != null) _changed(changed, changed.items);
   }
 
@@ -938,6 +1195,8 @@ class MusicService implements MediaSessionSource {
         getIt<TokenStore>().profile != profile) {
       return;
     }
+    final send = _sendReport;
+    if (send != null) return send(work, at, state, profile);
     try {
       await _graphql.run(
         GReportProgressReq(
@@ -957,7 +1216,7 @@ class MusicService implements MediaSessionSource {
   /// Where this device is in the queue, for any other to pick it up from.
   Future<void> _tellPosition(int? itemId, int at) async {
     final state = queue.peek();
-    if (state == null || itemId == null) return;
+    if (state == null || itemId == null || state.local) return;
     try {
       await _graphql.run(
         GPlayQueuePositionReq(

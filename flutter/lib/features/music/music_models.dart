@@ -137,6 +137,8 @@ class QueueEntry {
 }
 
 /// The server's queue, as last heard: its head and a window of its items.
+/// A queue made on this device while the server is away is [local]: it
+/// holds every item, and changes to it are made here.
 class PlayQueueState {
   const PlayQueueState({
     required this.id,
@@ -146,6 +148,9 @@ class PlayQueueState {
     required this.repeat,
     required this.version,
     required this.length,
+    this.autoplay = false,
+    this.radio = false,
+    this.dj,
     this.currentItemId,
     this.currentIndex,
     this.positionMs = 0,
@@ -163,23 +168,68 @@ class PlayQueueState {
     repeat: fields.repeat,
     version: fields.version,
     length: fields.length,
+    autoplay: fields.autoplay,
+    radio: fields.radio,
+    dj: fields.dj,
     currentItemId: fields.currentItemId,
     currentIndex: fields.currentIndex,
     positionMs: fields.positionMs,
     items: items ?? const [],
   );
 
+  /// A queue of [tracks] kept on this device, for when the server is away.
+  factory PlayQueueState.local(
+    List<MusicTrack> tracks, {
+    required String title,
+    int start = 0,
+  }) {
+    final items = [
+      for (final (index, track) in tracks.indexed)
+        QueueEntry(
+          itemId: index + 1,
+          index: index,
+          origin: GQueueOrigin.SOURCE,
+          track: track,
+        ),
+    ];
+    final current = items.isEmpty
+        ? null
+        : items[start.clamp(0, items.length - 1)];
+    return PlayQueueState(
+      id: '$localQueuePrefix${DateTime.now().microsecondsSinceEpoch}',
+      title: title,
+      source: (kind: 'works', id: null),
+      shuffle: false,
+      repeat: GRepeatMode.OFF,
+      version: 0,
+      length: items.length,
+      currentItemId: current?.itemId,
+      currentIndex: current?.index,
+      items: items,
+    );
+  }
+
   final String id;
 
   /// What it plays from, as a player says "Playing from".
   final String title;
 
-  /// `album`, `artist`, `playlist` or `works`, and its id where there's one.
+  /// `album`, `artist`, `playlist`, `works`, `radio`, `adventure` or
+  /// `sage`, and its id where there's one.
   final ({String kind, String? id}) source;
   final bool shuffle;
   final GRepeatMode repeat;
   final int version;
   final int length;
+
+  /// Similar tracks follow once it runs out.
+  final bool autoplay;
+
+  /// A station: the server keeps adding to it.
+  final bool radio;
+
+  /// The guest DJ slipping picks in, if any.
+  final GGuestDj? dj;
   final int? currentItemId;
   final int? currentIndex;
   final int positionMs;
@@ -187,19 +237,34 @@ class PlayQueueState {
   /// A window of the queue in play order, from a few before the current one.
   final List<QueueEntry> items;
 
-  PlayQueueState withItems(List<QueueEntry> items) => PlayQueueState(
+  bool get local => id.startsWith(localQueuePrefix);
+
+  PlayQueueState copyWith({
+    bool? shuffle,
+    GRepeatMode? repeat,
+    int? version,
+    int? length,
+    bool? autoplay,
+    GGuestDj? Function()? dj,
+    List<QueueEntry>? items,
+  }) => PlayQueueState(
     id: id,
     title: title,
     source: source,
-    shuffle: shuffle,
-    repeat: repeat,
-    version: version,
-    length: length,
+    shuffle: shuffle ?? this.shuffle,
+    repeat: repeat ?? this.repeat,
+    version: version ?? this.version,
+    length: length ?? this.length,
+    autoplay: autoplay ?? this.autoplay,
+    radio: radio,
+    dj: dj == null ? this.dj : dj(),
     currentItemId: currentItemId,
     currentIndex: currentIndex,
     positionMs: positionMs,
-    items: items,
+    items: items ?? this.items,
   );
+
+  PlayQueueState withItems(List<QueueEntry> items) => copyWith(items: items);
 
   PlayQueueState withCurrent(int itemId, {int positionMs = 0}) {
     final entry = byItem(itemId);
@@ -211,6 +276,9 @@ class PlayQueueState {
       repeat: repeat,
       version: version,
       length: length,
+      autoplay: autoplay,
+      radio: radio,
+      dj: dj,
       currentItemId: itemId,
       currentIndex: entry?.index ?? currentIndex,
       positionMs: positionMs,
@@ -231,6 +299,37 @@ class PlayQueueState {
   /// An album played in its own order, which album gain is for.
   bool get albumInOrder => source.kind == 'album' && !shuffle;
 }
+
+/// What a queue made on this device is named by.
+const localQueuePrefix = 'local:';
+
+/// [items] numbered again in their order, as a local queue keeps them.
+List<QueueEntry> renumbered(List<QueueEntry> items) => [
+  for (final (index, entry) in items.indexed)
+    QueueEntry(
+      itemId: entry.itemId,
+      index: index,
+      origin: entry.origin,
+      track: entry.track,
+    ),
+];
+
+/// Who a guest DJ is, as the picker names them.
+String djLabel(GGuestDj dj) => switch (dj) {
+  GGuestDj.FRIENDLY => 'Friendly',
+  GGuestDj.DEEP_CUTS => 'Deep cuts',
+  GGuestDj.ECLECTIC => 'Eclectic',
+  GGuestDj.TIME_MACHINE => 'Time machine',
+  _ => dj.name,
+};
+
+String djDetail(GGuestDj dj) => switch (dj) {
+  GGuestDj.FRIENDLY => 'Crowd-pleasers like what’s playing',
+  GGuestDj.DEEP_CUTS => 'Album tracks and B-sides of the same artists',
+  GGuestDj.ECLECTIC => 'Anything from the library, for a change',
+  GGuestDj.TIME_MACHINE => 'Music from the same few years',
+  _ => '',
+};
 
 ({String kind, String? id}) _source(Object? json) {
   if (json is Map && json.isNotEmpty) {

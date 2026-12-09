@@ -12,8 +12,10 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../../di.dart';
+import '../../../graphql/__generated__/schema.schema.gql.dart';
 import '../../../theme.dart';
 import '../../../utils/format.dart';
+import '../../../widgets/nf_chip.dart';
 import '../music_models.dart';
 import '../music_service.dart';
 import 'music_menu.dart';
@@ -254,6 +256,18 @@ class _Row extends StatelessWidget {
                   ],
                 ),
               ),
+              if (entry.origin == GQueueOrigin.DJ ||
+                  entry.origin == GQueueOrigin.AUTOPLAY)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: NfChip(
+                    entry.origin == GQueueOrigin.DJ ? 'DJ' : 'Autoplay',
+                    icon: entry.origin == GQueueOrigin.DJ
+                        ? PhosphorIconsRegular.headphones
+                        : PhosphorIconsRegular.infinity,
+                    look: NfChipLook.outline,
+                  ),
+                ),
               if (track.durationMs > 0)
                 Text(
                   timecode(track.durationMs),

@@ -60,7 +60,7 @@
 <style>
   .bar { position: relative; display: flex; align-items: center; gap: 6px; padding: 8px 6px 8px 8px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--line); overflow: hidden; transition: opacity var(--t), transform var(--t) var(--ease-out); touch-action: pan-x; }
   .bar.hidden { opacity: 0; pointer-events: none; transform: translateY(10px); }
-  .line { position: absolute; left: 0; right: 0; top: 0; height: 2px; background: rgb(255 255 255 / 0.06); }
+  .line { position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--surface-2); }
   .line span { display: block; height: 100%; background: var(--accent); transform-origin: left; transition: transform 300ms linear; }
   .who { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; border-radius: var(--r-s); transition: transform var(--t-release) var(--ease-spring); }
   .who:active { transform: scale(var(--press)); transition-duration: var(--t-press); }

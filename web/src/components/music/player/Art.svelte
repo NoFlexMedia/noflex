@@ -27,5 +27,5 @@
   .art { position: relative; display: block; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: inherit; background: var(--surface-2); }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity var(--t) var(--ease-out); }
   img.loaded { opacity: 1; }
-  .none { position: absolute; inset: 0; display: grid; place-items: center; color: rgb(255 255 255 / 0.5); background: linear-gradient(135deg, hsl(var(--hue) 32% 22%), hsl(calc(var(--hue) + 40) 30% 12%)); }
+  .none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); background: linear-gradient(135deg, hsl(var(--hue) 32% 22%), hsl(calc(var(--hue) + 40) 30% 12%)); }
 </style>

@@ -218,7 +218,7 @@
   .volume input { width: 110px; }
   .output { color: var(--text-2); font-size: 0.8rem; text-align: center; text-wrap: balance; }
 
-  .pane { width: 100%; max-height: calc(100dvh - 110px); display: grid; grid-template-rows: auto minmax(0, 1fr); border-radius: var(--r-l); background: rgb(255 255 255 / 0.03); border: 1px solid var(--line); overflow: hidden; }
+  .pane { width: 100%; max-height: calc(100dvh - 110px); display: grid; grid-template-rows: auto minmax(0, 1fr); border-radius: var(--r-l); background: var(--surface); border: 1px solid var(--line); overflow: hidden; }
 
   /* A narrow window puts the panel over the art rather than beside it. */
   @media (max-width: 899px) {

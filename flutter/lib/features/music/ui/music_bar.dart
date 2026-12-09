@@ -16,6 +16,7 @@ import '../../../theme.dart';
 import '../../../widgets/nf_button.dart';
 import '../music_service.dart';
 import '../waveform.dart';
+import 'music_motion.dart';
 import 'music_widgets.dart';
 import 'now_playing.dart';
 import 'waveform_bar.dart';
@@ -31,6 +32,7 @@ class MusicBar extends SignalWidget {
     final length = music.duration.value;
     final playing = music.playing.value;
     final compact = MediaQuery.sizeOf(context).width < 560;
+    final still = MediaQuery.disableAnimationsOf(context);
     return Semantics(
       container: true,
       label: 'Now playing: ${track.title}',
@@ -57,19 +59,22 @@ class MusicBar extends SignalWidget {
                     padding: const EdgeInsets.fromLTRB(8, 8, 4, 2),
                     child: Row(
                       children: [
-                        AnimatedSwitcher(
-                          duration: NfMotion.base,
-                          child: MusicArt(
-                            key: ValueKey(track.id),
-                            work: track.work,
-                            size: 46,
-                            radius: NfRadii.xs,
+                        MusicArtHero(
+                          radius: NfRadii.xs,
+                          child: AnimatedSwitcher(
+                            duration: still ? Duration.zero : NfMotion.base,
+                            child: MusicArt(
+                              key: ValueKey(track.albumId ?? track.id),
+                              work: track.work,
+                              size: 46,
+                              radius: NfRadii.xs,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: AnimatedSwitcher(
-                            duration: NfMotion.base,
+                            duration: still ? Duration.zero : NfMotion.base,
                             layoutBuilder: (current, previous) => Stack(
                               alignment: Alignment.centerLeft,
                               children: [...previous, ?current],
@@ -112,9 +117,11 @@ class MusicBar extends SignalWidget {
                                 ),
                               )
                             : NfIconButton(
-                                icon: playing
-                                    ? PhosphorIconsFill.pause
-                                    : PhosphorIconsFill.play,
+                                glyph: PlayPauseGlyph(
+                                  playing: playing,
+                                  size: 20,
+                                  color: NfColors.text,
+                                ),
                                 label: playing ? 'Pause' : 'Play',
                                 onPressed: () => unawaited(music.toggle()),
                               ),

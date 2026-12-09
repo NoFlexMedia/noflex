@@ -115,6 +115,7 @@ class _Section extends StatelessWidget {
     final music = getIt<MusicService>();
     return SliverReorderableList(
       itemCount: entries.length,
+      proxyDecorator: _lifted,
       onReorderItem: (from, to) {
         final moving = entries[from];
         unawaited(
@@ -159,6 +160,29 @@ class _Section extends StatelessWidget {
     );
   }
 }
+
+/// A row picked up to move lifts off the list: a touch larger, on a raised
+/// surface with a shadow under it, settling back as it's dropped.
+Widget _lifted(Widget child, int index, Animation<double> animation) =>
+    AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        final still = MediaQuery.disableAnimationsOf(context);
+        final t = still ? 1.0 : NfMotion.easeOut.transform(animation.value);
+        return Transform.scale(
+          scale: 1 + 0.03 * t,
+          child: Material(
+            color: Color.lerp(Colors.transparent, NfColors.bgRaised, t),
+            elevation: 10 * t,
+            shadowColor: Colors.black,
+            borderRadius: BorderRadius.circular(NfRadii.s),
+            clipBehavior: Clip.antiAlias,
+            child: child,
+          ),
+        );
+      },
+      child: child,
+    );
 
 class _Heading extends StatelessWidget {
   const _Heading(this.title, {required this.onClear});

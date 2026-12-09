@@ -19,11 +19,13 @@ import '../../../di.dart';
 import '../../../graphql/__generated__/schema.schema.gql.dart';
 import '../../../services/device_identity.dart';
 import '../../../services/nav_service.dart';
+import '../../../services/watch_state.dart';
 import '../../../theme.dart';
 import '../../../utils/device_icon.dart';
 import '../../../utils/format.dart';
 import '../../../utils/images.dart';
 import '../../../widgets/ambient_glow.dart';
+import '../../../widgets/heart_button.dart';
 import '../../../widgets/artwork.dart';
 import '../../../widgets/nf_button.dart';
 import '../../../widgets/nf_chip.dart';
@@ -32,9 +34,11 @@ import '../../connect/connect_service.dart';
 import '../music_format.dart';
 import '../music_models.dart';
 import '../music_service.dart';
+import '../offline/music_offline.dart';
 import '../waveform.dart';
 import 'lyrics_view.dart';
 import 'music_menu.dart';
+import 'music_motion.dart';
 import 'music_widgets.dart';
 import 'queue_view.dart';
 import 'waveform_bar.dart';
@@ -129,23 +133,22 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
           fit: StackFit.expand,
           children: [
             AmbientGlow(url: art),
-            // The art's own blurred copy, under a scrim that keeps words legible.
-            Opacity(
-              opacity: 0.45,
-              child: ImageFiltered(
-                imageFilter: ui.ImageFilter.blur(sigmaX: 60, sigmaY: 60),
-                child: Artwork(work: track.work, radius: 0),
-              ),
-            ),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0x6607080B), Color(0xE607080B)],
+            // The art's own blurred copy, crossfading to the next album's,
+            // under its tint washing into the dark, which keeps words legible.
+            AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : NfMotion.slow,
+              child: Opacity(
+                key: ValueKey(track.albumId ?? track.id),
+                opacity: 0.45,
+                child: ImageFiltered(
+                  imageFilter: ui.ImageFilter.blur(sigmaX: 60, sigmaY: 60),
+                  child: Artwork(work: track.work, radius: 0),
                 ),
               ),
             ),
+            ArtWash(url: art),
             SafeArea(
               child: LayoutBuilder(
                 builder: (context, constraints) {
@@ -249,9 +252,20 @@ class _Player extends StatelessWidget {
     final track = music.currentTrack.value!;
     final queue = music.queue.value;
     final fading = music.fading.value;
-    final swap = MediaQuery.disableAnimationsOf(context) || !fading
+    final still = MediaQuery.disableAnimationsOf(context);
+    // A sweet fade crossfades slowly with the sound; a skip quickly; a
+    // gapless album change just swaps the words, and its art is the same.
+    final gapless = !fading && queue?.source.kind == 'album';
+    final swap = still || gapless
         ? Duration.zero
-        : NfMotion.slow;
+        : fading
+        ? NfMotion.slow
+        : NfMotion.base;
+    final artSwap = still
+        ? Duration.zero
+        : fading
+        ? NfMotion.slow
+        : NfMotion.base;
     return Column(
       children: [
         Padding(
@@ -294,10 +308,9 @@ class _Player extends StatelessWidget {
               null => Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 520),
-                  child: AnimatedSwitcher(
-                    duration: swap,
-                    child: Container(
-                      key: ValueKey(track.id),
+                  child: BreathingArt(
+                    playing: music.playing.value,
+                    child: DecoratedBox(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(NfRadii.l),
                         boxShadow: const [
@@ -308,7 +321,17 @@ class _Player extends StatelessWidget {
                           ),
                         ],
                       ),
-                      child: MusicArt(work: track.work, radius: NfRadii.l),
+                      child: MusicArtHero(
+                        radius: NfRadii.l,
+                        child: AnimatedSwitcher(
+                          duration: artSwap,
+                          child: MusicArt(
+                            key: ValueKey(track.albumId ?? track.id),
+                            work: track.work,
+                            radius: NfRadii.l,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -388,11 +411,34 @@ class _Words extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            track.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: nfText(24, weight: 700, letterSpacing: -0.5),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  track.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: nfText(24, weight: 700, letterSpacing: -0.5),
+                ),
+              ),
+              SignalBuilder(
+                builder: (context) {
+                  final favorite = getIt<WatchStateService>()
+                      .of(track.work)
+                      .favorite;
+                  return HeartButton(
+                    on: favorite,
+                    label: favorite
+                        ? 'Remove from favorites'
+                        : 'Add to favorites',
+                    onPressed: () => unawaited(
+                      getIt<MusicOffline>().setFavorite(track.work, !favorite),
+                    ),
+                  );
+                },
+              ),
+            ],
           ),
           const SizedBox(height: 4),
           InkWell(
@@ -494,11 +540,13 @@ class _Transport extends SignalWidget {
           onPressed: () => unawaited(music.previous()),
         ),
         NfIconButton(
-          icon: playing ? PhosphorIconsFill.pause : PhosphorIconsFill.play,
+          glyph: PlayPauseGlyph(
+            playing: playing,
+            size: 32,
+            color: NfColors.accentInk,
+          ),
           label: playing ? 'Pause' : 'Play',
           size: 72,
-          iconSize: 32,
-          color: NfColors.accentInk,
           background: NfColors.accent,
           onPressed: () => unawaited(music.toggle()),
         ),

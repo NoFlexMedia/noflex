@@ -29,6 +29,7 @@ import '../music_service.dart';
 import 'music_discovery.dart';
 import 'music_menu.dart';
 import 'music_widgets.dart';
+import 'music_motion.dart';
 import 'track_row.dart';
 
 /// How an artist's albums are grouped, in the order they're shown.
@@ -83,7 +84,7 @@ class _ArtistPageState extends State<ArtistPage> {
             children: [
               AmbientGlow(url: art),
               if (_query.waiting.value)
-                const Center(child: CircularProgressIndicator())
+                const MusicPageSkeleton(artist: true)
               else
                 NfState.error(
                   title: 'Couldn’t open this artist',

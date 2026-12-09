@@ -124,6 +124,7 @@ class MixCard extends StatelessWidget {
     return MusicCard(
       work: mix.artwork.firstOrNull ?? _blank,
       art: MixArt(works: mix.artwork),
+      playing: false,
       title: mix.title,
       subtitle: mix.subtitle,
       onTap: () => unawaited(music.playSource(mix.source, label: mix.key)),

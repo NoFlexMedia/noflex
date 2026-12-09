@@ -18,6 +18,7 @@ import '../../../graphql/query.dart';
 import '../../../services/graphql.dart';
 import '../../../theme.dart';
 import '../music_service.dart';
+import 'music_motion.dart';
 
 /// The line sung at [positionMs]: the last one started, or -1 before the
 /// first.
@@ -95,7 +96,7 @@ class _LyricsState extends State<_Lyrics> {
       final lyrics = _query.data.value?.trackLyrics;
       if (lyrics == null || lyrics.lines.isEmpty) {
         if (_query.waiting.value) {
-          return const Center(child: CircularProgressIndicator());
+          return const LyricsSkeleton();
         }
         return const _NoLyrics();
       }

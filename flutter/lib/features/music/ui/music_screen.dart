@@ -35,6 +35,7 @@ import 'music_discovery.dart';
 import 'music_playlists.dart';
 import 'offline_music.dart';
 import 'music_widgets.dart';
+import 'music_motion.dart';
 import 'track_row.dart';
 
 enum MusicTab { home, artists, albums, tracks, playlists }
@@ -313,9 +314,14 @@ class _MusicScreenState extends State<MusicScreen> {
       return [
         SliverToBoxAdapter(
           child: pager.loading.value
-              ? const Padding(
-                  padding: EdgeInsets.all(48),
-                  child: Center(child: CircularProgressIndicator()),
+              ? Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: gutter,
+                    vertical: 8,
+                  ),
+                  child: identical(pager, _tracks)
+                      ? const TrackRowsSkeleton(art: true, count: 12)
+                      : MusicGridSkeleton(circle: identical(pager, _artists)),
                 )
               : pager.error.value != null
               ? NfState.error(
@@ -375,9 +381,11 @@ class _MusicScreenState extends State<MusicScreen> {
       return [
         SliverToBoxAdapter(
           child: _home.waiting.value
-              ? const Padding(
-                  padding: EdgeInsets.all(48),
-                  child: Center(child: CircularProgressIndicator()),
+              ? Column(
+                  children: [
+                    MusicRailSkeleton(inset: context.gutter),
+                    MusicRailSkeleton(inset: context.gutter),
+                  ],
                 )
               : NfState.error(
                   title: 'Couldn’t load your music',

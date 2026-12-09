@@ -21,6 +21,7 @@ import '../offline/music_offline.dart';
 import 'album_page.dart';
 import 'artist_page.dart';
 import 'music_menu.dart';
+import 'music_motion.dart';
 import 'offline_music.dart';
 
 /// Album art is square everywhere; an artist is a circle.
@@ -99,9 +100,14 @@ class MusicCard extends StatelessWidget {
     required this.onTap,
     this.onMenu,
     this.art,
+    this.playing = true,
   });
 
   final WorkSummary work;
+
+  /// Whether the playing bars show while [work] plays; a mix's covers
+  /// aren't what it plays.
+  final bool playing;
 
   /// Drawn in place of [work]'s own art: a mix's covers, a file on the
   /// device.
@@ -127,7 +133,15 @@ class MusicCard extends StatelessWidget {
               ? CrossAxisAlignment.center
               : CrossAxisAlignment.start,
           children: [
-            art ?? MusicArt(work: work, circle: circle, radius: NfRadii.m),
+            Stack(
+              children: [
+                art ?? MusicArt(work: work, circle: circle, radius: NfRadii.m),
+                if (playing)
+                  Positioned.fill(
+                    child: PlayingMark(workId: work.id, circle: circle),
+                  ),
+              ],
+            ),
             const SizedBox(height: 8),
             Text(
               title,

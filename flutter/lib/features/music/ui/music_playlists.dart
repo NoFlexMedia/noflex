@@ -42,6 +42,7 @@ import '../offline/music_offline.dart';
 import 'music_widgets.dart';
 import 'smart_playlist_editor.dart';
 import 'track_row.dart';
+import 'music_motion.dart';
 
 /// A playlist as Music's grid draws it.
 class MusicPlaylist {
@@ -656,10 +657,10 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
               ),
             ),
             if (_loading.value && entries.isEmpty)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.all(48),
-                  child: Center(child: CircularProgressIndicator()),
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: context.gutter),
+                sliver: const SliverToBoxAdapter(
+                  child: TrackRowsSkeleton(art: true),
                 ),
               )
             else if (tracks.isEmpty)

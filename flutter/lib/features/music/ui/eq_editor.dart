@@ -30,11 +30,21 @@ String _db(double db) =>
         ? '−'
         : ''}${db.abs().toStringAsFixed(1)} dB';
 
-class EqEditor extends StatelessWidget {
+class EqEditor extends StatefulWidget {
   const EqEditor({super.key});
 
   @override
+  State<EqEditor> createState() => _EqEditorState();
+}
+
+class _EqEditorState extends State<EqEditor> {
+  /// A band is under the finger: the curve follows it at once rather than
+  /// easing after it.
+  final _dragging = signal(false);
+
+  @override
   Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
     final settings = getIt<MusicService>().settings;
     void change(EqSettings Function(EqSettings eq) edit) =>
         settings.update((prefs) => prefs.copyWith(eq: edit(prefs.eq)));
@@ -93,12 +103,25 @@ class EqEditor extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 18),
+                // A preset morphs the curve into its shape. libmpv can't
+                // hand out levels without another filter and a poll, so no
+                // spectrum moves behind it.
                 SizedBox(
                   height: 120,
-                  child: CustomPaint(
-                    painter: EqCurvePainter([
-                      for (final gain in eq.gains) gain + eq.preampDb,
-                    ], enabled: eq.enabled && !bitPerfect),
+                  child: TweenAnimationBuilder<List<double>>(
+                    tween: _GainsTween(
+                      end: [for (final gain in eq.gains) gain + eq.preampDb],
+                    ),
+                    duration: still || _dragging.value
+                        ? Duration.zero
+                        : NfMotion.slow,
+                    curve: NfMotion.easeOut,
+                    builder: (context, gains, _) => CustomPaint(
+                      painter: EqCurvePainter(
+                        gains,
+                        enabled: eq.enabled && !bitPerfect,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -114,6 +137,7 @@ class EqEditor extends StatelessWidget {
                             value: eq.gains[band],
                             onChanged: (db) =>
                                 change((eq) => eq.withBand(band, db)),
+                            onDragging: (on) => _dragging.value = on,
                           ),
                         ),
                       Container(
@@ -129,6 +153,7 @@ class EqEditor extends StatelessWidget {
                           value: eq.preampDb,
                           accent: false,
                           onChanged: (db) => change((eq) => eq.withPreamp(db)),
+                          onDragging: (on) => _dragging.value = on,
                         ),
                       ),
                     ],
@@ -166,13 +191,16 @@ class EqEditor extends StatelessWidget {
   }
 }
 
-/// One band upright: its gain above, the slider, its centre below.
-class _BandSlider extends StatelessWidget {
+/// One band upright: its gain above, the slider, its centre below. Set
+/// from elsewhere (a preset, Reset), its handle springs to the new gain;
+/// under the finger it follows exactly.
+class _BandSlider extends StatefulWidget {
   const _BandSlider({
     required this.label,
     required this.name,
     required this.value,
     required this.onChanged,
+    required this.onDragging,
     this.accent = true,
   });
 
@@ -181,46 +209,96 @@ class _BandSlider extends StatelessWidget {
   final double value;
   final bool accent;
   final ValueChanged<double> onChanged;
+  final ValueChanged<bool> onDragging;
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      Text(
-        value == 0
-            ? '0'
-            : '${value > 0 ? '+' : '−'}${value.abs().toStringAsFixed(1)}',
-        style: nfText(
-          10.5,
-          weight: 600,
-          color: NfColors.text2,
-          features: NfType.tabular,
+  State<_BandSlider> createState() => _BandSliderState();
+}
+
+class _BandSliderState extends State<_BandSlider> {
+  final _held = signal(false);
+
+  void _hold(bool on) {
+    _held.value = on;
+    widget.onDragging(on);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
+    final value = widget.value.clamp(-eqRangeDb, eqRangeDb);
+    return Column(
+      children: [
+        Text(
+          widget.value == 0
+              ? '0'
+              : '${widget.value > 0 ? '+' : '−'}'
+                    '${widget.value.abs().toStringAsFixed(1)}',
+          style: nfText(
+            10.5,
+            weight: 600,
+            color: NfColors.text2,
+            features: NfType.tabular,
+          ),
         ),
-      ),
-      Expanded(
-        child: RotatedBox(
-          quarterTurns: 3,
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 3,
-              activeTrackColor: accent ? NfColors.accent : NfColors.text2,
-              inactiveTrackColor: NfColors.surface3,
-              thumbColor: NfColors.text,
-              overlayColor: NfColors.accentSoft,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-              showValueIndicator: ShowValueIndicator.never,
-            ),
-            child: Slider(
-              value: value.clamp(-eqRangeDb, eqRangeDb),
-              min: -eqRangeDb,
-              max: eqRangeDb,
-              divisions: (eqRangeDb * 4).round(),
-              semanticFormatterCallback: (db) => '$name ${_db(db)}',
-              onChanged: onChanged,
+        Expanded(
+          child: RotatedBox(
+            quarterTurns: 3,
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                activeTrackColor: widget.accent
+                    ? NfColors.accent
+                    : NfColors.text2,
+                inactiveTrackColor: NfColors.surface3,
+                thumbColor: NfColors.text,
+                overlayColor: NfColors.accentSoft,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                showValueIndicator: ShowValueIndicator.never,
+              ),
+              child: SignalBuilder(
+                builder: (context) => TweenAnimationBuilder<double>(
+                  tween: Tween(end: value),
+                  duration: still || _held.value
+                      ? Duration.zero
+                      : NfMotion.slow,
+                  curve: NfMotion.spring,
+                  builder: (context, shown, _) => Slider(
+                    value: shown.clamp(-eqRangeDb, eqRangeDb),
+                    min: -eqRangeDb,
+                    max: eqRangeDb,
+                    divisions: (eqRangeDb * 4).round(),
+                    semanticFormatterCallback: (db) =>
+                        '${widget.name} ${_db(db)}',
+                    onChangeStart: (_) => _hold(true),
+                    onChangeEnd: (_) => _hold(false),
+                    onChanged: widget.onChanged,
+                  ),
+                ),
+              ),
             ),
           ),
         ),
-      ),
-      Text(label, style: nfText(10.5, weight: 600, color: NfColors.text3)),
-    ],
-  );
+        Text(
+          widget.label,
+          style: nfText(10.5, weight: 600, color: NfColors.text3),
+        ),
+      ],
+    );
+  }
+}
+
+/// Ten gains easing into ten others, band by band.
+class _GainsTween extends Tween<List<double>> {
+  _GainsTween({required List<double> end}) : super(end: end);
+
+  @override
+  List<double> lerp(double t) {
+    final to = end!;
+    final from = begin ?? to;
+    return [
+      for (var i = 0; i < to.length; i++)
+        i < from.length ? from[i] + (to[i] - from[i]) * t : to[i],
+    ];
+  }
 }

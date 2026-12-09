@@ -34,6 +34,7 @@ import '../music_service.dart';
 import 'music_discovery.dart';
 import 'music_menu.dart';
 import 'music_widgets.dart';
+import 'music_motion.dart';
 import 'track_row.dart';
 
 /// Wider than this, the album's head sits beside its tracks.
@@ -119,7 +120,7 @@ class _AlbumPageState extends State<AlbumPage> {
         final Widget body;
         if (album == null) {
           body = _query.waiting.value
-              ? const Center(child: CircularProgressIndicator())
+              ? const MusicPageSkeleton()
               : NfState.error(
                   title: 'Couldn’t open this album',
                   message: _query.error.value?.toString(),

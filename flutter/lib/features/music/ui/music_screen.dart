@@ -370,9 +370,13 @@ class _MusicScreenState extends State<MusicScreen> {
         ),
       ];
     }
+    // Each play makes a queue; the latest of each source is the one to
+    // pick up.
+    final seen = <String>{};
     final queues = [
       for (final queue in data.myPlayQueues)
-        if (queue.length > 0) PlayQueueState.head(queue),
+        if (queue.length > 0 && seen.add('${queue.source.value}'))
+          PlayQueueState.head(queue),
     ];
     final played = <String, MusicTrack>{};
     for (final node in data.recentlyPlayed.nodes) {

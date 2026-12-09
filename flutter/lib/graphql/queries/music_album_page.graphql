@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# The server caps an operation's cost: a hundred tracks is the most it lets
+# this ask for beside the album, and more than any album has.
 #import 'fragments/music_album_fields.graphql'
 #import 'fragments/music_track_fields.graphql'
 query MusicAlbumPage($id: ID!) {
@@ -8,7 +10,7 @@ query MusicAlbumPage($id: ID!) {
     tags(namespaces: ["genre"]) { id display }
     musicAlbum { label }
   }
-  works(filter: { parentId: $id, kinds: [TRACK] }, sort: INDEX_ASC, first: 200) {
+  works(filter: { parentId: $id, kinds: [TRACK] }, sort: INDEX_ASC, first: 100) {
     nodes { ...MusicTrackFields }
   }
 }

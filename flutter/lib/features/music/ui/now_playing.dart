@@ -116,6 +116,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         final track = music.currentTrack.value;
         if (track == null) return const SizedBox.shrink();
         final art = pickImage(track.work.images, ArtKind.poster);
+        // Read here, not in the LayoutBuilder below: its builder runs at
+        // layout, outside this builder's tracking.
+        final pane = _pane.value;
+        final side = _side.value;
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -142,10 +146,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 builder: (context, constraints) {
                   final wide = constraints.maxWidth >= _sideBySide;
                   final player = _Player(
-                    pane: wide ? null : _pane.value,
+                    pane: wide ? null : pane,
                     onPane: (pane) => _toggle(pane, wide: wide),
                     wide: wide,
-                    side: _side.value,
+                    side: side,
                   );
                   if (!wide) return player;
                   return Row(
@@ -157,7 +161,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(0, 56, 24, 24),
                           child: _SidePane(
-                            pane: _side.value,
+                            pane: side,
                             onPane: (pane) => _side.value = pane,
                           ),
                         ),

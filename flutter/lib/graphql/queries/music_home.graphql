@@ -7,5 +7,5 @@ query MusicHome {
     nodes { ...MusicAlbumFields }
   }
   recentlyPlayed(first: 60) { nodes { ...MusicTrackFields } }
-  myPlayQueues(first: 6) { ...PlayQueueFields }
+  myPlayQueues(first: 12) { ...PlayQueueFields }
 }

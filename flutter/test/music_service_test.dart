@@ -4,7 +4,6 @@
 // hands the engine next and how the two join, what it tells the server as
 // it moves on, and how leveling's gain is chosen.
 
-
 import 'package:ferry/ferry.dart' show OperationRequest;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/di.dart';

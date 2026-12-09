@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../di.dart';
+import '../../../layout/window.dart';
 import '../../../models/work.dart';
 import '../../../services/nav_service.dart';
 import '../../../theme.dart';
@@ -182,7 +183,7 @@ class MusicRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gutter = MediaQuery.sizeOf(context).width < 600 ? 16.0 : 28.0;
+    final gutter = context.gutter;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

@@ -38,8 +38,8 @@
    * `loadSections`: where an order's sections start; with some, the grid holds every work's place from the start.
    * `onAnswer`: the first page, or the failure to read it, is in.
    */
-  let { historyKey, loadPage, loadSections, onAnswer, emptyTitle, emptyDetail, errorTitle, square = false }: {
-    historyKey: string; square?: boolean;
+  let { historyKey, loadPage, loadSections, onAnswer, emptyTitle, emptyDetail, errorTitle, square = false, round = false, onOpen }: {
+    historyKey: string; square?: boolean; round?: boolean; onOpen?: (work: Work) => void;
     loadPage: (after: string | null, first?: number) => Promise<{ works: Connection<Work> }>;
     loadSections?: () => Promise<readonly Section[]>; onAnswer?: () => void;
     emptyTitle: string; emptyDetail: string; errorTitle: string;
@@ -55,8 +55,8 @@
   let viewport: ElementNode | undefined;
   let retryButton: ElementNode | undefined;
   let grid: NavigableElement | undefined;
-  const columns = $derived(square ? 5 : 6);
-  const size = $derived(square ? SQUARE : POSTER);
+  const columns = $derived(square || round ? 5 : 6);
+  const size = $derived(square || round ? SQUARE : POSTER);
   const items = $derived(page?.parts ? layout(page.parts) : page?.items ?? []);
   const starts = $derived(page?.parts ? startsOf(page.parts) : []);
   const sections = $derived(page?.parts && page.parts.length > 1 ? page.parts : undefined);
@@ -197,7 +197,7 @@
     <view x={-28} width={PAGE_WIDTH + 28} height={SCREEN.height - 136 - (error ? 132 : 0)} clipping forwardFocus={0}>
       <View x={28} y={28} width={PAGE_WIDTH} height={SCREEN.height - 164 - (error ? 132 : 0)} forwardFocus={0}
         ref={(node) => { viewport = node; }} onRight={focusRail}>
-        <WorkGrid {items} {square} {columns} ref={(node) => { grid = node as NavigableElement; }}
+        <WorkGrid {items} {square} {round} {onOpen} {columns} ref={(node) => { grid = node as NavigableElement; }}
           onEndReached={() => { if (!error && !page?.parts) void load(); }}
           onFocusItem={(index) => { shown = index; if (page?.parts) near(index); }} />
         {#if sections}

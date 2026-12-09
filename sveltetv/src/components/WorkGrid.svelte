@@ -12,12 +12,12 @@
   import { COMPACT_POSTER, MATCH_LINE, POSTER, SQUARE } from "$theme";
 
   /** `onFocusItem`: the index of the card or placeholder taking focus. */
-  let { items, columns = 6, rows = 2, id = "works-grid", square = false, compact = false, gap = 36, captionFor, onEndReached, onFocusItem, ref }: {
-    items: readonly (Work | Placeholder)[]; columns?: number; rows?: number; id?: string; square?: boolean; compact?: boolean; gap?: number;
+  let { items, columns = 6, rows = 2, id = "works-grid", square = false, round = false, onOpen, compact = false, gap = 36, captionFor, onEndReached, onFocusItem, ref }: {
+    items: readonly (Work | Placeholder)[]; columns?: number; rows?: number; id?: string; square?: boolean; round?: boolean; onOpen?: (work: Work) => void; compact?: boolean; gap?: number;
     captionFor?: (work: Work) => string | undefined; onEndReached?: () => void; onFocusItem?: (index: number) => void;
     ref?: (node: ElementNode) => void;
   } = $props();
-  const size = $derived(square ? SQUARE : compact ? COMPACT_POSTER : POSTER);
+  const size = $derived(square || round ? SQUARE : compact ? COMPACT_POSTER : POSTER);
   const height = $derived(size.total + (captionFor ? MATCH_LINE : 0));
   const navigate = useNavigate();
   const location = useLocation();
@@ -56,8 +56,8 @@
       {@const caption = captionFor?.(work)}
       <view width={size.width} {height} forwardFocus={0} onFocusChanged={(has: boolean) => { if (has) onFocusItem?.(index); }}>
         <view width={size.width} {height} forwardFocus={0} in:roll|global={work.id}>
-          <WorkCard id={`work-${work.id}`} {work} {square} {compact} match={caption}
-            onOpen={() => navigate(`/works/${work.id}`)} onMenu={() => openWorkMenu(work)} />
+          <WorkCard id={`work-${work.id}`} {work} {square} {round} {compact} match={caption}
+            onOpen={() => onOpen ? onOpen(work) : navigate(`/works/${work.id}`)} onMenu={onOpen ? undefined : () => openWorkMenu(work)} />
         </view>
       </view>
     {/if}

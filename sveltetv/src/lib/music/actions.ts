@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// What the shared music menu does for a track, album or artist (DESIGN.md
+// Music: Play next, Add to queue, Start radio, Go to album, Go to artist,
+// Rate), so cards, rows and Now playing act the same.
+
+import { CachePolicy } from "houdini/runtime";
+import { SET_RATING, WORK_CRUMB } from "$lib/graphql/documents.js";
+import { request } from "$lib/graphql.svelte.js";
+import { toast } from "$lib/ui.svelte.js";
+import { setUserData } from "$lib/watch.svelte.js";
+import { enqueue, playMusic, startRadio } from "./engine.svelte.js";
+import type { MusicSource, RadioKind } from "./types.js";
+
+export interface MusicWork { id: string; kind: string; parentId?: string | null; musicTrack?: { artists?: readonly { role: string; artist: { id: string } }[] } | null }
+
+/** What a queue made from `work` holds: an album's or artist's tracks, or the track. */
+export function sourceOf(work: { id: string; kind: string }): MusicSource {
+  if (work.kind === "ALBUM") return { album: work.id };
+  if (work.kind === "ARTIST") return { artist: work.id };
+  return { works: [work.id] };
+}
+
+export const playNext = (work: MusicWork): Promise<void> => enqueue(sourceOf(work), "NEXT");
+export const addToQueue = (work: MusicWork): Promise<void> => enqueue(sourceOf(work), "LAST");
+export const shuffle = (work: MusicWork): Promise<boolean> => playMusic(sourceOf(work), { shuffle: true, key: work.id });
+
+/** A station seeded from `work`: its artist's, its album's or its own sound. */
+export function radioFrom(work: MusicWork): Promise<boolean> {
+  const kind: RadioKind = work.kind === "ARTIST" ? "ARTIST" : work.kind === "ALBUM" ? "ALBUM" : "TRACK";
+  return startRadio({ kind, seed: work.id }, { key: work.id });
+}
+
+/** The album a track is on. */
+export const albumOf = (work: MusicWork): string | null => (work.kind === "TRACK" ? work.parentId ?? null : work.kind === "ALBUM" ? work.id : null);
+
+/**
+ * The artist a track or album is by: a track's first main performer, else
+ * the artist its album sits under, read when it isn't on the card.
+ */
+export async function artistOf(work: MusicWork): Promise<string | null> {
+  if (work.kind === "ARTIST") return work.id;
+  const credited = work.musicTrack?.artists?.find((credit) => credit.role === "MAIN")?.artist.id;
+  if (credited) return credited;
+  if (work.kind === "ALBUM") return work.parentId ?? null;
+  if (!work.parentId) return null;
+  const album = (await request(WORK_CRUMB, { id: work.parentId }, { policy: CachePolicy.CacheOrNetwork })).work;
+  return album?.parentId ?? null;
+}
+
+/** Stars as the server keeps them: 0–10, two to a star; null clears. */
+export async function rate(id: string, stars: number | null): Promise<void> {
+  try {
+    const data = await request(SET_RATING, { id, rating: stars == null ? null : stars * 2 });
+    setUserData(id, data.setRating);
+    toast(stars == null ? "Rating cleared" : `Rated ${stars} ${stars === 1 ? "star" : "stars"}`);
+  } catch (cause) {
+    toast(cause instanceof Error ? cause.message : String(cause), "error");
+  }
+}

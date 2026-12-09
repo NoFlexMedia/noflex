@@ -6,7 +6,7 @@
 // rule editor's terms. Pure, so the node tests hold it.
 
 export interface ArtistCreditLike { role: string; artist: { id: string; title: string } }
-export interface TrackLike { id: string; parentIndex?: number | null; indexNumber?: number | null; musicTrack?: { artists?: ArtistCreditLike[] | null } | null }
+export interface TrackLike { id: string; parentIndex?: number | null; indexNumber?: number | null; musicTrack?: { artists?: readonly ArtistCreditLike[] | null } | null }
 
 /** An album's tracks by disc, in the order given. */
 export function discs<T extends TrackLike>(tracks: readonly T[]): { disc: number; tracks: T[] }[] {

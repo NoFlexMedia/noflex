@@ -18,14 +18,16 @@
   /** @typedef {import('$lib/types.js').Work} Work */
   /** `match`: why search found it, in the accent under the card's line, as every client marks it.
    * `caption`: false leaves the title under a poster to a hero that describes the focused card.
-   * @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, compact?: boolean, id?: string, autofocus?: boolean, match?: string, caption?: boolean}} */
-  let { work, onOpen, onMenu, wide = false, square = false, compact = false, id, autofocus = false, match, caption = true } = $props();
+   * `round`: an artist's portrait, a circle on a square card.
+   * @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, round?: boolean, compact?: boolean, id?: string, autofocus?: boolean, match?: string, caption?: boolean}} */
+  let { work, onOpen, onMenu, wide = false, square = false, round = false, compact = false, id, autofocus = false, match, caption = true } = $props();
   let focused = $state(false);
   let pressed = $state(false);
   let node = $state.raw(/** @type {import('svelte-tv-native').ElementNode | undefined} */ (undefined));
   const flight = /** @type {import('$lib/posterFlight.svelte.js').PosterFlight | undefined} */ (getContext(POSTER_FLIGHT));
   const card = $derived(id ?? `work:${work.id}`);
-  const size = $derived(wide ? WIDE : square ? SQUARE : compact ? COMPACT_POSTER : POSTER);
+  const size = $derived(wide ? WIDE : square || round ? SQUARE : compact ? COMPACT_POSTER : POSTER);
+  const corner = $derived(round ? SQUARE.width / 2 : radius.m);
   const data = $derived(userDataOf(work));
   const progress = $derived(!data?.played && data?.positionMs && work.runtimeMs ? Math.max(0, Math.min(1, data.positionMs / work.runtimeMs)) : 0);
   const shown = $derived(latest(work));
@@ -37,7 +39,7 @@
   const otherNames = $derived(episode || series ? [] : [shown.originalTitle, shown.sortTitle]);
   const subtitle = $derived([subtitleFor(shown),
     series && !/^episode \d+$/i.test(shown.title) ? shown.title : '',
-    episode || series ? '' : shown.kind === 'AUDIO_BOOK' ? 'Audiobook' : titleCase(shown.kind),
+    episode || series ? '' : shown.kind === 'AUDIO_BOOK' ? 'Audiobook' : shown.musicAlbum?.artistCredit ?? shown.musicTrack?.artistCredit ?? titleCase(shown.kind),
   ].filter(Boolean).join(' · '));
   const lift = { scale: motion.spring };
   const ringFade = { alpha: motion.fast };
@@ -101,10 +103,10 @@
   }}>
   <!-- Focus lifts the card off the page: the shadow it casts fades in under it. The caster
        is the page's own colour, so art that's still loading (or a placeholder) doesn't go black. -->
-  <View y={10} width={size.width} height={size.height - 10} borderRadius={radius.m} color={color.bg}
+  <View y={10} width={size.width} height={size.height - 10} borderRadius={corner} color={color.bg}
     shadow={{ color: 0x000000c0, x: 0, y: 22, blur: 48, spread: -4 }}
     alpha={focused ? 1 : 0} transition={richMotion() ? ringFade : undefined} skipFocus />
-  <Artwork {work} {poster} kind={wide ? 'thumb' : 'poster'} width={size.width} height={size.height} />
+  <Artwork {work} {poster} kind={wide ? 'thumb' : 'poster'} width={size.width} height={size.height} rounded={corner} />
   {#if data?.played}
     <View x={12} y={12} width={40} height={40} borderRadius={20} color={color.accent}>
       <Icon name="check" size={24} x={8} y={8} color={color.accentInk} />
@@ -130,6 +132,6 @@
     {/if}
   {/if}
   <View x={-RING} y={-RING} width={size.width + 2 * RING} height={size.height + 2 * RING}
-    color={color.clear} borderRadius={radius.m + RING} border={{ width: 4, color: ART_FOCUS }}
+    color={color.clear} borderRadius={corner + RING} border={{ width: 4, color: ART_FOCUS }}
     alpha={focused ? 1 : 0} transition={richMotion() ? ringFade : undefined} />
 </View>

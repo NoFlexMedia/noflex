@@ -61,7 +61,7 @@
     if (hidden && !held) flight?.cancel();
   });
   /** @type {Record<string, string>} */
-  const icons = { SERIES: "television", SEASON: "television", EPISODE: "television", ALBUM: "music-notes", TRACK: "music-notes", ARTIST: "music-notes", AUDIO_BOOK: "headphones", BOOK: "book-open", PHOTO: "image" };
+  const icons = { SERIES: "television", SEASON: "television", EPISODE: "television", ALBUM: "music-notes", TRACK: "music-notes", ARTIST: "music-notes", AUDIO_BOOK: "headphones", BOOK: "book-open", PHOTO: "image", MIX: "vinyl-record", QUEUE: "queue", PLAYLIST: "playlist", RADIO: "radio" };
   const indexing = $derived(kind === "poster" || kind === "thumb" ? shown.indexing : null);
   $effect(() => { if (indexing && work.id) return watchIndexing(work.id); });
   const showPlaceholder = $derived(kind !== 'logo' && !preview && (!src || failed === src));

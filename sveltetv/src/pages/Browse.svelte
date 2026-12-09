@@ -10,6 +10,7 @@
   import HeroRails from "$components/HeroRails.svelte";
   import CatalogPage from "./CatalogPage.svelte";
   import AudiobookShelf from "./books/AudiobookShelf.svelte";
+  import Music from "./music/Music.svelte";
   import CatalogSkeleton from "./CatalogSkeleton.svelte";
   import { color, PAGE_WIDTH, PAGE_X, SCREEN, type, weight } from "$theme";
 
@@ -25,7 +26,11 @@
   ]);
 </script>
 
-{#if category?.value === "AUDIOBOOKS"}
+{#if category?.value === "MUSIC"}
+  {#key location.key}
+    <Music historyKey={location.key} />
+  {/key}
+{:else if category?.value === "AUDIOBOOKS"}
   {#key location.key}
     <AudiobookShelf title={category.label} category={category.value} historyKey={location.key} />
   {/key}

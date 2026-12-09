@@ -6,6 +6,8 @@
   import { useLocation, type Router } from "svelte-tv-native/primitives/router";
   import { closeWorkMenu, openedWorkMenu } from "$lib/workMenu.svelte.js";
   import TitleWorkMenu from "$components/TitleWorkMenu.svelte";
+  import MusicWorkMenu from "$components/music/MusicWorkMenu.svelte";
+  import { isMusic } from "$lib/music/types.js";
 
   let { navigate }: { navigate: Router["navigate"] } = $props();
   const location = useLocation();
@@ -36,5 +38,9 @@
 
 <!-- Dismissing clears the global menu, not the work of the instance handling the pick. -->
 {#each menu ? [menu] : [] as entry (entry)}
-  <TitleWorkMenu {entry} {go} />
+  {#if isMusic(entry.work)}
+    <MusicWorkMenu {entry} {go} />
+  {:else}
+    <TitleWorkMenu {entry} {go} />
+  {/if}
 {/each}

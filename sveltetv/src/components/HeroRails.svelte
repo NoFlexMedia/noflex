@@ -10,7 +10,8 @@
   export const RAILS_TOP = HERO_TEXT.top + HERO_TEXT.height + 12;
   export const RAIL_INSET = 12;
 
-  export interface HeroRail { id: string; title: string; works?: readonly Work[] | null; wide?: boolean; square?: boolean }
+  /** `onOpen`: what OK on a card does, where it isn't opening the title's page (a mix plays). */
+  export interface HeroRail { id: string; title: string; works?: readonly Work[] | null; wide?: boolean; square?: boolean; round?: boolean; onOpen?: (work: Work) => void }
 </script>
 
 <script lang="ts">
@@ -63,6 +64,8 @@
 
   function playKey(_event: KeyboardEvent, key?: string) {
     if (key !== "PlayPause" && key !== "Play" || !hero || player.preparing) return false;
+    const own = rails.find((rail) => rail.onOpen && rail.works?.some((work) => work.id === hero.id));
+    if (own?.onOpen) { own.onOpen(hero); return true; }
     void playWork(hero);
     return true;
   }
@@ -74,7 +77,8 @@
     {#if top}{@render top()}{/if}
     {#each rails as rail (rail.id)}
       {#if rail.works?.length}
-        <WorkRail id={rail.id} title={rail.title} works={rail.works} wide={rail.wide} square={rail.square} captions={false} onOpen={open} onMenu={openWorkMenu} />
+        <WorkRail id={rail.id} title={rail.title} works={rail.works} wide={rail.wide} square={rail.square} round={rail.round} captions={false}
+          onOpen={rail.onOpen ?? open} onMenu={rail.onOpen ? undefined : openWorkMenu} />
       {/if}
     {/each}
   </Column>

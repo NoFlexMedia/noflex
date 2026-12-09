@@ -10,10 +10,10 @@
 
   /** @typedef {import('$lib/types.js').Work} Work */
   /** `matchFor`: why search found a card, drawn under it (search's rails). `captions`: false where a hero names the focused card.
-   * @type {{title: string, works: readonly Work[], onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, compact?: boolean, width?: number, id?: string, onMore?: () => void, matchFor?: (work: Work) => string | undefined, captions?: boolean}} */
-  let { title, works, onOpen, onMenu, wide = false, square = false, compact = false, width = PAGE_WIDTH, id, onMore, matchFor, captions = true } = $props();
+   * @type {{title: string, works: readonly Work[], onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, round?: boolean, compact?: boolean, width?: number, id?: string, onMore?: () => void, matchFor?: (work: Work) => string | undefined, captions?: boolean}} */
+  let { title, works, onOpen, onMenu, wide = false, square = false, round = false, compact = false, width = PAGE_WIDTH, id, onMore, matchFor, captions = true } = $props();
   const railId = $derived(id ?? `rail:${title}`);
-  const size = $derived(wide ? WIDE : square ? SQUARE : compact ? COMPACT_POSTER : POSTER);
+  const size = $derived(wide ? WIDE : square || round ? SQUARE : compact ? COMPACT_POSTER : POSTER);
   const matches = $derived(!!matchFor && works.some((work) => matchFor(work)));
   const slot = $derived((captions || wide ? size.total : size.height) + (matches ? MATCH_LINE : 0));
   const location = useLocation();
@@ -22,14 +22,14 @@
 </script>
 
 {#if works.length || onMore}
-  <View id={railId} {width} height={railHeight(square ? "square" : compact ? "compact" : wide) + slot - size.total} forwardFocus={0} announceContext={title}>
+  <View id={railId} {width} height={railHeight(square || round ? "square" : compact ? "compact" : wide) + slot - size.total} forwardFocus={0} announceContext={title}>
     <Row id={`${railId}:items`} y={RAIL_HEADING} width={width - GUTTER} height={slot}
       gap={RAIL_GAP} scroll="auto" endOffset={GUTTER}>
       {#each works as work (work.id)}
         <view id={`${railId}:slot:${work.id}`} width={size.width} height={slot} forwardFocus={0}>
           <view width={size.width} height={slot} forwardFocus={0}
             in:roll|global={work.id}>
-            <WorkCard id={`${railId}:${work.id}`} {work} {wide} {square} {compact} caption={captions} match={matchFor?.(work)} {onOpen} {onMenu} />
+            <WorkCard id={`${railId}:${work.id}`} {work} {wide} {square} {round} {compact} caption={captions} match={matchFor?.(work)} {onOpen} {onMenu} />
           </view>
         </view>
       {/each}

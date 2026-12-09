@@ -8,16 +8,27 @@
   import SkeletonPulse from "$components/SkeletonPulse.svelte";
   import BookDetail from "$components/BookDetail.svelte";
   import TitleDetail from "$components/TitleDetail.svelte";
+  import MusicAlbum from "$components/music/MusicAlbum.svelte";
+  import MusicArtist from "$components/music/MusicArtist.svelte";
   import { color, PAGE_WIDTH, PAGE_X, radius, SCREEN } from "../theme.js";
 
   let { params }: RouteProps = $props();
   const detail = createQuery(WORK_DETAIL, () => params.id ? { id: params.id } : null);
   const work = $derived(detail.data()?.work);
+  // A track opens on its album's page, at the track.
+  const albumOf = createQuery(WORK_DETAIL, () => work?.kind === "TRACK" && work.id === params.id && work.parentId ? { id: work.parentId } : null);
+  const album = $derived(work?.kind === "TRACK" && albumOf.data()?.work?.id === work.parentId ? albumOf.data()?.work : undefined);
 </script>
 
-{#if work && work.id === params.id}
+{#if work && work.id === params.id && (work.kind !== "TRACK" || album || !work.parentId)}
   {#key work.id}
-    {#if work.kind === "AUDIO_BOOK" || work.kind === "BOOK"}
+    {#if work.kind === "ALBUM"}
+      <MusicAlbum {work} />
+    {:else if work.kind === "TRACK" && album}
+      <MusicAlbum work={album} focusTrack={work.id} />
+    {:else if work.kind === "ARTIST"}
+      <MusicArtist {work} />
+    {:else if work.kind === "AUDIO_BOOK" || work.kind === "BOOK"}
       <BookDetail {work} editions={detail.data()?.editions ?? []} />
     {:else}
       <TitleDetail {work} editions={detail.data()?.editions ?? []} refetch={detail.refetch} />

@@ -60,7 +60,8 @@
   $effect(() => {
     const id = shown?.id;
     const parent = seriesId;
-    if (!id) return;
+    // A card that stands for something other than a title (a mix, a queue) says all there is itself.
+    if (!id || id.indexOf(":") >= 0) return;
     detail = details.get(id);
     if (parent && series.has(parent)) show = series.get(parent);
     let stale = false;
@@ -94,7 +95,7 @@
   const facts = $derived(shown ? [
     episode ? subtitleFor(shown) : "",
     shown.year,
-    shown.kind === "MOVIE" || underSeries ? "" : shown.kind === "AUDIO_BOOK" ? "Audiobook" : titleCase(shown.kind),
+    shown.kind === "MOVIE" || underSeries ? "" : shown.kind === "AUDIO_BOOK" ? "Audiobook" : shown.musicAlbum?.artistCredit ?? titleCase(shown.kind),
     left ? `${runtime(left)} left` : runtime(shown.runtimeMs),
     genres,
   ].filter(Boolean).join("  ·  ") : "");

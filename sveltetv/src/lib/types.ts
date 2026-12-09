@@ -10,7 +10,7 @@ import type { StreamQuality } from "$quality";
 
 type DetailWork = NonNullable<ResultOf<typeof WORK_DETAIL>["work"]>;
 /** A work as a card shows it, with whatever else the page it came from asked for. */
-export type Work = NonNullable<ResultOf<typeof WORK_CRUMB>["work"]> & Partial<Pick<DetailWork, "overview" | "tagline" | "tags" | "credits" | "ratings" | "externalIds">> & { seriesTitle?: string | null };
+export type Work = NonNullable<ResultOf<typeof WORK_CRUMB>["work"]> & Partial<Pick<DetailWork, "overview" | "tagline" | "tags" | "credits" | "ratings" | "externalIds">> & { seriesTitle?: string | null; musicAlbum?: { artistCredit: string; albumType?: string | null; compilation?: boolean; originalYear?: number | null } | null; musicTrack?: { artistCredit: string; hasLyrics?: boolean; artists?: readonly { role: string; artist: { id: string; title: string } }[] } | null };
 export type Image = Work["images"][number];
 export type UserData = NonNullable<Work["userData"]>;
 export type IndexingStage = NonNullable<Work["indexing"]>;

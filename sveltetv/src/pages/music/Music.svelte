@@ -1,0 +1,274 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<script module lang="ts">
+  // Where Music was left, so Back from an album returns to the same tab and order.
+  const kept = new Map<string, { view: View; sort: string }>();
+  type View = "home" | "artists" | "albums" | "tracks" | "playlists";
+</script>
+
+<script lang="ts">
+  import { untrack } from "svelte";
+  import { Column, Row } from "svelte-tv-native";
+  import { useNavigate } from "svelte-tv-native/primitives/router";
+  import { radioChoices, recentAlbumIds } from "$music/browse";
+  import { showActions } from "$lib/actionSheet.svelte.js";
+  import { MUSIC_ALBUMS, MUSIC_ALBUMS_BY_ID, MUSIC_ARTISTS, MUSIC_HOME, MUSIC_PLAYLISTS, MUSIC_RADIO_CHOICES, MUSIC_TRACK_SEARCH, MUSIC_TRACKS, MY_PLAY_QUEUES } from "$lib/graphql/documents.js";
+  import { createQuery, request } from "$lib/graphql.svelte.js";
+  import { host } from "$lib/host.js";
+  import { pickImage } from "$lib/images.js";
+  import { loadQueue, music, playMusic, startRadio } from "$lib/music/engine.svelte.js";
+  import type { RadioKind } from "$lib/music/types.js";
+  import type { Work } from "$lib/types.js";
+  import { toast } from "$lib/ui.svelte.js";
+  import BrowseGrid from "$components/BrowseGrid.svelte";
+  import Button from "$components/Button.svelte";
+  import CatalogState from "$components/CatalogState.svelte";
+  import HeroRails, { type HeroRail } from "$components/HeroRails.svelte";
+  import KeyboardSheet from "$components/keyboard/KeyboardSheet.svelte";
+  import Sheet from "$components/Sheet.svelte";
+  import CatalogSkeleton from "../CatalogSkeleton.svelte";
+  import TrackShelf from "./TrackShelf.svelte";
+  import { color, PAGE_WIDTH, PAGE_X, SCREEN, type, weight } from "$theme";
+
+  /**
+   * Music, one destination with its own tabs (DESIGN.md Music): Home (mixes,
+   * radios, what was played and added, and queues to pick up), Artists,
+   * Albums, Tracks and Playlists. Home is a hero over rails, as Home is; the
+   * radios and Sonic Adventure and Sonic Sage launch from its first row.
+   */
+  let { historyKey }: { historyKey: string } = $props();
+  const navigate = useNavigate();
+  const saved = untrack(() => kept.get(historyKey));
+  let view = $state<View>(saved?.view ?? "home");
+  let sort = $state(saved?.sort ?? "TITLE_ASC");
+  let sorting = $state(false);
+  $effect(() => { kept.set(historyKey, { view, sort }); if (kept.size > 16) kept.delete(kept.keys().next().value!); });
+
+  const TABS: { value: View; label: string; icon: string }[] = [
+    { value: "home", label: "Home", icon: "house" },
+    { value: "artists", label: "Artists", icon: "user" },
+    { value: "albums", label: "Albums", icon: "disc" },
+    { value: "tracks", label: "Tracks", icon: "music-notes" },
+    { value: "playlists", label: "Playlists", icon: "playlist" },
+  ];
+  const SORTS: Record<"artists" | "albums" | "tracks", { value: string; label: string }[]> = {
+    artists: [{ value: "TITLE_ASC", label: "Name" }, { value: "DATE_ADDED_DESC", label: "Recently added" }],
+    albums: [{ value: "TITLE_ASC", label: "Title" }, { value: "YEAR_DESC", label: "Year" }, { value: "DATE_ADDED_DESC", label: "Recently added" }],
+    tracks: [{ value: "TITLE_ASC", label: "Title" }, { value: "DATE_ADDED_DESC", label: "Recently added" }],
+  };
+  const sorts = $derived(view === "artists" || view === "albums" || view === "tracks" ? SORTS[view] : null);
+  const sortLabel = $derived(sorts?.find((item) => item.value === sort)?.label ?? sorts?.[0]?.label);
+  function show(next: View) {
+    view = next;
+    if (!(next === "artists" || next === "albums" || next === "tracks") || !SORTS[next].some((item) => item.value === sort)) sort = "TITLE_ASC";
+  }
+
+  // ---- home -------------------------------------------------------------------------
+
+  const home = createQuery(MUSIC_HOME, () => (view === "home" ? {} as never : null));
+  const queues = createQuery(MY_PLAY_QUEUES, () => (view === "home" ? {} as never : null));
+  let recent = $state.raw<Work[]>([]);
+  $effect(() => {
+    const ids = recentAlbumIds(home.data()?.recentlyPlayed.nodes ?? []);
+    if (!ids.length) { recent = []; return; }
+    let stale = false;
+    void request(MUSIC_ALBUMS_BY_ID, { ids }).then((data) => {
+      const byId = new Map(data.worksById.map((album) => [album.id, album as unknown as Work]));
+      if (!stale) recent = ids.flatMap((id) => byId.get(id) ?? []);
+    }, () => {});
+    return () => { stale = true; };
+  });
+
+  /** A card for something that isn't a title: a mix, a queue to pick up. */
+  const card = (id: string, kind: string, title: string, images: Work["images"] | null | undefined, overview: string): Work =>
+    ({ id, kind, title, images: images ?? [], overview, parentId: null, seriesId: null, libraryId: "", originalTitle: null, sortTitle: title,
+      year: null, communityRating: null, indexNumber: null, indexEnd: null, parentIndex: null, runtimeMs: null, indexing: null, userData: null }) as unknown as Work;
+
+  const mixes = $derived((home.data()?.musicMixes ?? []).map((mix) => ({ mix, work: card(`mix:${mix.key}`, "MIX", mix.title, mix.artwork[0]?.images, mix.subtitle) })));
+  const resumes = $derived((queues.data()?.myPlayQueues ?? []).filter((queue) => queue.items.length).map((queue) => {
+    const current = queue.items.find((item) => item.itemId === queue.currentItemId) ?? queue.items[0];
+    return { queue, work: card(`queue:${queue.id}`, "QUEUE", queue.title, current?.track?.images, current?.track ? `Paused on ${current.track.title}` : "") };
+  }));
+
+  function playMix(work: Work) {
+    const found = mixes.find((each) => each.work.id === work.id)?.mix;
+    if (!found) return;
+    if (found.radio) void startRadio({ kind: found.radio.kind as RadioKind, seed: found.radio.seed, value: found.radio.value, seeds: found.radio.seeds ? [...found.radio.seeds] : null }, { key: work.id });
+    else if (found.tracks.length) void playMusic({ works: [...found.tracks] }, { key: work.id });
+  }
+  function resume(work: Work) {
+    const found = resumes.find((each) => each.work.id === work.id)?.queue;
+    if (found) void loadQueue(found.id);
+  }
+
+  const rails: HeroRail[] = $derived([
+    { id: "music-resume", title: "Pick up where you left off", works: resumes.map((each) => each.work), square: true, onOpen: resume },
+    { id: "music-mixes", title: "Mixes for you", works: mixes.map((each) => each.work), square: true, onOpen: playMix },
+    { id: "music-recent", title: "Recently played", works: recent, square: true },
+    { id: "music-added", title: "Recently added", works: (home.data()?.recentlyAddedAlbums.nodes ?? []) as unknown as Work[], square: true },
+  ]);
+  const empty = $derived(!!home.data() && !rails.some((rail) => rail.works?.length));
+
+  // ---- radios, Sonic Adventure and Sonic Sage ----------------------------------------
+
+  const choices = createQuery(MUSIC_RADIO_CHOICES, () => (view === "home" ? {} as never : null));
+  const offered = $derived(radioChoices((choices.data()?.works.nodes ?? []) as never));
+
+  function radioMenu() {
+    const groups: { value: string; label: string; hint?: string; more?: boolean }[] = [{ value: "library", label: "Library radio", hint: "What’s played and rated most, and what you haven’t heard in a while" }];
+    if (offered.genre.length) groups.push({ value: "genre", label: "Genre radio", more: true });
+    if (offered.mood.length) groups.push({ value: "mood", label: "Mood radio", more: true });
+    if (offered.style.length) groups.push({ value: "style", label: "Style radio", more: true });
+    if (offered.decades.length) groups.push({ value: "decade", label: "Decade radio", more: true });
+    if (offered.earliest) groups.push({ value: "time", label: "Time travel", hint: `From ${offered.earliest} to now, year by year` });
+    showActions({ title: "Radio", subtitle: "A station that keeps going", choices: groups, pick: (value) => {
+      if (value === "library") void startRadio({ kind: "LIBRARY" });
+      else if (value === "time") void startRadio({ kind: "TIME_TRAVEL", value: String(offered.earliest) });
+      else if (value === "decade") pickFrom("Decade radio", offered.decades.map((decade) => ({ value: String(decade), label: `${decade}s` })), (picked) => void startRadio({ kind: "DECADE", value: picked }));
+      else {
+        const kind = value.toUpperCase() as RadioKind;
+        const list = offered[value as "genre" | "mood" | "style"];
+        pickFrom(`${value[0]!.toUpperCase()}${value.slice(1)} radio`, list.slice(0, 40).map((choice) => ({ value: choice.value, label: choice.label, hint: `${choice.count} ${choice.count === 1 ? "album" : "albums"}` })),
+          (picked) => void startRadio({ kind, value: picked }));
+      }
+    } });
+  }
+  // The action sheet closes on a pick; the next one opens once it has.
+  const pickFrom = (title: string, list: { value: string; label: string; hint?: string }[], then: (value: string) => void) =>
+    setTimeout(() => showActions({ title, choices: list, pick: then }));
+
+  /** Text typed on the remote: the sheet that takes it, and what's done with it. */
+  let typing = $state.raw<{ title: string; detail: string; placeholder: string; done: (text: string) => void } | null>(null);
+
+  function sage() {
+    const ask = (text: string) => { if (text.trim()) void playMusic({ sage: text.trim() }, { key: "sage" }); };
+    const type = () => { typing = { title: "Sonic Sage", detail: "Describe what you’d like to hear: a mood, a moment, a sound.", placeholder: "Rainy Sunday morning, warm and slow", done: ask }; };
+    if (!host.listen) { type(); return; }
+    showActions({ title: "Sonic Sage", subtitle: "Describe what you’d like to hear", choices: [{ value: "voice", label: "Say it", hint: "With the remote’s microphone" }, { value: "type", label: "Type it" }],
+      pick: (value) => { if (value === "type") type(); else void host.listen!("What would you like to hear?").then((heard) => { if (heard) ask(heard); }); } });
+  }
+
+  /** Sonic Adventure: a walk from one track to another through what sounds between them. */
+  let adventure = $state.raw<{ from?: Work; to?: Work }>({});
+  function findTrack(end: "from" | "to") {
+    typing = { title: end === "from" ? "Start the adventure from…" : "…and end it at", detail: "Type part of a track’s title.", placeholder: "Track title", done: (text) => {
+      void request(MUSIC_TRACK_SEARCH, { text }).then((data) => {
+        const found = data.search.edges.flatMap((edge) => (edge.node.work ? [edge.node.work as unknown as Work] : []));
+        if (!found.length) { toast(`No tracks match “${text}”.`); return; }
+        pickFrom(end === "from" ? "Start from" : "End at", found.map((track) => ({ value: track.id, label: track.title, hint: track.musicTrack?.artistCredit ?? "" })), (id) => {
+          adventure = { ...adventure, [end]: found.find((track) => track.id === id) };
+          if (end === "from" && !adventure.to) setTimeout(() => findTrack("to"), 50);
+          else if (adventure.from && adventure.to) startAdventure();
+        });
+      }, (cause) => toast(cause instanceof Error ? cause.message : String(cause), "error"));
+    } };
+  }
+  function startAdventure() {
+    const { from, to } = adventure;
+    if (!from || !to) { findTrack(from ? "to" : "from"); return; }
+    adventure = {};
+    void playMusic({ adventure: { from: from.id, to: to.id } }, { key: "adventure" }).then((started) => {
+      if (started) toast(`From “${from.title}” to “${to.title}”`);
+    });
+  }
+
+  // ---- the other tabs -------------------------------------------------------------------
+
+  const playlists = createQuery(MUSIC_PLAYLISTS, () => (view === "playlists" ? {} as never : null));
+  const playlistCards = $derived((playlists.data()?.playlists.edges ?? []).map(({ node }) => card(`playlist:${node.id}`, "PLAYLIST", node.title,
+    node.items.nodes.find((item) => item.work?.images.length)?.work?.images as Work["images"] | undefined, node.smart ? "Smart playlist" : node.overview ?? "")));
+</script>
+
+{#snippet tabs(primary: View)}
+  <Row width={PAGE_WIDTH} height={68} gap={14} scroll="none" selected={TABS.findIndex((tab) => tab.value === primary)}>
+    {#each TABS as tab (tab.value)}
+      <Button id={`music-tab-${tab.value}`} label={tab.label} primary={tab.value === primary} onPress={() => show(tab.value)} />
+    {/each}
+    {#if music.current}
+      <Button id="music-now-playing" label="Now playing" icon="equalizer" quiet onPress={() => { music.expanded = true; }} />
+    {/if}
+    {#if sorts}
+      <Button id="music-sort" label={`Sort: ${sortLabel}`} icon="funnel-simple" quiet onPress={() => { sorting = true; }} />
+    {/if}
+  </Row>
+{/snippet}
+
+{#if view === "home"}
+  <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
+    <text y={44} height={44} lineHeight={44} fontSize={type.lead} fontWeight={weight.semibold} color={color.text2}>Music</text>
+    {#if home.data() && !empty}
+      <HeroRails id="music-home" {rails}>
+        {#snippet top()}
+          <view width={PAGE_WIDTH} height={168} forwardFocus={0}>
+            <Column width={PAGE_WIDTH} height={160} gap={14} scroll="none">
+              {@render tabs("home")}
+              <Row width={PAGE_WIDTH} height={68} gap={14} scroll="auto">
+                <Button id="music-radio" label="Radio" icon="radio" onPress={radioMenu} />
+                <Button id="music-adventure" label="Sonic Adventure" icon="path" onPress={startAdventure} />
+                <Button id="music-sage" label="Sonic Sage" icon="chat-circle-text" onPress={sage} />
+                <Button id="music-shuffle-all" label="Shuffle the library" icon="shuffle" quiet onPress={() => void startRadio({ kind: "LIBRARY" })} />
+              </Row>
+            </Column>
+          </view>
+        {/snippet}
+      </HeroRails>
+    {:else}
+      <view y={136} width={PAGE_WIDTH} height={68} forwardFocus={0}>{@render tabs("home")}</view>
+      {#if home.error()}
+        <CatalogState error title="Music is out of reach" detail={home.error()} action={home.refetch} />
+      {:else if empty}
+        <CatalogState icon="music-notes" title="No music yet" detail="Albums show here once a music library has been scanned." />
+      {:else}
+        <view y={240} width={PAGE_WIDTH} height={600} skipFocus><CatalogSkeleton columns={5} width={300} height={300} /></view>
+      {/if}
+    {/if}
+  </view>
+{:else}
+  <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
+    <Column width={PAGE_WIDTH} height={SCREEN.height} scroll="none" selected={1}>
+      <view width={PAGE_WIDTH} height={200} forwardFocus={1}>
+        <text y={44} fontSize={type.heading} fontWeight={weight.bold}>Music</text>
+        <view y={120} width={PAGE_WIDTH} height={68} forwardFocus={0}>{@render tabs(view)}</view>
+      </view>
+      <view x={-28} width={PAGE_WIDTH + 28} height={SCREEN.height - 200} clipping forwardFocus={0}>
+        <view x={28} y={28} width={PAGE_WIDTH} height={SCREEN.height - 228} forwardFocus={0}>
+          {#if view === "artists"}
+            {#key `${historyKey}:artists:${sort}`}
+              <BrowseGrid historyKey={`${historyKey}:artists:${sort}`} round
+                loadPage={(after) => request(MUSIC_ARTISTS, { sort: sort as never, after }) as never}
+                emptyTitle="No artists yet" emptyDetail="Artists show once a music library has been scanned." errorTitle="Artists are out of reach" />
+            {/key}
+          {:else if view === "albums"}
+            {#key `${historyKey}:albums:${sort}`}
+              <BrowseGrid historyKey={`${historyKey}:albums:${sort}`} square
+                loadPage={(after) => request(MUSIC_ALBUMS, { sort: sort as never, after }) as never}
+                emptyTitle="No albums yet" emptyDetail="Albums show once a music library has been scanned." errorTitle="Albums are out of reach" />
+            {/key}
+          {:else if view === "tracks"}
+            {#key `${historyKey}:tracks:${sort}`}
+              <TrackShelf loadPage={(after) => request(MUSIC_TRACKS, { sort: sort as never, after })} />
+            {/key}
+          {:else if playlists.error()}
+            <CatalogState error title="Playlists are out of reach" detail={playlists.error()} action={playlists.refetch} />
+          {:else if !playlists.data()}
+            <CatalogSkeleton columns={5} width={300} height={300} />
+          {:else if !playlistCards.length}
+            <CatalogState icon="playlist" title="No playlists yet" detail="Make playlists in NoFlex on the web or your phone, and they show here." />
+          {:else}
+            <BrowseGrid historyKey={`${historyKey}:playlists`} square onOpen={(work) => navigate(`/playlists/${work.id.slice("playlist:".length)}`)}
+              loadPage={async () => ({ works: { nodes: playlistCards, pageInfo: { hasNextPage: false, endCursor: null } } }) as never}
+              emptyTitle="No playlists yet" emptyDetail="" errorTitle="Playlists are out of reach" />
+          {/if}
+        </view>
+      </view>
+    </Column>
+  </view>
+{/if}
+
+{#if sorting && sorts}
+  <Sheet title="Sort" value={sort} choices={sorts} onPick={(value) => { sort = value; sorting = false; }} onDismiss={() => { sorting = false; }} />
+{/if}
+{#if typing}
+  {@const ask = typing}
+  <KeyboardSheet title={ask.title} detail={ask.detail} placeholder={ask.placeholder} max={200}
+    onDone={(text) => { typing = null; if (text.trim()) ask.done(text.trim()); }} onDismiss={() => { typing = null; }} />
+{/if}

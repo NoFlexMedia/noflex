@@ -319,6 +319,11 @@ async fn run(
         tracing::warn!(%error, "reading disabled plugins failed");
         Vec::new()
     });
+    // Shared by GraphQL's queues and plugins' `host-music`, so a queue saved
+    // through a music app's protocol tells GraphQL's subscribers.
+    let play_queue_hub = Arc::new(noflex_graphql::PlayQueueHub::default());
+    // One count of wrong credentials for sign-in and API mounts alike.
+    let login_throttle = Arc::new(noflex_auth::LoginThrottle::default());
     let plugin_registry = Arc::new(
         PluginRegistry::new_with_config(engine.clone(), plugin_engine_cfg.clone())
             .map_err(|e| anyhow::anyhow!("init plugin registry: {e}"))?
@@ -326,6 +331,11 @@ async fn run(
             .with_storage(storage.clone())
             .with_grants(plugin_grants)
             .with_media_service(plugin_media.clone())
+            .with_music_service(Arc::new(noflex_graphql::MusicApi::new(
+                storage.clone(),
+                Some(event_bus.clone()),
+                play_queue_hub.clone(),
+            )))
             .with_analysis(storage.clone(), plugin_media)
             // Administrators' own models, served to plugins under `models/`.
             .with_models_dir(Some(cfg.models_dir()))
@@ -939,6 +949,8 @@ async fn run(
             original_grace_days: cfg.photos.original_grace_days,
         }),
         photo_video_encoders: Some(photo_video_encoders.summary()),
+        play_queue_hub: Some(play_queue_hub),
+        login_throttle: Some(login_throttle.clone()),
     });
     let download_output_dir = cfg.download_dir();
     std::fs::create_dir_all(&download_output_dir)
@@ -1021,6 +1033,7 @@ async fn run(
             jwt.clone(),
             storage.clone(),
         ));
+    let image_cache_dir_for_mounts = image_cache_dir.clone();
     let restricted_routes = noflex_server::restricted_routes::routes(
         noflex_server::restricted_routes::RestrictedRouteState {
             storage: storage.clone(),
@@ -1030,7 +1043,7 @@ async fn run(
             transcode_cache_dir: transcode_dir,
             image_cache_dir,
             subtitles: Some(subtitles.clone()),
-            audio: Some(audio_cache),
+            audio: Some(audio_cache.clone()),
         },
     );
     let artwork_candidate_routes = noflex_server::artwork_candidates::routes(
@@ -1116,6 +1129,18 @@ async fn run(
                 requests: request_service.clone(),
             },
         ));
+    // In front of every route: a granted mount's prefix is never one the
+    // server serves itself, so it shadows nothing.
+    let app = app.layer(axum::middleware::from_fn_with_state(
+        Arc::new(noflex_server::api_mounts::ApiMounts {
+            registry: plugin_registry.clone(),
+            storage: storage.clone(),
+            throttle: login_throttle,
+            audio: Some(audio_cache.clone()),
+            image_cache_dir: image_cache_dir_for_mounts,
+        }),
+        noflex_server::api_mounts::route,
+    ));
     let app = if cfg.cross_origin {
         app.layer(noflex_server::web::cross_origin_layer(storage.clone()))
     } else {

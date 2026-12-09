@@ -7,6 +7,7 @@
 // rustc's default query depth.
 #![recursion_limit = "256"]
 
+mod api_mounts;
 mod artwork_candidates;
 mod attributions;
 mod audio_delivery;

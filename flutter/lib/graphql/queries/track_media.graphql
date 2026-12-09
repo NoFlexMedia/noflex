@@ -4,6 +4,7 @@ query TrackMedia($edition: ID!) {
     id
     partIndex
     container
+    probe
     loudness { trackGainDb albumGainDb truePeakDb albumTruePeakDb }
   }
 }

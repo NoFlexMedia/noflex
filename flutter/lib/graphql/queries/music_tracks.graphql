@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #import 'fragments/music_track_fields.graphql'
 query MusicTracks($after: String, $sort: SortOrder = TITLE_ASC) {
-  works(category: MUSIC, filter: { kinds: [TRACK] }, sort: $sort, first: 80, after: $after) {
+  works(filter: { kinds: [TRACK] }, sort: $sort, first: 80, after: $after) {
     nodes { ...MusicTrackFields }
     pageInfo { hasNextPage endCursor }
   }

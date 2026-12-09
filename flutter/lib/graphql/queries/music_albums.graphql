@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #import 'fragments/music_album_fields.graphql'
+# A category lists only its top-level works (artists), so albums and tracks
+# are asked for by kind alone; only music has them.
 query MusicAlbums($after: String, $sort: SortOrder = TITLE_ASC, $first: Int = 60) {
-  works(category: MUSIC, filter: { kinds: [ALBUM] }, sort: $sort, first: $first, after: $after) {
+  works(filter: { kinds: [ALBUM] }, sort: $sort, first: $first, after: $after) {
     nodes { ...MusicAlbumFields }
     pageInfo { hasNextPage endCursor }
   }

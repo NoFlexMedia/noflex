@@ -20,6 +20,8 @@ import '../services/watch_state.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 import '../utils/images.dart';
+import '../features/music/music_models.dart';
+import '../features/music/ui/music_widgets.dart';
 import 'nf_press.dart';
 import 'poster_flight.dart';
 import 'rollout.dart';
@@ -39,6 +41,8 @@ void openWorkById(
   final playback = getIt<PlaybackService>();
   final covering = playback.player.value != null && !playback.minimized.value;
   if (covering) unawaited(playback.leave());
+  // Music has pages of its own: an album's, an artist's, a track's album.
+  if (seed != null && isMusicKind(seed.kind)) return openMusicWork(seed);
   unawaited(
     getIt<NavService>().push(
       WorkDetailScreen(

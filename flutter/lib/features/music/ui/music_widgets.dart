@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// The pieces every music view is built from: square art, the circular
+// artist, album and artist cards, and the playing track's equalizer glyph.
+
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
+
+import '../../../di.dart';
+import '../../../models/work.dart';
+import '../../../services/nav_service.dart';
+import '../../../theme.dart';
+import '../../../widgets/artwork.dart';
+import '../../../widgets/nf_press.dart';
+import '../music_models.dart';
+import 'album_page.dart';
+import 'artist_page.dart';
+import 'music_menu.dart';
+
+/// Album art is square everywhere; an artist is a circle.
+class MusicArt extends StatelessWidget {
+  const MusicArt({
+    super.key,
+    required this.work,
+    this.size,
+    this.radius = NfRadii.s,
+    this.circle = false,
+  });
+
+  final WorkSummary work;
+  final double? size;
+  final double radius;
+  final bool circle;
+
+  @override
+  Widget build(BuildContext context) {
+    final art = AspectRatio(
+      aspectRatio: 1,
+      child: circle
+          ? ClipOval(child: Artwork(work: work, radius: 0))
+          : Artwork(work: work, radius: radius),
+    );
+    return size == null ? art : SizedBox.square(dimension: size, child: art);
+  }
+}
+
+void openAlbum(String id, {WorkSummary? seed}) =>
+    unawaited(getIt<NavService>().push(AlbumPage(albumId: id, seed: seed)));
+
+void openArtist(String id, {WorkSummary? seed}) =>
+    unawaited(getIt<NavService>().push(ArtistPage(artistId: id, seed: seed)));
+
+/// A music title's page: an album's, an artist's, or a track's album.
+void openMusicWork(WorkSummary work) {
+  if (work.kind == 'ARTIST') return openArtist(work.id, seed: work);
+  if (work.kind == 'TRACK') {
+    final album = work.parentId;
+    if (album != null) openAlbum(album);
+    return;
+  }
+  openAlbum(work.id, seed: work);
+}
+
+/// A square cover over its title and a line beneath, pressing in as it's
+/// touched; a long press or right click opens its menu.
+class MusicCard extends StatelessWidget {
+  const MusicCard({
+    super.key,
+    required this.work,
+    required this.title,
+    this.subtitle,
+    this.circle = false,
+    required this.onTap,
+    this.onMenu,
+  });
+
+  final WorkSummary work;
+  final String title;
+  final String? subtitle;
+  final bool circle;
+  final VoidCallback onTap;
+  final VoidCallback? onMenu;
+
+  @override
+  Widget build(BuildContext context) => NfPressable(
+    builder: (context, onPress) => GestureDetector(
+      onSecondaryTap: onMenu,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onMenu,
+        onHighlightChanged: onPress,
+        borderRadius: BorderRadius.circular(NfRadii.m),
+        hoverColor: Colors.transparent,
+        child: Column(
+          crossAxisAlignment: circle
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
+          children: [
+            MusicArt(work: work, circle: circle, radius: NfRadii.m),
+            const SizedBox(height: 8),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: circle ? TextAlign.center : TextAlign.start,
+              style: nfText(13.5, weight: 600),
+            ),
+            if (subtitle != null && subtitle!.isNotEmpty)
+              Text(
+                subtitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: circle ? TextAlign.center : TextAlign.start,
+                style: NfType.caption,
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+String albumLine(MusicAlbum album, {bool artist = true}) => [
+  if (artist && album.artistCredit.isNotEmpty) album.artistCredit,
+  ?albumTypeLabel(album.type),
+  if (album.year != null) '${album.year}',
+].join(' · ');
+
+class AlbumCard extends StatelessWidget {
+  const AlbumCard({super.key, required this.album, this.showArtist = true});
+  final MusicAlbum album;
+  final bool showArtist;
+
+  @override
+  Widget build(BuildContext context) => MusicCard(
+    work: album.work,
+    title: album.work.title,
+    subtitle: albumLine(album, artist: showArtist),
+    onTap: () => openAlbum(album.work.id, seed: album.work),
+    onMenu: () => unawaited(openMusicMenu(album.work)),
+  );
+}
+
+class ArtistCard extends StatelessWidget {
+  const ArtistCard({super.key, required this.artist});
+  final WorkSummary artist;
+
+  @override
+  Widget build(BuildContext context) => MusicCard(
+    work: artist,
+    title: artist.title,
+    circle: true,
+    onTap: () => openArtist(artist.id, seed: artist),
+    onMenu: () => unawaited(openMusicMenu(artist)),
+  );
+}
+
+/// Cards in a grid that holds more of them as the window widens.
+SliverGridDelegate musicGrid(double width) =>
+    const SliverGridDelegateWithMaxCrossAxisExtent(
+      maxCrossAxisExtent: 190,
+      mainAxisSpacing: 18,
+      crossAxisSpacing: 14,
+      childAspectRatio: 0.74,
+    );
+
+/// A horizontal row of cards under a heading.
+class MusicRail extends StatelessWidget {
+  const MusicRail({
+    super.key,
+    required this.title,
+    required this.children,
+    this.cardWidth = 150,
+  });
+
+  final String title;
+  final List<Widget> children;
+  final double cardWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final gutter = MediaQuery.sizeOf(context).width < 600 ? 16.0 : 28.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(gutter, 22, gutter, 10),
+          child: Text(title, style: nfText(18, weight: 650)),
+        ),
+        SizedBox(
+          height: cardWidth + 52,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.symmetric(horizontal: gutter),
+            itemCount: children.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 14),
+            itemBuilder: (context, index) =>
+                SizedBox(width: cardWidth, child: children[index]),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Three bars that dance while the track plays and rest when it's paused,
+/// standing in for a playing track's number.
+class PlayingGlyph extends StatefulWidget {
+  const PlayingGlyph({
+    super.key,
+    required this.playing,
+    this.size = 14,
+    this.color = NfColors.accent,
+  });
+
+  final bool playing;
+  final double size;
+  final Color color;
+
+  @override
+  State<PlayingGlyph> createState() => _PlayingGlyphState();
+}
+
+class _PlayingGlyphState extends State<PlayingGlyph>
+    with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  );
+
+  void _follow() {
+    final still = MediaQuery.disableAnimationsOf(context);
+    if (widget.playing && !still) {
+      if (!_controller.isAnimating) unawaited(_controller.repeat());
+    } else {
+      _controller.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _follow();
+  }
+
+  @override
+  void didUpdateWidget(PlayingGlyph old) {
+    super.didUpdateWidget(old);
+    _follow();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: widget.playing ? 'Playing' : 'Paused',
+    child: SizedBox.square(
+      dimension: widget.size,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) => CustomPaint(
+          painter: _BarsPainter(
+            _controller.value,
+            widget.color,
+            moving: widget.playing,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _BarsPainter extends CustomPainter {
+  _BarsPainter(this.t, this.color, {required this.moving});
+  final double t;
+  final Color color;
+  final bool moving;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color;
+    final width = size.width / 5;
+    for (var i = 0; i < 3; i++) {
+      final phase = t * 2 * math.pi + i * 2.1;
+      final level = moving ? 0.35 + 0.65 * (0.5 + 0.5 * math.sin(phase)) : 0.3;
+      final height = size.height * level;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(i * width * 2, size.height - height, width, height),
+          Radius.circular(width / 2),
+        ),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BarsPainter old) =>
+      old.t != t || old.moving != moving || old.color != color;
+}
+
+/// A heading over a list, with a quiet action beside it.
+class MusicSectionHead extends StatelessWidget {
+  const MusicSectionHead(this.title, {super.key, this.action, this.onAction});
+  final String title;
+  final String? action;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(0, 22, 0, 8),
+    child: Row(
+      children: [
+        Expanded(child: Text(title, style: nfText(17, weight: 650))),
+        if (action != null)
+          TextButton(
+            onPressed: onAction,
+            child: Text(
+              action!,
+              style: nfText(13, weight: 600, color: NfColors.text2),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+/// What a music grid shows with nothing in it.
+class MusicEmpty extends StatelessWidget {
+  const MusicEmpty(this.message, {super.key});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
+    child: Column(
+      children: [
+        const Icon(
+          PhosphorIconsRegular.musicNotes,
+          size: 34,
+          color: NfColors.text3,
+        ),
+        const SizedBox(height: 10),
+        Text(message, textAlign: TextAlign.center, style: NfType.small),
+      ],
+    ),
+  );
+}

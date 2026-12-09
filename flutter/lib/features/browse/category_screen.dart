@@ -23,15 +23,18 @@ import '../../widgets/nf_state.dart';
 import '../../widgets/rail.dart';
 import '../../widgets/rollout.dart';
 import '../books/book_shelf.dart';
+import '../music/ui/music_screen.dart';
 import 'work_browser.dart';
 
 class CategoryScreen extends StatefulWidget {
   const CategoryScreen({super.key, required this.category});
   final Category category;
 
-  /// Books and Audiobooks open on the book shelf.
+  /// Books and Audiobooks open on the book shelf, Music on its own tabs.
   static Widget of(Category category) => category.books
       ? BookShelfScreen(title: category.label, category: category.value)
+      : category.value == GContentCategory.MUSIC
+      ? MusicScreen(title: category.label)
       : CategoryScreen(category: category);
 
   @override

@@ -32,6 +32,8 @@ import '../../widgets/poster_flight.dart';
 import '../../widgets/rollout.dart';
 import '../../widgets/work_card.dart';
 import 'attributions.dart';
+import '../music/music_models.dart';
+import '../music/ui/music_widgets.dart';
 import '../books/book_page.dart';
 import '../books/books.dart';
 import '../downloads/download_models.dart';
@@ -126,6 +128,16 @@ class _WorkDetailScreenState extends State<WorkDetailScreen> {
             }
             if (isBookKind(work.kind)) {
               return BookPage(controller: _controller, work: work);
+            }
+            // Reached by id alone (a search hit, a link): music's own page
+            // takes the place of this one.
+            if (isMusicKind(work.kind)) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!context.mounted) return;
+                Navigator.of(context).pop();
+                openMusicWork(work);
+              });
+              return const SizedBox.shrink();
             }
             return _Layout(controller: _controller, work: work);
           },

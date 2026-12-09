@@ -23,6 +23,7 @@ import '../../graphql/queries/__generated__/set_playback_speed.req.gql.dart';
 import '../../graphql/queries/__generated__/work_detail.req.gql.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
+import '../../services/media_session.dart';
 import '../../services/playback_focus.dart';
 import '../../services/session.dart';
 import '../../services/tokens.dart';
@@ -131,6 +132,7 @@ class AudiobookService {
   }
 
   final BookAudio Function() _engineFactory;
+  late final _sessionSource = AudiobookSessionSource(this);
   BookAudio? _engine;
   final _subscriptions = <StreamSubscription<Object?>>[];
   StreamSubscription<Object?>? _chapterFeed;
@@ -380,7 +382,7 @@ class AudiobookService {
     );
     // A video playing pauses as the book claims the focus (PlaybackFocus);
     // the book shows on the lock screen.
-    unawaited(AudiobookMediaSession.ensure(this));
+    unawaited(AppMediaSession.show(_sessionSource));
     _followChapters(loaded);
   }
 

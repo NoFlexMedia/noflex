@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// One playback at a time. A book and a video each play through their own
-// libmpv, so nothing below them stops both sounding at once: whichever starts
-// claims the focus here, and the other is paused. The same claim takes the
+// One playback at a time. A book, music and a video each play through their
+// own libmpv, so nothing below them stops two sounding at once: whichever starts
+// claims the focus here, and the others are paused. The same claim takes the
 // OS's audio focus (Android's AudioManager, iOS's AVAudioSession), so starting
 // either pauses other apps' audio, and a call, another app or headphones
 // coming out pause whichever is playing.
@@ -15,7 +15,7 @@ import 'package:flutter/foundation.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 /// What can play.
-enum PlaybackKind { book, video }
+enum PlaybackKind { book, music, video }
 
 /// How a kind of playback is paused and resumed from outside it.
 typedef PlaybackHandle = ({void Function() pause, void Function() resume});
@@ -96,9 +96,9 @@ class PlaybackFocus {
     if (kind == null) return;
     if (event.begin) {
       // A duck lowers other speech under ours; a book's voice under another
-      // would be lost, so it pauses, while a film carries on quieter.
+      // would be lost, so it pauses, while a film or music carries on quieter.
       if (event.type == AudioInterruptionType.duck &&
-          kind == PlaybackKind.video) {
+          kind != PlaybackKind.book) {
         return;
       }
       _handles[kind]?.pause();
@@ -124,12 +124,20 @@ class PlaybackFocus {
       : null;
 }
 
-/// audio_session's: a book as speech, a video as a film.
+/// audio_session's: a book as speech, music as music, a video as a film.
 class _AudioSessionFocus implements FocusSession {
   final _session = AudioSession.instance;
   PlaybackKind? _configured;
 
   static const _book = AudioSessionConfiguration.speech();
+  static const _music = AudioSessionConfiguration(
+    avAudioSessionCategory: AVAudioSessionCategory.playback,
+    androidAudioAttributes: AndroidAudioAttributes(
+      contentType: AndroidAudioContentType.music,
+      usage: AndroidAudioUsage.media,
+    ),
+    androidAudioFocusGainType: AndroidAudioFocusGainType.gain,
+  );
   static const _video = AudioSessionConfiguration(
     avAudioSessionCategory: AVAudioSessionCategory.playback,
     avAudioSessionMode: AVAudioSessionMode.moviePlayback,
@@ -144,7 +152,11 @@ class _AudioSessionFocus implements FocusSession {
   Future<bool> activate(PlaybackKind kind) async {
     final session = await _session;
     if (_configured != kind) {
-      await session.configure(kind == PlaybackKind.book ? _book : _video);
+      await session.configure(switch (kind) {
+        PlaybackKind.book => _book,
+        PlaybackKind.music => _music,
+        PlaybackKind.video => _video,
+      });
       _configured = kind;
     }
     return session.setActive(true);

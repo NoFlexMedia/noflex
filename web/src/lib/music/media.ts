@@ -2,15 +2,17 @@
 //
 // Where a queued track's sound comes from: its file, loudness and tags, a
 // session that delivers it as this browser asked, and its bytes fetched
-// ahead. All of it goes through `source`, one object an offline copy can
-// replace wholesale (`useTrackSource`) to play from what's on the device.
+// ahead; and where what's heard goes: the sweet fades between tracks and the
+// listens. All of it goes through `source`, one object an offline copy
+// replaces wholesale (`useTrackSource`) to play from what's on the device.
 
-import { CachePolicy, StartMusicSessionStore, TrackEditionsStore, TrackFilesStore, TrackTagsStore } from "$houdini";
+import { CachePolicy, MusicTransitionStore, ReportProgressStore, StartMusicSessionStore, TrackEditionsStore, TrackFilesStore, TrackTagsStore } from "$houdini";
 import { clientCapabilities } from "$codecs";
 import { request } from "$lib/graphql.js";
 import { stopSession } from "$lib/playback.svelte.js";
 import { mediaUrl } from "$lib/tokens.js";
 import type { AudioFormatSupport, AudioQuality, Delivered } from "$music/delivery";
+import type { TransitionPlan } from "$music/fades";
 import type { Measured, Tagged } from "$music/leveling";
 import type { Samples } from "$music/gapless";
 
@@ -22,6 +24,8 @@ export interface TrackFile {
   tags: Tagged | null;
   /** Its length as the library knows it, ms, for a delivery that doesn't say. */
   runtimeMs: number | null;
+  /** Kept on the device: a download, or a copy the playback cache holds at `quality`. */
+  local?: { kind: "download" | "cache"; quality: AudioQuality } | null;
 }
 
 /** A track ready to play: what's delivered, where from, and the session holding it. */
@@ -40,9 +44,16 @@ export interface TrackSource {
   bytes(stream: Stream, signal: AbortSignal): Promise<ReadableStream<Uint8Array>>;
   /** Let a delivery go. */
   close(stream: Stream): void;
+  /** How the server would join two files, or null for a plain handover. */
+  transition(from: string, to: string, maxOverlapMs: number): Promise<TransitionPlan | null>;
+  /** A track's progress, as every player reports it; resolves the viewer's data on it when the server answered. */
+  report(workId: string, positionMs: number, state: "PLAYING" | "PAUSED" | "STOPPED"): Promise<Record<string, unknown> | null>;
+  /** What of `source` can play without the server, while it's away: null when nothing can. */
+  local?(from: Record<string, unknown>): Promise<{ title: string; tracks: any[] } | null>;
 }
 
-const server: TrackSource = {
+/** The server's own tracks, sessions and reports; an offline copy wraps it. */
+export const server: TrackSource = {
   async resolve(work) {
     const { editions } = await request(new TrackEditionsStore(), { work: work.id }, { policy: CachePolicy.CacheOrNetwork });
     const edition = editions?.[0];
@@ -82,6 +93,16 @@ const server: TrackSource = {
     prefetched.delete(stream.url);
     void stopSession(stream.sessionId);
   },
+
+  transition(from, to, maxOverlapMs) {
+    return request(new MusicTransitionStore(), { from, to, maxOverlap: maxOverlapMs }, { policy: CachePolicy.CacheOrNetwork })
+      .then((data) => data.musicTransition as TransitionPlan | null);
+  },
+
+  async report(workId, positionMs, state) {
+    const result = await request(new ReportProgressStore(), { id: workId, position: Math.max(0, Math.round(positionMs)), state });
+    return result?.reportProgress ?? null;
+  },
 };
 
 let current: TrackSource = server;
@@ -100,13 +121,16 @@ export function useTrackSource(custom: TrackSource | null): void {
 const PREFETCH_MAX_BYTES = 96 * 1024 * 1024;
 const prefetched = new Map<string, Promise<Blob>>();
 
+/** Whether a delivery's bytes are on the device rather than the server's. */
+export const isLocal = (stream: Stream): boolean => stream.sessionId == null && stream.url.startsWith("offline:");
+
 /**
  * Fetch a delivery's bytes now, so its turn starts from memory. Only for the
  * server's own deliveries; a file larger than is worth holding is left to
  * stream, its encode already started by the session.
  */
 export function prefetch(stream: Stream): void {
-  if (current !== server || prefetched.has(stream.url)) return;
+  if (isLocal(stream) || prefetched.has(stream.url)) return;
   const fetched = fetch(stream.url).then(async (response) => {
     const length = Number(response.headers.get("content-length") ?? 0);
     if (!response.ok || length > PREFETCH_MAX_BYTES) {
@@ -121,7 +145,9 @@ export function prefetch(stream: Stream): void {
 
 /** A URL an element can play the delivery from: the bytes held, else the server's. */
 export async function playableUrl(stream: Stream): Promise<{ url: string; release: () => void }> {
-  const held = prefetched.get(stream.url);
+  const held = isLocal(stream)
+    ? current.bytes(stream, new AbortController().signal).then((body) => new Response(body).blob())
+    : prefetched.get(stream.url);
   const blob = held ? await held.catch(() => null) : null;
   if (!blob) return { url: stream.url, release: () => {} };
   const url = URL.createObjectURL(blob);

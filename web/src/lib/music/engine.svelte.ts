@@ -16,7 +16,7 @@
 // server, which is what refills a radio or autoplay and lets the guest DJ
 // pick; the queue's subscription brings what they add.
 
-import { CachePolicy, CastQueueToDeviceStore, CreatePlayQueueStore, MusicTransitionStore, PlayQueueStore, ReportProgressStore } from "$houdini";
+import { CastQueueToDeviceStore, CreatePlayQueueStore, PlayQueueStore } from "$houdini";
 import { request, writeUserData } from "$lib/graphql.js";
 import { registerAudio, takeAudio } from "$lib/audioFocus.js";
 import { connect } from "$lib/connect.svelte.js";
@@ -25,6 +25,7 @@ import { albumTitle, coverOf } from "$lib/music/covers.svelte.js";
 import { player } from "$lib/playback.svelte.js";
 import { transport } from "$lib/transport.svelte.js";
 import { attempt, toast } from "$lib/ui.svelte.js";
+import { isConnectionError } from "$refresh";
 import { audioOptions, formatsFor, gaplessPossible, networkOf, outputLine, type ConnectionInfo, type Delivered } from "$music/delivery";
 import { maxBoostDb } from "$music/eq";
 import { equalPower, handover, type TransitionPlan } from "$music/fades";
@@ -430,8 +431,7 @@ async function planNext(): Promise<void> {
   const settings = musicSettings.current;
   let plan: TransitionPlan | null = null;
   if (settings.sweetFades && next.itemId !== current.itemId) {
-    plan = await request(new MusicTransitionStore(), { from: outgoing.file.mediaFileId, to: incoming.file.mediaFileId, maxOverlap: settings.maxOverlapMs }, { policy: CachePolicy.CacheOrNetwork })
-      .then((data) => data.musicTransition as TransitionPlan | null, () => null);
+    plan = await source().transition(outgoing.file.mediaFileId, incoming.file.mediaFileId, settings.maxOverlapMs).catch(() => null);
     if (token !== generation || music.current?.itemId !== current.itemId) return;
   }
   const run = live.run;
@@ -597,6 +597,7 @@ export async function playMusic(from: MusicSource, options: StartOptions = {}): 
   // The AudioContext starts inside the tap that asked for music, before anything is awaited.
   if (!connect.target) void ensureOutput().resume();
   try {
+    if (!connect.target && (await playKept(from, options, false))) return true;
     const data = await request(new CreatePlayQueueStore(), {
       source: from,
       start: options.startWorkId ?? null,
@@ -611,11 +612,40 @@ export async function playMusic(from: MusicSource, options: StartOptions = {}): 
     await load(snapshot, new ServerQueue(snapshot), snapshot.currentItemId, 0);
     return true;
   } catch (cause) {
-    toast(cause instanceof Error ? cause.message : String(cause), "error");
+    const message = cause instanceof Error ? cause.message : String(cause);
+    // The server went away just now: what's kept here plays.
+    if (isConnectionError(message) && (await playKept(from, options, true))) return true;
+    toast(message, "error");
     return false;
   } finally {
     music.preparing = null;
   }
+}
+
+/**
+ * While the server is away (`source().local` answers), play what of `from` is
+ * on the device as a local queue. `asked` says the server was tried and
+ * couldn't be reached, so having nothing here is worth saying.
+ */
+async function playKept(from: MusicSource, options: StartOptions, asked: boolean): Promise<boolean> {
+  const kept = await source().local?.(from);
+  if (!kept) return false;
+  if (!kept.tracks.length) {
+    if (asked) toast("None of this is downloaded, and your server can’t be reached.", "error");
+    return asked;
+  }
+  let tracks = kept.tracks;
+  let start = options.startWorkId ? Math.max(0, tracks.findIndex((track) => track.id === options.startWorkId)) : Math.min(options.startIndex ?? 0, tracks.length - 1);
+  if (options.shuffle) {
+    // Shuffled, the start track (or any) plays first and the rest follow in any order.
+    const first = options.startWorkId ? start : Math.floor(Math.random() * tracks.length);
+    tracks = [tracks[first], ...tracks.filter((_, index) => index !== first)];
+    start = 0;
+  }
+  const queue = new LocalQueue(kept.title, tracks, start);
+  if (options.shuffle) await queue.setShuffle(true);
+  await load(queue.snapshot, queue, queue.snapshot.currentItemId, 0);
+  return true;
 }
 
 /** Play a list of tracks without asking the server for a queue: for tracks the server isn't to be asked about. */
@@ -673,6 +703,14 @@ export async function resumeQueue(id: string): Promise<boolean> {
 export async function enqueue(from: MusicSource, placement: "NEXT" | "LAST"): Promise<void> {
   if (!backend) { await playMusic(from); return; }
   const queue = backend;
+  // A local queue takes tracks only: what of an album or artist is kept here.
+  if (queue instanceof LocalQueue && !("works" in from)) {
+    const kept = await source().local?.(from);
+    if (!kept?.tracks.length) { toast("None of this is downloaded.", "error"); return; }
+    apply(queue.addTracks(kept.tracks, placement));
+    toast(placement === "NEXT" ? "Playing next" : "Added to the queue");
+    return;
+  }
   const snapshot = await attempt(() => queue.add(from, placement), placement === "NEXT" ? "Playing next" : "Added to the queue");
   if (snapshot && backend === queue) apply(snapshot);
 }
@@ -933,8 +971,8 @@ function report(state: "PLAYING" | "PAUSED"): void {
 function reportTrack(item: QueueItem, state: "PLAYING" | "PAUSED" | "STOPPED", positionMs: number): void {
   const work = item.track?.id;
   if (!work) return;
-  request(new ReportProgressStore(), { id: work, position: Math.max(0, Math.round(positionMs)), state }).then((result: any) => {
-    if (result?.reportProgress) writeUserData(work, result.reportProgress);
+  source().report(work, positionMs, state).then((userData) => {
+    if (userData) writeUserData(work, userData);
   }, () => {});
 }
 

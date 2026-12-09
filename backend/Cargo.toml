@@ -226,14 +226,14 @@ strip = "symbols"
 # Every turso crate comes from the fork, as they share types. Drop this once
 # a release carries both fixes.
 [patch.crates-io]
-turso = { git = "https://github.com/NoFlexMedia/turso", rev = "3a5f50c7c30f72a594311644d5118cec3fb5afc2" }
-turso_ast = { git = "https://github.com/NoFlexMedia/turso", rev = "3a5f50c7c30f72a594311644d5118cec3fb5afc2" }
-turso_core = { git = "https://github.com/NoFlexMedia/turso", rev = "3a5f50c7c30f72a594311644d5118cec3fb5afc2" }
-turso_ext = { git = "https://github.com/NoFlexMedia/turso", rev = "3a5f50c7c30f72a594311644d5118cec3fb5afc2" }
-turso_macros = { git = "https://github.com/NoFlexMedia/turso", rev = "3a5f50c7c30f72a594311644d5118cec3fb5afc2" }
-turso_parser = { git = "https://github.com/NoFlexMedia/turso", rev = "3a5f50c7c30f72a594311644d5118cec3fb5afc2" }
-turso_sdk_kit = { git = "https://github.com/NoFlexMedia/turso", rev = "3a5f50c7c30f72a594311644d5118cec3fb5afc2" }
-turso_sdk_kit_macros = { git = "https://github.com/NoFlexMedia/turso", rev = "3a5f50c7c30f72a594311644d5118cec3fb5afc2" }
-turso_sqlite = { git = "https://github.com/NoFlexMedia/turso", rev = "3a5f50c7c30f72a594311644d5118cec3fb5afc2" }
-turso_sync_engine = { git = "https://github.com/NoFlexMedia/turso", rev = "3a5f50c7c30f72a594311644d5118cec3fb5afc2" }
-turso_sync_sdk_kit = { git = "https://github.com/NoFlexMedia/turso", rev = "3a5f50c7c30f72a594311644d5118cec3fb5afc2" }
+turso = { git = "https://github.com/NoFlexMedia/turso", rev = "6d199cf279c49731169d6b3a32e75b282c2e7457" }
+turso_ast = { git = "https://github.com/NoFlexMedia/turso", rev = "6d199cf279c49731169d6b3a32e75b282c2e7457" }
+turso_core = { git = "https://github.com/NoFlexMedia/turso", rev = "6d199cf279c49731169d6b3a32e75b282c2e7457" }
+turso_ext = { git = "https://github.com/NoFlexMedia/turso", rev = "6d199cf279c49731169d6b3a32e75b282c2e7457" }
+turso_macros = { git = "https://github.com/NoFlexMedia/turso", rev = "6d199cf279c49731169d6b3a32e75b282c2e7457" }
+turso_parser = { git = "https://github.com/NoFlexMedia/turso", rev = "6d199cf279c49731169d6b3a32e75b282c2e7457" }
+turso_sdk_kit = { git = "https://github.com/NoFlexMedia/turso", rev = "6d199cf279c49731169d6b3a32e75b282c2e7457" }
+turso_sdk_kit_macros = { git = "https://github.com/NoFlexMedia/turso", rev = "6d199cf279c49731169d6b3a32e75b282c2e7457" }
+turso_sqlite = { git = "https://github.com/NoFlexMedia/turso", rev = "6d199cf279c49731169d6b3a32e75b282c2e7457" }
+turso_sync_engine = { git = "https://github.com/NoFlexMedia/turso", rev = "6d199cf279c49731169d6b3a32e75b282c2e7457" }
+turso_sync_sdk_kit = { git = "https://github.com/NoFlexMedia/turso", rev = "6d199cf279c49731169d6b3a32e75b282c2e7457" }

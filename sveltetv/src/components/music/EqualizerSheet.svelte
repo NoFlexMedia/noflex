@@ -48,13 +48,8 @@
     {/each}
   </Row>
   <view width={WIDTH} height={HEIGHT + 60} forwardFocus={0}>
-    <!-- The curve the sliders make, behind them. -->
-    {#each curve as db, index (index)}
-      <view x={(index / curve.length) * WIDTH} y={MID - Math.max(0, scale(db))} width={WIDTH / curve.length - 2} height={Math.max(2, Math.abs(scale(db)))}
-        color={eq.enabled ? color.accentSoft : color.surface2} skipFocus />
-    {/each}
-    <view y={MID} width={WIDTH} height={2} color={color.line} skipFocus />
-    <Row width={WIDTH} height={HEIGHT} gap={GAP} scroll="none" selected={0}>
+    <!-- First, so the wrapper's focus lands on the sliders; drawn over the curve. -->
+    <Row width={WIDTH} height={HEIGHT} gap={GAP} scroll="none" selected={0} zIndex={2}>
       {#each Array(SLIDERS) as _, index (index)}
         {@const db = valueOf(index)}
         {@const on = focused === index}
@@ -70,6 +65,14 @@
         </View>
       {/each}
     </Row>
+    <!-- The curve the sliders make, behind them. -->
+    <view width={WIDTH} height={HEIGHT} zIndex={1} skipFocus>
+      {#each curve as db, index (index)}
+        <view x={(index / curve.length) * WIDTH} y={MID - Math.max(0, scale(db))} width={WIDTH / curve.length - 2} height={Math.max(2, Math.abs(scale(db)))}
+          color={eq.enabled ? color.accentSoft : color.surface2} />
+      {/each}
+      <view y={MID} width={WIDTH} height={2} color={color.line} />
+    </view>
     {#each Array(SLIDERS) as _, index (index)}
       <text x={index * (SLIDER + GAP)} y={HEIGHT + 8} width={SLIDER} contain="width" textAlign="center" fontSize={20}
         fontWeight={focused === index ? weight.semibold : weight.regular} color={focused === index ? color.text : color.text3}>

@@ -55,6 +55,8 @@ struct Fixture {
     album: WorkId,
     guest: WorkId,
     hit: WorkId,
+    opener: WorkId,
+    closer: WorkId,
 }
 
 async fn track(
@@ -163,7 +165,7 @@ async fn fixture() -> Fixture {
         artist: guest.id,
         role: CreditRole::Featured,
     };
-    track(&store, lib, album.id, (2, 1, "Closer"), vec![main(band.id)]).await;
+    let closer = track(&store, lib, album.id, (2, 1, "Closer"), vec![main(band.id)]).await;
     let hit = track(
         &store,
         lib,
@@ -172,7 +174,7 @@ async fn fixture() -> Fixture {
         vec![main(band.id), featuring],
     )
     .await;
-    track(&store, lib, album.id, (1, 1, "Opener"), vec![main(band.id)]).await;
+    let opener = track(&store, lib, album.id, (1, 1, "Opener"), vec![main(band.id)]).await;
     track(
         &store,
         lib,
@@ -199,19 +201,39 @@ async fn fixture() -> Fixture {
         album: album.id,
         guest: guest.id,
         hit,
+        opener,
+        closer,
     }
 }
 
-async fn run(f: &Fixture, query: &str, variables: Value) -> Value {
-    let request = Request::new(query)
+fn request(f: &Fixture, user: UserId, query: &str, variables: Value) -> Request {
+    Request::new(query)
         .variables(async_graphql::Variables::from_json(variables))
         .data(RequestUser {
-            user_id: f.admin,
-            is_admin: true,
-        });
-    let response = f.schema.execute(request).await;
+            user_id: user,
+            is_admin: user == f.admin,
+        })
+}
+
+async fn run(f: &Fixture, query: &str, variables: Value) -> Value {
+    let response = f
+        .schema
+        .execute(request(f, f.admin, query, variables))
+        .await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     response.data.into_json().expect("json")
+}
+
+/// The error code `query` fails with.
+async fn fails(f: &Fixture, user: UserId, query: &str, variables: Value) -> String {
+    let response = f.schema.execute(request(f, user, query, variables)).await;
+    let error = response.errors.first().expect("an error");
+    error
+        .extensions
+        .as_ref()
+        .and_then(|e| e.get("code"))
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| error.message.clone())
 }
 
 #[tokio::test]
@@ -288,4 +310,133 @@ async fn an_artist_page_has_appearances_and_top_tracks() {
         ["Band", "Other Band"],
         "Guest holds no album"
     );
+}
+
+const QUEUE: &str = "id version currentItemId shuffle length
+    items(offset: 0) { itemId origin track { id } }";
+
+fn tracks_of(queue: &Value) -> Vec<String> {
+    queue["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["track"]["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_queue_plays_an_album_and_takes_changes_from_any_device() {
+    use futures::StreamExt;
+
+    let f = fixture().await;
+    let created = run(
+        &f,
+        &format!(
+            "mutation($album: ID!, $start: ID!) {{
+                createPlayQueue(source: {{ album: $album }}, startWorkId: $start) {{ {QUEUE} }}
+            }}"
+        ),
+        json!({ "album": f.album.to_string(), "start": f.hit.to_string() }),
+    )
+    .await["createPlayQueue"]
+        .clone();
+    let id = created["id"].as_str().unwrap().to_string();
+    let ids = |w: &[WorkId]| w.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(tracks_of(&created), ids(&[f.opener, f.hit, f.closer]));
+    assert_eq!(
+        created["currentItemId"],
+        json!(1),
+        "starts at the chosen track"
+    );
+
+    // A controller follows the queue while the player changes it.
+    let mut live = f.schema.execute_stream(request(
+        &f,
+        f.admin,
+        "subscription($id: ID!) { playQueue(id: $id) { version currentItemId } }",
+        json!({ "id": id }),
+    ));
+    let first = live.next().await.unwrap();
+    assert_eq!(
+        first.data.into_json().unwrap()["playQueue"]["version"],
+        json!(1)
+    );
+
+    let added = run(
+        &f,
+        &format!(
+            "mutation($id: ID!, $guest: ID!) {{
+                playQueueAdd(id: $id, source: {{ works: [$guest] }}, placement: NEXT, version: 1) {{ {QUEUE} }}
+            }}"
+        ),
+        json!({ "id": id, "guest": f.album.to_string() }),
+    )
+    .await["playQueueAdd"]
+        .clone();
+    assert_eq!(added["length"], json!(6));
+    assert_eq!(
+        tracks_of(&added),
+        ids(&[f.opener, f.hit, f.opener, f.hit, f.closer, f.closer]),
+        "the album plays next, after the current track"
+    );
+    let pushed = live.next().await.unwrap().data.into_json().unwrap();
+    assert_eq!(pushed["playQueue"]["version"], json!(2));
+
+    // A change made against the version before it is refused.
+    let stale = fails(
+        &f,
+        f.admin,
+        "mutation($id: ID!) { playQueueSetShuffle(id: $id, shuffle: true, version: 1) { id } }",
+        json!({ "id": id }),
+    )
+    .await;
+    assert_eq!(stale, "\"CONFLICT\"");
+
+    // Progress within a track isn't a change; skipping is.
+    let same = run(
+        &f,
+        "mutation($id: ID!) { playQueuePosition(id: $id, itemId: 1, positionMs: 5000) { version positionMs } }",
+        json!({ "id": id }),
+    )
+    .await;
+    assert_eq!(
+        same["playQueuePosition"],
+        json!({ "version": 2, "positionMs": 5000 })
+    );
+    let skipped = run(
+        &f,
+        "mutation($id: ID!) { playQueuePosition(id: $id, itemId: 2, positionMs: 0) { version currentItemId } }",
+        json!({ "id": id }),
+    )
+    .await;
+    assert_eq!(
+        skipped["playQueuePosition"],
+        json!({ "version": 3, "currentItemId": 2 })
+    );
+    let pushed = live.next().await.unwrap().data.into_json().unwrap();
+    assert_eq!(
+        pushed["playQueue"],
+        json!({ "version": 3, "currentItemId": 2 })
+    );
+
+    // Another listener can't see or change it.
+    let stranger = UserId::new();
+    let read = f
+        .schema
+        .execute(request(
+            &f,
+            stranger,
+            "query($id: ID!) { playQueue(id: $id) { id } }",
+            json!({ "id": id }),
+        ))
+        .await;
+    assert_eq!(read.data.into_json().unwrap()["playQueue"], Value::Null);
+    let code = fails(
+        &f,
+        stranger,
+        "mutation($id: ID!) { playQueueClearUpcoming(id: $id) { id } }",
+        json!({ "id": id }),
+    )
+    .await;
+    assert_eq!(code, "\"NOT_FOUND\"");
 }

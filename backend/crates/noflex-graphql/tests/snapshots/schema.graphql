@@ -5757,6 +5757,50 @@ type Mutation {
 	Administrator only.
 	"""
 	downloadPhotoAnalysisModel(name: String!): PhotoAnalysisModel!
+	"""
+	A new queue of `source`'s tracks the caller can see, starting at
+	`startWorkId` when it's among them (else at `startIndex`, else the
+	first). Shuffled, that track plays first and the rest at random.
+	"""
+	createPlayQueue(source: PlayQueueSourceInput!, startWorkId: ID, startIndex: Int, shuffle: Boolean! = false, repeat: RepeatMode! = OFF): PlayQueue!
+	"""
+	Add `source`'s tracks to the queue, next or at the end. Tracks past
+	the queue's size limit are left out.
+	"""
+	playQueueAdd(id: ID!, source: PlayQueueSourceInput!, placement: QueuePlacement! = LAST, version: Int): PlayQueue!
+	"""
+	Take the items named out of the queue.
+	"""
+	playQueueRemove(id: ID!, itemIds: [Int!]!, version: Int): PlayQueue!
+	"""
+	Move an item to just after `afterItemId`, or to the front without it.
+	"""
+	playQueueMove(id: ID!, itemId: Int!, afterItemId: Int, version: Int): PlayQueue!
+	"""
+	Everything after the current track goes.
+	"""
+	playQueueClearUpcoming(id: ID!, version: Int): PlayQueue!
+	"""
+	Shuffle what's after the current track, or put the queue back in its
+	own order from the current track on.
+	"""
+	playQueueSetShuffle(id: ID!, shuffle: Boolean!, version: Int): PlayQueue!
+	"""
+	How the queue repeats at its end.
+	"""
+	playQueueSetRepeat(id: ID!, repeat: RepeatMode!, version: Int): PlayQueue!
+	"""
+	Where the player is: which item, and how far into it. A player
+	reports this as it plays and whenever it skips; another device reads
+	it to pick the queue up. Moving within an item doesn't change the
+	queue's version.
+	"""
+	playQueuePosition(id: ID!, itemId: Int!, positionMs: Int!): PlayQueue!
+	"""
+	Delete one of the caller's queues, returning it; null when there was
+	none.
+	"""
+	deletePlayQueue(id: ID!): PlayQueue
 }
 
 """
@@ -7755,6 +7799,90 @@ type PlayHistoryPoint {
 	start: DateTime!
 	plays: Int!
 	watchedMs: Int!
+}
+
+"""
+A listener's queue.
+"""
+type PlayQueue {
+	id: ID!
+	"""
+	What a player shows as "playing from".
+	"""
+	title: String!
+	"""
+	What the queue was made from, as it was asked for.
+	"""
+	source: JSON!
+	shuffle: Boolean!
+	repeat: RepeatMode!
+	"""
+	The item playing or about to; null for an empty queue.
+	"""
+	currentItemId: Int
+	"""
+	How far into the current item the listener is.
+	"""
+	positionMs: Int!
+	"""
+	Goes up with every change: send it with a change to have it refused
+	if someone else's landed first.
+	"""
+	version: Int!
+	length: Int!
+	updatedAt: DateTime!
+	"""
+	Up to `first` (default 100, at most 500) items in play order from
+	`offset`; leave `offset` out for a window starting a few tracks
+	before the current one.
+	"""
+	items(offset: Int, first: Int): [PlayQueueEntry!]!
+	"""
+	The current item's place in play order.
+	"""
+	currentIndex: Int
+}
+
+"""
+One track in a queue.
+"""
+type PlayQueueEntry {
+	"""
+	Stable within the queue: what to name it by in a change.
+	"""
+	itemId: Int!
+	"""
+	Its place in the order the queue plays.
+	"""
+	index: Int!
+	origin: QueueOrigin!
+	"""
+	The track; null once the caller can't see it.
+	"""
+	track: Work
+}
+
+"""
+What a queue is made from, or what's added to one.
+"""
+input PlayQueueSourceInput @oneOf {
+	"""
+	An album's tracks, disc by disc.
+	"""
+	album: ID
+	"""
+	An artist's albums' tracks, oldest album first, then the tracks
+	they're credited on elsewhere.
+	"""
+	artist: ID
+	"""
+	A playlist's tracks; an album or artist in it stands for its tracks.
+	"""
+	playlist: ID
+	"""
+	These works in order; an album or artist stands for its tracks.
+	"""
+	works: [ID!]
 }
 
 """
@@ -9883,6 +10011,47 @@ type Query {
 	it.
 	"""
 	trackLyrics(id: ID!): Lyrics
+	"""
+	One of the caller's queues; null when it isn't theirs or is gone.
+	"""
+	playQueue(id: ID!): PlayQueue
+	"""
+	The caller's queues, most recently played first, for picking up
+	where they left off. `first` defaults to 10, at most 20.
+	"""
+	myPlayQueues(first: Int): [PlayQueue!]!
+}
+
+"""
+How an item came to be in the queue.
+"""
+enum QueueOrigin {
+	"""
+	From what the queue was made from.
+	"""
+	SOURCE
+	"""
+	Added by the listener: "play next" or "add to queue".
+	"""
+	ADDED
+	"""
+	Added by the server to keep the music going once the rest ran out.
+	"""
+	AUTOPLAY
+}
+
+"""
+Where added tracks go.
+"""
+enum QueuePlacement {
+	"""
+	After the current track and anything already added to play next.
+	"""
+	NEXT
+	"""
+	At the end.
+	"""
+	LAST
 }
 
 """
@@ -9950,6 +10119,21 @@ type RememberedProfile {
 	session is locked, since it's what the lock screen shows.
 	"""
 	avatarUrl: String
+}
+
+"""
+How a queue repeats when it reaches its end.
+"""
+enum RepeatMode {
+	OFF
+	"""
+	From the first track again.
+	"""
+	ALL
+	"""
+	The current track, over and over.
+	"""
+	ONE
 }
 
 """
@@ -11492,6 +11676,12 @@ type Subscription {
 	bus is closed (server shutdown).
 	"""
 	pluginLifecycle: PluginLifecycleEvent!
+	"""
+	One of the caller's play queues now, and again after every change to
+	it from any device: what a controller and a player both follow. Ends
+	when the queue is deleted.
+	"""
+	playQueue(id: ID!): PlayQueue!
 	"""
 	An edition's chapters now, and again whenever they change: an
 	administrator's edit, a scan or a metadata match. What a player

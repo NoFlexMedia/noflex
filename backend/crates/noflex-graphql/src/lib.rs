@@ -73,6 +73,7 @@ mod live;
 mod local_urls;
 mod navigation_preferences;
 mod paging;
+mod play_queue;
 mod playback;
 mod playback_preferences;
 mod playback_session;
@@ -189,6 +190,7 @@ pub struct Query(
     photo_intelligence::PhotoIntelligenceQuery,
     photo_analysis::PhotoAnalysisQuery,
     music::MusicQuery,
+    play_queue::PlayQueueQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -245,6 +247,7 @@ pub struct Mutation(
     photos::memories::PhotoMemoriesMutation,
     photo_intelligence::PhotoIntelligenceMutation,
     photo_analysis::PhotoAnalysisMutation,
+    play_queue::PlayQueueMutation,
 );
 
 pub struct Subscription;
@@ -1090,6 +1093,7 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
         .data(ctx.export_events.unwrap_or_default())
         .data(ctx.watch_room_bus.unwrap_or_default())
         .data(ctx.connect_hub.unwrap_or_default())
+        .data(Arc::new(play_queue::PlayQueueHub::default()))
         .data(ctx.cast_sdk.unwrap_or_default())
         .data(Arc::new(noflex_auth::LoginThrottle::default()))
         .data(Arc::new(live::LiveFeeds::default()))
@@ -2085,6 +2089,19 @@ impl Subscription {
                 }
             }
         }))
+    }
+
+    /// One of the caller's play queues now, and again after every change to
+    /// it from any device: what a controller and a player both follow. Ends
+    /// when the queue is deleted.
+    async fn play_queue(
+        &self,
+        ctx: &Context<'_>,
+        id: noflex_core::PlayQueueId,
+    ) -> async_graphql::Result<
+        std::pin::Pin<Box<dyn futures::Stream<Item = play_queue::PlayQueue> + Send + 'static>>,
+    > {
+        play_queue::watch(ctx, id).await
     }
 
     /// An edition's chapters now, and again whenever they change: an

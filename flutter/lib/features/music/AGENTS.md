@@ -8,6 +8,9 @@
 - **This device owns where it is**: `MusicService.currentItemId` leads the server's `currentItemId`, and is told back with `playQueuePosition` on every move and every `reportEvery`.
 - Progress is `reportProgress` on the track's work, as for any title: `PLAYING` on the beat, `PAUSED`, and `STOPPED` as a track ends or is skipped. Plays and scrobbles come from those.
 - `PlaybackService.playWork` hands a track, album or artist to `MusicService.playWork`; cards and menus call `playWork` as for anything else.
+- Stations, Sonic Adventure and Sonic Sage are queue sources (`radioSource`, `adventureSource`, `sageSource`); the server refills a station or an autoplay queue as `playQueuePosition` nears the end, so nothing here adds tracks.
+- **A local queue (`PlayQueueState.local`, id `local:…`) is the one exception**: made by `playLocal` when the server can't be reached, it holds every item and its changes are made here; only listens leave it, through the journal.
+- `createPlayQueue`'s builder refuses a request without `shuffle`, `repeat` and `autoplay`: set all three.
 
 ## Engine
 
@@ -23,5 +26,16 @@
 
 ## Sources
 
-- **Every playback URL comes from `TrackSources`** (`track_sources.dart`). Downloads stand in front of it; nothing else opens a track's file.
+- **Every playback URL comes from `TrackSources`** (`track_sources.dart`). `OfflineTrackSources` (`offline/music_offline.dart`) answers from a download, then the cache, then the server; nothing else opens a track's file.
 - The current track and the next two have sessions open, so the server's encodes are under way; their bytes are copied to the device as they come and stand in for the URL once whole.
+
+## Offline
+
+`offline/` keeps music on the device (`MusicOffline`), PlexAmp's way.
+
+- **Kept tracks are ordinary downloads**: `DownloadsService` transfers them (`keepFile`), honours Wi-Fi only, and is the sole writer of the manifest. Music's side lives in it as `MusicManifest` (`OfflineStore.music`), changed only through `DownloadsService.editMusic`.
+- **A source's tracks are what the server's queue of it holds**: `_tracksOf` makes a queue, reads it whole and deletes it. Refresh (`planRefresh`) runs on start, as the server comes back and every `refreshEvery`; a station is kept as heard and never refreshed.
+- **A kept track stores its session's `audio` delivery, loudness and neighbours' sweet fades**, so `preparedFrom` plays it exactly as streaming does. Original comes through `deviceDownload` when the route is `DIRECT`; anything else only exists as the session's file.
+- Played sessions' whole copies go to `MusicCache` (per account, least recently played out first past `MusicPrefs.cacheBytes`).
+- **Reports go through `MusicOffline.report`**: while anything waits or the server is away, they join the journal (`appendToJournal`), which `replayJournal` sends in order, each listen PLAYING to STOPPED with a gap after it, as the server counts a listen again only when it began after the last ended.
+- `MusicOffline.online` is what Music branches on; it probes the server whenever the subscription socket drops, since `SessionService.reachable` only changes as a session starts.

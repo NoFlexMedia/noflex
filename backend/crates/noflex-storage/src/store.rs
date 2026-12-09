@@ -1933,6 +1933,11 @@ pub trait Storage: Send + Sync + 'static {
         target: PlayTarget,
         position_ms: i64,
     ) -> StorageResult<()>;
+    /// Count one more listen of `target` to its end: played, its play
+    /// count up by one, and no place to resume, as a song is started over.
+    /// Unlike [`Storage::mark_played`], every call counts, so a track's
+    /// plays tally how often it was heard.
+    async fn record_listen(&self, user: UserId, target: PlayTarget) -> StorageResult<()>;
     /// Where the reader left an ebook (`locator`, opaque) and how far through
     /// it that is (`progress`, 0 to 1), stamping `last_played` as progress on
     /// anything that plays does.

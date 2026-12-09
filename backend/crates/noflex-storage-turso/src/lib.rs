@@ -2622,6 +2622,18 @@ impl Storage for TursoStore {
             repo::user_data::set_subtitle_offset(conn, user, media, track_key, offset_ms)
         })
     }
+    async fn record_listen(&self, user: UserId, target: PlayTarget) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| async {
+            let mut data = repo::user_data::get(conn, user, target).await?;
+            let now = time::OffsetDateTime::now_utc();
+            data.played = true;
+            data.play_count = data.play_count.saturating_add(1);
+            data.position_ms = None;
+            data.last_played = Some(now);
+            data.played_at = Some(now);
+            repo::user_data::write(conn, user, target, &data).await
+        })
+    }
     async fn mark_played(
         &self,
         user: UserId,

@@ -902,3 +902,43 @@ async fn a_sonic_adventure_walks_between_two_sounds_and_radios_follow_the_sound(
         "the seed plays once"
     );
 }
+
+fn progress(state: &str, position: i64) -> String {
+    format!(
+        r#"mutation($t: ID!) {{ reportProgress(target: {{ kind: WORK, id: $t }},
+            positionMs: {position}, state: {state}) {{ playCount played }} }}"#
+    )
+}
+
+/// One listen of `track` from the start to its end.
+async fn listen(f: &Fixture, track: WorkId) -> Value {
+    let t = json!({ "t": track.to_string() });
+    run(f, &progress("PLAYING", 1_000), t.clone()).await;
+    run(f, &progress("PLAYING", 195_000), t.clone()).await;
+    run(f, &progress("STOPPED", 200_000), t).await
+}
+
+#[tokio::test]
+async fn every_listen_to_the_end_counts_as_a_play() {
+    let f = fixture().await;
+    let first = listen(&f, f.opener).await;
+    assert_eq!(
+        first["reportProgress"],
+        json!({ "playCount": 1, "played": true })
+    );
+    // Reports within one listen don't count it twice.
+    let same = run(
+        &f,
+        &progress("PLAYING", 199_000),
+        json!({ "t": f.opener.to_string() }),
+    )
+    .await;
+    assert_eq!(same["reportProgress"]["playCount"], json!(1));
+    // The next listen, started after the first finished, counts again.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let second = listen(&f, f.opener).await;
+    assert_eq!(
+        second["reportProgress"],
+        json!({ "playCount": 2, "played": true })
+    );
+}

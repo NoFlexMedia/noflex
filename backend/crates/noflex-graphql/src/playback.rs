@@ -158,11 +158,16 @@ async fn complete_play(
     storage: &Arc<dyn Storage>,
     user: UserId,
     target: PlayTarget,
+    listen: bool,
 ) -> async_graphql::Result<()> {
-    storage
-        .mark_played(user, target, true)
-        .await
-        .map_err(gql_err)?;
+    if listen {
+        storage.record_listen(user, target).await.map_err(gql_err)?;
+    } else {
+        storage
+            .mark_played(user, target, true)
+            .await
+            .map_err(gql_err)?;
+    }
     log_play_activity(storage, ActivityKind::PlayCompleted, user, target).await?;
     if let Some(bus) = event_bus(ctx)
         && let Some((work, title)) = resolve_event_work(storage, target).await
@@ -285,6 +290,24 @@ fn completion_point(runtime_ms: i64, credits_start_ms: Option<i64>) -> Option<i6
     )
 }
 
+/// Whether `user`'s current listen of `target` began after it last finished:
+/// its open playback session started later than `played_at`.
+async fn heard_again(
+    storage: &Arc<dyn Storage>,
+    user: UserId,
+    target: PlayTarget,
+    played_at: Option<OffsetDateTime>,
+) -> async_graphql::Result<bool> {
+    let (PlayTarget::Work(work), Some(finished)) = (target, played_at) else {
+        return Ok(false);
+    };
+    let session = storage
+        .open_play_session(user, work, finished)
+        .await
+        .map_err(gql_err)?;
+    Ok(session.is_some_and(|s| s.started_at > finished))
+}
+
 /// Persist progress through the same completion, history and event path for
 /// authenticated clients and receivers holding a playback-scoped grant.
 async fn record_progress(
@@ -306,14 +329,23 @@ async fn record_progress(
     // Done here rather than in clients so every client agrees on what
     // "finished" means. Viewers rarely sit through the credits, so
     // waiting for an explicit markPlayed would strand the next episode.
-    if past_completion_point(storage, target, position_ms).await
-        && !storage
-            .user_data(user, target)
-            .await
-            .map_err(gql_err)?
-            .played
-    {
-        complete_play(ctx, storage, user, target).await?;
+    if past_completion_point(storage, target, position_ms).await {
+        let data = storage.user_data(user, target).await.map_err(gql_err)?;
+        // A song is heard again and again, and every time counts: a track
+        // finishes anew when this listen began after its last finish.
+        let track = match target {
+            PlayTarget::Work(work) => storage
+                .get_work(work)
+                .await
+                .map_err(gql_err)?
+                .is_some_and(|w| w.kind == WorkKind::Track),
+            PlayTarget::Edition(_) => false,
+        };
+        if !data.played {
+            complete_play(ctx, storage, user, target, track).await?;
+        } else if track && heard_again(storage, user, target, data.played_at).await? {
+            complete_play(ctx, storage, user, target, true).await?;
+        }
     }
     // Play history is analytics: a failure there must not lose the
     // resume position the client is waiting on.
@@ -425,7 +457,7 @@ impl PlaybackMutation {
                 .map_err(gql_err)?
                 .played
         {
-            complete_play(ctx, storage, user, target).await?;
+            complete_play(ctx, storage, user, target, false).await?;
         }
         storage.user_data(user, target).await.map_err(gql_err)
     }
@@ -503,14 +535,14 @@ impl PlaybackMutation {
             PlayTarget::Edition(_) => Vec::new(),
         };
         if episodes.is_empty() {
-            complete_play(ctx, storage, user, target).await?;
+            complete_play(ctx, storage, user, target, false).await?;
         } else {
             // Each episode finishes as if watched, so scrobblers hear about
             // episodes rather than a season; ones already watched keep their date.
             for episode in episodes {
                 let episode = PlayTarget::Work(episode);
                 if !is_played(storage, user, episode).await? {
-                    complete_play(ctx, storage, user, episode).await?;
+                    complete_play(ctx, storage, user, episode, false).await?;
                 }
             }
             storage

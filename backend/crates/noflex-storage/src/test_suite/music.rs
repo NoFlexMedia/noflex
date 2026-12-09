@@ -16,6 +16,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     album_tracks_list_by_disc_then_number(store).await;
     play_queues_round_trip_and_refuse_stale_writes(store).await;
     music_facets_filter_tracks(store).await;
+    every_listen_counts(store).await;
 }
 
 struct Catalog {
@@ -472,4 +473,34 @@ async fn music_facets_filter_tracks<S: Storage + ?Sized>(store: &S) {
     }
     store.delete_library(c.library).await.unwrap();
     store.delete_user(viewer.id).await.unwrap();
+}
+
+async fn every_listen_counts<S: Storage + ?Sized>(store: &S) {
+    let c = catalog(store, "music-listens").await;
+    let listener = super::make_user("listener", false);
+    store.upsert_user(&listener).await.unwrap();
+    let target = noflex_core::PlayTarget::Work(c.track);
+    store
+        .record_playback_progress(listener.id, target, 60_000)
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        store.record_listen(listener.id, target).await.unwrap();
+    }
+    let data = store.user_data(listener.id, target).await.unwrap();
+    assert_eq!(data.play_count, 3);
+    assert!(data.played);
+    assert_eq!(data.position_ms, None, "a song starts over");
+    // Marking played still counts the first play once only.
+    store.mark_played(listener.id, target, true).await.unwrap();
+    assert_eq!(
+        store
+            .user_data(listener.id, target)
+            .await
+            .unwrap()
+            .play_count,
+        3
+    );
+    store.delete_library(c.library).await.unwrap();
+    store.delete_user(listener.id).await.unwrap();
 }

@@ -16,7 +16,7 @@ use noflex_plugin_host::{
     BackgroundTaskKind, BackgroundTasks, EngineConfig, PluginRegistry, PressureHandle,
     analysis::AnalysisError, build_engine,
 };
-use noflex_server::plugin_media::ServerPluginMedia;
+use noflex_server::{music_loudness::MusicLoudnessWorker, plugin_media::ServerPluginMedia};
 use noflex_storage::{
     RequestUser, Storage,
     domain::{Edition, Library, LibraryKind, MediaFile, User, Work},
@@ -339,3 +339,102 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
     );
 }
 
+#[tokio::test]
+async fn the_loudness_sweep_measures_every_track_and_levels_the_album() {
+    let Some(wasm) = loudness_plugin() else {
+        return;
+    };
+    let store = Arc::new(TursoStore::open_temp().await.unwrap());
+    store.migrate().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let library = music_library(store.as_ref(), &root).await;
+    let album = work(library, WorkKind::Album, "Album", None);
+    store.upsert_work(&album).await.unwrap();
+    let loud = add_track(store.as_ref(), library, &root, Some(album.id), 0.5).await;
+    let quiet = add_track(store.as_ref(), library, &root, Some(album.id), 0.125).await;
+    let registry = Arc::new(registry_for(&store, &wasm, library).await);
+    let tasks = BackgroundTasks::default();
+    let _worker = registry.analysis().unwrap().clone().spawn(
+        PressureHandle::default(),
+        Default::default(),
+        tasks.register(BackgroundTaskKind::MediaAnalysis),
+    );
+    let sweep = MusicLoudnessWorker::new(store.clone(), registry.clone())
+        .with_task(tasks.register(BackgroundTaskKind::MusicLoudness));
+    tokio::time::timeout(Duration::from_secs(60), sweep.sweep())
+        .await
+        .expect("the sweep measures both tracks");
+    let last = |tasks: &BackgroundTasks| {
+        tasks
+            .snapshot()
+            .into_iter()
+            .find(|task| task.kind == BackgroundTaskKind::MusicLoudness)
+            .and_then(|task| task.last_run)
+    };
+    let first = last(&tasks).expect("a run that measured");
+    assert_eq!((first.done, first.failed), (2, 0));
+    for target in [&loud, &quiet] {
+        let kept = store.media_loudness(target.file).await.unwrap().unwrap();
+        assert_eq!(kept.provider, PROVIDER);
+        assert!(kept.value.is_some());
+    }
+    sweep.sweep().await;
+    assert_eq!(last(&tasks), Some(first), "nothing left to measure");
+
+    let user = UserId::new();
+    store
+        .upsert_user(&User {
+            id: user,
+            username: "listener".into(),
+            display_name: None,
+            password_hash: String::new(),
+            is_admin: false,
+            role: UserRole::User,
+            created_at: OffsetDateTime::now_utc(),
+            avatar_updated_at: None,
+            has_pin: false,
+        })
+        .await
+        .unwrap();
+    store.grant_library_access(user, library).await.unwrap();
+    let schema = build_schema(SchemaContext::new(store.clone()));
+    let read = |target: &AnalysisTarget| {
+        format!(
+            r#"{{ mediaFiles(editionId: "{}") {{ loudness {{ integratedLufs trackGainDb
+                albumGainDb leadSilenceMs trailSilenceMs envelopeStepMs intro outro }} }} }}"#,
+            target.edition
+        )
+    };
+    let caller = RequestUser {
+        user_id: user,
+        is_admin: false,
+    };
+    let mut gains = Vec::new();
+    for target in [&loud, &quiet] {
+        let data = schema
+            .execute(Request::new(read(target)).data(caller))
+            .await
+            .into_result()
+            .expect("read loudness")
+            .data
+            .into_json()
+            .unwrap();
+        let loudness = &data["mediaFiles"][0]["loudness"];
+        assert_eq!(loudness["envelopeStepMs"], 100);
+        assert_eq!(loudness["intro"].as_array().unwrap().len(), 120);
+        assert!(loudness["trailSilenceMs"].as_u64().unwrap() >= 1_900);
+        gains.push((
+            loudness["trackGainDb"].as_f64().unwrap(),
+            loudness["albumGainDb"]
+                .as_f64()
+                .expect("every track measured"),
+        ));
+    }
+    // -9.03 and -21.07 LUFS: 12 LU apart, so both pass the album's gate,
+    // which sits between them and gives both one gain.
+    assert!((gains[0].0 + 8.97).abs() < 0.2, "{gains:?}");
+    assert!((gains[1].0 - 3.07).abs() < 0.2, "{gains:?}");
+    assert_eq!(gains[0].1, gains[1].1);
+    assert!(gains[0].0 < gains[0].1 && gains[0].1 < gains[1].0);
+}

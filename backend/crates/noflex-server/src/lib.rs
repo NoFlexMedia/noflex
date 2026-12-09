@@ -34,6 +34,7 @@ pub mod local_network;
 pub mod metrics;
 pub mod models;
 pub mod movie_art;
+pub mod music_loudness;
 pub mod optimize_worker;
 pub mod optimized_serve;
 pub mod photos;

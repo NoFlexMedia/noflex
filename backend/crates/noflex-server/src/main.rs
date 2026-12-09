@@ -595,6 +595,16 @@ async fn run(
             task(noflex_plugin_host::BackgroundTaskKind::MediaAnalysis),
         )
     });
+    // Every music track's loudness, measured through the analysis queue.
+    let _music_loudness_worker = Arc::new(
+        noflex_server::music_loudness::MusicLoudnessWorker::new(
+            storage.clone(),
+            plugin_registry.clone(),
+        )
+        .with_pressure(pressure.clone())
+        .with_task(task(noflex_plugin_host::BackgroundTaskKind::MusicLoudness)),
+    )
+    .spawn(&event_bus);
     let trickplay_worker = Arc::new(
         noflex_server::trickplay::TrickplayWorker::new(
             storage.clone(),

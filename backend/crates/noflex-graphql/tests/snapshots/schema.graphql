@@ -1088,6 +1088,10 @@ enum BackgroundStep {
 	"""
 	ANALYSING_MEDIA
 	"""
+	Measuring music tracks' loudness.
+	"""
+	MEASURING_LOUDNESS
+	"""
 	Reading what an import holds and pairing Takeout's sidecars.
 	"""
 	LISTING_PHOTOS
@@ -1196,6 +1200,11 @@ enum BackgroundTaskKind {
 	Running granted media analysis providers.
 	"""
 	MEDIA_ANALYSIS
+	"""
+	Measuring music tracks' loudness, for leveling and crossfades,
+	through the media analysis queue.
+	"""
+	MUSIC_LOUDNESS
 	"""
 	Bringing Google Takeouts and attached folders into Photos libraries.
 	"""

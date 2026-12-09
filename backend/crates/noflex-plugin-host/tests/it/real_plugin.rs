@@ -628,3 +628,25 @@ async fn the_map_plugin_is_off_until_turned_on_and_serves_only_its_paths() {
         "{outcome:?}"
     );
 }
+
+#[tokio::test]
+async fn the_music_planner_asks_nothing_until_it_is_set_up() {
+    let Some(wasm) = plugin_wasm_path("noflex-music-planner", "music-planner") else {
+        eprintln!("skipping: build the plugin first with `cargo xtask plugin-build`");
+        return;
+    };
+    let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).expect("engine"))
+        .expect("registry");
+    let info = registry.load_from(&wasm).expect("load the music planner");
+    assert_eq!(info.hooks, vec![HookKind::MusicPlanner]);
+    assert!(registry.music_planner_plugin().is_some());
+    // No endpoint set: it says so rather than reaching anywhere.
+    let outcome = noflex_plugin_host::plan_music(
+        &registry,
+        "rainy jazz",
+        noflex_plugin_host::PlanVocabulary::default(),
+    )
+    .await;
+    let error = outcome.expect_err("unconfigured").to_string();
+    assert!(error.contains("not set up"), "{error}");
+}

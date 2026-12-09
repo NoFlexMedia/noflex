@@ -1,0 +1,33 @@
+manifest_version = 1
+plugin_id = "music-planner"
+display_name = "Music Planner"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["music-planner"]
+capabilities = ["http.egress", "http.private-network", "secrets.read"]
+# The operator's endpoint is the grant: a planner can't know at build time
+# whether it talks to Ollama on the LAN or a hosted API. The host warns at
+# load about the unrestricted grant and audit-logs every request.
+http_egress_hosts = ["*"]
+secrets_read = ["api_key"]
+license = "AGPL-3.0-only"
+
+[[settings]]
+key = "endpoint"
+label = "Endpoint"
+description = "An OpenAI-compatible API's base URL, like http://localhost:11434/v1 for Ollama. Only the description someone types and the names of your genres, moods and styles are sent."
+kind = "url"
+required = true
+
+[[settings]]
+key = "model"
+label = "Model"
+description = "The model to ask, like llama3.1 or gpt-4o-mini."
+kind = "text"
+required = true
+
+[[settings]]
+key = "api_key"
+label = "API key"
+description = "Sent as a bearer token, if the endpoint needs one."
+kind = "secret"

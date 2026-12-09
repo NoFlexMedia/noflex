@@ -1,0 +1,22 @@
+[package]
+name = "noflex-music-planner"
+version = "0.0.1"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Reads a description of what to play into a plan, with an OpenAI-compatible language model, for NoFlex (WASM plugin)"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# See noflex-metadata-tmdb for why this must stay a single direct
+# wit-bindgen dep with exactly these features.
+wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2"
+
+[profile.release]
+debug = true
+strip = "none"

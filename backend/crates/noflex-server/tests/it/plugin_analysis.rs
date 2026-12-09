@@ -20,7 +20,7 @@ use noflex_server::plugin_media::ServerPluginMedia;
 use noflex_storage::{
     RequestUser, Storage,
     domain::{Edition, Library, LibraryKind, MediaFile, User, Work},
-    plugin_analysis::{AnalysisJobId, AnalysisState, AnalysisTarget, AnalysisValue, Loudness},
+    plugin_analysis::{AnalysisJobId, AnalysisState, AnalysisTarget, AnalysisValue},
 };
 use noflex_storage_turso::TursoStore;
 use noflex_transcoder::ProbeReport;
@@ -30,7 +30,9 @@ const PROVIDER: &str = "audio-levels";
 const CONTRACT: &str = "noflex/loudness";
 const SAMPLE_RATE: u32 = 8_000;
 
-fn pcm_fixture(path: &Path) {
+/// 12 s of 8 kHz mono: 10 s of a 1 kHz sine peaking at `amplitude`, then
+/// 2 s of silence.
+fn pcm_fixture(path: &Path, amplitude: f64) {
     let bytes = 12 * SAMPLE_RATE * 2;
     let mut wave = Vec::with_capacity(44 + bytes as usize);
     wave.extend_from_slice(b"RIFF");
@@ -43,14 +45,16 @@ fn pcm_fixture(path: &Path) {
     wave.extend_from_slice(&[2, 0, 16, 0]);
     wave.extend_from_slice(b"data");
     wave.extend_from_slice(&bytes.to_le_bytes());
-    for _ in 0..10 * SAMPLE_RATE {
-        wave.extend_from_slice(&16384i16.to_le_bytes());
+    for n in 0..10 * SAMPLE_RATE {
+        let phase = std::f64::consts::TAU * 1000.0 * f64::from(n) / f64::from(SAMPLE_RATE);
+        let sample = (amplitude * 32767.0 * phase.sin()).round() as i16;
+        wave.extend_from_slice(&sample.to_le_bytes());
     }
     wave.resize(44 + bytes as usize, 0);
     std::fs::write(path, wave).unwrap();
 }
 
-async fn add_audio(store: &dyn Storage, root: &Path) -> (LibraryId, AnalysisTarget) {
+async fn music_library(store: &dyn Storage, root: &Path) -> LibraryId {
     let library = Library {
         id: LibraryId::new(),
         name: "Audio".into(),
@@ -59,14 +63,18 @@ async fn add_audio(store: &dyn Storage, root: &Path) -> (LibraryId, AnalysisTarg
         ..Default::default()
     };
     store.upsert_library(&library).await.unwrap();
+    library.id
+}
+
+fn work(library: LibraryId, kind: WorkKind, title: &str, parent: Option<WorkId>) -> Work {
     let now = OffsetDateTime::now_utc();
-    let work = Work {
+    Work {
         id: WorkId::new(),
-        kind: WorkKind::Track,
-        parent_id: None,
-        library_id: library.id,
-        title: "Test audio".into(),
-        sort_title: "test audio".into(),
+        kind,
+        parent_id: parent,
+        library_id: library,
+        title: title.into(),
+        sort_title: title.to_lowercase(),
         year: None,
         release_date: None,
         overview: None,
@@ -83,7 +91,18 @@ async fn add_audio(store: &dyn Storage, root: &Path) -> (LibraryId, AnalysisTarg
         scan_key: None,
         added_at: now,
         updated_at: now,
-    };
+    }
+}
+
+/// A track of `pcm_fixture`'s audio at `amplitude`, on `album` if any.
+async fn add_track(
+    store: &dyn Storage,
+    library: LibraryId,
+    root: &Path,
+    album: Option<WorkId>,
+    amplitude: f64,
+) -> AnalysisTarget {
+    let work = work(library, WorkKind::Track, "Test audio", album);
     store.upsert_work(&work).await.unwrap();
     let edition = store
         .upsert_edition(&Edition {
@@ -96,8 +115,8 @@ async fn add_audio(store: &dyn Storage, root: &Path) -> (LibraryId, AnalysisTarg
         })
         .await
         .unwrap();
-    let path = root.join("sample.wav");
-    pcm_fixture(&path);
+    let path = root.join(format!("{}.wav", work.id));
+    pcm_fixture(&path, amplitude);
     let stat = std::fs::metadata(&path).unwrap();
     // The container claims 8 s more than the 12 s of audio it holds, so the
     // second step's read ends short, 2 s in, at the track's end.
@@ -119,33 +138,31 @@ async fn add_audio(store: &dyn Storage, root: &Path) -> (LibraryId, AnalysisTarg
         subtitle_tracks: Vec::new(),
     };
     store.upsert_media_file(&file).await.unwrap();
-    (
-        library.id,
-        AnalysisTarget {
-            work: work.id,
-            edition,
-            file: file.id,
-            track: Some(0),
-            interval: None,
-        },
-    )
+    AnalysisTarget {
+        work: work.id,
+        edition,
+        file: file.id,
+        track: Some(0),
+        interval: None,
+    }
 }
 
-#[tokio::test]
-async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
+fn loudness_plugin() -> Option<PathBuf> {
     let wasm = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
         "../../plugins/noflex-analysis-loudness/target/wasm32-wasip3/release/noflex_analysis_loudness.wasm",
     );
-    if !wasm.is_file() {
-        eprintln!("skipping: build audio-levels with cargo xtask plugin-build audio-levels");
-        return;
+    if wasm.is_file() {
+        Some(wasm)
+    } else {
+        eprintln!(
+            "skipping: build audio-levels with cargo xtask plugin-build noflex-analysis-loudness"
+        );
+        None
     }
-    let store = Arc::new(TursoStore::open_temp().await.unwrap());
-    store.migrate().await.unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let (library, target) =
-        add_audio(store.as_ref(), dir.path().canonicalize().unwrap().as_path()).await;
-    let pressure = PressureHandle::default();
+}
+
+/// A registry with the real analyzer loaded and granted `library`.
+async fn registry_for(store: &Arc<TursoStore>, wasm: &Path, library: LibraryId) -> PluginRegistry {
     let grants = Arc::new(noflex_plugin_host::PluginGrants::default());
     grants
         .set(
@@ -160,15 +177,31 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
         store.clone(),
         grants.clone(),
         noflex_core::bundle::ffmpeg_tool("ffmpeg", "FFMPEG_BIN"),
-        pressure.clone(),
+        PressureHandle::default(),
     ));
     let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap())
         .unwrap()
         .with_grants(grants)
         .with_analysis(store.clone(), media);
     registry
-        .load_from(&wasm)
+        .load_from(wasm)
         .expect("load the real analyzer component");
+    registry
+}
+
+#[tokio::test]
+async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
+    let Some(wasm) = loudness_plugin() else {
+        return;
+    };
+    let store = Arc::new(TursoStore::open_temp().await.unwrap());
+    store.migrate().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let library = music_library(store.as_ref(), &root).await;
+    let target = add_track(store.as_ref(), library, &root, None, 0.5).await;
+    let pressure = PressureHandle::default();
+    let registry = registry_for(&store, &wasm, library).await;
 
     let user = UserId::new();
     store
@@ -254,17 +287,25 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
         }))
         .await;
     assert_eq!(denied.errors[0].message, "analysis job or source not found");
-    let AnalysisState::Complete(AnalysisValue::Loudness(Loudness {
-        rms_dbfs,
-        peak_dbfs,
-    })) = result.state
-    else {
+    let AnalysisState::Complete(AnalysisValue::Loudness(measured)) = result.state else {
         panic!("unexpected result: {:?}", result.state);
     };
-    assert!((rms_dbfs + 6.812).abs() < 0.03, "{rms_dbfs} dBFS RMS");
-    assert!((peak_dbfs + 6.021).abs() < 0.03, "{peak_dbfs} dBFS peak");
+    // Mono reaches the analyzer as stereo at -3 dB a channel, which keeps a
+    // mono sine's loudness, -9.03 LUFS at -6.02 dBFS, and its peaks 3 dB down.
+    assert!(
+        (measured.integrated_lufs + 9.03).abs() < 0.2,
+        "{} LUFS",
+        measured.integrated_lufs
+    );
+    assert!((measured.true_peak_dbtp + 9.03).abs() < 0.3, "{measured:?}");
+    assert!(measured.lead_silence_ms <= 100, "{measured:?}");
+    assert!(
+        (1_900..=2_100).contains(&measured.trail_silence_ms),
+        "{measured:?}"
+    );
+    assert!((11_900..=12_000).contains(&measured.duration_ms));
     let read = format!(
-        r#"{{ mediaAnalysisJob(id: "{id}") {{ result {{ value {{ ... on MediaAnalysisLoudness {{ rmsDbfs }} }} }} }} }}"#
+        r#"{{ mediaAnalysisJob(id: "{id}") {{ result {{ value {{ ... on MediaAnalysisLoudness {{ integratedLufs }} }} }} }} }}"#
     );
     let shown = schema
         .execute(Request::new(read).data(caller))
@@ -275,13 +316,13 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
         .into_json()
         .unwrap();
     assert_eq!(
-        shown["mediaAnalysisJob"]["result"]["value"]["rmsDbfs"].as_f64(),
-        Some(f64::from(rms_dbfs))
+        shown["mediaAnalysisJob"]["result"]["value"]["integratedLufs"].as_f64(),
+        Some(f64::from(measured.integrated_lufs))
     );
     assert_eq!(result.target, target);
     assert_eq!(result.provider, PROVIDER);
     assert_eq!(result.contract, CONTRACT);
-    assert_eq!(result.input.model, "pcm8k-rms-peak-v1");
+    assert_eq!(result.input.model, "bs1770-r128-edges-v1");
     assert_eq!(
         analysis
             .submit_user(user, target.clone(), PROVIDER, CONTRACT, 0)
@@ -297,3 +338,4 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
         "a core contract carries no version of its own"
     );
 }
+

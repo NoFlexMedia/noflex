@@ -92,14 +92,41 @@ pub struct AnalysisOwner {
     pub caller: String,
 }
 
-/// The `noflex/loudness` contract's result: RMS and peak levels, not LUFS.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, async_graphql::SimpleObject)]
+/// The `noflex/loudness` contract's result: EBU R128 loudness (ITU-R
+/// BS.1770-4) of one audio track and what a crossfade reads from its edges,
+/// as the WIT `loudness` record describes. Levels of silence are -120.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, async_graphql::SimpleObject)]
 #[graphql(name = "MediaAnalysisLoudness")]
 pub struct Loudness {
-    /// RMS level in dBFS; silence is -120.
-    pub rms_dbfs: f32,
-    /// Peak level in dBFS; silence is -120.
-    pub peak_dbfs: f32,
+    /// Gated integrated loudness, LUFS.
+    pub integrated_lufs: f32,
+    /// Highest level of the signal oversampled four times, dBTP.
+    pub true_peak_dbtp: f32,
+    /// Highest sample, dBFS.
+    pub sample_peak_dbfs: f32,
+    /// Loudness range, LU (EBU Tech 3342).
+    pub range_lu: f32,
+    /// Audio measured, which can end before the container's duration.
+    pub duration_ms: u64,
+    /// 400 ms gating blocks measured, every 100 ms.
+    #[graphql(skip)]
+    pub blocks: u32,
+    /// Blocks of at least -70 LUFS, counted in
+    /// [`HISTOGRAM_BINS`](crate::loudness::HISTOGRAM_BINS) 0.1 LU bins.
+    #[graphql(skip)]
+    pub histogram: Vec<u32>,
+    /// Time before the first 100 ms louder than silence: 30 LU under the
+    /// integrated loudness, and never louder than -70 LUFS.
+    pub lead_silence_ms: u32,
+    /// Time after the last 100 ms louder than silence.
+    pub trail_silence_ms: u32,
+    /// Short-term loudness every 100 ms over the first 30 s, in hundredths
+    /// of a LU; `MediaFile.loudness` shows it.
+    #[graphql(skip)]
+    pub intro: Vec<i16>,
+    /// The same over the last 30 s.
+    #[graphql(skip)]
+    pub outro: Vec<i16>,
 }
 
 /// Result data trusted only after validation against the requested contract.

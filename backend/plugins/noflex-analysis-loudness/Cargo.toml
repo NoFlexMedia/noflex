@@ -3,7 +3,7 @@ name = "noflex-analysis-loudness"
 version = "0.0.1"
 edition = "2024"
 license = "AGPL-3.0-only"
-description = "Incremental RMS and peak audio levels for NoFlex"
+description = "EBU R128 loudness and crossfade edges of audio tracks for NoFlex"
 publish = false
 
 [lib]

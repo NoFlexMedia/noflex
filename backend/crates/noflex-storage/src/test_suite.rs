@@ -36,6 +36,7 @@ use crate::{
     store::{Storage, atomic},
 };
 
+mod loudness;
 mod photo_devices;
 mod photo_duplicates;
 mod photo_encryption;

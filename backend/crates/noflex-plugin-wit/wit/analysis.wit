@@ -19,11 +19,40 @@ interface analysis-types {
 
     enum source-kind { audio, video, still }
 
+    /// EBU R128 loudness (ITU-R BS.1770-4) of one audio track, and what a
+    /// crossfade reads from its edges. Levels of silence are -120; times
+    /// count from the interval's start.
     record loudness {
-        /// RMS and peak dBFS, not gated or frequency-weighted LUFS.
-        /// Silence is represented by -120 dBFS.
-        rms-dbfs: f32,
-        peak-dbfs: f32,
+        /// Gated integrated loudness, LUFS: gating blocks under -70 LUFS,
+        /// then those more than 10 LU under the rest's mean, left out.
+        integrated-lufs: f32,
+        /// Highest level of the signal oversampled four times, dBTP.
+        true-peak-dbtp: f32,
+        /// Highest sample, dBFS.
+        sample-peak-dbfs: f32,
+        /// Loudness range, LU (EBU Tech 3342).
+        range-lu: f32,
+        /// Audio measured, which can end before the container's duration.
+        duration-ms: u64,
+        /// Gating blocks measured: 400 ms windows every 100 ms.
+        blocks: u32,
+        /// Gating blocks of at least -70 LUFS in 0.1 LU bins, exactly 750
+        /// of them: bin i counts blocks from -70 + i/10 LUFS up to the next
+        /// bin's, the last also everything louder than +5 LUFS. Adding
+        /// tracks' histograms gates an album as one programme.
+        histogram: list<u32>,
+        /// Time before the first 100 ms louder than silence, which is 30 LU
+        /// under the integrated loudness and never louder than -70 LUFS.
+        lead-silence-ms: u32,
+        /// Time after the last 100 ms louder than silence.
+        trail-silence-ms: u32,
+        /// Short-term loudness (a 3 s window) every 100 ms over the first
+        /// 30 s, in hundredths of a LU: value i for the window ending
+        /// (i + 1) × 100 ms in, which before 3 s holds only the audio so far.
+        intro: list<s16>,
+        /// The same over the last 30 s: the last value is for the window
+        /// ending at the last whole 100 ms.
+        outro: list<s16>,
     }
 
     /// A result's value: typed for a core `noflex/…` contract, opaque bytes

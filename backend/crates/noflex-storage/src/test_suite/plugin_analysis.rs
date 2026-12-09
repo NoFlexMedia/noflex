@@ -8,7 +8,7 @@ use crate::{
     canonical::media_source_fingerprint,
     plugin_analysis::{
         AnalysisInput, AnalysisJob, AnalysisJobId, AnalysisOwner, AnalysisRevision,
-        AnalysisSourceKind, AnalysisSpan, AnalysisState, AnalysisTarget, AnalysisValue, Loudness,
+        AnalysisSourceKind, AnalysisSpan, AnalysisState, AnalysisTarget, AnalysisValue,
     },
 };
 
@@ -109,10 +109,8 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     );
 
     let mut complete = job.clone();
-    complete.state = AnalysisState::Complete(AnalysisValue::Loudness(Loudness {
-        rms_dbfs: -6.0,
-        peak_dbfs: -3.0,
-    }));
+    complete.state =
+        AnalysisState::Complete(AnalysisValue::Loudness(super::loudness::measured(-6.0)));
     assert!(
         store
             .reschedule_analysis_job(&complete, checkpoint)

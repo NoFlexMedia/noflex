@@ -8,7 +8,7 @@ use noflex::plugin::{
     media_types::{AudioFormat, ChannelLayout, SampleFormat},
 };
 
-use crate::levels::Levels;
+use crate::r128::{Meter, RATE};
 
 wit_bindgen::generate!({
     path: "../../crates/noflex-plugin-wit/wit",
@@ -21,13 +21,23 @@ wit_bindgen::generate!({
 static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
     *include_bytes!("manifest.toml");
 
-/// What the `pcm8k-rms-peak-v1` model measures: levels need no more than
-/// 8 kHz mono, and 16-bit samples are what `Levels` sums exactly.
+/// What the `bs1770-r128-edges-v1` model measures. The host offers mono or
+/// stereo alone, so anything wider arrives downmixed and is measured as
+/// stereo rather than with BS.1770's surround weights. Floats keep the
+/// resampler's overs that 16-bit samples would clip; ten seconds of this is
+/// 3.84 MB, inside a step's 4 MiB.
 const PCM: AudioFormat = AudioFormat {
-    sample_rate: 8000,
-    layout: ChannelLayout::Mono,
-    sample: SampleFormat::S16Le,
+    sample_rate: RATE,
+    layout: ChannelLayout::Stereo,
+    sample: SampleFormat::F32Le,
 };
+/// A step's whole audio allowance, read at once.
+const STEP_MS: u64 = 10_000;
+
+/// Frames from the timeline's start to `ms`, as the host counts them.
+fn frames_at(ms: u64) -> u64 {
+    ms * u64::from(RATE) / 1000
+}
 
 struct AudioLevels;
 
@@ -42,9 +52,12 @@ impl Guest for AudioLevels {
         {
             return Err(AnalysisError::Invalid);
         }
-        let mut levels = Levels::resume(&job.checkpoint).ok_or(AnalysisError::Invalid)?;
-        let end = start.saturating_add(10_000).min(job.interval.end_ms);
-        let bytes = input
+        let mut meter = Meter::resume(&job.checkpoint).ok_or(AnalysisError::Invalid)?;
+        if meter.frames() != frames_at(start) - frames_at(job.interval.start_ms) {
+            return Err(AnalysisError::Invalid);
+        }
+        let end = start.saturating_add(STEP_MS).min(job.interval.end_ms);
+        let pcm = input
             .audio(
                 Span {
                     start_ms: start,
@@ -53,28 +66,30 @@ impl Guest for AudioLevels {
                 PCM,
             )
             .await?;
-        let samples: Vec<i16> = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .copied()
-            .map(i16::from_le_bytes)
-            .collect();
-        levels.add(&samples).ok_or(AnalysisError::Limit)?;
+        meter.add(&pcm);
         // A short read is the end of the track, which can come before the
         // container's duration.
-        let ended = samples.len() < (end - start) as usize * (PCM.sample_rate / 1000) as usize;
+        let ended = (pcm.len() as u64) < (frames_at(end) - frames_at(start)) * 8;
         if end < job.interval.end_ms && !ended {
             return Ok(Outcome::More(Checkpoint {
                 through_ms: end,
-                state: levels.checkpoint(),
+                state: meter.checkpoint(),
             }));
         }
         // No samples at all: the track has nothing to measure.
-        let (rms_dbfs, peak_dbfs) = levels.finish().ok_or(AnalysisError::Invalid)?;
+        let measured = meter.finish().ok_or(AnalysisError::Invalid)?;
         Ok(Outcome::Complete(Payload::Loudness(Loudness {
-            rms_dbfs,
-            peak_dbfs,
+            integrated_lufs: measured.integrated_lufs,
+            true_peak_dbtp: measured.true_peak_dbtp,
+            sample_peak_dbfs: measured.sample_peak_dbfs,
+            range_lu: measured.range_lu,
+            duration_ms: measured.duration_ms,
+            blocks: measured.blocks,
+            histogram: measured.histogram,
+            lead_silence_ms: measured.lead_silence_ms,
+            trail_silence_ms: measured.trail_silence_ms,
+            intro: measured.intro,
+            outro: measured.outro,
         })))
     }
 }

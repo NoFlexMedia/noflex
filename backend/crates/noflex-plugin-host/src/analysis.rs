@@ -66,7 +66,8 @@ use bindings::{
     noflex::plugin::{analysis_source, analysis_types as types, host_analysis as wit},
 };
 
-const LOUDNESS: &str = "noflex/loudness";
+/// The core loudness contract, typed as the WIT `loudness` record.
+pub const LOUDNESS: &str = "noflex/loudness";
 const MAX_STATE_BYTES: usize = 16 * 1024;
 const AUDIO_MS: u32 = 10_000;
 /// Ten seconds of 48 kHz stereo f32 is 3.84 MB.
@@ -883,15 +884,14 @@ fn validate_outcome(
                 checkpoint: next.state,
             })
         }
-        provider::Outcome::Complete(types::Payload::Loudness(levels))
-            if job.contract == LOUDNESS
-                && (-120.0..=0.0).contains(&levels.rms_dbfs)
-                && (levels.rms_dbfs..=0.0).contains(&levels.peak_dbfs) =>
+        provider::Outcome::Complete(types::Payload::Loudness(measured))
+            if job.contract == LOUDNESS =>
         {
-            Some(AnalysisState::Complete(AnalysisValue::Loudness(Loudness {
-                rms_dbfs: levels.rms_dbfs,
-                peak_dbfs: levels.peak_dbfs,
-            })))
+            let interval = job.input.interval?;
+            let measured = Loudness::from(measured);
+            measured
+                .is_plausible(interval.end_ms - interval.start_ms)
+                .then_some(AnalysisState::Complete(AnalysisValue::Loudness(measured)))
         }
         provider::Outcome::Complete(types::Payload::Opaque(bytes))
             if job.contract != LOUDNESS && bytes.len() <= MAX_STATE_BYTES =>
@@ -899,6 +899,42 @@ fn validate_outcome(
             Some(AnalysisState::Complete(AnalysisValue::Opaque(bytes)))
         }
         _ => None,
+    }
+}
+
+impl From<types::Loudness> for Loudness {
+    fn from(measured: types::Loudness) -> Self {
+        Self {
+            integrated_lufs: measured.integrated_lufs,
+            true_peak_dbtp: measured.true_peak_dbtp,
+            sample_peak_dbfs: measured.sample_peak_dbfs,
+            range_lu: measured.range_lu,
+            duration_ms: measured.duration_ms,
+            blocks: measured.blocks,
+            histogram: measured.histogram,
+            lead_silence_ms: measured.lead_silence_ms,
+            trail_silence_ms: measured.trail_silence_ms,
+            intro: measured.intro,
+            outro: measured.outro,
+        }
+    }
+}
+
+impl From<Loudness> for types::Loudness {
+    fn from(measured: Loudness) -> Self {
+        Self {
+            integrated_lufs: measured.integrated_lufs,
+            true_peak_dbtp: measured.true_peak_dbtp,
+            sample_peak_dbfs: measured.sample_peak_dbfs,
+            range_lu: measured.range_lu,
+            duration_ms: measured.duration_ms,
+            blocks: measured.blocks,
+            histogram: measured.histogram,
+            lead_silence_ms: measured.lead_silence_ms,
+            trail_silence_ms: measured.trail_silence_ms,
+            intro: measured.intro,
+            outro: measured.outro,
+        }
     }
 }
 
@@ -1400,10 +1436,7 @@ fn guest_result(job: AnalysisJob) -> Option<wit::AnalysisResult> {
         return None;
     };
     let value = match value {
-        AnalysisValue::Loudness(levels) => types::Payload::Loudness(types::Loudness {
-            rms_dbfs: levels.rms_dbfs,
-            peak_dbfs: levels.peak_dbfs,
-        }),
+        AnalysisValue::Loudness(measured) => types::Payload::Loudness(measured.into()),
         AnalysisValue::Opaque(bytes) => types::Payload::Opaque(bytes),
     };
     let source = match job.input.source {
@@ -1435,14 +1468,15 @@ fn view(job: AnalysisJob) -> AnalysisView {
         AnalysisState::Failed => (AnalysisPhase::Failed, start),
         AnalysisState::Cancelled => (AnalysisPhase::Cancelled, start),
     };
+    let target = resolved_target(&job);
     let value = match job.state {
-        AnalysisState::Complete(AnalysisValue::Loudness(levels)) => {
-            Some(AnalysisResultValue::Loudness(levels))
+        AnalysisState::Complete(AnalysisValue::Loudness(measured)) => {
+            Some(AnalysisResultValue::Loudness(measured))
         }
         _ => None,
     };
     let result = value.map(|value| AnalysisResult {
-        target: resolved_target(&job),
+        target,
         provider: job.provider,
         contract: job.contract,
         implementation: job.input.implementation,
@@ -1749,8 +1783,17 @@ mod tests {
 
         let mut finished = job(LOUDNESS);
         finished.state = AnalysisState::Complete(AnalysisValue::Loudness(Loudness {
-            rms_dbfs: -6.0,
-            peak_dbfs: -3.0,
+            integrated_lufs: -6.0,
+            true_peak_dbtp: -3.0,
+            sample_peak_dbfs: -3.0,
+            range_lu: 0.0,
+            duration_ms: 1_000,
+            blocks: 7,
+            histogram: vec![0; noflex_storage::loudness::HISTOGRAM_BINS],
+            lead_silence_ms: 0,
+            trail_silence_ms: 0,
+            intro: Vec::new(),
+            outro: Vec::new(),
         }));
         finished.revision = storage
             .put_analysis_job(&finished, None)

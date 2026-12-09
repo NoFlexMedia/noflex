@@ -3829,17 +3829,40 @@ type MediaAnalysisJob {
 }
 
 """
-The `noflex/loudness` contract's result: RMS and peak levels, not LUFS.
+The `noflex/loudness` contract's result: EBU R128 loudness (ITU-R
+BS.1770-4) of one audio track and what a crossfade reads from its edges,
+as the WIT `loudness` record describes. Levels of silence are -120.
 """
 type MediaAnalysisLoudness {
 	"""
-	RMS level in dBFS; silence is -120.
+	Gated integrated loudness, LUFS.
 	"""
-	rmsDbfs: Float!
+	integratedLufs: Float!
 	"""
-	Peak level in dBFS; silence is -120.
+	Highest level of the signal oversampled four times, dBTP.
 	"""
-	peakDbfs: Float!
+	truePeakDbtp: Float!
+	"""
+	Highest sample, dBFS.
+	"""
+	samplePeakDbfs: Float!
+	"""
+	Loudness range, LU (EBU Tech 3342).
+	"""
+	rangeLu: Float!
+	"""
+	Audio measured, which can end before the container's duration.
+	"""
+	durationMs: Int!
+	"""
+	Time before the first 100 ms louder than silence: 30 LU under the
+	integrated loudness, and never louder than -70 LUFS.
+	"""
+	leadSilenceMs: Int!
+	"""
+	Time after the last 100 ms louder than silence.
+	"""
+	trailSilenceMs: Int!
 }
 
 """

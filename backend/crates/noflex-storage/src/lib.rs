@@ -14,6 +14,7 @@ pub mod connection;
 pub mod domain;
 pub mod error;
 pub mod indexing;
+pub mod loudness;
 pub mod music;
 pub mod photo_edits;
 pub mod photo_encryption;

@@ -33,10 +33,11 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
 | `noflex-metadata-wikidata/`       | `wikidata`      | Wikidata: series and their order, and other catalogues' ids, for books it can resolve by id |
 | `noflex-metadata-bookbrainz/`     | `bookbrainz`    | BookBrainz: works and editions by BookBrainz ids, for the other catalogues' ids they link |
 | `noflex-metadata-isfdb/`          | `isfdb`         | ISFDB: science fiction, fantasy and horror titles, series and their order, by ISBN or ISFDB id |
+| `noflex-opensubsonic/`            | `opensubsonic`  | The OpenSubsonic API at `/rest/`, for Subsonic music apps signed in with API keys |
 
 `noflex-embeddings-local`, `noflex-webhook` and `noflex-subtitles-opensubtitles` have READMEs with setup steps. NoFlex ships no shared OpenSubtitles or Google Books key, so those plugins answer `unavailable`, without a request, until an administrator sets one; the NixOS module leaves Google Books off until it's turned on.
 
-The acquisition plugins (`radarr`, `sonarr`, `seerr`) do nothing until an administrator adds a connection, so the NixOS module leaves them off. Discovery (`tmdb`'s `discovery` hook) answers viewers only once an administrator turns discovery on in Administration → Requests, as browsing sends what viewers look at to the provider.
+The acquisition plugins (`radarr`, `sonarr`, `seerr`) do nothing until an administrator adds a connection, so the NixOS module leaves them off. It leaves `opensubsonic` off too, as its [mount](#api-mounts) answers nothing until an administrator grants it. Discovery (`tmdb`'s `discovery` hook) answers viewers only once an administrator turns discovery on in Administration → Requests, as browsing sends what viewers look at to the provider.
 
 ## Hooks
 
@@ -51,6 +52,7 @@ The acquisition plugins (`radarr`, `sonarr`, `seerr`) do nothing until an admini
 | `acquisition`   | `describe`, `inspect`, `submit`, `update`, `status`, `cancel`, `retry`, `list-requests`, `decide` | Handing approved requests to Sonarr, Radarr, Seerr, ... |
 | `event-consumer` | `on-event(event-envelope)`                                   | A subscribed library, playback, or derived scrobble event        |
 | `http-routes`   | `handle-request(request)`                                      | An authenticated request for a declared plugin route             |
+| `api-mount`     | `handle(request)` → body, track or artwork                     | A request to its granted [mount](#api-mounts) at the server's root |
 | `provider-operations` | `handle-operation(invocation)`                          | An authorized call from another plugin                           |
 | `user-link`     | `link-start`, `link-complete`, `unlink`                        | A user links or unlinks an upstream account (OAuth, device flow) |
 | `external-auth` | `start` (authorization URL), `complete` (`VerifiedIdentity`)   | Interactive login through an external IdP                        |
@@ -64,7 +66,7 @@ The acquisition plugins (`radarr`, `sonarr`, `seerr`) do nothing until an admini
 - Hooks use the WASI 0.3 native-async ABI so one instance can serve concurrent calls. Artwork and subtitle downloads use `stream<u8>`; other contracts document their own payload limits.
 - Every hook returns `result<T, plugin-error>`: `unavailable(msg)`, `bad-input(msg)`, `not-found`, `rate-limited(seconds)`, `internal(msg)`, `trapped(msg)`, `capability-denied(msg)`.
 - Convenience worlds in `world.wit` (`metadata-plugin`, `metadata-image-plugin`, `ratings-plugin`, `event-consumer-plugin`, ...) pair a hook set with `background` and the `host-log`, `-secrets`, `-config`, `-library`, `-metrics`, `-tasks`, `-net` and `-load` imports; `embedder-plugin` adds `host-assets` and `host-inference`. The umbrella `plugin` world covers general-purpose plugins; `provider-plugin` and `http-routes-plugin` pair those exports with the imports they commonly need.
-- One component can export any mix of hooks, with one exception: a plugin holding users' data (`user_secrets_read`/`_write`, `storage.user`, `user-state.read`/`.write`) can't also export `provider-operations`, `analysis-provider` or a `public` route that isn't `per_user`. Those answer callers without a user binding, and every export shares one guest memory, so what the plugin read for one user could leave through an answer to anyone. Such a plugin is refused at load. A [per-user route](#per-user-webhooks) is bound to the user its URL belongs to, so it's allowed.
+- One component can export any mix of hooks, with one exception: a plugin holding users' data (`user_secrets_read`/`_write`, `storage.user`, `user-state.read`/`.write`, `music.read`/`.write`) can't also export `provider-operations`, `analysis-provider` or a `public` route that isn't `per_user`. Those answer callers without a user binding, and every export shares one guest memory, so what the plugin read for one user could leave through an answer to anyone. Such a plugin is refused at load. A [per-user route](#per-user-webhooks) is bound to the user its URL belongs to, so it's allowed.
 - While a provider operation or an analysis step runs for someone else, the plugin computes, caches and reads, but can't write tags, collections or user state, or queue background work; its service secrets and egress need `provider_service`.
 
 ## Write a plugin
@@ -225,6 +227,7 @@ The manifest is TOML in a `.wasm` custom section named `noflex:manifest`. Keep i
 | `embedding`                                | `embedder` | `[embedding]`: `namespace` vectors are stored under, `model_id`, `dimensions` every vector must have, `custom_models` (see [Custom embedding models](#custom-embedding-models)), and `purpose`: `works` (default), `photos` (photo-search queries, compared with the image model named by `namespace`) or `music` (music searches and tag prompts, compared with the audio model named by `namespace`) |
 | `events`                                   | optional   | `event-consumer` topics to receive; an empty list subscribes to nothing. See [Events](#events).                 |
 | `routes`                                   | optional   | `[[routes]]` for `http-routes`. See [HTTP routes](#http-routes).                                                  |
+| `api_mount`                                | `api-mount` | `[api_mount]`: `prefix`, `credential`, `refused`, `key_scope`. See [API mounts](#api-mounts).                  |
 | `providers`                                | optional   | `[[providers]]` for `provider-operations`. See [Providers](#providers).                                        |
 | `priority.<hook>`                          | optional   | Per-hook default priority; server config can override                                                           |
 | `priority_by_kind.<hook>.<kind>`           | optional   | A hook's priority for one work kind (`audio-book`, `book`, `episode`, ...), over `priority.<hook>`              |
@@ -248,6 +251,8 @@ The manifest is TOML in a `.wasm` custom section named `noflex:manifest`. Keep i
 | `media.read`                | `host-media` with a separate operator grant for the source library      |
 | `photos.preview`            | Owner-only managed Photos pixels with a separate operator grant       |
 | `providers.call`            | `host-providers` with an operator route to compatible providers          |
+| `music.read`                | `host-music`'s reads, for the call's user; see [Music library](#music-library) |
+| `music.write`               | `host-music`'s writes to that user's own state                           |
 | `background`                | `[[tasks]]` and `host-tasks.enqueue`                                    |
 | `library.tags.write`        | `host-tags.set-tags` in `tag_namespaces`; requires at least one         |
 | `library.collections.write` | `host-collections.sync-collection`                                      |
@@ -337,6 +342,38 @@ Responses are buffered by default, up to 1 MiB within five seconds; `stream_resp
 
 Guests select JSON, plain text, or an attachment. The only guest-set response headers are `Retry-After` (seconds, up to one day) and `Content-Language` (one language, optionally with script and region, such as `zh-Hant-TW`). The host owns framing, cookies, caching and security headers, and rejects redirects, upgrades, and invalid status/body combinations.
 
+## API mounts
+
+Some apps speak an API of their own at fixed paths (Subsonic music apps call `/rest/getAlbum.view`), so a plugin serving one needs the server's root rather than `/api/plugins/<plugin_id>/`. Export `noflex:plugin/api-mount@0.1.0` (the `api-mount-plugin` world, which also imports [`host-music`](#music-library)) and declare the mount:
+
+```toml
+hooks = ["api-mount"]
+capabilities = ["music.read", "music.write"]
+
+[api_mount]
+prefix = "rest"                  # served at /rest/...
+credential = "apiKey"            # the query or form field carrying an API key
+refused = ["u", "p", "t", "s"]   # fields carrying a way of signing in the mount refuses
+key_scope = "music"              # music-scoped and full API keys open it
+```
+
+- **Nothing answers until an administrator grants the prefix** (`setPluginApiMount`, Administration → Plugins → Access). Revoking it stops the next request, even one already waiting for a turn; a plugin that changes its prefix needs granting again. Two plugins granted one prefix: the first by id answers.
+- **The prefix can't be one the server serves.** It's lowercase letters, digits and inner `-`, and never `api`, `graphql`, `stream`, `images`, `photos`, a web app page and the rest the host reserves; the load fails otherwise.
+- The mount takes `GET`, `HEAD` and `POST`. A form-encoded `POST` body's fields follow the query's, so a protocol can post what it would put in a URL. The query holds up to 64 KiB, a form up to 1 MiB.
+- **The host checks the key, never the plugin.** One `credential` field with an active key of the right scope binds the call to its user; `handle` gets `auth` as their id, username and whether they administer the server. Otherwise the call is bound to no one and `auth` says why: `missing` (no credential), `unsupported` (only `refused` fields), `conflicting` (the key beside a refused field, or two keys) or `invalid` (unknown, revoked, out of scope, or its client locked out for guessing). Render the protocol's own refusal. The credential and the refused fields never reach the plugin.
+- Only key checks count against the login throttle, each key its own account, so a client guessing keys is locked out without anyone else's key being refused. A refused password isn't a guess and counts nothing.
+- **A call bound to no one may answer only a body of at most 16 KiB.** The plugin's memory is shared with the calls it serves its users, so what it says to no one is kept to a refusal.
+- An answer is a `body` (status 200, 400–404 or 500–503; XML, JSON, JavaScript for JSONP, or text; up to 32 MiB), served `no-store`, or something for the host to send: `media` names a track and how (`original`, `opus`, `aac` or `flac`, a bitrate ceiling, whether it's a download), and the host sends it as stored or remuxed or encoded once into its audio cache, with byte ranges, within the user's transcode limits; `artwork` names a work and a size, and the host sends its artwork, or a track's album's. Either goes only to a caller who can see it; anyone else gets `404`. Bytes never cross the boundary.
+- The host waits ten seconds for an answer, and a mount serves 16 requests at once; more wait their turn until then.
+
+### Music library
+
+`host-music` is the music library as the call's user sees it, filtered as GraphQL filters it, administrators included. It answers only in a call bound to a user (`unavailable` otherwise), and an id the user can't see is `not-found`, as one that doesn't exist is. Ids are NoFlex's: work ids for artists, albums and tracks, library ids for folders.
+
+- **Reads** (`music.read`): `folders`, `artists`, `get-artist`, `get-album`, `get-track`, `albums` (random, newest, highest and most played by the user, played lately, by name, artist or year, starred, by genre), `search` (empty text lists everything), `genres`, `random-tracks`, `tracks-by-genre`, `get-starred`, `similar-tracks` (as the radios pick them), `top-tracks`, `get-artist-info`, `get-album-info`, `get-lyrics`, `playing-now` (only the user's own players), `playlists`, `get-playlist` and `play-queue`.
+- **Writes** (`music.write`), to the user's own state: `star`, `set-rating` (1–5 stars, 0 clears; stored as GraphQL's 0–10), `scrobble` (a listen, or that a player started a track), `create-playlist`, `update-playlist`, `delete-playlist` and `save-play-queue`. A play is a listen, logged and announced as one; a saved queue is one server queue the plugin updates in place, so another device picks it up, and reading it answers the user's latest queue wherever it was made.
+- Lists are at most 500 a call, a queue or playlist change 1,000 tracks.
+
 ## Persistent storage
 
 Import `noflex:plugin/host-storage@0.1.0` alongside your world. `get` reads an entry, `list-entries` pages through a key prefix, and `apply` atomically checks revisions and then writes or deletes entries. A check with no revision requires the key to be absent. Use the returned revisions to protect a read-modify-write, not as ordered versions. Pages are not a point-in-time snapshot.
@@ -371,7 +408,7 @@ A provider exports `provider-operations.handle-operation` and declares `[[provid
 
 ## Grants
 
-What a manifest declares is never permission. An administrator grants each plugin what it may do beyond its own sandbox from Administration → Plugins → Access, or through GraphQL (`Plugin.access`, and `setPluginEventUsers`, `setPluginMediaLibraries`, `setPluginAnalysisLibraries`, `setPluginPhotoPreviewOwners`, `setPluginProviderRoute`, `setPluginPublicRoutes`, `setPluginDurableEvents`):
+What a manifest declares is never permission. An administrator grants each plugin what it may do beyond its own sandbox from Administration → Plugins → Access, or through GraphQL (`Plugin.access`, and `setPluginEventUsers`, `setPluginMediaLibraries`, `setPluginAnalysisLibraries`, `setPluginPhotoPreviewOwners`, `setPluginProviderRoute`, `setPluginPublicRoutes`, `setPluginApiMount`, `setPluginDurableEvents`):
 
 | Grant                                                    | Offered when the manifest declares                  | Names                            |
 | -------------------------------------------------------- | --------------------------------------------------- | -------------------------------- |
@@ -381,6 +418,7 @@ What a manifest declares is never permission. An administrator grants each plugi
 | [Analysis](#media-analysis)                              | `[[analysis]]` claims                               | libraries                        |
 | [Providers](#providers)                                  | `providers.call`                                    | providers per contract, in order |
 | [Public routes](#http-routes)                            | `[[routes]]` with `public = true`, per-user or not  | route keys                       |
+| [API mount](#api-mounts)                                 | `[api_mount]`                                       | its prefix                       |
 | [Durable events](CONFIGURATION.md#durable-plugin-events) | a consumed `scan-completed` or `media-file-changed` | topics                           |
 
 - A grant is refused for anything the manifest doesn't declare, and a Photos library is never granted.

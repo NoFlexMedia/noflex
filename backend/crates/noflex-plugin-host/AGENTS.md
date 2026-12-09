@@ -39,6 +39,12 @@ The Wasmtime runtime that loads, dispatches and audits plugins, and the services
 - **A per-user route answers only at its user's URL** (`PluginRegistry::webhook_route`, served by `noflex-server/src/plugin_routes.rs`), binding the token's user as a protected route binds its caller. The token is checked against its hash in constant time (`noflex_auth::webhook_for_token`) and is never logged or handed to the guest.
 - **A revoked public-route grant deletes its routes' URLs** in the same write (`set_plugin_grant`), so granting it again wakes none of them.
 
+## API mounts
+
+- **The host checks a mount's API key, never the plugin** (`noflex-server/src/api_mounts.rs`): `api-mount.handle` runs bound to the key's user, or to no one with an `AuthFailure`. The credential and the `[api_mount] refused` fields never reach the guest.
+- **A mount answers no one with only a short body** (`api_mount::checked`, `MAX_UNBOUND_BODY_BYTES`): it holds users' music state, so `per_user_authority` counts `music.read` and `music.write`, and a refusal is all an unbound call may carry out of its shared memory.
+- **`host-music` reads and writes through `MusicService`** (`src/music.rs`, served by `noflex_graphql::MusicApi`), always for the call's principal; the import only checks the declaration, the binding and the generation.
+
 ## Settings and secrets
 
 - **Admin-set settings win over `config.toml` and the secret files.** The registry rebuilds a plugin's config on every load (`config_for`), and `update_settings` reloads the plugin.

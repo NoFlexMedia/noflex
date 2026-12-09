@@ -19,6 +19,12 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 - **An audio session is one progressive file, never HLS** (`startPlaybackSession(audio:)` on a file with no video, `start_audio`): the file itself from `/stream/{id}/file`, or a remux or encode `AudioCache` (`src/stream/audio.rs`) starts making at session start, whoever fetches it, named `{media}-{hash}.{ext}` by what shapes its bytes and served from `/stream/{id}/audio/{name}` under an `audio:{id}` token. A file still being written is followed for a request from byte 0; any other range waits until it's whole, and an M4A is only served whole, as `+faststart` rewrites it.
 - **Audio sessions leave room for a queue**: a remux or encode isn't counted against `maxConcurrentTranscodes` (only `0` refuses it), and a session is `queued` until its first progress report, kept `QUEUED_AUDIO_IDLE` and left out of `activeStreams` and the playing count, so a player can start its next tracks' sessions ahead.
 
+## API mounts
+
+- **`api_mounts::route` sits in front of every route** and takes a request only when its first segment is a granted mount's prefix. `ApiMountSpec::check` refuses the server's own: a new top-level route here or page in `web/src/routes/` adds its segment to `RESERVED_PREFIXES` (`noflex-plugin-host/src/api_mount.rs`).
+- **Only a key check counts against `LoginThrottle`**, each key its own account (`check_key`), and the throttle is the one GraphQL's sign-ins use: a guessing client is locked out, and a legacy app resending a password locks out no one.
+- **A mount's track or artwork is sent here, never through the plugin**: `AudioCache` or `serve_media_file` with ranges, held to the user's restrictions, or `images::serve_image`, after the same access checks as the byte routes.
+
 ## Images and frame grabs
 
 - **Artwork is JPEG, never AVIF**: older webOS engines, some Android TV WebViews, and Cast lack reliable AVIF decoding. A resize keeps its source's format (`src/images.rs`).

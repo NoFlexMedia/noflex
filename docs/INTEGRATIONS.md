@@ -1,6 +1,6 @@
-# Requests, problem reports, discovery, skip markers and books
+# Requests, problem reports, discovery, skip markers, books and music apps
 
-How an administrator sets up the integrations that reach outside the library: browsing and requesting titles NoFlex doesn't have, handing requests to Sonarr, Radarr or Seerr, working through viewers' reports of problems, timing intros and credits with TheIntroDB, and describing ebooks and audiobooks. Each one is a plugin ([`PLUGINS.md`](PLUGINS.md)); this page is about running them.
+How an administrator sets up the integrations that reach outside the library: browsing and requesting titles NoFlex doesn't have, handing requests to Sonarr, Radarr or Seerr, working through viewers' reports of problems, timing intros and credits with TheIntroDB, describing ebooks and audiobooks, and letting Subsonic music apps play the music library. Each one is a plugin ([`PLUGINS.md`](PLUGINS.md)); this page is about running them.
 
 ## Discovery
 
@@ -153,3 +153,24 @@ An **Audiobooks** library holds recordings (M4B, M4A, MP3, FLAC, Ogg, Opus, AAC,
 A provider's match wins a book whole, in the order above for each kind. Then the providers that fill in (all of these but MusicBrainz and Apple Books) are asked, by the book's ids, for what the match left empty: a series and its place in it from Wikidata or ISFDB when the matching catalogue has none, a description from Google Books, chapters from Audnexus when another provider matched the recording. Administration → Background tasks shows it as **Filling in details**, and the book credits each provider that added something.
 
 A provider's chapters replace a recording's only when they were timed for a recording of the same length (allowing for a publisher's brand intro and outro, which shift them), and never chapters an administrator set by hand from the edition's admin sheet.
+
+## Music apps (OpenSubsonic)
+
+Most third-party music apps speak Subsonic: Symfonium, Amperfy, Feishin, Supersonic, play:Sub, Tempo, DSub and many more. The OpenSubsonic plugin (`opensubsonic`) serves that API from your music library at `/rest/`, so those apps can browse, search, stream and download it, star and rate, keep playlists, and pick up a queue saved on another device.
+
+**Apps sign in with an API key, never a password.** The plugin speaks OpenSubsonic's API key sign-in only, so an app must support it (look for "API key" in its server settings). An app that can only send a username and password, or a token made from one, is refused with a message saying to use a key, and a password typed into it never reaches the server's sign-in.
+
+To set it up:
+
+1. **Load the plugin.** It ships with the server. On NixOS it's off by default: set `services.noflex.plugins.opensubsonic.enable = true`.
+2. **Grant its mount.** In Administration → Plugins, open OpenSubsonic's **Access** and turn on **Serve it** under *Apps outside NoFlex*. Until you do, `/rest/` answers nothing.
+3. **Make a key for the app.** Each person, in their account under Devices → API keys, makes a key, choosing **Music apps only** under *Opens*. A music key opens the Subsonic API and nothing else: it can't reach the rest of NoFlex. The key is shown once; copy it into the app. A full-access key works too, but a music key is the one to hand an app.
+4. **In the app**, enter the server's address (the one you open NoFlex at, without `/rest`) and the API key. Leave the username and password empty.
+
+What the app sees is what that person sees in NoFlex: only the libraries they're allowed, with their own stars, ratings, plays and playlists. Plays count as plays everywhere, and a scrobbling plugin hears of them. Revoking the key in Devices signs the app out at once; the list shows when each key was last used.
+
+Things to know:
+
+- **Formats.** A track plays as stored unless the app asks for less. An app asking for Opus gets Opus, for AAC or MP3 gets AAC (the server makes no MP3), and a bitrate limit encodes AAC at it. Encodes are made once and kept in the audio cache, so seeking in them is free. An administrator's quality limits for that person hold here too.
+- **Guessing keys** locks the guessing device out for a while, as wrong passwords do; other devices aren't affected.
+- Starting an encode partway into a track (OpenSubsonic's `transcodeOffset`), playback on the server itself ("jukebox"), podcasts, internet radio, shares and managing users aren't offered.

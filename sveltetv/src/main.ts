@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Config, createRenderer, loadFonts, useFocusManager } from "svelte-tv-native";
+import { activeElement, Config, createRenderer, loadFonts, useFocusManager } from "svelte-tv-native";
 import { PackagedWebPlatform } from "svelte-tv-native/packaged";
 import { player } from "$lib/playback.svelte.js";
 import { start } from "$lib/session.svelte.js";
@@ -23,6 +23,8 @@ const keys = {
   Stop: ["MediaStop", "Stop", 413],
   FastForward: ["MediaFastForward", "FastForward", 417],
   Rewind: ["MediaRewind", "Rewind", 412],
+  Next: ["MediaTrackNext", 176, ...(webos ? [425] : tizen ? [10233] : [])],
+  Previous: ["MediaTrackPrevious", 177, ...(webos ? [424] : tizen ? [10232] : [])],
   Menu: ["ContextMenu", "Info", 93, 457],
 };
 
@@ -80,6 +82,8 @@ async function mount() {
       return () => cancelAnimationFrame(frame);
     };
     scene.render(App, { originX, originY, afterSceneDraw });
+    // The focused node's path, for driving a dev build headlessly; builds leave it out.
+    if (__DEV__) Object.assign(window, { __focus: () => { const path: string[] = []; for (let node = activeElement(); node; node = node.parent) path.push(node.id ?? node.constructor.name); return path.join(" < "); } });
     void start();
   } catch (error) {
     stopKeys();

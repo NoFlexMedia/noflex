@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { describe, expect, it } from "vitest";
+import { exoTrim } from "./exoTrim.js";
+import { currentLine } from "./lyrics.js";
+import { parseSettings, DEFAULTS } from "./settings.svelte.js";
+import { snapshotOf } from "./queue.js";
+
+describe("lyrics", () => {
+  const lines = [{ startMs: 1000, text: "a" }, { startMs: 4000, text: "b" }, { startMs: null, text: "" }, { startMs: 9000, text: "c" }];
+  it("are on the last line that has started", () => {
+    expect(currentLine(lines, 0)).toBe(-1);
+    expect(currentLine(lines, 1000)).toBe(0);
+    expect(currentLine(lines, 8999)).toBe(1);
+    expect(currentLine(lines, 20_000)).toBe(3);
+  });
+});
+
+describe("music settings", () => {
+  it("fall back to their defaults when missing or damaged", () => {
+    expect(parseSettings(null)).toEqual(DEFAULTS);
+    expect(parseSettings("{not json")).toEqual(DEFAULTS);
+  });
+  it("keep values in range", () => {
+    const parsed = parseSettings(JSON.stringify({ quality: "LOW", maxOverlapMs: 99_000, leveling: "loud", volume: 2, sweetFades: false }));
+    expect(parsed).toMatchObject({ quality: "LOW", maxOverlapMs: 12_000, leveling: "auto", volume: 1, sweetFades: false });
+  });
+});
+
+describe("a play queue", () => {
+  it("is kept in play order whatever order the items come in", () => {
+    const snapshot = snapshotOf({ id: "q", title: "Album", shuffle: false, repeat: "OFF", autoplay: true, radio: false, dj: null, version: 3, length: 2, currentItemId: 7, positionMs: 1200,
+      items: [{ itemId: 9, index: 1, origin: "SOURCE", track: { id: "b" } }, { itemId: 7, index: 0, origin: "SOURCE", track: { id: "a" } }] });
+    expect(snapshot.items.map((item) => item.itemId)).toEqual([7, 9]);
+    expect(snapshot.info).toMatchObject({ id: "q", version: 3, autoplay: true });
+    expect(snapshot.currentItemId).toBe(7);
+  });
+});
+
+describe("ExoPlayer's trimming", () => {
+  it("leaves lossless files as they are", () => {
+    expect(exoTrim({ container: "FLAC", codec: "FLAC", encoderDelaySamples: 0, paddingSamples: 0 })).toBeNull();
+  });
+  it("takes the delivery's delay and padding for lossy files", () => {
+    expect(exoTrim({ container: "MP3", codec: "MP3", encoderDelaySamples: 1105, paddingSamples: 700 })).toEqual({ delay: 1105, padding: 700 });
+  });
+});

@@ -79,6 +79,28 @@ describe("documents", () => {
       HeroWork: CachePolicy.CacheOrNetwork,
       DiscoverBrowseBy: CachePolicy.CacheOrNetwork,
       DiscoverChoices: CachePolicy.CacheOrNetwork,
+      // Music: what a queue and a track's file say now, else what pages draw from the cache first.
+      MyPlayQueues: CachePolicy.NetworkOnly,
+      PlayQueue: CachePolicy.NetworkOnly,
+      TrackFiles: CachePolicy.NetworkOnly,
+      MusicTrackSearch: CachePolicy.NetworkOnly,
+      MusicHome: CachePolicy.CacheAndNetwork,
+      MusicRadioChoices: CachePolicy.CacheAndNetwork,
+      MusicArtists: CachePolicy.CacheAndNetwork,
+      MusicAlbums: CachePolicy.CacheAndNetwork,
+      MusicTracks: CachePolicy.CacheAndNetwork,
+      MusicAlbumPage: CachePolicy.CacheAndNetwork,
+      MusicAlbumTracks: CachePolicy.CacheAndNetwork,
+      MusicArtistPage: CachePolicy.CacheAndNetwork,
+      MusicArtistAlbums: CachePolicy.CacheAndNetwork,
+      MusicPlaylists: CachePolicy.CacheAndNetwork,
+      MusicPlaylist: CachePolicy.CacheAndNetwork,
+      MusicAlbumsById: CachePolicy.CacheOrNetwork,
+      MusicTrackFormat: CachePolicy.CacheOrNetwork,
+      TrackEditions: CachePolicy.CacheOrNetwork,
+      TrackTags: CachePolicy.CacheOrNetwork,
+      MusicTransition: CachePolicy.CacheOrNetwork,
+      TrackLyrics: CachePolicy.CacheOrNetwork,
     });
   });
 });

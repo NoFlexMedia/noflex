@@ -36,7 +36,7 @@ describe("registerTizenKeys", () => {
 
     registerTizenKeys();
 
-    expect(registerKey.mock.calls.flat()).toEqual(["MediaPlay", "Info", "MediaPause", "MediaFastForward", "MediaTrackNext"]);
+    expect(registerKey.mock.calls.flat()).toEqual(["MediaPlay", "Info", "MediaPause", "MediaFastForward", "MediaTrackNext", "MediaTrackPrevious"]);
   });
 
   it("falls back to single-key calls when the batch is rejected asynchronously", async () => {

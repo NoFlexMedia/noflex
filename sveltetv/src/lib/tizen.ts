@@ -12,7 +12,7 @@ export interface Tizen {
 }
 
 const optionalKeys = new Set([
-  "MediaPlay", "MediaPause", "MediaPlayPause", "MediaStop", "MediaFastForward", "MediaRewind", "MediaTrackNext", "Info",
+  "MediaPlay", "MediaPause", "MediaPlayPause", "MediaStop", "MediaFastForward", "MediaRewind", "MediaTrackNext", "MediaTrackPrevious", "Info",
 ]);
 
 export function registerTizenKeys(): void {

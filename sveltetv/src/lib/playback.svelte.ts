@@ -16,6 +16,7 @@ import type { Edition, PlaybackSession, SubtitleTrack, Work } from "$lib/types.j
 import { toast } from "$lib/ui.svelte.js";
 import { userDataOf } from "$lib/watch.svelte.js";
 import { listen, stop as stopListening } from "$lib/audiobook.svelte.js";
+import { isMusic } from "$lib/music/types.js";
 
 export interface Playback extends PlaybackSession {
   workId: string | null;
@@ -130,6 +131,8 @@ export interface PlayOptions { editionId?: string; mediaFileId?: string; audioSt
 export async function playWork(work: Work, options: PlayOptions = {}): Promise<boolean> {
   // A book plays its parts as one, in its own player.
   if (work.kind === "AUDIO_BOOK") return listen(work, { editionId: options.editionId, positionMs: options.positionMs, fromStart: options.fromStart });
+  // Tracks, albums and artists play through the music player's queue, never this one.
+  if (isMusic(work)) return import("$lib/music/engine.svelte.js").then((engine) => engine.playWork(work));
   if (player.preparing) return false;
   stopListening();
   const opening = beginPlayback();

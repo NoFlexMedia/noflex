@@ -46,6 +46,9 @@ subscription DeviceCommands($device: ID!) {
     editionId
     mediaFileId
     positionMs
+    queueId
+    queueItemId
+    volume
   }
 }
 

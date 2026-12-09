@@ -10,6 +10,9 @@
   import Player from "$components/player/Player.svelte";
   import AudiobookPlayer from "$components/player/AudiobookPlayer.svelte";
   import { audiobook, stop as stopListening } from "$lib/audiobook.svelte.js";
+  import NowPlaying from "$components/music/NowPlaying.svelte";
+  import { applySettings as applyMusicSettings, music, next as nextTrack, previous as previousTrack, stopMusic, toggle as toggleMusic } from "$lib/music/engine.svelte.js";
+  import { musicSettings } from "$lib/music/settings.svelte.js";
   import Toaster from "$components/Toaster.svelte";
   import WorkMenu from "$components/WorkMenu.svelte";
   import Connect from "$pages/Connect.svelte";
@@ -31,6 +34,7 @@
   import Watchlist from "$pages/discover/Watchlist.svelte";
   import BookSeries from "$pages/books/BookSeries.svelte";
   import LibraryPerson from "$pages/books/LibraryPerson.svelte";
+  import Playlist from "$pages/music/Playlist.svelte";
   import ActionSheet from "$components/ActionSheet.svelte";
   import NotificationsSheet from "$components/NotificationsSheet.svelte";
   import ReportSheet from "$components/ReportSheet.svelte";
@@ -62,6 +66,26 @@
   });
   // A book started over a film takes its place; a film over a book stops the book first.
   $effect(() => { if (audiobook.current && player.current) closePlayer(); });
+  // Music gives way to a film or a book; starting music ends them itself.
+  $effect(() => { if ((player.current || audiobook.current) && music.current) stopMusic(); });
+  $effect(() => { if (!music.current) music.expanded = false; });
+  $effect(() => {
+    musicSettings.load(app.phase === "app" ? app.viewer?.id : undefined);
+    applyMusicSettings();
+  });
+
+  /** The remote's media keys steer music wherever the listener is, as long as nothing else is playing. */
+  /** @param {KeyboardEvent} event @param {string} [key] */
+  function musicKeys(event, key) {
+    if (!music.current || player.current || audiobook.current) return false;
+    switch (key) {
+      case "PlayPause": case "Play": case "Pause": if (!event.repeat) toggleMusic(); return true;
+      case "Next": case "FastForward": nextTrack(); return true;
+      case "Previous": case "Rewind": previousTrack(); return true;
+      case "Stop": stopMusic(); return true;
+      default: return false;
+    }
+  }
   $effect(() => {
     const preference = matchMedia('(prefers-reduced-motion: reduce)');
     const changed = () => {
@@ -90,6 +114,7 @@
     { path: "watchlist", component: Watchlist },
     { path: "book-series/:id", component: BookSeries },
     { path: "people/:id", component: LibraryPerson },
+    { path: "playlists/:id", component: Playlist },
   ] }];
 
   startSetUpReceiver();
@@ -102,7 +127,7 @@
     let current = true;
     void loadReporting(() => current);
     const stop = followViewer();
-    return () => { current = false; stop(); closeNotifications(); stopListening(); };
+    return () => { current = false; stop(); closeNotifications(); stopListening(); stopMusic(); };
   });
 
   $effect(() => {
@@ -117,7 +142,7 @@
 
 <View x={originX} y={originY} width={SCREEN.width} height={SCREEN.height}
   ref={(node) => { posters.root = node; }}
-  onBack={() => { host.exit?.(); return true; }}>
+  onBack={() => { host.exit?.(); return true; }} onKeyPress={musicKeys}>
   <View width={SCREEN.width} height={SCREEN.height} alpha={player.current || audiobook.current ? 0 : 1}
     transition={Config.animationsEnabled && player.current ? { alpha: theater.dim } : undefined}>
     <Backdrop src={backdrop} dim={backdropDim} paused={posters.busy} />
@@ -170,6 +195,8 @@
     <Player />
   {:else if audiobook.current}
     <AudiobookPlayer />
+  {:else if music.expanded && music.current && app.phase === "app"}
+    <NowPlaying onClose={() => { music.expanded = false; }} />
   {/if}
   <View width={SCREEN.width} height={SCREEN.height} zIndex={130} color={color.black}
     alpha={player.veiled ? 1 : 0} skipFocus

@@ -1,0 +1,190 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<script lang="ts">
+  import { onDestroy } from "svelte";
+  import { isElementNode, View } from "svelte-tv-native";
+  import { FocusScope, Row } from "svelte-tv-native/primitives";
+  import { timecode } from "$format";
+  import { showActions } from "$lib/actionSheet.svelte.js";
+  import { host } from "$lib/host.js";
+  import { sized } from "$lib/images.js";
+  import { coverOf, cycleRepeat, music, next, previous, seek, setAutoplay, setDj, setShuffle, stopMusic, toggle } from "$lib/music/engine.svelte.js";
+  import { GUEST_DJS } from "$lib/music/types.js";
+  import { openWorkMenu } from "$lib/workMenu.svelte.js";
+  import Icon from "$components/Icon.svelte";
+  import ScriptText from "$components/ScriptText.svelte";
+  import Timeline from "$components/player/Timeline.svelte";
+  import TransportButton, { TRANSPORT_HEIGHT } from "$components/player/TransportButton.svelte";
+  import { color, duration, ease, GUTTER, radius, richMotion, SCREEN, type, weight } from "$theme";
+  import LyricsPane from "./LyricsPane.svelte";
+  import QueuePane from "./QueuePane.svelte";
+
+  /**
+   * Now playing, ten feet away (DESIGN.md Music): the art large over its
+   * blurred copy, title, artist and album, the progress with elapsed and
+   * remaining time, and shuffle, previous, play, next and repeat, play the
+   * largest. Lyrics and the queue open in a pane beside the art. Autoplay and
+   * the guest DJ sit with them, and the output line says what's really playing.
+   *
+   * Left alone while playing, the controls fade; after a minute the art and
+   * words dim and drift slowly about the screen, so nothing stays lit in one
+   * place on a panel that burns in. Any key brings everything back.
+   */
+  let { onClose }: { onClose: () => void } = $props();
+  const track = $derived(music.current?.track ?? null);
+  const cover = $derived(coverOf(track));
+  let pane = $state<"queue" | "lyrics" | null>(null);
+  let controls: import("svelte-tv-native").ElementNode | undefined;
+  let root = $state.raw<import("svelte-tv-native").ElementNode>();
+  let paneNode: import("svelte-tv-native").ElementNode | undefined;
+
+  // Pane closed: the art and words side by side. Open: art and words to the left, the pane to the right.
+  const wide = $derived(!pane);
+  const ART = $derived(wide ? 640 : 440);
+  const ART_X = GUTTER + 96;
+  const ART_Y = $derived(wide ? 150 : 110);
+  const INFO_X = $derived(wide ? ART_X + 640 + 96 : ART_X);
+  const INFO_Y = $derived(wide ? 150 : ART_Y + 440 + 40);
+  const INFO_WIDTH = $derived(wide ? SCREEN.width - INFO_X - GUTTER - 40 : 820);
+  const PANE_X = ART_X + 820 + 96;
+  const PANE_WIDTH = SCREEN.width - PANE_X - GUTTER;
+  const BAR_Y = $derived(wide ? 640 : INFO_Y + 260);
+  const ROW_Y = $derived(wide ? 760 : INFO_Y + 360);
+
+  const fraction = $derived(music.durationMs ? Math.min(1, music.positionMs / music.durationMs) : 0);
+  const status = $derived(music.waiting ? "LOADING…" : music.playing ? "NOW PLAYING" : "PAUSED");
+  const djLabel = $derived(GUEST_DJS.find((dj) => dj.value === music.queue?.dj)?.label);
+
+  // ---- idle: controls fade, then the screen drifts and dims ------------------------
+  const CONTROLS_IDLE_MS = 8_000;
+  const DRIFT_IDLE_MS = 60_000;
+  const DRIFT_MS = 24_000;
+  let quietSince = $state(Date.now());
+  let now = $state(Date.now());
+  const clock = setInterval(() => { now = Date.now(); }, 1000);
+  const controlsHidden = $derived(music.playing && now - quietSince > CONTROLS_IDLE_MS);
+  const drifting = $derived(music.playing && now - quietSince > DRIFT_IDLE_MS);
+  let drift = $state({ x: 0, y: 0 });
+  $effect(() => {
+    if (!drifting) { drift = { x: 0, y: 0 }; return; }
+    const move = () => { drift = { x: Math.round((Math.random() - 0.5) * 260), y: Math.round((Math.random() - 0.5) * 160) }; };
+    move();
+    const timer = setInterval(move, DRIFT_MS);
+    return () => clearInterval(timer);
+  });
+  const slow = { x: { duration: DRIFT_MS, easing: ease.inOut }, y: { duration: DRIFT_MS, easing: ease.inOut }, alpha: { duration: duration.slow * 4, easing: ease.inOut } };
+  const fade = { alpha: { duration: duration.slow, easing: ease.out } };
+  /** Any key wakes it; the first only wakes it when the controls were hidden. */
+  function wake(): boolean {
+    const hidden = controlsHidden;
+    quietSince = Date.now();
+    now = quietSince;
+    return hidden;
+  }
+  // The screen stays on while music plays here and the drift keeps it safe; paused, the system's screensaver may come.
+  $effect(() => { host.keepAwake?.(music.playing); });
+  onDestroy(() => { clearInterval(clock); host.keepAwake?.(false); });
+
+  function mediaKey(event: KeyboardEvent, key?: string): boolean {
+    switch (key) {
+      case "PlayPause": case "Play": case "Pause": if (!event.repeat) toggle(); return true;
+      case "Stop": stopMusic(); return true;
+      case "FastForward": seek(music.positionMs + 10_000); return true;
+      case "Rewind": seek(music.positionMs - 10_000); return true;
+      case "Next": next(); return true;
+      case "Previous": previous(); return true;
+      default: return false;
+    }
+  }
+
+  function djMenu() {
+    const current = music.queue?.dj ?? null;
+    showActions({
+      title: "Guest DJ", subtitle: "Someone to steer the queue as it goes",
+      value: current ?? "off",
+      choices: [{ value: "off", label: "Off", on: !current }, ...GUEST_DJS.map((dj) => ({ value: dj.value, label: dj.label, hint: dj.detail, on: dj.value === current }))],
+      pick: (value) => setDj(value === "off" ? null : value as never),
+    });
+  }
+
+  const repeatIcon = $derived(music.queue?.repeat === "ONE" ? "repeat-once" : "repeat");
+  const repeatLabel = $derived(music.queue?.repeat === "ALL" ? "Repeat all" : music.queue?.repeat === "ONE" ? "Repeat one" : "Repeat");
+</script>
+
+<FocusScope bind:ref={root} width={SCREEN.width} height={SCREEN.height} zIndex={115}
+  onDismiss={() => { if (pane) { pane = null; return; } onClose(); }}
+  onCaptureKey={() => wake()}
+  onKeyPress={mediaKey}
+  initialFocus={() => controls?.children.filter(isElementNode).find((child) => child.id === "music-play") ?? controls}>
+  <view width={SCREEN.width} height={SCREEN.height} color={color.bg} skipFocus />
+  {#if cover}
+    {#key cover}
+      <view width={SCREEN.width} height={SCREEN.height} src={sized(cover, 32, 18)} alpha={drifting ? 0.12 : 0.28} skipFocus
+        transition={richMotion() ? fade : undefined} />
+    {/key}
+  {/if}
+  <View x={drift.x} y={drift.y} width={SCREEN.width} height={SCREEN.height} alpha={drifting ? 0.55 : 1}
+    transition={richMotion() ? slow : undefined} skipFocus>
+    <!-- Changing tracks crossfades the art and words, never a slide. -->
+    {#key track?.id}
+      <View x={ART_X} y={ART_Y} width={ART} height={ART} borderRadius={radius.l} color={color.surface2} skipFocus
+        alpha={1} transition={richMotion() ? { alpha: fade.alpha, width: { duration: duration.base, easing: ease.out }, height: { duration: duration.base, easing: ease.out } } : undefined}>
+        {#if cover}
+          <view width={ART} height={ART} borderRadius={radius.l} src={sized(cover, 640, 640)} />
+        {:else}
+          <Icon name="music-notes" size={140} x={(ART - 140) / 2} y={(ART - 140) / 2} color={color.text3} />
+        {/if}
+      </View>
+    {/key}
+    <view x={INFO_X} y={INFO_Y} width={INFO_WIDTH} height={wide ? 420 : 240} display="flex" flexDirection="column" gap={wide ? 14 : 8} skipFocus>
+      <text fontSize={22} fontWeight={weight.semibold} letterSpacing={3} color={color.text3}>{status}</text>
+      {#if track}
+        <ScriptText width={INFO_WIDTH} text={track.title} alternatives={[track.originalTitle]} maxLines={wide ? 2 : 1}
+          lineHeight={wide ? 80 : 64} fontSize={wide ? 68 : 52} fontWeight={weight.bold} />
+        <ScriptText width={INFO_WIDTH} text={track.musicTrack?.artistCredit ?? ""} fontSize={type.lead} color={color.text2} />
+        <ScriptText width={INFO_WIDTH} text={music.queue?.title ?? ""} fontSize={type.caption} color={color.text3} />
+      {/if}
+    </view>
+    <View x={INFO_X} y={BAR_Y} width={INFO_WIDTH} height={100} alpha={drifting ? 0 : 1} transition={richMotion() ? fade : undefined} skipFocus>
+      <Timeline x={0} y={0} width={INFO_WIDTH} played={fraction} buffered={fraction} marks={[]} zones={[]} active={false} seekBubble={{ phase: "idle", label: "" }} />
+      <text y={36} fontSize={type.caption} fontWeight={weight.semibold}>{timecode(music.positionMs)}</text>
+      <text x={INFO_WIDTH - 300} y={36} width={300} contain="width" textAlign="right" fontSize={type.caption} color={color.text2}>
+        {music.durationMs ? `−${timecode(Math.max(0, music.durationMs - music.positionMs))}` : ""}
+      </text>
+      {#if music.output}
+        <text y={76} width={INFO_WIDTH} contain="width" maxLines={1} fontSize={22} color={music.fading ? color.accent : color.text3}>{music.output}</text>
+      {/if}
+    </View>
+  </View>
+  <View x={INFO_X - 6} y={ROW_Y} width={INFO_WIDTH + 12} height={TRANSPORT_HEIGHT + 80} alpha={controlsHidden ? 0 : 1}
+    transition={richMotion() ? fade : undefined} forwardFocus={0}
+    onRight={() => { if (!pane || !paneNode) return false; paneNode.setFocus(); return true; }}>
+    <Row ref={(node) => { controls = node; }} x={6} width={INFO_WIDTH} height={TRANSPORT_HEIGHT} gap={wide ? 16 : 8} scroll="none" selected={2}>
+      <TransportButton id="music-shuffle" icon="shuffle" label="Shuffle" on={!!music.queue?.shuffle} onPress={() => setShuffle(!music.queue?.shuffle)} />
+      <TransportButton id="music-previous" icon="skip-back" label="Previous" onPress={previous} />
+      <TransportButton id="music-play" icon={music.playing ? "pause" : "play"} label={music.playing ? "Pause" : "Play"} primary onPress={toggle} />
+      <TransportButton id="music-next" icon="skip-forward" label="Next" onPress={next} />
+      <TransportButton id="music-repeat" icon={repeatIcon} label={repeatLabel} on={music.queue?.repeat !== "OFF"} onPress={cycleRepeat} />
+      <TransportButton id="music-lyrics" icon="microphone-stage" label="Lyrics" open={pane === "lyrics"} on={pane === "lyrics"}
+        onPress={() => { pane = pane === "lyrics" ? null : "lyrics"; }} />
+      <TransportButton id="music-queue" icon="queue" label="Queue" open={pane === "queue"} on={pane === "queue"}
+        onPress={() => { pane = pane === "queue" ? null : "queue"; }} />
+      <TransportButton id="music-autoplay" icon="infinity" label={music.queue?.autoplay ? "Autoplay on" : "Autoplay off"} announce="Autoplay"
+        on={!!music.queue?.autoplay} onPress={() => setAutoplay(!music.queue?.autoplay)} />
+      <TransportButton id="music-dj" icon="vinyl-record" label={djLabel ? `DJ: ${djLabel}` : "Guest DJ"} announce="Guest DJ" on={!!djLabel} onPress={djMenu} />
+      <TransportButton id="music-more" icon="dots-three" label="More" onPress={() => { if (track) openWorkMenu(track as never); }} />
+    </Row>
+  </View>
+  {#if pane}
+    <view ref={(node) => { paneNode = node; }} x={PANE_X} y={96} width={PANE_WIDTH} height={SCREEN.height - 160} forwardFocus={1}
+      onLeft={() => { controls?.setFocus(); return true; }}>
+      <text fontSize={type.lead} fontWeight={weight.semibold} color={color.text2}>{pane === "queue" ? "Queue" : "Lyrics"}</text>
+      <view y={72} width={PANE_WIDTH} height={SCREEN.height - 240} forwardFocus={0}>
+        {#if pane === "queue"}
+          <QueuePane width={PANE_WIDTH} height={SCREEN.height - 240} />
+        {:else}
+          <LyricsPane width={PANE_WIDTH} height={SCREEN.height - 240} />
+        {/if}
+      </view>
+    </view>
+  {/if}
+</FocusScope>

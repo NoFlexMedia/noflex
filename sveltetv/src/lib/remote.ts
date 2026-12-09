@@ -3,12 +3,15 @@
 // NoFlex Connect from the receiving side: this TV listens for commands from the
 // viewer's other devices and tells the server what it's playing, which is also how
 // it stays listed as there. The player hands over its transport while it's open, so
-// a command steers it as the remote does.
+// a command steers it as the remote does. Music takes a whole play queue
+// (`LOAD_QUEUE`), is stepped through it (`NEXT`, `PREVIOUS`, `SKIP_TO`) and set
+// louder or softer (`SET_VOLUME`), and says which queue, item and volume it's at.
 
 import { DEVICE_COMMANDS, REPORT_DEVICE_STATE } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.svelte.js";
 import { canSubscribe, subscribe } from "$lib/live.js";
-import { playWork } from "$lib/playback.svelte.js";
+import { closePlayer, playWork } from "$lib/playback.svelte.js";
+import { deviceState as musicState, loadQueue, music, next, pause as pauseMusic, playItem, previous, resume as resumeMusic, seek as seekMusic, setVolume, stopMusic } from "$lib/music/engine.svelte.js";
 import { thisDeviceId } from "$lib/session.svelte.js";
 import type { Work } from "$lib/types.js";
 
@@ -17,7 +20,7 @@ const REPORT_MS = 5000;
 
 type PlayState = "PLAYING" | "PAUSED" | "BUFFERING";
 
-export interface DeviceState { workId: string; state: PlayState; positionMs: number; durationMs: number | null }
+export interface DeviceState { workId: string; state: PlayState; positionMs: number; durationMs: number | null; queueId?: string | null; queueItemId?: number | null; volume?: number | null }
 
 /** What the open player lets a command do. */
 export interface Transport {
@@ -31,7 +34,16 @@ export interface Transport {
   state(): DeviceState | null;
 }
 
-interface Command { kind: "LOAD" | "PLAY" | "PAUSE" | "SEEK" | "STOP"; workId: string | null; editionId: string | null; mediaFileId: string | null; positionMs: number | null }
+interface Command {
+  kind: "LOAD" | "LOAD_QUEUE" | "PLAY" | "PAUSE" | "SEEK" | "STOP" | "NEXT" | "PREVIOUS" | "SKIP_TO" | "SET_VOLUME";
+  workId: string | null;
+  editionId: string | null;
+  mediaFileId: string | null;
+  positionMs: number | null;
+  queueId: string | null;
+  queueItemId: number | null;
+  volume: number | null;
+}
 
 let transport: Transport | null = null;
 
@@ -47,7 +59,7 @@ export function setTransport(next: Transport | null): void {
 
 /** What to say now: the title being started until the player has taken it over, else what's playing. */
 function current(): DeviceState | null {
-  const playing = transport?.state() ?? null;
+  const playing = transport?.state() ?? musicState();
   if (loading && playing?.workId === loading.workId) loading = null;
   return loading ?? playing;
 }
@@ -86,14 +98,34 @@ async function load(command: Command): Promise<void> {
   }
 }
 
+/** Play a queue another device handed this TV, from the item and place it says. */
+async function loadMusic(command: Command): Promise<void> {
+  if (!command.queueId) return;
+  await transport?.finish();
+  closePlayer();
+  await loadQueue(command.queueId, command.positionMs, command.queueItemId);
+  reportNow();
+}
+
 function handle(command: Command): void {
+  // Music takes the commands while it's what plays here; the video player otherwise.
+  const listening = !transport && !!music.current;
   switch (command.kind) {
     case "LOAD": void load(command); break;
-    case "PLAY": transport?.play(); break;
-    case "PAUSE": transport?.pause(); break;
-    case "SEEK": if (command.positionMs != null) transport?.seekTo(command.positionMs / 1000); break;
-    case "STOP": transport?.stop(); break;
+    case "LOAD_QUEUE": void loadMusic(command); break;
+    case "PLAY": if (listening) resumeMusic(); else transport?.play(); break;
+    case "PAUSE": if (listening) pauseMusic(); else transport?.pause(); break;
+    case "SEEK":
+      if (command.positionMs == null) break;
+      if (listening) seekMusic(command.positionMs); else transport?.seekTo(command.positionMs / 1000);
+      break;
+    case "STOP": if (listening) stopMusic(); else transport?.stop(); break;
+    case "NEXT": if (listening) next(); break;
+    case "PREVIOUS": if (listening) previous(); break;
+    case "SKIP_TO": if (listening && command.queueItemId != null) playItem(command.queueItemId); break;
+    case "SET_VOLUME": if (command.volume != null && listening) setVolume(command.volume); break;
   }
+  if (listening) setTimeout(reportNow, 300);
 }
 
 let listening = false;

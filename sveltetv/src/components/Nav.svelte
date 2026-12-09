@@ -13,6 +13,7 @@
   import { openNotifications } from "$lib/notifications.svelte.js";
   import { notifications } from "$lib/requests.svelte.js";
   import { app, switchProfile } from "$lib/session.svelte.js";
+  import { music } from "$lib/music/engine.svelte.js";
   import { color, gradient, motion, NAV_FADE, NAV_OPEN_WIDTH, NAV_WIDTH, radius, SCREEN, toward, type, weight } from "$theme";
 
   interface Entry { href: string; label: string; icon: IconName; action?: () => void; badge?: number }
@@ -38,6 +39,8 @@
     showActions({ title: "More", subtitle: "What you’ve hidden from the navigation", choices: hidden.map((destination) => ({ value: destination.href, label: destination.label })), pick: onPick });
   }
   let entries: Entry[] = $derived([
+    // Music playing is always a step away, whatever page is open.
+    ...(music.current ? [{ href: "#now-playing", label: "Now playing", icon: "equalizer" as const, action: () => { music.expanded = true; } }] : []),
     ...destinations().filter((destination) => !destination.hidden).map(({ href, label, icon }) => ({ href, label, icon })),
     ...(hidden.length ? [{ href: "#more", label: "More", icon: "list-bullets" as const, action: more }] : []),
     // Ebooks have no reader here, so a library of only them would lead nowhere.

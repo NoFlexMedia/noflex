@@ -1,0 +1,267 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# A track as a row draws it: number, title, performers, length.
+fragment MusicTrackRow on Work {
+  ...WorkCard
+  musicTrack { artistCredit hasLyrics artists { role artist { id title } } }
+}
+
+# An album as a square card draws it.
+fragment MusicAlbumCard on Work {
+  ...WorkCard
+  musicAlbum { artistCredit albumType compilation originalYear }
+}
+
+# ---- browsing ---------------------------------------------------------------------------
+
+# Music's home: mixes, what was added, what was played. Resume is MyPlayQueues.
+query MusicHome @cache(policy: CacheAndNetwork) {
+  musicMixes { key title subtitle artwork { ...MusicAlbumCard } radio { kind seed value seeds } tracks }
+  recentlyAddedAlbums: works(category: MUSIC, filter: { kinds: [ALBUM] }, sort: DATE_ADDED_DESC, first: 24) { nodes { ...MusicAlbumCard } }
+  recentlyPlayed(first: 60) { nodes { id kind parentId } }
+}
+
+query MusicAlbumsById($ids: [ID!]!) @cache(policy: CacheOrNetwork) {
+  worksById(ids: $ids) { ...MusicAlbumCard }
+}
+
+# What the radio launchers offer: the genres, moods and styles albums carry, and their years.
+query MusicRadioChoices @cache(policy: CacheAndNetwork) {
+  works(category: MUSIC, filter: { kinds: [ALBUM] }, sort: DATE_ADDED_DESC, first: 100) {
+    nodes { id year tags(namespaces: ["genre", "mood", "style"]) { id namespace slug display } }
+  }
+}
+
+query MusicArtists($sort: SortOrder, $after: String) @cache(policy: CacheAndNetwork) {
+  works(category: MUSIC, filter: { kinds: [ARTIST], hasChildren: true }, sort: $sort, first: 48, after: $after) {
+    nodes { ...WorkCard }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+
+query MusicAlbums($sort: SortOrder, $after: String) @cache(policy: CacheAndNetwork) {
+  works(category: MUSIC, filter: { kinds: [ALBUM] }, sort: $sort, first: 48, after: $after) {
+    nodes { ...MusicAlbumCard }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+
+query MusicTracks($sort: SortOrder, $after: String) @cache(policy: CacheAndNetwork) {
+  works(category: MUSIC, filter: { kinds: [TRACK] }, sort: $sort, first: 60, after: $after) {
+    nodes { ...MusicTrackRow }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+
+query MusicAlbumPage($id: ID!) @cache(policy: CacheAndNetwork) {
+  work(id: $id) {
+    ...MusicAlbumCard
+    overview
+    musicAlbum { artistCredit albumType compilation originalYear label catalogNumber }
+    tags(namespaces: ["genre", "style"]) { id namespace display }
+    similar(first: 12) { ...MusicAlbumCard }
+  }
+}
+
+# An album's tracks, a page at a time under the server's complexity budget; the page reads them all.
+query MusicAlbumTracks($id: ID!, $after: String) @cache(policy: CacheAndNetwork) {
+  works(filter: { parentId: $id, recursive: false }, sort: INDEX_ASC, first: 60, after: $after) {
+    nodes { ...MusicTrackRow }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+
+# One track's file, for the album's format badge.
+query MusicTrackFormat($edition: ID!) @cache(policy: CacheOrNetwork) {
+  mediaFiles(editionId: $edition) { id probe }
+}
+
+query MusicArtistPage($id: ID!) @cache(policy: CacheAndNetwork) {
+  work(id: $id) {
+    ...WorkCard
+    overview
+    topTracks(first: 20) { ...MusicTrackRow }
+    appearsOn(first: 24) { ...MusicAlbumCard }
+    similar(first: 16) { ...WorkCard }
+  }
+}
+
+query MusicArtistAlbums($id: ID!) @cache(policy: CacheAndNetwork) {
+  works(filter: { parentId: $id, recursive: false, kinds: [ALBUM] }, sort: YEAR_DESC, first: 60) {
+    nodes { ...MusicAlbumCard }
+  }
+}
+
+query MusicPlaylists @cache(policy: CacheAndNetwork) {
+  playlists(first: 100) {
+    edges {
+      node {
+        id
+        title
+        overview
+        smart
+        updatedAt
+        items(first: 4) { nodes { id work { id kind title images { kind url } } } }
+      }
+    }
+  }
+}
+
+query MusicPlaylist($id: ID!, $after: String) @cache(policy: CacheAndNetwork) {
+  playlist(id: $id) {
+    id
+    title
+    overview
+    smart
+    items(first: 100, after: $after) {
+      nodes { id kind work { ...MusicTrackRow } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+
+# Tracks for the Sonic Adventure's two ends.
+query MusicTrackSearch($text: String!) @cache(policy: NetworkOnly) {
+  search(text: $text, mode: LEXICAL, kinds: [TRACK], first: 12) {
+    edges { node { id work { ...MusicTrackRow } } }
+  }
+}
+
+mutation SetRating($id: ID!, $rating: Float) {
+  setRating(target: { kind: WORK, id: $id }, rating: $rating) { ...UserDataFields rating }
+}
+
+# ---- play queues ------------------------------------------------------------------------
+
+fragment PlayQueueFields on PlayQueue {
+  id
+  title
+  source
+  shuffle
+  repeat
+  autoplay
+  radio
+  dj
+  currentItemId
+  currentIndex
+  positionMs
+  version
+  length
+  updatedAt
+  items(first: 200) { itemId index origin track { ...MusicTrackRow } }
+}
+
+# Resume on Music's home: the viewer's queues, most recently played first.
+query MyPlayQueues @cache(policy: NetworkOnly) {
+  myPlayQueues(first: 12) {
+    id
+    title
+    radio
+    length
+    positionMs
+    currentItemId
+    updatedAt
+    items(first: 8) { itemId track { ...WorkCard } }
+  }
+}
+
+query PlayQueue($id: ID!) @cache(policy: NetworkOnly) {
+  playQueue(id: $id) { ...PlayQueueFields }
+}
+
+subscription PlayQueueUpdates($id: ID!) {
+  playQueue(id: $id) { ...PlayQueueFields }
+}
+
+mutation CreatePlayQueue($source: PlayQueueSourceInput!, $start: ID, $startIndex: Int, $shuffle: Boolean!, $repeat: RepeatMode!, $autoplay: Boolean!) {
+  createPlayQueue(source: $source, startWorkId: $start, startIndex: $startIndex, shuffle: $shuffle, repeat: $repeat, autoplay: $autoplay) { ...PlayQueueFields }
+}
+
+mutation PlayQueueAdd($id: ID!, $source: PlayQueueSourceInput!, $placement: QueuePlacement!) {
+  playQueueAdd(id: $id, source: $source, placement: $placement) { ...PlayQueueFields }
+}
+
+mutation PlayQueueRemove($id: ID!, $items: [Int!]!) {
+  playQueueRemove(id: $id, itemIds: $items) { ...PlayQueueFields }
+}
+
+mutation PlayQueueMove($id: ID!, $item: Int!, $after: Int) {
+  playQueueMove(id: $id, itemId: $item, afterItemId: $after) { ...PlayQueueFields }
+}
+
+mutation PlayQueueClearUpcoming($id: ID!) {
+  playQueueClearUpcoming(id: $id) { ...PlayQueueFields }
+}
+
+mutation PlayQueueSetShuffle($id: ID!, $shuffle: Boolean!) {
+  playQueueSetShuffle(id: $id, shuffle: $shuffle) { ...PlayQueueFields }
+}
+
+mutation PlayQueueSetRepeat($id: ID!, $repeat: RepeatMode!) {
+  playQueueSetRepeat(id: $id, repeat: $repeat) { ...PlayQueueFields }
+}
+
+mutation PlayQueueSetAutoplay($id: ID!, $autoplay: Boolean!) {
+  playQueueSetAutoplay(id: $id, autoplay: $autoplay) { ...PlayQueueFields }
+}
+
+mutation PlayQueueSetDj($id: ID!, $dj: GuestDj) {
+  playQueueSetDj(id: $id, dj: $dj) { ...PlayQueueFields }
+}
+
+# Moving within an item doesn't change the queue, so only where it is comes back.
+mutation PlayQueuePosition($id: ID!, $item: Int!, $position: Int!) {
+  playQueuePosition(id: $id, itemId: $item, positionMs: $position) { id currentItemId currentIndex positionMs version }
+}
+
+# ---- playing a track --------------------------------------------------------------------
+
+query TrackEditions($work: ID!) @cache(policy: CacheOrNetwork) {
+  editions(workId: $work) { id runtimeMs }
+}
+
+# Loudness lands after a scan, so it's read fresh each time a track is lined up.
+query TrackFiles($edition: ID!) @cache(policy: NetworkOnly) {
+  mediaFiles(editionId: $edition) {
+    id
+    editionId
+    loudness { integratedLufs truePeakDb trackGainDb albumGainDb albumTruePeakDb durationMs leadSilenceMs trailSilenceMs }
+  }
+}
+
+query TrackTags($work: ID!) @cache(policy: CacheOrNetwork) {
+  work(id: $work) {
+    id
+    musicTrack { replayGain { trackGainDb trackPeak albumGainDb albumPeak } }
+  }
+}
+
+mutation StartMusicSession($media: ID!, $capabilities: ClientCapabilities!, $audio: AudioPlaybackOptions!) {
+  startPlaybackSession(mediaFileId: $media, capabilities: $capabilities, audio: $audio) {
+    sessionId
+    url
+    audio {
+      url
+      route
+      container
+      codec
+      sampleRate
+      channels
+      bitDepth
+      lossless
+      bitrateBps
+      encoderDelaySamples
+      paddingSamples
+      durationSamples
+      source { codec sampleRate channels bitDepth bitrateBps }
+    }
+  }
+}
+
+query MusicTransition($from: ID!, $to: ID!, $maxOverlap: Int!) @cache(policy: CacheOrNetwork) {
+  musicTransition(from: $from, to: $to, maxOverlapMs: $maxOverlap) { mode outgoingEndMs fadeOutStartMs incomingStartMs fadeInMs overlapMs }
+}
+
+query TrackLyrics($id: ID!) @cache(policy: CacheOrNetwork) {
+  trackLyrics(id: $id) { synced source lines { startMs text } }
+}

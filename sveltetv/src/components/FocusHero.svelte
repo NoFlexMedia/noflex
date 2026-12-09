@@ -21,7 +21,7 @@
 </script>
 
 <script lang="ts">
-  import { View } from "svelte-tv-native";
+  import { View, type ElementNode } from "svelte-tv-native";
   import { runtime, titleCase } from "$format";
   import { resumeMsOf } from "$lib/actions.svelte.js";
   import { endsAtNow } from "$lib/clock.svelte.js";
@@ -42,7 +42,8 @@
    * in it. Details beyond the card's own come once focus rests on it.
    */
   let { work, width }: { work?: Work; width: number } = $props();
-  const DWELL = 220;
+  // After HeroRails' trail: some 220 ms after focus lands.
+  const DWELL = 140;
   // An episode's own title takes a line from its show's logo.
   const MARK = { width: 760, height: 180, episode: 116 };
   const TEXT_WIDTH = $derived(Math.min(1120, width));
@@ -105,27 +106,38 @@
     return directors.length ? `Directed by ${directors.join(" and ")}` : "";
   });
   const overview = $derived(known?.overview ?? shown?.overview ?? "");
+  const rated = $derived(!!shown?.communityRating);
+
+  let column = $state.raw<ElementNode>();
+  let row = $state.raw<ElementNode>();
+  // A part shown or hidden, or the title mark's height, moves what follows: lay the
+  // flexes out again once those props are written. A text that changes size does so itself.
+  $effect(() => {
+    void [episode, rated, parental, ends];
+    row?.updateLayout();
+    column?.updateLayout();
+  });
 </script>
 
 {#if shown && markWork}
-  <View y={HERO_TEXT.top} {width} height={HERO_TEXT.height} display="flex" flexDirection="column" gap={16} skipFocus>
+  <!-- What a card may lack stays mounted, hidden and out of the flex, so moving
+       along a rail changes text and props rather than mounting nodes. -->
+  <View bind:ref={column} y={HERO_TEXT.top} {width} height={HERO_TEXT.height} display="flex" flexDirection="column" gap={16} skipFocus>
     <TitleMark work={markWork} width={Math.min(MARK.width, width)} height={episode ? MARK.episode : MARK.height} />
-    {#if episode}
-      <ScriptText width={TEXT_WIDTH} lineHeight={48} fontSize={type.title} fontWeight={weight.semibold} text={shown.title} />
-    {/if}
-    <View width={width} height={40} display="flex" flexDirection="row" alignItems="center" gap={14}>
-      {#if shown.communityRating}
+    <view width={TEXT_WIDTH} height={48} flexItem={episode} alpha={episode ? 1 : 0} skipFocus>
+      <ScriptText width={TEXT_WIDTH} lineHeight={48} fontSize={type.title} fontWeight={weight.semibold} text={episode ? shown.title : ""} />
+    </view>
+    <view bind:this={row} width={width} height={40} display="flex" flexDirection="row" alignItems="center" gap={14} skipFocus>
+      <view height={40} display="flex" flexDirection="row" alignItems="center" gap={14} flexItem={rated} alpha={rated ? 1 : 0} skipFocus>
         <Icon name="star" size={28} color={color.warning} />
-        <text height={40} lineHeight={40} fontSize={type.caption} fontWeight={weight.semibold} color={color.warning}>{shown.communityRating.toFixed(1)}</text>
-      {/if}
+        <text height={40} lineHeight={40} fontSize={type.caption} fontWeight={weight.semibold} color={color.warning}>{shown.communityRating?.toFixed(1) ?? ""}</text>
+      </view>
       <text height={40} lineHeight={40} fontSize={type.caption} fontWeight={weight.semibold} color={color.text}>{facts}</text>
-      {#if parental}
-        <Chip label={parental} size="regular" shape="square" look="outline" />
-      {/if}
-      {#if ends}
-        <text height={40} lineHeight={40} fontSize={type.caption} fontWeight={weight.semibold} color={color.text2}>{ends}</text>
-      {/if}
-    </View>
+      <view height={40} display="flex" flexDirection="row" alignItems="center" flexItem={!!parental} alpha={parental ? 1 : 0} skipFocus>
+        <Chip label={parental ?? ""} size="regular" shape="square" look="outline" />
+      </view>
+      <text height={40} lineHeight={40} fontSize={type.caption} fontWeight={weight.semibold} color={color.text2} flexItem={!!ends} alpha={ends ? 1 : 0}>{ends}</text>
+    </view>
     <text width={TEXT_WIDTH} height={84} contain="both" maxLines={2} lineHeight={42} fontSize={type.body} color={color.text2}>{overview}</text>
     <text width={TEXT_WIDTH} height={36} lineHeight={36} contain="width" maxLines={1} fontSize={type.caption} color={color.text3}>{people}</text>
   </View>

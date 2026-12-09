@@ -45,6 +45,17 @@
     for (const rail of rails) for (const work of rail.works ?? []) if (work.id === id) return work;
     return focused ?? first;
   });
+  // The hero follows focus a moment behind: a press moves the ring in its own frame,
+  // and keys pressed or held faster than this (Android repeats every 50 ms) pass
+  // cards without describing each.
+  const TRAIL = 80;
+  let trailing = $state.raw<Work>();
+  const described = $derived(trailing ?? hero);
+  $effect(() => {
+    const work = hero;
+    const timer = setTimeout(() => { trailing = work; }, TRAIL);
+    return () => clearTimeout(timer);
+  });
   // Cards set the backdrop once focus rests on them; until one has, the first card's.
   $effect(() => {
     if (alive() && !focused && first) scene?.backdrop(location().key, pickImage(first.images, "backdrop"));
@@ -57,7 +68,7 @@
   }
 </script>
 
-<FocusHero work={hero} width={PAGE_WIDTH - GUTTER} />
+<FocusHero work={described} width={PAGE_WIDTH - GUTTER} />
 <view x={-PAGE_X} y={RAILS_TOP} width={SCREEN.width} height={SCREEN.height - RAILS_TOP} clipping forwardFocus={0}>
   <Column {id} x={PAGE_X} y={RAIL_INSET} width={PAGE_WIDTH} height={SCREEN.height * 3} scroll="always" gap={8} onKeyPress={playKey}>
     {#if top}{@render top()}{/if}

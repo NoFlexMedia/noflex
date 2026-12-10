@@ -152,6 +152,7 @@ fn is_client_route(path: &str) -> bool {
             | "/music/playlists"
             | "/music/tracks"
             | "/music/browse"
+            | "/music/listening"
     ) || has_single_parameter(path, "/browse/")
         || path
             .strip_suffix("/all")

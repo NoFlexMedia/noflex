@@ -4,6 +4,7 @@ fragment UserDataFields on UserData {
   played
   positionMs
   favorite
+  hidden
 }
 
 fragment WorkCard on Work {

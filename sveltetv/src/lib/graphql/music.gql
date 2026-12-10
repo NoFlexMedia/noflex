@@ -3,6 +3,7 @@
 # A track as a row draws it: number, title, performers, length.
 fragment MusicTrackRow on Work {
   ...WorkCard
+  userData { hidden }
   musicTrack { artistCredit hasLyrics artists { role artist { id title } } }
 }
 
@@ -176,6 +177,16 @@ query MusicTrackSearch($text: String!) @cache(policy: NetworkOnly) {
   }
 }
 
+# "Don't play this": hidden from everything picked for the viewer, still listed and playable when picked.
+mutation SetTrackHidden($id: ID!, $hidden: Boolean!) {
+  setTrackHidden(id: $id, hidden: $hidden) { ...UserDataFields rating }
+}
+
+# The tracks the viewer hid, latest first, for Settings → Music.
+query HiddenTracks @cache(policy: NetworkOnly) {
+  hiddenTracks { ...MusicTrackRow }
+}
+
 mutation SetRating($id: ID!, $rating: Float) {
   setRating(target: { kind: WORK, id: $id }, rating: $rating) { ...UserDataFields rating }
 }
@@ -197,7 +208,7 @@ fragment PlayQueueFields on PlayQueue {
   version
   length
   updatedAt
-  items(first: 200) { itemId index origin track { ...MusicTrackRow } }
+  items(first: 200) { itemId index origin hidden track { ...MusicTrackRow } }
 }
 
 # Resume on Music's home: the viewer's queues, most recently played first.

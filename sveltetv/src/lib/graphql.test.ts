@@ -110,6 +110,7 @@ describe("documents", () => {
       TrackTags: CachePolicy.CacheOrNetwork,
       MusicTransition: CachePolicy.CacheOrNetwork,
       TrackLyrics: CachePolicy.CacheOrNetwork,
+      HiddenTracks: CachePolicy.NetworkOnly,
     });
   });
 });
@@ -128,7 +129,7 @@ const detail = (id: string, title: string, played = false) => ({
 const children = (works: ReturnType<typeof work>[]) => ({
   works: { __typename: "WorkConnection", nodes: works.map((item) => ({ ...item, overview: null })), pageInfo: { __typename: "PageInfo", hasNextPage: false, endCursor: null } },
 });
-const userData = (played: boolean) => ({ __typename: "UserData", played, positionMs: 0, favorite: false, playbackSpeed: null });
+const userData = (played: boolean) => ({ __typename: "UserData", played, positionMs: 0, favorite: false, hidden: false, playbackSpeed: null });
 
 /** The server: what each operation answers, by name, and every request it heard. */
 const server = {

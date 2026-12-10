@@ -92,7 +92,7 @@
         border={moving ? { width: 4, color: color.accent } : undefined} borderRadius={moving ? 18 : 0}>
         {#if item.track}
           <TrackRow id={`queue-${item.itemId}`} track={item.track} {width} art={coverOf(item.track)}
-            current={entry.state === "current"} playing={music.playing}
+            current={entry.state === "current"} playing={music.playing} hidden={!!item.hidden}
             onPlay={() => { if (lifted) drop(); else if (entry.state !== "current") playItem(item.itemId); }}
             onMenu={() => { if (!lifted) menu(item); }} />
         {/if}

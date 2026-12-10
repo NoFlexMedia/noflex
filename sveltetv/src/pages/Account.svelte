@@ -25,7 +25,8 @@
   import Sheet from "$components/Sheet.svelte";
   import { bytes } from "$lib/format.js";
   import { request } from "$lib/graphql.svelte.js";
-  import { MY_DEVICES, MY_SMART_MARKS, PREPARED_VERSIONS, UNMARK_FOR_SMART_TRANSCODING, UPDATE_DEVICE } from "$lib/graphql/documents.js";
+  import { HIDDEN_TRACKS, MY_DEVICES, MY_SMART_MARKS, PREPARED_VERSIONS, UNMARK_FOR_SMART_TRANSCODING, UPDATE_DEVICE } from "$lib/graphql/documents.js";
+  import { setHidden } from "$lib/music/actions.js";
   import { host } from "$lib/host.js";
   import { player } from "$lib/playback.svelte.js";
   import { app, logout, savePlaybackPrefs, setShowLibraries, switchProfile, thisDeviceId } from "$lib/session.svelte.js";
@@ -177,6 +178,25 @@
 
   $effect(() => { if (section === "requests") void loadRequestPrefs(); });
 
+  // Tracks the viewer hid ("Don't play this"), latest first: theirs on every device, read when Music opens.
+  let hiddenTracks = $state.raw<{ id: string; title: string; musicTrack?: { artistCredit: string } | null }[] | null>(null);
+  $effect(() => {
+    if (section !== "music") return;
+    let stale = false;
+    void request(HIDDEN_TRACKS).then((data) => { if (!stale) hiddenTracks = data.hiddenTracks; }, () => { if (!stale) hiddenTracks = []; });
+    return () => { stale = true; };
+  });
+  async function playAgain(track: { id: string }) {
+    if (!(await setHidden(track, false))) return;
+    // Focus moves first, to the row after, else the one before, else the equalizer above:
+    // a focused row that goes hands focus to the sections, which would switch the panel.
+    const list = hiddenTracks ?? [];
+    const at = list.findIndex((item) => item.id === track.id);
+    const neighbour = list[at + 1] ?? list[at - 1];
+    sections?.parent?.searchChildrenById(neighbour ? `hidden:${neighbour.id}` : "music:equalizer")?.setFocus();
+    hiddenTracks = list.filter((item) => item.id !== track.id);
+  }
+
   $effect(() => {
     last = { key, section };
     if (section === "smart") void loadMarks();
@@ -286,8 +306,16 @@
               onPress={() => choose("Loudness leveling", LEVELING, musicSettings.current.leveling, (value) => music({ leveling: value as MusicSettings["leveling"] }))} />
             <SettingsRow width={PANEL_WIDTH} label="Autoplay" detail="Keep going with similar music when a queue runs out" checked={musicSettings.current.autoplay}
               onPress={() => music({ autoplay: !musicSettings.current.autoplay })} />
-            <SettingsRow width={PANEL_WIDTH} label="Equalizer" detail="Ten bands and a preamp, for this room’s speakers" value={musicSettings.current.equalizer.enabled ? "On" : "Off"}
+            <SettingsRow id="music:equalizer" width={PANEL_WIDTH} label="Equalizer" detail="Ten bands and a preamp, for this room’s speakers" value={musicSettings.current.equalizer.enabled ? "On" : "Off"}
               more onPress={() => { equalizing = true; }} />
+            {@render heading("Hidden tracks")}
+            {@render note("Radios, mixes, shuffles and autoplay never pick these, and their albums and playlists pass over them. They still play when you pick one.", 72)}
+            {#if hiddenTracks && !hiddenTracks.length}
+              {@render note("None. Choose Don’t play this in a track’s menu to hide it.")}
+            {/if}
+            {#each hiddenTracks ?? [] as track (track.id)}
+              <SettingsRow id={`hidden:${track.id}`} width={PANEL_WIDTH} label={track.title} detail={track.musicTrack?.artistCredit ?? undefined} value="Play this again" onPress={() => void playAgain(track)} />
+            {/each}
           {:else if section === "navigation"}
             {@render note("Your order follows you to every device. Hidden destinations stay under More.")}
             {#each destinations() as item (item.id)}

@@ -8,7 +8,7 @@
   import { MUSIC_SLEEP_MINUTES, sleepChoiceLabel } from "$music/sleep";
   import { MUSIC_CONNECT_DEVICES } from "$lib/graphql/documents.js";
   import { request } from "$lib/graphql.svelte.js";
-  import { similarTracks } from "$lib/music/actions.js";
+  import { setHidden, similarTracks } from "$lib/music/actions.js";
   import { saveQueueAsPlaylist } from "$lib/music/playlists.js";
   import { thisDeviceId } from "$lib/session.svelte.js";
   import { askText } from "$lib/textPrompt.svelte.js";
@@ -37,8 +37,8 @@
    * largest. Lyrics and the queue open in a pane beside the art. Autoplay,
    * the guest DJ and the sleep timer sit with them (what's left of a timer
    * beside the status), and the output line says what's really playing. More
-   * holds the track's menu, similar tracks, keeping the queue as a playlist and
-   * sending it to another device.
+   * holds the track's menu, Don't play this, similar tracks, keeping the queue
+   * as a playlist and sending it to another device.
    *
    * Left alone while playing, the controls fade; after a minute the art and
    * words dim and drift slowly about the screen, so nothing stays lit in one
@@ -159,11 +159,13 @@
     if (!target) return;
     showActions({ title: target.title, subtitle: target.musicTrack?.artistCredit ?? "", choices: [
       { value: "track", label: "Track options", more: true },
+      music.current?.hidden ? { value: "hide", label: "Play this again" } : { value: "hide", label: "Don’t play this", hint: "Radios, mixes and autoplay pass it by" },
       { value: "similar", label: "Similar tracks", more: true },
       { value: "save", label: "Save queue as playlist" },
       { value: "device", label: "Play on another device", more: true },
     ], pick: (value) => {
       if (value === "track") setTimeout(() => openWorkMenu(target as never));
+      else if (value === "hide") void setHidden(target, !music.current?.hidden);
       else if (value === "similar") void similarTracks(target);
       // The action sheet hands focus back first, so the keyboard can hand it back to the same place.
       else if (value === "save") setTimeout(saveQueue);

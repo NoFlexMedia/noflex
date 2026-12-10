@@ -16,7 +16,7 @@ import { formatLabel, formatsFor, gaplessPossible, outputLine, type AudioFormatS
 import { maxBoostDb } from "$music/eq";
 import type { TransitionPlan } from "$music/fades";
 import { gainLabel, inAlbumOrder, level, needsLimiter, type Level } from "$music/leveling";
-import { following, preceding } from "$music/order";
+import { following, preceding, startingAt } from "$music/order";
 import { SleepTimer, type MusicSleep, type MusicSleepChoice } from "$music/sleep";
 import { closePlayer } from "$lib/playback.svelte.js";
 import { stop as stopAudiobook } from "$lib/audiobook.svelte.js";
@@ -534,8 +534,11 @@ export async function playMusic(from: MusicSource, options: StartOptions = {}): 
     });
     const snapshot = snapshotOf(data.createPlayQueue);
     if (!snapshot.items.length) throw new Error("There’s nothing to play here yet.");
+    // A track the listener named plays hidden or not; otherwise the queue begins on one that isn't.
+    const first = options.startWorkId ? snapshot.items.find((item) => item.itemId === snapshot.currentItemId) ?? null : startingAt(snapshot.items, snapshot.currentItemId);
+    if (!first) throw new Error("You’ve hidden every track here: pick one to play it anyway.");
     owner = viewer;
-    await load(snapshot, snapshot.currentItemId, 0);
+    await load(snapshot, first.itemId, 0);
     return true;
   } catch (cause) {
     toast(cause instanceof Error ? cause.message : String(cause), "error");
@@ -554,6 +557,18 @@ async function load(snapshot: QueueSnapshot, startAt: number | null, offsetMs: n
   wanted = true;
   const first = startAt ?? snapshot.items[0]?.itemId;
   if (first != null) await start(first, offsetMs);
+}
+
+/**
+ * The listener hid a track, or let it play again: the queue here marks it at
+ * once (the server's next push says the same), so moving on passes over it.
+ */
+export function markHidden(trackId: string, hidden: boolean): void {
+  if (!music.items.some((item) => item.track?.id === trackId && !!item.hidden !== hidden)) return;
+  music.items = music.items.map((item) => (item.track?.id === trackId ? { ...item, hidden } : item));
+  const current = music.current;
+  if (current) music.current = music.items.find((item) => item.itemId === current.itemId) ?? current;
+  replan();
 }
 
 /** Play a track, album or artist from wherever it's shown; a track plays within its album. */

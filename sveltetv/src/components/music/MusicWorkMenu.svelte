@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { favoriteLabel, setFavorite } from "$lib/actions.svelte.js";
-  import { addToPlaylistMenu, addToQueue, albumOf, artistOf, playNext, radioFrom, rate, shuffle, similarTracks, type MusicWork } from "$lib/music/actions.js";
+  import { addToPlaylistMenu, addToQueue, albumOf, artistOf, playNext, radioFrom, rate, setHidden, shuffle, similarTracks, type MusicWork } from "$lib/music/actions.js";
   import { playWork } from "$lib/music/engine.svelte.js";
   import { addToMix } from "$lib/music/mix.svelte.js";
   import { toast } from "$lib/ui.svelte.js";
@@ -13,12 +13,14 @@
    * Every track, album and artist has the same menu (DESIGN.md Music), held OK
    * or the menu key on its card or row: play it, queue it, start a radio from
    * it, add it to the mix builder or a playlist, list tracks like it, go to
-   * its album or artist, and rate it.
+   * its album or artist, and rate it. A track's adds Don't play this (Play
+   * this again once it's hidden).
    */
   let { entry, go }: { entry: WorkMenuEntry; go: (path: string) => void } = $props();
   const work = $derived(entry.work as typeof entry.work & MusicWork);
   const known = $derived(userDataOf(work));
   const rating = $derived((known as { rating?: number | null } | null)?.rating ?? null);
+  const hidden = $derived(!!(known as { hidden?: boolean } | null)?.hidden);
   const subtitle = $derived([work.kind === "ARTIST" ? "Artist" : work.kind === "ALBUM" ? "Album" : "Track",
     work.musicAlbum?.artistCredit ?? work.musicTrack?.artistCredit ?? ""].filter(Boolean).join(" · "));
   let page = $state<"actions" | "rate">("actions");
@@ -35,6 +37,7 @@
     if (work.kind === "ARTIST") list.push({ value: "title", label: "Go to artist" });
     list.push({ value: "rate", label: "Rate", hint: rating ? `Rated ${stars(rating / 2)}` : undefined, more: true });
     list.push({ value: "favorite", label: favoriteLabel(known) });
+    if (work.kind === "TRACK") list.push(hidden ? { value: "hide", label: "Play this again" } : { value: "hide", label: "Don’t play this", hint: "Radios, mixes and autoplay pass it by" });
     return list.map((item) => ({ ...item, on: false }));
   });
   // The atlas has no star glyph, so a rating reads in words.
@@ -73,6 +76,7 @@
           (cause) => toast(cause instanceof Error ? cause.message : String(cause), "error"));
         break;
       case "rate": page = "rate"; break;
+      case "hide": { const hide = !hidden; act(() => setHidden(target, hide)); break; }
       case "favorite": {
         const added = !known?.favorite;
         act(() => setFavorite(target, added).then((done) => { if (done) toast(added ? "Added to favorites" : "Removed from favorites", "success"); }));

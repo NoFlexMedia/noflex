@@ -6,12 +6,12 @@
 
 import { CachePolicy } from "houdini/runtime";
 import { showActions } from "$lib/actionSheet.svelte.js";
-import { MUSIC_PLAYLISTS, MUSIC_SIMILAR_TRACKS, SET_RATING, WORK_CRUMB } from "$lib/graphql/documents.js";
+import { MUSIC_PLAYLISTS, MUSIC_SIMILAR_TRACKS, SET_RATING, SET_TRACK_HIDDEN, WORK_CRUMB } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.svelte.js";
 import { askText } from "$lib/textPrompt.svelte.js";
 import { toast } from "$lib/ui.svelte.js";
 import { setUserData } from "$lib/watch.svelte.js";
-import { enqueue, playMusic, startRadio } from "./engine.svelte.js";
+import { enqueue, markHidden, playMusic, startRadio } from "./engine.svelte.js";
 import { addToPlaylist, createPlaylist } from "./playlists.js";
 import type { MusicSource, RadioKind } from "./types.js";
 
@@ -59,6 +59,24 @@ export async function rate(id: string, stars: number | null): Promise<void> {
     toast(stars == null ? "Rating cleared" : `Rated ${stars} ${stars === 1 ? "star" : "stars"}`);
   } catch (cause) {
     toast(cause instanceof Error ? cause.message : String(cause), "error");
+  }
+}
+
+/**
+ * "Don't play this", or "Play this again": nothing picked for the listener
+ * chooses a hidden track, and a play-through passes over it. The queue here
+ * marks it at once. Resolves whether it took.
+ */
+export async function setHidden(work: { id: string }, hidden: boolean): Promise<boolean> {
+  try {
+    const data = await request(SET_TRACK_HIDDEN, { id: work.id, hidden });
+    setUserData(work.id, data.setTrackHidden as never);
+    markHidden(work.id, hidden);
+    toast(hidden ? "Hidden from autoplay. It still plays when you pick it." : "It plays again", "success");
+    return true;
+  } catch (cause) {
+    said(cause);
+    return false;
   }
 }
 

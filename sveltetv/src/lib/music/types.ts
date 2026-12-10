@@ -28,8 +28,11 @@ type QueueData = NonNullable<ResultOf<typeof PLAY_QUEUE>["playQueue"]>;
 /** A track as a queue row draws it (`MusicTrackRow`). */
 export type QueueTrack = NonNullable<QueueData["items"][number]["track"]>;
 
-/** One track in the queue (`PlayQueueEntry`); `track` is null once it can't be seen. */
-export interface QueueItem { itemId: number; index: number; origin: QueueOrigin; track: QueueTrack | null }
+/**
+ * One track in the queue (`PlayQueueEntry`); `track` is null once it can't be
+ * seen. `hidden`: the listener hid it, so moving on passes over it.
+ */
+export interface QueueItem { itemId: number; index: number; origin: QueueOrigin; hidden?: boolean; track: QueueTrack | null }
 
 export interface QueueInfo {
   id: string;

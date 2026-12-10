@@ -98,6 +98,8 @@ import MusicPlaylistsArtifact, { type MusicPlaylists } from '$houdini/artifacts/
 import MusicPlaylistArtifact, { type MusicPlaylist } from '$houdini/artifacts/MusicPlaylist';
 import MusicTrackSearchArtifact, { type MusicTrackSearch } from '$houdini/artifacts/MusicTrackSearch';
 import SetRatingArtifact, { type SetRating } from '$houdini/artifacts/SetRating';
+import SetTrackHiddenArtifact, { type SetTrackHidden } from '$houdini/artifacts/SetTrackHidden';
+import HiddenTracksArtifact, { type HiddenTracks } from '$houdini/artifacts/HiddenTracks';
 import MyPlayQueuesArtifact, { type MyPlayQueues } from '$houdini/artifacts/MyPlayQueues';
 import PlayQueueArtifact, { type PlayQueue } from '$houdini/artifacts/PlayQueue';
 import PlayQueueUpdatesArtifact, { type PlayQueueUpdates } from '$houdini/artifacts/PlayQueueUpdates';
@@ -230,6 +232,8 @@ export const MUSIC_PLAYLISTS = document<MusicPlaylists>(MusicPlaylistsArtifact);
 export const MUSIC_PLAYLIST = document<MusicPlaylist>(MusicPlaylistArtifact);
 export const MUSIC_TRACK_SEARCH = document<MusicTrackSearch>(MusicTrackSearchArtifact);
 export const SET_RATING = document<SetRating>(SetRatingArtifact);
+export const SET_TRACK_HIDDEN = document<SetTrackHidden>(SetTrackHiddenArtifact);
+export const HIDDEN_TRACKS = document<HiddenTracks>(HiddenTracksArtifact);
 export const MY_PLAY_QUEUES = document<MyPlayQueues>(MyPlayQueuesArtifact);
 export const PLAY_QUEUE = document<PlayQueue>(PlayQueueArtifact);
 export const PLAY_QUEUE_UPDATES = document<PlayQueueUpdates>(PlayQueueUpdatesArtifact);

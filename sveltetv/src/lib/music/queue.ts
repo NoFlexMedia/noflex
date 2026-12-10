@@ -18,7 +18,7 @@ import type { GuestDj, MusicSource, QueueItem, QueueSnapshot, RepeatMode } from 
 export function snapshotOf(queue: any): QueueSnapshot {
   const items: QueueItem[] = [...(queue.items ?? [])]
     .sort((a: any, b: any) => a.index - b.index)
-    .map((item: any) => ({ itemId: item.itemId, index: item.index, origin: item.origin, track: item.track ?? null }));
+    .map((item: any) => ({ itemId: item.itemId, index: item.index, origin: item.origin, hidden: !!item.hidden, track: item.track ?? null }));
   return {
     info: {
       id: queue.id,

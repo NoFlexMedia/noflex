@@ -20,6 +20,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/mark_played.req.gql.dart';
+import '../../graphql/queries/__generated__/music_transition.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue_position.req.gql.dart';
 import '../../graphql/queries/__generated__/start_cast_audio_session.req.gql.dart';
@@ -1397,8 +1398,9 @@ class CastService implements RemoteRoute {
   /// Music's [queue] on [device], as a CAF queue: a window of it from the
   /// current item, each track with its own session and progress grant, and
   /// what the server adds after it inserted as it plays on. The server's
-  /// queue stays the truth; the device's place in it is told back. One media
-  /// element can't overlap two tracks, so every join is plain.
+  /// queue stays the truth; the device's place in it is told back. Each track
+  /// carries the leveling and equalizer chosen here and the server's
+  /// sweet-fade plan into it, which the receiver plays without overlap.
   @override
   Future<bool> playQueue(
     RemoteDevice device,
@@ -1427,13 +1429,14 @@ class CastService implements RemoteRoute {
         for (final entry in queue.items.skip(from))
           if (entry.track != null) entry,
       ].take(castQueueWindow).toList();
-      final tracks = <CastTrack>[];
+      var tracks = <CastTrack>[];
       final music = _MusicCast(queue, [], {});
       for (final entry in window) {
         final track = await _castTrack(entry, music);
         if (track != null) tracks.add(track);
       }
       if (tracks.isEmpty) throw const ApiError('Nothing here plays on Cast.');
+      tracks = await _planFades(tracks, after: null);
       music.loaded.addAll([for (final t in tracks) t.entry.itemId]);
       for (final track in tracks) {
         music.tracks[track.entry.itemId] = track;
@@ -1463,6 +1466,7 @@ class CastService implements RemoteRoute {
       _onMusicStatus(reply.data);
       _musicBeat?.cancel();
       _musicBeat = Timer.periodic(_statusEvery, (_) => _musicTick());
+      _followEqualizer();
       return true;
     } on Exception catch (error) {
       await _finishMusic();
@@ -1531,7 +1535,14 @@ class CastService implements RemoteRoute {
       final delivery = session.audio;
       if (delivery == null) return null;
       music.sessions.add(session.sessionId);
-      final loudness = file.loudness;
+      final loudness = loudnessOf(
+        track,
+        trackGainDb: file.loudness?.trackGainDb,
+        albumGainDb: file.loudness?.albumGainDb,
+        truePeakDb: file.loudness?.truePeakDb,
+        albumTruePeakDb: file.loudness?.albumTruePeakDb,
+      );
+      final albumInOrder = music.queue.albumInOrder;
       final cover = pickImage(track.work.images, ArtKind.poster);
       final samples = delivery.durationSamples;
       return CastTrack(
@@ -1541,6 +1552,7 @@ class CastService implements RemoteRoute {
         durationMs: samples != null && delivery.sampleRate > 0
             ? samples * 1000 ~/ delivery.sampleRate
             : track.durationMs,
+        mediaFileId: file.id,
         album: music.queue.source.kind == 'album' ? music.queue.title : '',
         cover: cover == null ? null : absolute(cover),
         progress: session.progressToken == null
@@ -1550,15 +1562,17 @@ class CastService implements RemoteRoute {
             ? null
             : levelingGain(
                 prefs.leveling,
-                loudnessOf(
-                  track,
-                  trackGainDb: loudness?.trackGainDb,
-                  albumGainDb: loudness?.albumGainDb,
-                  truePeakDb: loudness?.truePeakDb,
-                  albumTruePeakDb: loudness?.albumTruePeakDb,
-                ),
-                albumInOrder: music.queue.albumInOrder,
+                loudness,
+                albumInOrder: albumInOrder,
               ),
+        peakDb: prefs.output.bitPerfect
+            ? null
+            : leveledPeakDb(
+                prefs.leveling,
+                loudness,
+                albumInOrder: albumInOrder,
+              ),
+        eq: prefs.output.bitPerfect ? null : prefs.eq.toJson(),
         stream: {
           'route': delivery.route.name,
           'codec': delivery.codec.name,
@@ -1572,6 +1586,80 @@ class CastService implements RemoteRoute {
       debugPrint('cast music ${track.title}: $error');
       return null;
     }
+  }
+
+  /// [tracks] with the server's sweet-fade plan into each from the one
+  /// before it ([after] before the first), when the listener has sweet
+  /// fades on. A plan that can't be had leaves the join plain.
+  Future<List<CastTrack>> _planFades(
+    List<CastTrack> tracks, {
+    required CastTrack? after,
+  }) async {
+    final prefs = getIt<MusicService>().settings.prefs.peek();
+    if (!prefs.sweetFades || prefs.output.bitPerfect) return tracks;
+    Future<CastTrack> plan(CastTrack? from, CastTrack to) async {
+      final fromFile = from?.mediaFileId;
+      final toFile = to.mediaFileId;
+      final server = to.track.work.server;
+      if (from == null || fromFile == null || toFile == null) return to;
+      if (from.track.work.server?.origin != server?.origin) return to;
+      try {
+        final data = await _graphql.run(
+          GMusicTransitionReq(
+            (b) => b.vars
+              ..from = fromFile
+              ..to = toFile
+              ..maxOverlapMs = prefs.maxOverlapMs,
+          ),
+          server: server,
+        );
+        final found = data.musicTransition;
+        if (found == null || found.mode != GTransitionMode.SWEET) return to;
+        return to.withTransition(
+          castTransition(
+            after: from.entry.itemId,
+            outgoingEndMs: found.outgoingEndMs,
+            fadeOutStartMs: found.fadeOutStartMs,
+            incomingStartMs: found.incomingStartMs,
+            fadeInMs: found.fadeInMs,
+            overlapMs: found.overlapMs,
+          ),
+        );
+      } on Exception {
+        return to;
+      }
+    }
+
+    return Future.wait([
+      for (var i = 0; i < tracks.length; i++)
+        plan(i == 0 ? after : tracks[i - 1], tracks[i]),
+    ]);
+  }
+
+  void Function()? _stopFollowingEqualizer;
+
+  /// While music plays on the device, the listener's equalizer reaches it
+  /// as they change it.
+  void _followEqualizer() {
+    _stopFollowingEqualizer?.call();
+    final prefs = getIt<MusicService>().settings.prefs;
+    var first = true;
+    _stopFollowingEqualizer = effect(() {
+      final value = prefs.value;
+      final eq = value.output.bitPerfect ? null : value.eq.toJson();
+      if (first) {
+        first = false;
+        return;
+      }
+      untracked(() {
+        final session = _session;
+        if (_music == null || session == null) return;
+        session.channel.send(_noflexNamespace, {
+          'type': 'equalizer',
+          'eq': eq,
+        }, destination: session.transportId);
+      });
+    });
   }
 
   void _onMusicStatus(Map<String, dynamic> data) {
@@ -1638,11 +1726,15 @@ class CastService implements RemoteRoute {
           music.loaded.indexOf(music.current ?? music.loaded.first);
       final room = castQueueWindow - ahead + 1;
       if (adding.isEmpty || room <= 0) return;
-      final tracks = <CastTrack>[];
+      var tracks = <CastTrack>[];
       for (final entry in adding.take(room)) {
         final track = await _castTrack(entry, music);
         if (track != null) tracks.add(track);
       }
+      tracks = await _planFades(
+        tracks,
+        after: music.tracks[music.loaded.lastOrNull],
+      );
       final mediaId = _media.id;
       if (tracks.isEmpty || _music != music || mediaId == null) return;
       for (final track in tracks) {
@@ -1684,6 +1776,8 @@ class CastService implements RemoteRoute {
     if (music == null) return;
     _music = null;
     _musicBeat?.cancel();
+    _stopFollowingEqualizer?.call();
+    _stopFollowingEqualizer = null;
     if (tellServer) await _tellMusicPosition();
     for (final id in music.sessions) {
       unawaited(_playback.stopSession(id));

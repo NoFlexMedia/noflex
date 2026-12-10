@@ -79,6 +79,50 @@ void main() {
     expect(((load['media']! as Map)['customData'] as Map)['itemId'], 2);
   });
 
+  test('a track carries its boost, equalizer and the sweet fade into it', () {
+    final track =
+        CastTrack(
+          entry: _entry(2),
+          url: 'http://server/audio/2.flac',
+          contentType: 'audio/flac',
+          durationMs: 200000,
+          gainDb: 3.5,
+          peakDb: -1.2,
+          eq: const {
+            'enabled': true,
+            'preampDb': -2.0,
+            'gains': [3, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+          },
+        ).withTransition(
+          castTransition(
+            after: 1,
+            outgoingEndMs: 198000,
+            fadeOutStartMs: 190000,
+            incomingStartMs: 400,
+            fadeInMs: 0,
+            overlapMs: 6000,
+          ),
+        );
+    final custom = (castQueueItem(track)['media']! as Map)['customData'] as Map;
+    expect(custom['gainDb'], 3.5);
+    expect(custom['peakDb'], -1.2);
+    expect((custom['eq'] as Map)['enabled'], isTrue);
+    // The receiver checks the plan starts at the item before this one.
+    expect(custom['transition'], {
+      'after': 1,
+      'mode': 'SWEET',
+      'outgoingEndMs': 198000,
+      'fadeOutStartMs': 190000,
+      'incomingStartMs': 400,
+      'fadeInMs': 0,
+      'overlapMs': 6000,
+    });
+    // Without a plan the key is left out, and the join is plain.
+    final plain =
+        (castQueueItem(_cast(3))['media']! as Map)['customData'] as Map;
+    expect(plain.containsKey('transition'), isFalse);
+  });
+
   test('what the server added after the device’s last item is inserted', () {
     final window = [for (var i = 1; i <= 6; i++) _entry(i, visible: i != 5)];
     expect(

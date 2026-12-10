@@ -241,6 +241,7 @@ function describe(): void {
 export function applySettings(): void {
   const settings = musicSettings.current;
   music.volume = settings.volume;
+  cast.setEqualizer(settings.equalizer);
   if (!output) return;
   output.setEqualizer(settings.equalizer);
   output.setVolume(settings.volume * sleepGain);

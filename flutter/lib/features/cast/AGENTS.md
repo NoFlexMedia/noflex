@@ -6,6 +6,6 @@
 - `CastDiscovery` browses `_googlecast._tcp` through each platform's own service browser (bonsoir). Linux needs `avahi-daemon` running, or Cast isn't offered.
 - Choosing a Cast device opens the session, so its screen is ready before Play.
 - The device isn't authenticated (`CastChannel` accepts its self-signed certificate), so a spoofed one on the LAN would receive the stream's URL and token.
-- **Music goes as a CAF queue** (`cast_music.dart`, `CastService.playQueue`): a `castQueueWindow` of the server's queue, each item with its own audio session, grant and leveling gain, our item id in `customData.itemId`. A beat tells `playQueuePosition` and `QUEUE_INSERT`s what the server added; the receiver reports each track's progress itself.
+- **Music goes as a CAF queue** (`cast_music.dart`, `CastService.playQueue`): a `castQueueWindow` of the server's queue, each item with its own audio session, grant, leveling gain and peak, the equalizer, and the server's sweet-fade plan into it (`_planFades`), our item id in `customData.itemId`. The equalizer follows the listener's changes as an `equalizer` message while music plays. A beat tells `playQueuePosition` and `QUEUE_INSERT`s what the server added; the receiver reports each track's progress itself.
 - **The receiver app id is `--dart-define=NOFLEX_CAST_APP_ID`**, falling back to Google's Default Media Receiver, as on the web.
 - Launching NoFlex's receiver and playing on a real Cast device have never been run.

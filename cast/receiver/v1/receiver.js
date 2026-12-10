@@ -21,6 +21,8 @@ const body = document.body;
 
 /** What the sender loaded, beyond what the media message itself says. */
 let loaded = null;
+/** The track that just finished, until the next one takes over from it. */
+let ended = null;
 
 // Phosphor's play and pause, filled.
 const PLAY = "M240,128a15.74,15.74,0,0,1-7.6,13.51L88.32,229.65a16,16,0,0,1-16.2.3A15.86,15.86,0,0,1,64,216.13V39.87a15.86,15.86,0,0,1,8.12-13.82,16,16,0,0,1,16.2.3L232.4,114.49A15.74,15.74,0,0,1,240,128Z";
@@ -137,8 +139,7 @@ function drawTime() {
   $("duration").textContent = timecode(total);
   $("played").style.width = total ? `${Math.min(100, (now / total) * 100)}%` : "0";
   placeBubble(now);
-  const video = $("media");
-  const ranges = video.buffered;
+  const ranges = mediaElement.buffered;
   const end = ranges.length ? offset() + ranges.end(ranges.length - 1) : 0;
   $("buffered").style.width = total ? `${Math.min(100, (end / total) * 100)}%` : "0";
 }
@@ -472,15 +473,299 @@ document.addEventListener("keydown", (event) => {
 /** How long before a track ends the next one starts loading. */
 const QUEUE_PRELOAD_S = 20;
 
-/** Gain as the element's volume: only ever down, as an element can't go past 1. */
-const volumeFor = (gainDb) => (Number.isFinite(gainDb) ? Math.min(1, Math.pow(10, Math.min(0, gainDb) / 20)) : 1);
+// ---- music's sound -------------------------------------------------------------
+// Music can go through Web Audio: the element's source, then the fades, the
+// leveling gain, the equalizer's preamp and ten bands, and a limiter that
+// engages only when a raised peak needs it, as the web's `$music/output` graph
+// has it:
+//
+//   element ─ fade ─ level ─ preamp ─ 31 Hz … 16 kHz ─ limiter ─ trim ─ out
+//
+// The constants and rules are copies of lib/ts/music's (eq.ts's bands, output.ts's
+// limiter, leveling.ts's ceiling, fades.ts's equal-power curves), as this
+// script isn't bundled with them: change them together.
+//
+// An element routed into Web Audio stays routed for good, and Web Audio can't
+// pass Dolby through to a TV, so the graph is built only once a track needs it
+// (a boost or the equalizer); until then the element's own volume levels down
+// and fades. A film after that gets a fresh element (`freshElement`).
+
+const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+const EQ_Q = Math.SQRT2;
+const EQ_RANGE_DB = 12;
+const CEILING_DB = -1;
+const LIMIT = { threshold: CEILING_DB, knee: 0, ratio: 20, attack: 0.001, release: 0.12 };
+/** Steps of gain slide over about this long, so nothing clicks. */
+const GLIDE_S = 0.015;
+/** How often a fade's level is worked out while one runs. */
+const FADE_TICK_MS = 25;
+
+const dbToGain = (db) => 10 ** (db / 20);
+const clampDb = (db) => Math.min(EQ_RANGE_DB, Math.max(-EQ_RANGE_DB, Number.isFinite(db) ? db : 0));
+/** The makeup gain the spec's compressor adds by itself, which the trim takes away again. */
+const makeupDb = (threshold, ratio) => -0.6 * (threshold + (0 - threshold) / ratio);
+
+/** A sender's equalizer, in range: `{enabled, preampDb, gains}`, flat when absent. */
+function equalizerOf(eq) {
+  return {
+    enabled: !!(eq && eq.enabled),
+    preampDb: clampDb(eq && eq.preampDb),
+    gains: EQ_BANDS.map((_, index) => clampDb(eq && Array.isArray(eq.gains) ? eq.gains[index] : 0)),
+  };
+}
+
+const shapes = (eq) => eq.enabled && (eq.preampDb !== 0 || eq.gains.some((gain) => gain !== 0));
+
+/** One peaking filter's gain at `frequency`, dB (RBJ cookbook, as Web Audio's BiquadFilterNode). */
+function peakingDb(centre, gainDb, frequency, sampleRate) {
+  if (gainDb === 0) return 0;
+  const a = 10 ** (gainDb / 40);
+  const w0 = (2 * Math.PI * Math.min(centre, sampleRate / 2)) / sampleRate;
+  const alpha = Math.sin(w0) / (2 * EQ_Q);
+  const b0 = 1 + alpha * a, b1 = -2 * Math.cos(w0), b2 = 1 - alpha * a;
+  const a0 = 1 + alpha / a, a1 = -2 * Math.cos(w0), a2 = 1 - alpha / a;
+  const w = (2 * Math.PI * frequency) / sampleRate;
+  const cos1 = Math.cos(w), cos2 = Math.cos(2 * w), sin1 = Math.sin(w), sin2 = Math.sin(2 * w);
+  const nr = b0 + b1 * cos1 + b2 * cos2, ni = -(b1 * sin1 + b2 * sin2);
+  const dr = a0 + a1 * cos1 + a2 * cos2, di = -(a1 * sin1 + a2 * sin2);
+  return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+}
+
+/** The loudest the equalizer makes any frequency, dB, from 20 Hz to 20 kHz. */
+function maxBoostDb(eq, sampleRate = 48000) {
+  if (!eq.enabled) return 0;
+  let most = -Infinity;
+  for (let index = 0; index < 96; index++) {
+    const frequency = 20 * 1000 ** (index / 95);
+    most = Math.max(most, eq.preampDb + EQ_BANDS.reduce((sum, band, at) => sum + peakingDb(band, eq.gains[at], frequency, sampleRate), 0));
+  }
+  return most;
+}
+
+/** Whether leveling and the equalizer raise a peak past the ceiling; an unknown peak raised at all does. */
+function needsLimiter(gainDb, peakDb, eq) {
+  const boost = Math.max(0, maxBoostDb(eq));
+  return Number.isFinite(peakDb) ? peakDb + boost > CEILING_DB : gainDb + boost > 0;
+}
+
+const sound = {
+  /** Whether what's loaded is music, which alone is leveled, equalized and faded. */
+  music: false,
+  gainDb: 0,
+  /** The track's true peak after `gainDb`, dBTP; null when unknown. */
+  peakDb: null,
+  eq: equalizerOf(null),
+  /** The fades' level now, 0–1. */
+  fade: 1,
+  /** The Web Audio graph, once a track has needed it; `building` while its clock starts. */
+  graph: null,
+  building: false,
+};
+
+/** The element CAF plays into: `freshElement` can replace it. */
+let mediaElement = $("media");
+
+/**
+ * Start the graph on the media element. Only once the context's clock runs:
+ * an element routed into a context that never starts plays nothing.
+ */
+async function buildGraph() {
+  if (sound.graph || sound.building || typeof AudioContext === "undefined") return;
+  sound.building = true;
+  const element = mediaElement;
+  try {
+    const context = new AudioContext({ latencyHint: "playback" });
+    await context.resume();
+    if (context.state !== "running" || element !== mediaElement) { void context.close(); return; }
+    const source = context.createMediaElementSource(element);
+    const fade = context.createGain();
+    const level = context.createGain();
+    const preamp = context.createGain();
+    const bands = EQ_BANDS.map((frequency) => {
+      const filter = context.createBiquadFilter();
+      filter.type = "peaking";
+      filter.frequency.value = frequency;
+      filter.Q.value = EQ_Q;
+      filter.gain.value = 0;
+      return filter;
+    });
+    const limiter = context.createDynamicsCompressor();
+    const trim = context.createGain();
+    let node = fade;
+    for (const next of [level, preamp, ...bands, limiter, trim]) node = node.connect(next);
+    trim.connect(context.destination);
+    sound.graph = { context, element, source, fade, level, preamp, bands, limiter, trim, limiting: null, through: null };
+    applySound();
+  } catch (cause) {
+    console.warn("music plays without Web Audio:", cause);
+  } finally {
+    sound.building = false;
+  }
+}
+
+/** Route the element through the music chain, or (`through`, for a film) straight out with every channel. */
+function routeGraph(graph, through) {
+  if (graph.through === through) return;
+  graph.through = through;
+  graph.source.disconnect();
+  const out = graph.context.destination;
+  if (through) {
+    out.channelCount = out.maxChannelCount;
+    out.channelInterpretation = "discrete";
+    graph.source.connect(out);
+  } else {
+    out.channelCount = 2;
+    out.channelInterpretation = "speakers";
+    graph.source.connect(graph.fade);
+  }
+}
+
+function setLimiter(graph, on) {
+  if (graph.limiting === on) return;
+  graph.limiting = on;
+  const limiter = graph.limiter;
+  // Ratio 1 squeezes nothing, so the spec adds no makeup gain for the trim to take back.
+  limiter.threshold.value = on ? LIMIT.threshold : 0;
+  limiter.ratio.value = on ? LIMIT.ratio : 1;
+  limiter.knee.value = LIMIT.knee;
+  limiter.attack.value = LIMIT.attack;
+  limiter.release.value = LIMIT.release;
+  graph.trim.gain.value = on ? dbToGain(-makeupDb(LIMIT.threshold, LIMIT.ratio)) : 1;
+}
+
+/** Play what `sound` says: through the graph where there is one, else by the element's volume. */
+function applySound() {
+  if (sound.music && !sound.graph && (sound.gainDb > 0 || shapes(sound.eq))) void buildGraph();
+  const graph = sound.graph && sound.graph.element === mediaElement ? sound.graph : null;
+  if (!graph) {
+    // An element's volume stops at 1: a boost waits for the graph.
+    mediaElement.volume = sound.music ? Math.min(1, dbToGain(Math.min(0, sound.gainDb))) * sound.fade : 1;
+    return;
+  }
+  mediaElement.volume = 1;
+  routeGraph(graph, !sound.music);
+  if (!sound.music) return;
+  const now = graph.context.currentTime;
+  graph.fade.gain.setTargetAtTime(sound.fade, now, GLIDE_S);
+  graph.level.gain.setTargetAtTime(dbToGain(sound.gainDb), now, GLIDE_S);
+  graph.preamp.gain.setTargetAtTime(dbToGain(sound.eq.enabled ? sound.eq.preampDb : 0), now, GLIDE_S);
+  graph.bands.forEach((band, index) => band.gain.setTargetAtTime(sound.eq.enabled ? sound.eq.gains[index] : 0, now, GLIDE_S));
+  setLimiter(graph, needsLimiter(sound.gainDb, sound.peakDb, sound.eq));
+}
+
+/**
+ * Give CAF a fresh element for a film, so it plays as if music never went
+ * through Web Audio (multichannel, Dolby passed through). CAF takes a new
+ * element only while nothing is loaded, so which one it used is settled
+ * once the film loads (`settleElement`).
+ */
+let freshCandidate = null;
+/** A film's LOAD is replacing music: its element may be swapped as the music unloads. */
+let filmPending = false;
+function freshElement() {
+  if (!sound.graph || freshCandidate || sound.graph.element !== mediaElement) return;
+  const fresh = mediaElement.cloneNode(false);
+  fresh.removeAttribute("src");
+  fresh.removeAttribute("crossorigin");
+  fresh.id = "";
+  mediaElement.before(fresh);
+  freshCandidate = fresh;
+  player.setMediaElement(fresh);
+}
+
+function settleElement() {
+  const fresh = freshCandidate;
+  if (!fresh) return;
+  freshCandidate = null;
+  if (!fresh.currentSrc) { fresh.remove(); return; }
+  const graph = sound.graph;
+  mediaElement.remove();
+  fresh.id = "media";
+  mediaElement = fresh;
+  sound.graph = null;
+  if (graph) void graph.context.close();
+  applySound();
+}
+
+// ---- sweet fades -----------------------------------------------------------------
+// The server plans each handover (`musicTransition`) and the sender sends the
+// plan with the incoming track (`customData.transition`, `after` naming the
+// item before it). CAF plays a queue on one element and starts an item only
+// once the one before has gone, so two tracks never overlap here: the outgoing
+// track fades on the plan and stops at `outgoingEndMs` (its trailing silence
+// skipped), then the incoming one starts at `incomingStartMs` and fades in.
+// The fades follow the element's own clock, so a pause, a seek or a stall
+// holds them where they are.
+
+/** The plan from `load`'s track to the item after it, once that item is queued. */
+function planOut(load) {
+  const queue = player.getQueueManager && player.getQueueManager();
+  if (!queue || load.itemId == null) return null;
+  const items = queue.getItems() || [];
+  const index = queue.getCurrentItemIndex();
+  const next = Number.isInteger(index) ? items[index + 1] : null;
+  const plan = next && next.media && next.media.customData && next.media.customData.transition;
+  return plan && plan.mode === "SWEET" && plan.after === load.itemId ? plan : null;
+}
+
+/** Where the fades put the level at `ms` into `load`'s track, 0–1. */
+function fadeAt(load, ms) {
+  let level = 1;
+  const into = load.transitionIn;
+  if (into && into.fadeInMs > 0 && ms < into.incomingStartMs + into.fadeInMs) {
+    const along = Math.min(1, Math.max(0, (ms - into.incomingStartMs) / into.fadeInMs));
+    level *= Math.sin((along * Math.PI) / 2);
+  }
+  const out = load.transitionOut;
+  if (out && ms >= out.fadeOutStartMs && out.outgoingEndMs > out.fadeOutStartMs) {
+    const along = Math.min(1, (ms - out.fadeOutStartMs) / (out.outgoingEndMs - out.fadeOutStartMs));
+    level *= Math.cos((along * Math.PI) / 2);
+  }
+  return level;
+}
+
+let fadeTimer;
+/** Follow the fades while music plays, often only while one is near. */
+function followFades() {
+  clearTimeout(fadeTimer);
+  const load = loaded;
+  if (!load || !sound.music) {
+    if (sound.fade !== 1) { sound.fade = 1; applySound(); }
+    return;
+  }
+  if (load.started && !load.handover) load.transitionOut = planOut(load);
+  const ms = (player.getCurrentTimeSec() || 0) * 1000;
+  const level = load.started ? fadeAt(load, ms) : 0;
+  if (Math.abs(level - sound.fade) > 0.001) { sound.fade = level; applySound(); }
+  const out = load.transitionOut;
+  const lengthMs = (player.getDurationSec() || 0) * 1000;
+  if (out && !load.handover && load.started && ms >= out.outgoingEndMs - FADE_TICK_MS && lengthMs - out.outgoingEndMs > 250) {
+    // The rest is silence: on to the next track now.
+    load.handover = true;
+    const request = new messages.QueueUpdateRequestData();
+    request.jump = 1;
+    player.sendLocalMediaRequest(request);
+  }
+  const into = load.transitionIn;
+  const near = (into && ms < into.incomingStartMs + into.fadeInMs + 500) || (out && ms > out.fadeOutStartMs - 1500);
+  fadeTimer = setTimeout(followFades, near ? FADE_TICK_MS : 500);
+}
+
+/** Begin `load`'s track where the plan into it says, silent until its fade-in starts. */
+function enterTrack(load) {
+  const into = load.transitionIn;
+  if (!into) return;
+  sound.fade = into.fadeInMs > 0 ? 0 : 1;
+  applySound();
+  if (into.incomingStartMs > 200) player.seek(into.incomingStartMs / 1000);
+}
 
 /**
  * Take `media` as what's playing: its customData says what to draw and how to
  * report it. A queue's next track arrives without a LOAD of its own, so this
  * runs again as each one starts.
  */
-function adopt(media, resumeSeconds) {
+function adopt(media, resumeSeconds, previous = null) {
   const data = media.customData || {};
   const offsetMs = Number.isFinite(data.offsetMs) ? Math.max(0, data.offsetMs) : 0;
   const resumeMs = Number.isFinite(resumeSeconds) ? Math.max(0, resumeSeconds * 1000) : 0;
@@ -491,9 +776,18 @@ function adopt(media, resumeSeconds) {
     progress: progressGrant(data.progress), reportingStarted: false,
     lastPositionMs: Math.min(2147483647, Math.round(offsetMs + resumeMs)),
     lastDurationMs: data.durationMs || null, ended: false, warningPending: false, warningShown: false,
+    itemId: data.itemId ?? null, handover: false, endedNaturally: false, transitionOut: null,
+    // Reached by playing on from the track the plan starts at, not by a jump.
+    transitionIn: previous && previous.endedNaturally && data.transition && data.transition.mode === "SWEET" &&
+      data.transition.after === previous.itemId ? data.transition : null,
   };
-  // Loudness leveling, from the sender: what it's asked to lose, this element loses.
-  $("media").volume = volumeFor(data.gainDb);
+  // Loudness leveling, from the sender: the track's gain, and its peak for the limiter.
+  sound.music = isMusic(media);
+  sound.gainDb = Number.isFinite(data.gainDb) ? data.gainDb : 0;
+  sound.peakDb = Number.isFinite(data.peakDb) ? data.peakDb : null;
+  sound.fade = 1;
+  applySound();
+  followFades();
 }
 
 /** Whether a loaded queue has a track after this one. */
@@ -524,6 +818,13 @@ player.setMessageInterceptor(messages.MessageType.LOAD, (request) => {
   }
   captureProgress(loaded);
   finishProgress(loaded);
+  const music = isMusic(media);
+  // The listener's equalizer comes with the load and with each change (`equalizer` messages).
+  if (music) sound.eq = equalizerOf(data.eq);
+  else if (player.getPlayerState() === messages.PlayerState.IDLE) freshElement();
+  else filmPending = !!sound.graph;
+  // Web Audio hears only what the server allowed this page to read; set before the source is.
+  if (music) mediaElement.crossOrigin = "anonymous"; else mediaElement.removeAttribute("crossorigin");
   adopt(media, request.currentTime);
   // A growing transcode is still a film, not a live stream: seeking and the timeline must work.
   media.streamType = messages.StreamType.BUFFERED;
@@ -550,18 +851,24 @@ player.setMessageInterceptor(messages.MessageType.SEEK, (request) => {
 player.addEventListener(EventType.PLAYER_LOAD_COMPLETE, () => {
   const media = player.getMediaInformation();
   const id = media && (media.contentId || media.contentUrl || null);
+  settleElement();
   if (media && (!loaded || loaded.contentId !== id)) {
     // The queue moved on by itself: the next track is a playback of its own.
+    const previous = loaded || ended;
     captureProgress(loaded);
     finishProgress(loaded);
-    adopt(media, 0);
+    adopt(media, 0, previous);
+    enterTrack(loaded);
   }
+  ended = null;
   if (loaded) loaded.started = true;
+  followFades();
   playbackProgress();
   drawNowPlaying();
   drawState();
   health("loaded");
 });
+player.addEventListener(EventType.ERROR, settleElement);
 player.addEventListener(EventType.BUFFERING, (event) => {
   buffering = event.isBuffering;
   drawState();
@@ -588,15 +895,21 @@ player.addEventListener(EventType.BITRATE_CHANGED, (event) => {
 player.addEventListener([EventType.PLAY, EventType.PAUSE, EventType.PLAYING, EventType.ENDED, EventType.MEDIA_FINISHED], drawState);
 player.addEventListener([EventType.PLAYING, EventType.PAUSE], playbackProgress);
 player.addEventListener(EventType.MEDIA_FINISHED, (event) => {
+  if (filmPending && event.endedReason === cast.framework.events.EndedReason.INTERRUPTED) freshElement();
+  filmPending = false;
   // LOAD installs the replacement before CAF finishes interrupting the old media.
   if (loaded && !loaded.started && event.endedReason === cast.framework.events.EndedReason.INTERRUPTED) return;
   if (loaded && loaded.reportingStarted && Number.isFinite(event.currentMediaTime) && event.currentMediaTime > 0) {
     loaded.lastPositionMs = Math.min(2147483647, Math.round(loaded.offsetMs + event.currentMediaTime * 1000));
   }
-  const natural = event.endedReason === cast.framework.events.EndedReason.END_OF_STREAM;
+  // A sweet fade's handover skips only the track's trailing silence: it ends as if played out.
+  const natural = event.endedReason === cast.framework.events.EndedReason.END_OF_STREAM || !!(loaded && loaded.handover);
   finishProgress(loaded, natural);
+  if (loaded) loaded.endedNaturally = natural;
+  ended = loaded;
   // A queue with more to play keeps the screen as it is until the next track takes it.
   if (!(natural && queueContinues())) loaded = null;
+  followFades();
   drawState();
 });
 
@@ -637,6 +950,9 @@ context.addCustomMessageListener(NAMESPACE, (event) => {
     toggleStats(message.show);
   } else if (message.type === "notice" && message.text) {
     notice(String(message.text));
+  } else if (message.type === "equalizer") {
+    sound.eq = equalizerOf(message.eq);
+    applySound();
   }
 });
 

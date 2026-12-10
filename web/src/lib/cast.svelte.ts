@@ -7,7 +7,7 @@
 // resolves the title, opens the playback session, resumes from the viewer's
 // place and reports progress, for as long as the session lasts.
 
-import { CachePolicy, MarkPlayedStore, PlayQueuePositionStore, PlayQueueStore, ReportProgressStore, StartCastMusicSessionStore, TrackEditionsStore, TrackFilesStore, WorkDetailStore } from "$houdini";
+import { CachePolicy, MarkPlayedStore, MusicTransitionStore, PlayQueuePositionStore, PlayQueueStore, ReportProgressStore, StartCastMusicSessionStore, TrackEditionsStore, TrackFilesStore, WorkDetailStore } from "$houdini";
 import type { ClientCapabilities } from "$codecs";
 import { AutoQuality, decodeChoice, encodeChoice, frameLabel, sameChoice, sessionQuality, type QualityChoice, type StreamQuality } from "$quality";
 import { castCapabilities } from "$lib/castProfile.js";
@@ -23,6 +23,8 @@ import { toast } from "$lib/ui.svelte.js";
 import { albumTitle, coverOf } from "$lib/music/covers.svelte.js";
 import { musicSettings } from "$lib/music/settings.svelte.js";
 import { inAlbumOrder, level } from "$music/leveling";
+import type { Equalizer } from "$music/eq";
+import type { TransitionPlan } from "$music/fades";
 
 const SDK = "https://www.gstatic.com/cast/sdk/libs/sender/1.0/cast_framework.js?loadCastFramework=1";
 const DEFAULT_RECEIVER = "CC1AD845";
@@ -81,7 +83,7 @@ interface MusicOnCast {
   title: string;
   /** The server's item ids the device was given, in order. */
   loaded: number[];
-  tracks: Map<number, { work: any; durationMs: number | null }>;
+  tracks: Map<number, { work: any; durationMs: number | null; fileId: string }>;
   sessions: string[];
   /** The server's item the device is on. */
   current: number | null;
@@ -570,8 +572,10 @@ class Cast {
   // A music queue goes to the device as a CAF queue (cast/AGENTS.md, Music): a
   // window of the server's queue from the current item, each track with its
   // own session and progress grant, and what the server adds later (a
-  // station's refills, autoplay, the guest DJ) inserted as it plays on. One
-  // media element can't overlap two tracks, so every join there is plain.
+  // station's refills, autoplay, the guest DJ) inserted as it plays on. Each
+  // track carries the leveling and the equalizer chosen here and the server's
+  // sweet-fade plan into it; one media element can't overlap two tracks, so the
+  // receiver fades without overlapping.
 
   /** Whether a Cast session is open to send a queue to. */
   get connected(): boolean { return !!this.#session(); }
@@ -594,6 +598,7 @@ class Cast {
       const window = snapshot.items.slice(from).filter((entry) => entry.track).slice(0, MUSIC_WINDOW);
       const items = (await Promise.all(window.map((entry) => this.#castItem(session, entry, snapshot.items, snapshot.info, music)))).filter(Boolean) as any[];
       if (!items.length) throw new Error("Nothing in this queue plays on Cast.");
+      await this.#planFades(items, null, music);
       const first = items[0].media;
       const startsHere = first.customData.itemId === snapshot.currentItemId;
       const load = new chrome.cast.media.LoadRequest(first);
@@ -661,19 +666,45 @@ class Cast {
         itemId: entry.itemId,
         durationMs,
         ...(started.progressToken != null ? { progress: { url: new URL(activeGraphqlUrl(), location.origin).href, token: started.progressToken } } : {}),
-        ...(gain.by ? { gainDb: gain.gainDb } : {}),
+        ...(gain.by ? { gainDb: gain.gainDb, peakDb: gain.peakDb } : {}),
+        eq: settings.equalizer,
         stream: { route: audio.route, codec: audio.codec, sampleRate: audio.sampleRate, bitDepth: audio.bitDepth, bitrateBps: audio.bitrateBps, lossless: audio.lossless },
       };
       const item = new chrome.cast.media.QueueItem(media);
       item.autoplay = true;
       // The receiver loads the next track this long before one ends.
       item.preloadTime = 20;
-      music.tracks.set(entry.itemId, { work: track, durationMs });
+      music.tracks.set(entry.itemId, { work: track, durationMs, fileId: file.id });
       return item;
     } catch (cause) {
       console.warn("Cast: a track couldn’t be sent", cause);
       return null;
     }
+  }
+
+  /**
+   * The server's sweet-fade plan into each of `items` from the one before it
+   * (`after`, the item already on the device before the first), sent with the
+   * incoming track: the receiver fades on it without overlapping the two.
+   */
+  async #planFades(items: any[], after: number | null, music: MusicOnCast): Promise<void> {
+    const settings = musicSettings.current;
+    if (!settings.sweetFades) return;
+    const pairs = items.map((item, index) => [index ? items[index - 1].media.customData.itemId : after, item] as const);
+    await Promise.all(pairs.map(async ([from, item]) => {
+      const fromFile = from != null ? music.tracks.get(from)?.fileId : null;
+      const toFile = music.tracks.get(item.media.customData.itemId)?.fileId;
+      if (!fromFile || !toFile) return;
+      const plan = await request(new MusicTransitionStore(), { from: fromFile, to: toFile, maxOverlap: settings.maxOverlapMs }, { policy: CachePolicy.CacheOrNetwork })
+        .then((data) => data.musicTransition as TransitionPlan | null, () => null);
+      if (plan?.mode === "SWEET") item.media.customData.transition = { after: from, ...plan };
+    }));
+  }
+
+  /** The listener's equalizer changed: a device playing their music hears it at once. */
+  setEqualizer(eq: Equalizer): void {
+    if (!this.#music) return;
+    this.#session()?.sendMessage(NAMESPACE, { type: "equalizer", eq }).catch(() => {});
   }
 
   /** The server's item the device is on, from what it's playing. */
@@ -734,6 +765,7 @@ class Cast {
       if (!adding.length || room <= 0) return;
       const session = this.#session();
       const items = (await Promise.all(adding.slice(0, room).map((entry) => this.#castItem(session, entry, fresh, { shuffle: !!data.playQueue?.shuffle }, music)))).filter(Boolean);
+      await this.#planFades(items, music.loaded.at(-1) ?? null, music);
       const media = session?.getMediaSession?.();
       if (!items.length || this.#music !== music || !media) return;
       music.loaded.push(...items.map((item: any) => item.media.customData.itemId));

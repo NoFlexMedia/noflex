@@ -3,8 +3,9 @@
 // Music on a Cast device, as `cast/AGENTS.md`'s Music contract has it: a
 // window of the server's queue loaded as a CAF queue, each item a
 // `MusicTrackMediaMetadata` with its own `customData` (`music: true`, the
-// track's progress grant, its length, what's delivered, and the leveling
-// gain chosen here). Pure, so the tests hold the messages.
+// track's progress grant, its length, what's delivered, the leveling gain
+// and equalizer chosen here, and the server's sweet-fade plan into it).
+// Pure, so the tests hold the messages.
 
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../music/music_models.dart';
@@ -60,10 +61,14 @@ class CastTrack {
     required this.url,
     required this.contentType,
     required this.durationMs,
+    this.mediaFileId,
     this.album = '',
     this.cover,
     this.progress,
     this.gainDb,
+    this.peakDb,
+    this.eq,
+    this.transition,
     this.stream = const {},
   });
 
@@ -72,6 +77,9 @@ class CastTrack {
   final String url;
   final String contentType;
   final int durationMs;
+
+  /// The file it plays, which sweet fades are planned between.
+  final String? mediaFileId;
   final String album;
 
   /// An absolute URL.
@@ -80,14 +88,61 @@ class CastTrack {
   /// `{url, token}`: the server's GraphQL and this track's grant.
   final Map<String, String>? progress;
 
-  /// The leveling chosen here; the receiver plays a boost at 0.
+  /// The leveling chosen here, raising as well as lowering.
   final double? gainDb;
+
+  /// The track's true peak after [gainDb], dBTP, for the receiver's
+  /// limiter.
+  final double? peakDb;
+
+  /// The listener's equalizer (`EqSettings.toJson`).
+  final Map<String, Object?>? eq;
+
+  /// The server's sweet-fade plan from the item before into this one:
+  /// [castTransition]'s map.
+  final Map<String, Object?>? transition;
 
   /// What's delivered, for the receiver's stream info.
   final Map<String, Object?> stream;
 
   MusicTrack get track => entry.track!;
+
+  CastTrack withTransition(Map<String, Object?>? plan) => CastTrack(
+    entry: entry,
+    url: url,
+    contentType: contentType,
+    durationMs: durationMs,
+    mediaFileId: mediaFileId,
+    album: album,
+    cover: cover,
+    progress: progress,
+    gainDb: gainDb,
+    peakDb: peakDb,
+    eq: eq,
+    transition: plan,
+    stream: stream,
+  );
 }
+
+/// A sweet fade as the receiver takes it: the server's plan from the item
+/// [after] into the next, times in each track's own milliseconds. The
+/// receiver plays it without overlapping the tracks.
+Map<String, Object?> castTransition({
+  required int after,
+  required int outgoingEndMs,
+  required int fadeOutStartMs,
+  required int incomingStartMs,
+  required int fadeInMs,
+  required int overlapMs,
+}) => {
+  'after': after,
+  'mode': 'SWEET',
+  'outgoingEndMs': outgoingEndMs,
+  'fadeOutStartMs': fadeOutStartMs,
+  'incomingStartMs': incomingStartMs,
+  'fadeInMs': fadeInMs,
+  'overlapMs': overlapMs,
+};
 
 /// A queue item for [track]: `MusicTrackMediaMetadata` (metadataType 3)
 /// and the receiver's `customData`. Its queue item id is the device's, so
@@ -124,6 +179,9 @@ Map<String, Object?> castQueueItem(CastTrack track, {int protocol = 1}) {
         'durationMs': track.durationMs,
         'progress': ?track.progress,
         'gainDb': ?track.gainDb,
+        'peakDb': ?track.peakDb,
+        'eq': ?track.eq,
+        'transition': ?track.transition,
         'stream': track.stream,
       },
     },

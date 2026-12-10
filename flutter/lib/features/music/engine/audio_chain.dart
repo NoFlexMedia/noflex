@@ -249,6 +249,32 @@ double? levelingGain(
   TrackLoudness loudness, {
   required bool albumInOrder,
 }) {
+  final measure = _levelingMeasure(mode, loudness, albumInOrder);
+  if (measure == null) return null;
+  final (:gain, :peak) = measure;
+  final ceiling = peak == null ? 0.0 : peakCeilingDb - peak;
+  return math.min(gain, ceiling);
+}
+
+/// Where the track's true peak lands after [levelingGain]'s gain, dBTP;
+/// null when leveling is off or the peak is unknown. A Cast receiver's
+/// limiter reads it.
+double? leveledPeakDb(
+  LevelingMode mode,
+  TrackLoudness loudness, {
+  required bool albumInOrder,
+}) {
+  final peak = _levelingMeasure(mode, loudness, albumInOrder)?.peak;
+  final gain = levelingGain(mode, loudness, albumInOrder: albumInOrder);
+  return peak == null || gain == null ? null : peak + gain;
+}
+
+/// The gain and peak leveling goes by: the album's or the track's.
+({double gain, double? peak})? _levelingMeasure(
+  LevelingMode mode,
+  TrackLoudness loudness,
+  bool albumInOrder,
+) {
   final album = switch (mode) {
     LevelingMode.off => null,
     LevelingMode.track => false,
@@ -259,9 +285,10 @@ double? levelingGain(
   final useAlbum = album && loudness.albumGainDb != null;
   final gain = useAlbum ? loudness.albumGainDb : loudness.trackGainDb;
   if (gain == null) return null;
-  final peak = useAlbum ? loudness.albumPeakDb : loudness.trackPeakDb;
-  final ceiling = peak == null ? 0.0 : peakCeilingDb - peak;
-  return math.min(gain, ceiling);
+  return (
+    gain: gain,
+    peak: useAlbum ? loudness.albumPeakDb : loudness.trackPeakDb,
+  );
 }
 
 /// A crossfade's ramps on one track, in the track's own time.

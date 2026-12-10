@@ -4551,9 +4551,21 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::playlists::list_for_owner(&conn, owner, limit, cursor).await
     }
-    async fn set_playlist_items(&self, id: PlaylistId, items: &[PlayTarget]) -> StorageResult<()> {
+    async fn set_playlist_items(
+        &self,
+        id: PlaylistId,
+        items: &[PlayTarget],
+        expected_version: Option<i64>,
+        editor: Option<noflex_storage::RequestUser>,
+    ) -> StorageResult<i64> {
+        // Each write bumps the playlist's row, so two edits racing conflict
+        // and the rerun sees the other's version.
         transact!(self, Lane::Concurrent, |conn| repo::playlists::set_items(
-            conn, id, items
+            conn,
+            id,
+            items,
+            expected_version,
+            editor
         ))
     }
     async fn playlist_items(
@@ -4576,6 +4588,54 @@ impl Storage for TursoStore {
             Lane::Concurrent,
             |conn| repo::playlists::append_items(conn, id, items)
         )
+    }
+    async fn playlist_access(
+        &self,
+        id: PlaylistId,
+        user: UserId,
+    ) -> StorageResult<Option<noflex_storage::domain::PlaylistAccess>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::playlists::access(&conn, id, user).await
+    }
+    async fn playlist_shares(
+        &self,
+        id: PlaylistId,
+    ) -> StorageResult<Vec<noflex_storage::domain::PlaylistShare>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::playlists::shares(&conn, id).await
+    }
+    async fn share_playlist(
+        &self,
+        id: PlaylistId,
+        user: UserId,
+        can_edit: bool,
+    ) -> StorageResult<()> {
+        // It checks the playlist and the person exist.
+        transact!(self, Lane::Serial, |conn| repo::playlists::share(
+            conn, id, user, can_edit
+        ))
+    }
+    async fn unshare_playlist(
+        &self,
+        id: PlaylistId,
+        user: UserId,
+    ) -> StorageResult<Option<noflex_storage::domain::PlaylistShare>> {
+        transact!(self, Lane::Concurrent, |conn| repo::playlists::unshare(
+            conn, id, user
+        ))
+    }
+    async fn list_shared_playlists(
+        &self,
+        user: UserId,
+        limit: u32,
+        cursor: Option<PageCursor>,
+    ) -> StorageResult<ItemPage<Playlist>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::playlists::list_shared(&conn, user, limit, cursor).await
+    }
+    async fn playlist_share_contacts(&self, user: UserId) -> StorageResult<Vec<UserId>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::playlists::share_contacts(&conn, user).await
     }
 }
 

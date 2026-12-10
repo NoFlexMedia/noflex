@@ -95,7 +95,7 @@ record!(hm::SearchResult => m::SearchResult { artists, albums, tracks });
 record!(hm::Genre => m::Genre { name, album_count, track_count });
 record!(hm::Starred => m::Starred { artists, albums, tracks });
 record!(hm::Playlist => m::Playlist {
-    id, name, comment, owner, track_count, duration_ms, created_at, changed_at, smart,
+    id, name, comment, owner, track_count, duration_ms, created_at, changed_at, smart, readonly,
 });
 record!(hm::PlaylistDetail => m::PlaylistDetail { playlist, tracks });
 record!(hm::SavedQueue => m::SavedQueue { tracks, current, position_ms, changed_at, changed_by });

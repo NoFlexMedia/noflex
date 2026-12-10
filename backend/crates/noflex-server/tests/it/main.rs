@@ -5,7 +5,7 @@
 
 // The merged GraphQL Query root's resolver future is laid out past
 // rustc's default query depth.
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 
 mod api_mounts;
 mod artwork_candidates;

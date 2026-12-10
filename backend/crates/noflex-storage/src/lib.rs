@@ -28,6 +28,7 @@ pub mod photo_social;
 pub mod photo_versions;
 pub mod photos;
 pub mod play_queue;
+pub mod playlists;
 pub mod plugin_analysis;
 pub mod plugin_grants;
 pub mod query;

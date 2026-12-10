@@ -3400,11 +3400,23 @@ pub trait Storage: Send + Sync + 'static {
 
     /// Full ordered replace of a playlist's entries; same semantics as
     /// [`Storage::set_collection_items`]. A playlist item IS a play
-    /// target — no separate item type.
-    async fn set_playlist_items(&self, id: PlaylistId, items: &[PlayTarget]) -> StorageResult<()>;
+    /// target — no separate item type. Entries `editor` can't see stay,
+    /// each after the entry it followed (or first), so a listener's edit
+    /// never drops what's hidden from them; an administrator, or `None`,
+    /// replaces everything. Returns the playlist's new version.
+    /// [`StorageError::Conflict`] when `expected_version` is given and the
+    /// playlist has moved past it.
+    async fn set_playlist_items(
+        &self,
+        id: PlaylistId,
+        items: &[PlayTarget],
+        expected_version: Option<i64>,
+        editor: Option<crate::RequestUser>,
+    ) -> StorageResult<i64>;
 
     /// A keyset page of visible entries in playlist order. Non-administrators
-    /// must own the playlist; anonymous callers are not supported.
+    /// must own the playlist or have it shared with them; anonymous callers
+    /// are not supported.
     async fn playlist_items(
         &self,
         id: PlaylistId,
@@ -3419,6 +3431,50 @@ pub trait Storage: Send + Sync + 'static {
         id: PlaylistId,
         items: &[PlayTarget],
     ) -> StorageResult<()>;
+
+    /// What `user` may do with playlist `id`: own it, or edit or listen to
+    /// it as shared with them. `None` for anyone else, administrators too.
+    async fn playlist_access(
+        &self,
+        id: PlaylistId,
+        user: UserId,
+    ) -> StorageResult<Option<crate::domain::PlaylistAccess>>;
+
+    /// Who playlist `id` is shared with, first shared first.
+    async fn playlist_shares(
+        &self,
+        id: PlaylistId,
+    ) -> StorageResult<Vec<crate::domain::PlaylistShare>>;
+
+    /// Share playlist `id` with `user`, to edit or to listen, or change how;
+    /// sharing again keeps when it was first shared. Its owner can't be
+    /// given it. [`StorageError::NotFound`] for a missing playlist or user.
+    async fn share_playlist(
+        &self,
+        id: PlaylistId,
+        user: UserId,
+        can_edit: bool,
+    ) -> StorageResult<()>;
+
+    /// Stop sharing playlist `id` with `user`; the share removed, if there
+    /// was one.
+    async fn unshare_playlist(
+        &self,
+        id: PlaylistId,
+        user: UserId,
+    ) -> StorageResult<Option<crate::domain::PlaylistShare>>;
+
+    /// Playlists shared with `user`, ordered by `(title, id)`.
+    async fn list_shared_playlists(
+        &self,
+        user: UserId,
+        limit: u32,
+        cursor: Option<PageCursor>,
+    ) -> StorageResult<ItemPage<Playlist>>;
+
+    /// The people `user` shares playlists with or has them shared by, each
+    /// once, most recent first: who to offer when sharing again.
+    async fn playlist_share_contacts(&self, user: UserId) -> StorageResult<Vec<UserId>>;
 }
 
 /// A transaction handle. Mirrors a subset of `Storage`'s mutation methods so

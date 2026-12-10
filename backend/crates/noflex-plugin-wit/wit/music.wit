@@ -212,7 +212,8 @@ interface host-music {
         id: string,
         name: string,
         comment: option<string>,
-        /// The owner's username.
+        /// The owner's username when it's the listener's own; the name
+        /// others know them by when it's shared with the listener.
         owner: string,
         track-count: u32,
         duration-ms: u64,
@@ -220,6 +221,10 @@ interface host-music {
         changed-at: timestamp,
         /// Its tracks follow rules; they can't be edited one by one.
         smart: bool,
+        /// Someone else's, shared with the listener to listen to: they
+        /// can't change it. One shared to edit takes changes to its
+        /// tracks, never its name or comment.
+        readonly: bool,
     }
 
     record playlist-detail {

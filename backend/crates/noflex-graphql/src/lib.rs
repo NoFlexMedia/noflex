@@ -9,7 +9,7 @@
 
 // The merged Query and Mutation roots nest deeper than rustc's default query
 // depth, each merged object adding a level.
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 
 use std::sync::Arc;
 
@@ -80,6 +80,7 @@ mod play_queue;
 mod playback;
 mod playback_preferences;
 mod playback_session;
+mod playlist_sharing;
 mod plugin_analysis;
 mod plugin_grants;
 mod plugin_links;
@@ -199,6 +200,7 @@ pub struct Query(
     music::MusicQuery,
     play_queue::PlayQueueQuery,
     mixes::MixesQuery,
+    playlist_sharing::PlaylistSharingQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -257,6 +259,7 @@ pub struct Mutation(
     photo_analysis::PhotoAnalysisMutation,
     play_queue::PlayQueueMutation,
     music::MusicMutation,
+    playlist_sharing::PlaylistSharingMutation,
 );
 
 pub struct Subscription;

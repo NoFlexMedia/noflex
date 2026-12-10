@@ -3,7 +3,7 @@
 use noflex_core::{EditionId, PlayTarget, PlaylistId, UserId, WorkId};
 use noflex_storage::{
     RequestUser,
-    domain::Playlist,
+    domain::{Playlist, PlaylistAccess, PlaylistShare},
     error::{StorageError, StorageResult},
     query::{ITEM_PAGE_MAX, ItemPage, PageCursor},
 };
@@ -11,8 +11,8 @@ use turso::{Connection, Value};
 
 use crate::{
     convert::{
-        blob_to_uuid, col_blob, col_int, col_text, col_text_opt, dt_to_text, text_to_dt,
-        uuid_to_blob,
+        blob_to_uuid, col_blob, col_int, col_int_opt, col_text, col_text_opt, dt_to_text,
+        text_to_dt, uuid_to_blob,
     },
     error::{backend_msg, map_turso},
 };
@@ -25,11 +25,18 @@ const UPDATE: &str = "UPDATE playlists SET \
     owner_id = ?2, title = ?3, overview = ?4, created_at = ?5, updated_at = ?6, smart_json = ?7 \
     WHERE id = ?1";
 
-const SELECT: &str = "SELECT id, owner_id, title, overview, created_at, updated_at, smart_json FROM playlists WHERE id = ?1";
+const COLUMNS: &str = "id, owner_id, title, overview, created_at, updated_at, smart_json, version";
 
-const LIST_FOR_OWNER: &str = "SELECT id, owner_id, title, overview, created_at, updated_at, smart_json FROM playlists \
-    WHERE owner_id = ?1 AND (?2 IS NULL OR title > ?2 OR (title = ?2 AND id > ?3)) \
+const LIST_FOR_OWNER: &str = "WHERE owner_id = ?1 AND (?2 IS NULL OR title > ?2 OR (title = ?2 AND id > ?3)) \
     ORDER BY title, id LIMIT ?4";
+
+// A listener has a few playlists shared with them, so sorting them is cheap.
+const LIST_SHARED: &str = "SELECT p.id, p.owner_id, p.title, p.overview, p.created_at, \
+    p.updated_at, p.smart_json, p.version \
+    FROM playlist_shares s INDEXED BY playlist_shares_user \
+    CROSS JOIN playlists p ON p.id = s.playlist_id \
+    WHERE s.user_id = ?1 AND (?2 IS NULL OR p.title > ?2 OR (p.title = ?2 AND p.id > ?3)) \
+    ORDER BY p.title, p.id LIMIT ?4";
 
 const WORK_EXISTS: &str = "SELECT 1 FROM works WHERE id = ?1";
 const EDITION_EXISTS: &str = "SELECT 1 FROM editions WHERE id = ?1";
@@ -41,22 +48,15 @@ const DELETE_ITEMS: &str = "DELETE FROM playlist_items WHERE playlist_id = ?1";
 const INSERT_ITEM: &str = "INSERT INTO playlist_items (playlist_id, target_kind, target_id, position) \
     VALUES (?1, ?2, ?3, ?4)";
 
-/// The principal's id is `?5`, which every item query binds. Only an
-/// administrator reads a playlist they don't own, and still only the items
-/// they can see.
-fn item_sql(select: &str, cursor_clause: &str, limit_clause: &str, owner_only: bool) -> String {
+/// The principal's id is `?5`, which every item query binds: only the items
+/// they can see. Who may read the playlist at all is checked before.
+fn item_sql(select: &str, cursor_clause: &str, limit_clause: &str) -> String {
     let access = crate::repo::restrictions::accessible_work_predicate("w", 5);
-    let owner_clause = if owner_only {
-        "AND EXISTS (SELECT 1 FROM playlists p WHERE p.id = pi.playlist_id AND p.owner_id = ?5)"
-    } else {
-        ""
-    };
-    let access_clause = format!("{owner_clause} AND {access}");
     format!(
         "SELECT {select} FROM playlist_items pi \
          LEFT JOIN editions e ON pi.target_kind = 'edition' AND e.id = pi.target_id \
          JOIN works w ON w.id = CASE WHEN pi.target_kind = 'work' THEN pi.target_id ELSE e.work_id END \
-         WHERE pi.playlist_id = ?1 {cursor_clause} {access_clause} {limit_clause}"
+         WHERE pi.playlist_id = ?1 {cursor_clause} AND {access} {limit_clause}"
     )
 }
 
@@ -135,6 +135,7 @@ fn row_to_playlist(row: &turso::Row) -> StorageResult<Playlist> {
     let created_at = row.get_value(4).map_err(map_turso)?;
     let updated_at = row.get_value(5).map_err(map_turso)?;
     let smart = row.get_value(6).map_err(map_turso)?;
+    let version = row.get_value(7).map_err(map_turso)?;
     Ok(Playlist {
         id: PlaylistId::from_uuid(blob_to_uuid(col_blob(&id)?)?),
         owner_id: UserId::from_uuid(blob_to_uuid(col_blob(&owner_id)?)?),
@@ -144,6 +145,7 @@ fn row_to_playlist(row: &turso::Row) -> StorageResult<Playlist> {
         updated_at: text_to_dt(col_text(&updated_at)?)?,
         // Rules this build can't read count as none rather than failing the list.
         smart: col_text_opt(&smart)?.and_then(|json| serde_json::from_str(&json).ok()),
+        version: col_int(&version)?,
     })
 }
 
@@ -167,7 +169,10 @@ pub(crate) async fn update(conn: &Connection, playlist: &Playlist) -> StorageRes
 
 pub(crate) async fn get(conn: &Connection, id: PlaylistId) -> StorageResult<Option<Playlist>> {
     let mut rows = conn
-        .query(SELECT, vec![Value::Blob(uuid_to_blob(id.into_uuid()))])
+        .query(
+            &format!("SELECT {COLUMNS} FROM playlists WHERE id = ?1"),
+            vec![Value::Blob(uuid_to_blob(id.into_uuid()))],
+        )
         .await
         .map_err(map_turso)?;
     let Some(row) = rows.next().await.map_err(map_turso)? else {
@@ -182,14 +187,36 @@ pub(crate) async fn list_for_owner(
     limit: u32,
     cursor: Option<PageCursor>,
 ) -> StorageResult<ItemPage<Playlist>> {
+    let sql = format!("SELECT {COLUMNS} FROM playlists {LIST_FOR_OWNER}");
+    list(conn, &sql, owner, limit, cursor).await
+}
+
+pub(crate) async fn list_shared(
+    conn: &Connection,
+    user: UserId,
+    limit: u32,
+    cursor: Option<PageCursor>,
+) -> StorageResult<ItemPage<Playlist>> {
+    list(conn, LIST_SHARED, user, limit, cursor).await
+}
+
+/// A title-ordered page from `sql`, which binds the user as `?1`, the
+/// cursor's title and id as `?2` and `?3`, and the limit as `?4`.
+async fn list(
+    conn: &Connection,
+    sql: &str,
+    user: UserId,
+    limit: u32,
+    cursor: Option<PageCursor>,
+) -> StorageResult<ItemPage<Playlist>> {
     let limit = limit.clamp(1, ITEM_PAGE_MAX);
     let decoded = cursor.as_ref().map(decode_text_cursor).transpose()?;
     let (title, id) = decoded.unzip();
     let mut rows = conn
         .query(
-            LIST_FOR_OWNER,
+            sql,
             vec![
-                Value::Blob(uuid_to_blob(owner.into_uuid())),
+                Value::Blob(uuid_to_blob(user.into_uuid())),
                 title.map(Value::Text).unwrap_or(Value::Null),
                 id.map(|id| Value::Blob(uuid_to_blob(id)))
                     .unwrap_or(Value::Null),
@@ -266,16 +293,35 @@ pub(crate) async fn set_items(
     conn: &Connection,
     id: PlaylistId,
     items: &[PlayTarget],
-) -> StorageResult<()> {
-    if get(conn, id).await?.is_none() {
+    expected_version: Option<i64>,
+    editor: Option<RequestUser>,
+) -> StorageResult<i64> {
+    let Some(playlist) = get(conn, id).await? else {
         return Err(StorageError::NotFound);
+    };
+    if expected_version.is_some_and(|v| v != playlist.version) {
+        return Err(StorageError::Conflict(
+            "the playlist changed since it was read".to_string(),
+        ));
     }
-    let mut seen = std::collections::HashSet::with_capacity(items.len());
-    let unique = items
-        .iter()
-        .copied()
-        .filter(|item| seen.insert(*item))
-        .collect::<Vec<_>>();
+    let unique = match editor.filter(|e| !e.is_admin) {
+        Some(editor) => {
+            let original = all_targets(conn, id).await?;
+            let seen: std::collections::HashSet<PlayTarget> = visible_targets(conn, id, editor)
+                .await?
+                .into_iter()
+                .collect();
+            noflex_storage::playlists::keep_unseen(&original, &seen, items)
+        }
+        None => {
+            let mut seen = std::collections::HashSet::with_capacity(items.len());
+            items
+                .iter()
+                .copied()
+                .filter(|item| seen.insert(*item))
+                .collect::<Vec<_>>()
+        }
+    };
     for item in &unique {
         if !target_exists(conn, *item).await? {
             return Err(StorageError::InvalidInput(
@@ -301,7 +347,231 @@ pub(crate) async fn set_items(
         .await
         .map_err(map_turso)?;
     }
+    bump(conn, id).await
+}
+
+/// Move playlist `id` to its next version; the new one.
+async fn bump(conn: &Connection, id: PlaylistId) -> StorageResult<i64> {
+    let mut rows = conn
+        .query(
+            "UPDATE playlists SET version = version + 1 WHERE id = ?1 RETURNING version",
+            vec![Value::Blob(uuid_to_blob(id.into_uuid()))],
+        )
+        .await
+        .map_err(map_turso)?;
+    let row = rows
+        .next()
+        .await
+        .map_err(map_turso)?
+        .ok_or(StorageError::NotFound)?;
+    col_int(&row.get_value(0).map_err(map_turso)?)
+}
+
+fn target_of(kind: &Value, id: &Value) -> StorageResult<PlayTarget> {
+    let uuid = blob_to_uuid(col_blob(id)?)?;
+    match col_text(kind)? {
+        "work" => Ok(PlayTarget::Work(WorkId::from_uuid(uuid))),
+        "edition" => Ok(PlayTarget::Edition(EditionId::from_uuid(uuid))),
+        other => Err(backend_msg(format!("unknown playlist item kind {other}"))),
+    }
+}
+
+/// Every entry of playlist `id` in order, whoever can see it: the server's
+/// own read, for keeping what an editor can't see.
+async fn all_targets(conn: &Connection, id: PlaylistId) -> StorageResult<Vec<PlayTarget>> {
+    let mut rows = conn
+        .query(
+            "SELECT target_kind, target_id FROM playlist_items WHERE playlist_id = ?1 \
+             ORDER BY position",
+            vec![Value::Blob(uuid_to_blob(id.into_uuid()))],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        out.push(target_of(
+            &row.get_value(0).map_err(map_turso)?,
+            &row.get_value(1).map_err(map_turso)?,
+        )?);
+    }
+    Ok(out)
+}
+
+/// The entries of playlist `id` `user` can see.
+async fn visible_targets(
+    conn: &Connection,
+    id: PlaylistId,
+    user: RequestUser,
+) -> StorageResult<Vec<PlayTarget>> {
+    let sql = item_sql(
+        "pi.target_kind, pi.target_id",
+        "AND ?2 IS NULL AND ?3 IS NULL AND ?4 IS NULL",
+        "",
+    );
+    let mut rows = conn
+        .query(
+            &sql,
+            vec![
+                Value::Blob(uuid_to_blob(id.into_uuid())),
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                Value::Blob(uuid_to_blob(user.user_id.into_uuid())),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        out.push(target_of(
+            &row.get_value(0).map_err(map_turso)?,
+            &row.get_value(1).map_err(map_turso)?,
+        )?);
+    }
+    Ok(out)
+}
+
+pub(crate) async fn access(
+    conn: &Connection,
+    id: PlaylistId,
+    user: UserId,
+) -> StorageResult<Option<PlaylistAccess>> {
+    let mut rows = conn
+        .query(
+            "SELECT p.owner_id = ?2, s.can_edit FROM playlists p \
+             LEFT JOIN playlist_shares s ON s.playlist_id = p.id AND s.user_id = ?2 \
+             WHERE p.id = ?1",
+            vec![
+                Value::Blob(uuid_to_blob(id.into_uuid())),
+                Value::Blob(uuid_to_blob(user.into_uuid())),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(None);
+    };
+    if col_int(&row.get_value(0).map_err(map_turso)?)? != 0 {
+        return Ok(Some(PlaylistAccess::Owner));
+    }
+    Ok(match col_int_opt(&row.get_value(1).map_err(map_turso)?)? {
+        Some(0) => Some(PlaylistAccess::Listen),
+        Some(_) => Some(PlaylistAccess::Edit),
+        None => None,
+    })
+}
+
+pub(crate) async fn shares(conn: &Connection, id: PlaylistId) -> StorageResult<Vec<PlaylistShare>> {
+    let mut rows = conn
+        .query(
+            "SELECT user_id, can_edit, shared_at FROM playlist_shares WHERE playlist_id = ?1",
+            vec![Value::Blob(uuid_to_blob(id.into_uuid()))],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        out.push(PlaylistShare {
+            user_id: UserId::from_uuid(blob_to_uuid(col_blob(
+                &row.get_value(0).map_err(map_turso)?,
+            )?)?),
+            can_edit: col_int(&row.get_value(1).map_err(map_turso)?)? != 0,
+            shared_at: text_to_dt(col_text(&row.get_value(2).map_err(map_turso)?)?)?,
+        });
+    }
+    out.sort_by_key(|share| (share.shared_at, share.user_id.into_uuid()));
+    Ok(out)
+}
+
+pub(crate) async fn share(
+    conn: &Connection,
+    id: PlaylistId,
+    user: UserId,
+    can_edit: bool,
+) -> StorageResult<()> {
+    let Some(playlist) = get(conn, id).await? else {
+        return Err(StorageError::NotFound);
+    };
+    if playlist.owner_id == user {
+        return Err(StorageError::InvalidInput(
+            "a playlist isn't shared with its owner".to_string(),
+        ));
+    }
+    if !row_exists(
+        conn,
+        "SELECT 1 FROM users WHERE id = ?1",
+        vec![Value::Blob(uuid_to_blob(user.into_uuid()))],
+    )
+    .await?
+    {
+        return Err(StorageError::NotFound);
+    }
+    conn.execute(
+        "INSERT INTO playlist_shares (playlist_id, user_id, can_edit, shared_at) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(playlist_id, user_id) DO UPDATE SET can_edit = excluded.can_edit",
+        vec![
+            Value::Blob(uuid_to_blob(id.into_uuid())),
+            Value::Blob(uuid_to_blob(user.into_uuid())),
+            Value::Integer(can_edit.into()),
+            Value::Text(dt_to_text(time::OffsetDateTime::now_utc())?),
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
     Ok(())
+}
+
+pub(crate) async fn unshare(
+    conn: &Connection,
+    id: PlaylistId,
+    user: UserId,
+) -> StorageResult<Option<PlaylistShare>> {
+    let Some(removed) = shares(conn, id)
+        .await?
+        .into_iter()
+        .find(|share| share.user_id == user)
+    else {
+        return Ok(None);
+    };
+    conn.execute(
+        "DELETE FROM playlist_shares WHERE playlist_id = ?1 AND user_id = ?2",
+        vec![
+            Value::Blob(uuid_to_blob(id.into_uuid())),
+            Value::Blob(uuid_to_blob(user.into_uuid())),
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(Some(removed))
+}
+
+pub(crate) async fn share_contacts(conn: &Connection, user: UserId) -> StorageResult<Vec<UserId>> {
+    let me = Value::Blob(uuid_to_blob(user.into_uuid()));
+    let mut rows = conn
+        .query(
+            "SELECT s.user_id, s.shared_at FROM playlists p INDEXED BY playlists_owner_title \
+             CROSS JOIN playlist_shares s ON s.playlist_id = p.id WHERE p.owner_id = ?1 \
+             UNION ALL \
+             SELECT p.owner_id, s.shared_at FROM playlist_shares s INDEXED BY playlist_shares_user \
+             CROSS JOIN playlists p ON p.id = s.playlist_id WHERE s.user_id = ?1",
+            vec![me],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut found: Vec<(UserId, time::OffsetDateTime)> = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let who = UserId::from_uuid(blob_to_uuid(col_blob(
+            &row.get_value(0).map_err(map_turso)?,
+        )?)?);
+        let at = text_to_dt(col_text(&row.get_value(1).map_err(map_turso)?)?)?;
+        match found.iter_mut().find(|(id, _)| *id == who) {
+            Some(entry) => entry.1 = entry.1.max(at),
+            None => found.push((who, at)),
+        }
+    }
+    found.sort_by_key(|(id, at)| (std::cmp::Reverse(*at), id.into_uuid()));
+    Ok(found.into_iter().map(|(id, _)| id).collect())
 }
 
 pub(crate) async fn items(
@@ -319,11 +589,13 @@ pub(crate) async fn items(
         }
         None => (None, None, None),
     };
+    if !principal.is_admin && access(conn, id, principal.user_id).await?.is_none() {
+        return Ok(ItemPage::empty());
+    }
     let sql = item_sql(
         "pi.target_kind, pi.target_id, pi.position",
         "AND (?2 IS NULL OR pi.position > ?2 OR (pi.position = ?2 AND (pi.target_kind > ?3 OR (pi.target_kind = ?3 AND pi.target_id > ?4))))",
         "ORDER BY pi.position, pi.target_kind, pi.target_id LIMIT ?6",
-        !principal.is_admin,
     );
     let mut params = vec![
         Value::Blob(uuid_to_blob(id.into_uuid())),
@@ -400,5 +672,5 @@ pub(crate) async fn append_items(
         .await
         .map_err(map_turso)?;
     }
-    Ok(())
+    bump(conn, id).await.map(|_| ())
 }

@@ -350,10 +350,15 @@ pub async fn serve_playlist_cover(
         (StatusCode::INTERNAL_SERVER_ERROR, "cover failed").into_response()
     };
     let playlist = match storage.get_playlist(playlist).await {
-        Ok(Some(p)) if user.is_admin || p.owner_id == user.user_id => p,
-        Ok(_) => return not_found(),
+        Ok(Some(p)) => p,
+        Ok(None) => return not_found(),
         Err(e) => return failed(e.to_string()),
     };
+    match playlist.access_for(storage.as_ref(), user).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found(),
+        Err(e) => return failed(e.to_string()),
+    }
     let albums = match playlist.cover_albums(storage.as_ref(), user).await {
         Ok(albums) => albums,
         Err(e) => return failed(e.message),

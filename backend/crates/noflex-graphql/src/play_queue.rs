@@ -381,8 +381,15 @@ async fn resolve(
                 .get_playlist(*id)
                 .await
                 .map_err(internal)?
-                .filter(|p| p.owner_id == user.user_id || user.is_admin)
                 .ok_or_else(|| async_graphql::Error::new("playlist not found"))?;
+            if playlist
+                .access_for(storage, user)
+                .await
+                .map_err(internal)?
+                .is_none()
+            {
+                return Err(async_graphql::Error::new("playlist not found"));
+            }
             if let Some(smart) = &playlist.smart {
                 let mut tracks = Vec::new();
                 let mut cursor = None;
@@ -842,9 +849,13 @@ impl PlayQueueMutation {
             created_at: now,
             updated_at: now,
             smart: None,
+            version: 0,
         };
         storage.create_playlist(&playlist).await.map_err(internal)?;
-        if let Err(e) = storage.set_playlist_items(playlist.id, &targets).await {
+        if let Err(e) = storage
+            .set_playlist_items(playlist.id, &targets, None, None)
+            .await
+        {
             // Half a playlist is worse than none.
             let _ = storage.delete_playlist(playlist.id).await;
             return Err(internal(e));

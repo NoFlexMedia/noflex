@@ -2,17 +2,18 @@
 //
 // Collections are admin-curated, library-scoped groupings; reads are
 // ungated like the rest of the browse surface, while writes are admin-only.
-// Playlists are user-owned; every playlist resolver is gated on
-// owner-or-admin, and non-owners get the same "not found" answer as for a
-// missing row so playlist existence doesn't leak across users.
+// Playlists are user-owned and may be shared with chosen users to listen or
+// to edit (`playlist_sharing`); every playlist resolver is gated on what the
+// caller may do with it, and anyone it isn't shared with gets the same "not
+// found" answer as for a missing row, so its existence doesn't leak.
 
 use std::sync::Arc;
 
 use async_graphql::{Context, ErrorExtensions as _, Object, connection::Connection};
 use noflex_core::{CollectionId, LibraryId, PlayTarget, PlaylistId, WorkId};
 use noflex_storage::{
-    Storage, StorageError,
-    domain::{Collection, Playlist, SMART_PLAYLIST_MAX, SmartRules},
+    RequestUser, Storage, StorageError,
+    domain::{Collection, Playlist, PlaylistAccess, SMART_PLAYLIST_MAX, SmartRules},
     query::{ITEM_PAGE_DEFAULT, ITEM_PAGE_MAX, SortOrder},
 };
 use time::OffsetDateTime;
@@ -38,24 +39,68 @@ fn refuse_plugin_owned(collection: &Collection) -> async_graphql::Result<()> {
     }
 }
 
-/// The playlist the caller is allowed to touch: it must exist, and the
-/// caller must own it or be an admin. Both failure modes report "not
-/// found" — a non-owner learns nothing about the row.
+/// What a playlist operation needs of the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Need {
+    /// Read and play it: its owner, or anyone it's shared with.
+    Listen,
+    /// Add, remove and reorder its items: its owner, or one it's shared
+    /// with to edit.
+    Edit,
+    /// Rename, delete, share it or change its rules: its owner.
+    Own,
+}
+
+/// The playlist `id` if the caller may do what `need` says with it (an
+/// administrator may do anything). Someone it isn't shared with gets "not
+/// found", as for a missing row; someone it is shared with is told what
+/// they can't do.
+pub(crate) async fn authed_playlist_for(
+    ctx: &Context<'_>,
+    storage: &Arc<dyn Storage>,
+    id: PlaylistId,
+    need: Need,
+) -> async_graphql::Result<(Playlist, PlaylistAccess)> {
+    let principal = authed_principal(ctx)?;
+    let user = RequestUser {
+        user_id: principal.user_id,
+        is_admin: principal.is_admin,
+    };
+    let not_found = || async_graphql::Error::new("playlist not found");
+    let playlist = storage
+        .get_playlist(id)
+        .await
+        .map_err(gql_err)?
+        .ok_or_else(not_found)?;
+    let access = playlist
+        .access_for(storage.as_ref(), user)
+        .await
+        .map_err(gql_err)?
+        .ok_or_else(not_found)?;
+    match (need, access) {
+        (Need::Listen, _) | (Need::Edit, PlaylistAccess::Owner | PlaylistAccess::Edit) => {}
+        (_, PlaylistAccess::Owner) => {}
+        (Need::Edit, PlaylistAccess::Listen) => {
+            return Err(forbidden("this playlist is shared with you to listen to"));
+        }
+        (Need::Own, _) => {
+            return Err(forbidden("only the playlist's owner can do that"));
+        }
+    }
+    Ok((playlist, access))
+}
+
+fn forbidden(message: &str) -> async_graphql::Error {
+    async_graphql::Error::new(message).extend_with(|_, e| e.set("code", "FORBIDDEN"))
+}
+
+/// The playlist the caller owns (or, as an administrator, manages).
 async fn authed_playlist(
     ctx: &Context<'_>,
     storage: &Arc<dyn Storage>,
     id: PlaylistId,
 ) -> async_graphql::Result<Playlist> {
-    let principal = authed_principal(ctx)?;
-    let playlist = storage
-        .get_playlist(id)
-        .await
-        .map_err(gql_err)?
-        .ok_or_else(|| async_graphql::Error::new("playlist not found"))?;
-    if !principal.is_admin && playlist.owner_id != principal.user_id {
-        return Err(async_graphql::Error::new("playlist not found"));
-    }
-    Ok(playlist)
+    Ok(authed_playlist_for(ctx, storage, id, Need::Own).await?.0)
 }
 
 /// Most ids one membership write may carry.
@@ -193,8 +238,8 @@ impl CollectionsQuery {
         Ok(paging::from_item_page(page, resumed))
     }
 
-    /// The caller's playlists whose title holds `text` (ignoring case and
-    /// accents), best first: a title that is the text, then one starting
+    /// The caller's playlists, and those shared with them, whose title holds
+    /// `text` (ignoring case and accents), best first: a title that is the text, then one starting
     /// with it, then one with a word starting with it, then the rest, each
     /// by title. Search's playlists, asked for beside `search`. `first`
     /// defaults to 10, max 50.
@@ -214,11 +259,18 @@ impl CollectionsQuery {
         let mut found: Vec<(u8, String, Playlist)> = Vec::new();
         let mut cursor = None;
         // A listener's playlists number in the hundreds at most.
+        let mut shared = false;
         for _ in 0..PLAYLIST_SEARCH_PAGES {
-            let page = storage
-                .list_playlists(principal.user_id, ITEM_PAGE_MAX, cursor)
-                .await
-                .map_err(gql_err)?;
+            let page = if shared {
+                storage
+                    .list_shared_playlists(principal.user_id, ITEM_PAGE_MAX, cursor)
+                    .await
+            } else {
+                storage
+                    .list_playlists(principal.user_id, ITEM_PAGE_MAX, cursor)
+                    .await
+            }
+            .map_err(gql_err)?;
             cursor = page.next_cursor();
             for playlist in page.items {
                 let title = noflex_core::text::sort_fold(&playlist.title);
@@ -236,24 +288,28 @@ impl CollectionsQuery {
                 found.push((rank, title, playlist));
             }
             if cursor.is_none() {
-                break;
+                if shared {
+                    break;
+                }
+                shared = true;
             }
         }
         found.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
         Ok(found.into_iter().take(first).map(|(_, _, p)| p).collect())
     }
 
-    /// A single playlist by id. Null when it doesn't exist or belongs
-    /// to someone else (admins see all).
+    /// A single playlist by id. Null when it doesn't exist, or belongs to
+    /// someone else who hasn't shared it with the caller (admins see all).
     async fn playlist(
         &self,
         ctx: &Context<'_>,
         id: PlaylistId,
     ) -> async_graphql::Result<Option<Playlist>> {
-        let principal = authed_principal(ctx)?;
         let storage = storage(ctx)?;
-        let playlist = storage.get_playlist(id).await.map_err(gql_err)?;
-        Ok(playlist.filter(|p| principal.is_admin || p.owner_id == principal.user_id))
+        match authed_playlist_for(ctx, storage, id, Need::Listen).await {
+            Ok((playlist, _)) => Ok(Some(playlist)),
+            Err(_) => Ok(None),
+        }
     }
 }
 
@@ -442,6 +498,7 @@ impl CollectionsMutation {
             created_at: now,
             updated_at: now,
             smart: None,
+            version: 0,
         };
         storage.create_playlist(&playlist).await.map_err(gql_err)?;
         Ok(playlist)
@@ -477,6 +534,7 @@ impl CollectionsMutation {
                 sort: sort.unwrap_or_default(),
                 limit: limit.map(|l| l.clamp(1, SMART_PLAYLIST_MAX)),
             }),
+            version: 0,
         };
         storage.create_playlist(&playlist).await.map_err(gql_err)?;
         Ok(playlist)
@@ -546,15 +604,17 @@ impl CollectionsMutation {
         ctx: &Context<'_>,
         id: PlaylistId,
     ) -> async_graphql::Result<Option<Playlist>> {
-        let principal = authed_principal(ctx)?;
         let storage = storage(ctx)?;
         let playlist_id = id;
-        let Some(playlist) = storage.get_playlist(playlist_id).await.map_err(gql_err)? else {
+        if storage
+            .get_playlist(playlist_id)
+            .await
+            .map_err(gql_err)?
+            .is_none()
+        {
             return Ok(None);
-        };
-        if !principal.is_admin && playlist.owner_id != principal.user_id {
-            return Err(async_graphql::Error::new("playlist not found"));
         }
+        let playlist = authed_playlist(ctx, storage, id).await?;
         storage
             .delete_playlist(playlist_id)
             .await
@@ -563,31 +623,50 @@ impl CollectionsMutation {
     }
 
     /// Replace a playlist's entries wholesale. Every target must
-    /// resolve; the error names the first id that doesn't. Owner or
-    /// admin only.
+    /// resolve; the error names the first id that doesn't. Entries the
+    /// caller can't see stay where they were. With `version`, the change is
+    /// refused (code `CONFLICT`) if someone else's landed since that
+    /// version was read: read the playlist again and redo the change.
+    /// Its owner, an editor it's shared with, or an admin.
     async fn set_playlist_items(
         &self,
         ctx: &Context<'_>,
         id: PlaylistId,
         items: Vec<PlayTargetInput>,
+        version: Option<i64>,
     ) -> async_graphql::Result<Playlist> {
         let storage = storage(ctx)?;
-        let playlist = authed_playlist(ctx, storage, id).await?;
+        let (playlist, _) = authed_playlist_for(ctx, storage, id, Need::Edit).await?;
+        let editor = access::request_user(ctx)?;
         if playlist.smart.is_some() {
             return Err(async_graphql::Error::new(
                 "a smart playlist's tracks follow its rules",
             ));
         }
         let targets = resolve_targets(ctx, storage, &items).await?;
-        storage
-            .set_playlist_items(playlist.id, &targets)
+        match storage
+            .set_playlist_items(playlist.id, &targets, version, Some(editor))
             .await
-            .map_err(gql_err)?;
-        Ok(playlist)
+        {
+            Ok(_) => {}
+            Err(StorageError::Conflict(_)) => {
+                return Err(async_graphql::Error::new(
+                    "someone else changed this playlist; read it again",
+                )
+                .extend_with(|_, e| e.set("code", "CONFLICT")));
+            }
+            Err(e) => return Err(gql_err(e)),
+        }
+        storage
+            .get_playlist(playlist.id)
+            .await
+            .map_err(gql_err)?
+            .ok_or_else(|| async_graphql::Error::new("playlist not found"))
     }
 
     /// Append entries to the end of a playlist. Same validation as
-    /// `setPlaylistItems`. Owner or admin only.
+    /// `setPlaylistItems`; it never conflicts. Its owner, an editor it's
+    /// shared with, or an admin.
     async fn add_playlist_items(
         &self,
         ctx: &Context<'_>,
@@ -595,7 +674,7 @@ impl CollectionsMutation {
         items: Vec<PlayTargetInput>,
     ) -> async_graphql::Result<Playlist> {
         let storage = storage(ctx)?;
-        let playlist = authed_playlist(ctx, storage, id).await?;
+        let (playlist, _) = authed_playlist_for(ctx, storage, id, Need::Edit).await?;
         if playlist.smart.is_some() {
             return Err(async_graphql::Error::new(
                 "a smart playlist's tracks follow its rules",
@@ -606,6 +685,10 @@ impl CollectionsMutation {
             .append_playlist_items(playlist.id, &targets)
             .await
             .map_err(gql_err)?;
-        Ok(playlist)
+        storage
+            .get_playlist(playlist.id)
+            .await
+            .map_err(gql_err)?
+            .ok_or_else(|| async_graphql::Error::new("playlist not found"))
     }
 }

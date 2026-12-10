@@ -1333,7 +1333,7 @@ fn playlist(p: &crate::model::Playlist) -> Node {
         .attr("duration", p.duration_ms / 1000)
         .attr("created", iso8601(p.created_at))
         .attr("changed", iso8601(p.changed_at))
-        .attr("readonly", p.smart)
+        .attr("readonly", p.smart || p.readonly)
 }
 
 fn playlist_detail(detail: &crate::model::PlaylistDetail) -> Out {
@@ -1807,6 +1807,9 @@ mod tests {
         assert_eq!(playlist["owner"], "listener");
         assert_eq!(playlist["songCount"], 2);
         assert_eq!(playlist["readonly"], false);
+        let shared = &response["playlists"]["playlist"][1];
+        assert_eq!(shared["owner"], "Ana");
+        assert_eq!(shared["readonly"], true, "shared to listen to");
         let response = fixtures::json(&library, "getPlaylist", &[("id", PLAYLIST)]);
         assert_eq!(response["playlist"]["entry"][1]["id"], TRACK2);
         let created = fixtures::json(

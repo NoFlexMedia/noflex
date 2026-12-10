@@ -35,6 +35,7 @@ mod privacy;
 mod sharing;
 mod social;
 
+pub(crate) use albums::person_named;
 pub use albums::{PhotoAlbumsMutation, PhotoAlbumsQuery};
 pub use organize::PhotoOrganizeMutation;
 use organize::{PhotoScopeInput, scope_of};

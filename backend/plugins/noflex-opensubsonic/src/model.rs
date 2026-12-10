@@ -216,6 +216,7 @@ pub struct Playlist {
     pub created_at: Timestamp,
     pub changed_at: Timestamp,
     pub smart: bool,
+    pub readonly: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

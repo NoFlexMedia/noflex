@@ -3156,6 +3156,37 @@ pub struct Playlist {
     #[graphql(skip)]
     #[serde(default)]
     pub smart: Option<SmartRules>,
+    /// Goes up with every change to its items: send it with
+    /// `setPlaylistItems` to have the change refused if someone else's
+    /// landed first.
+    #[serde(default)]
+    pub version: i64,
+}
+
+/// What someone may do with a playlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, async_graphql::Enum)]
+pub enum PlaylistAccess {
+    /// Theirs: they rename, delete, share it and edit its rules.
+    Owner,
+    /// Shared with them to edit: they add, remove and reorder its items.
+    Edit,
+    /// Shared with them to listen.
+    Listen,
+}
+
+impl PlaylistAccess {
+    /// Whether this access adds, removes and reorders items.
+    pub fn edits(self) -> bool {
+        matches!(self, Self::Owner | Self::Edit)
+    }
+}
+
+/// Someone a playlist is shared with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistShare {
+    pub user_id: UserId,
+    pub can_edit: bool,
+    pub shared_at: OffsetDateTime,
 }
 
 /// What a smart playlist holds: tracks matching `rules`, in `sort` order,
@@ -4271,7 +4302,9 @@ impl Playlist {
         Ok(albums)
     }
 
-    /// A page of `smart`'s tracks as `user` may see them. With a limit, the
+    /// A page of `smart`'s tracks as `user` may see them: the rules read
+    /// the owner's view of the library (their plays, favorites and
+    /// ratings), and only what `user` can see is kept. With a limit, the
     /// list is one page of at most that many, whatever `first` asks.
     pub async fn smart_tracks<S: crate::Storage + ?Sized>(
         &self,
@@ -4292,7 +4325,7 @@ impl Playlist {
                 access_user_id: Some(user.user_id),
                 kinds: vec![WorkKind::Track],
                 rules: Some(smart.rules.clone()),
-                viewer: Some(user.user_id),
+                viewer: Some(self.owner_id),
                 recursive: true,
                 sort: smart.sort,
                 limit,
@@ -4311,11 +4344,121 @@ impl Playlist {
     }
 }
 
+impl Playlist {
+    /// What `user` may do with it; an administrator manages anyone's as
+    /// its owner would. `None` when it's neither theirs nor shared with
+    /// them.
+    pub async fn access_for<S: crate::Storage + ?Sized>(
+        &self,
+        storage: &S,
+        user: crate::RequestUser,
+    ) -> Result<Option<PlaylistAccess>, crate::StorageError> {
+        if self.owner_id == user.user_id {
+            return Ok(Some(PlaylistAccess::Owner));
+        }
+        let shared = storage.playlist_access(self.id, user.user_id).await?;
+        Ok(if user.is_admin {
+            Some(PlaylistAccess::Owner)
+        } else {
+            shared
+        })
+    }
+}
+
+/// Someone a playlist belongs to or is shared with, as others see them:
+/// never their username, which signs them in.
+#[derive(Debug, Clone, PartialEq, Eq, SimpleObject)]
+pub struct PlaylistPerson {
+    pub id: UserId,
+    pub name: String,
+}
+
+impl PlaylistPerson {
+    /// `user` as others see them; `None` for a user who's gone.
+    pub async fn of<S: crate::Storage + ?Sized>(
+        storage: &S,
+        user: UserId,
+    ) -> Result<Option<Self>, crate::StorageError> {
+        Ok(storage.get_user(user).await?.map(|user| Self {
+            id: user.id,
+            name: user.shown_name().to_string(),
+        }))
+    }
+}
+
+/// Someone a playlist is shared with, and how.
+#[derive(Debug, Clone, PartialEq, Eq, SimpleObject)]
+#[graphql(name = "PlaylistShare")]
+pub struct PlaylistShareView {
+    pub person: PlaylistPerson,
+    /// They add, remove and reorder its items; otherwise they listen.
+    pub can_edit: bool,
+    pub shared_at: OffsetDateTime,
+}
+
 #[async_graphql::ComplexObject]
 impl Playlist {
     /// Its items are the tracks matching rules, found as it's read.
     async fn smart(&self) -> bool {
         self.smart.is_some()
+    }
+
+    /// Whose it is.
+    async fn owner(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<PlaylistPerson>> {
+        crate::access::request_user(ctx)?;
+        PlaylistPerson::of(complex_storage(ctx)?.as_ref(), self.owner_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))
+    }
+
+    /// What the caller may do with it: `OWNER` for their own (and for an
+    /// administrator), `EDIT` or `LISTEN` as it's shared with them.
+    async fn access(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<PlaylistAccess> {
+        let user = crate::access::request_user(ctx)?;
+        Ok(self
+            .access_for(complex_storage(ctx)?.as_ref(), user)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .unwrap_or(PlaylistAccess::Listen))
+    }
+
+    /// Who it's shared with, first shared first. Only its owner sees
+    /// this; it's empty for anyone else.
+    async fn shares(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Vec<PlaylistShareView>> {
+        let user = crate::access::request_user(ctx)?;
+        let storage = complex_storage(ctx)?;
+        let fail = |e: crate::StorageError| async_graphql::Error::new(e.to_string());
+        if self
+            .access_for(storage.as_ref(), user)
+            .await
+            .map_err(fail)?
+            != Some(PlaylistAccess::Owner)
+        {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for share in storage.playlist_shares(self.id).await.map_err(fail)? {
+            if let Some(person) = PlaylistPerson::of(storage.as_ref(), share.user_id)
+                .await
+                .map_err(fail)?
+            {
+                out.push(PlaylistShareView {
+                    person,
+                    can_edit: share.can_edit,
+                    shared_at: share.shared_at,
+                });
+            }
+        }
+        Ok(out)
     }
 
     /// Its cover, relative to this server, as `Image.url` is: a mosaic of
@@ -4329,7 +4472,12 @@ impl Playlist {
     ) -> async_graphql::Result<Option<String>> {
         let storage = complex_storage(ctx)?;
         let user = crate::access::request_user(ctx)?;
-        if !user.is_admin && self.owner_id != user.user_id {
+        if self
+            .access_for(storage.as_ref(), user)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .is_none()
+        {
             return Ok(None);
         }
         let mut covered = Vec::new();
@@ -4399,7 +4547,12 @@ impl Playlist {
         )?;
         let storage = complex_storage(ctx)?;
         let user = crate::access::request_user(ctx)?;
-        if !user.is_admin && self.owner_id != user.user_id {
+        if self
+            .access_for(storage.as_ref(), user)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .is_none()
+        {
             return Ok(crate::connection::empty());
         }
         let resumed = window.after.is_some();

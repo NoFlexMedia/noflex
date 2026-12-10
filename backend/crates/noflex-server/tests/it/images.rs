@@ -528,9 +528,13 @@ async fn playlist_of(
         created_at: now,
         updated_at: now,
         smart: None,
+        version: 0,
     };
     store.create_playlist(&playlist).await.unwrap();
-    store.set_playlist_items(playlist.id, &items).await.unwrap();
+    store
+        .set_playlist_items(playlist.id, &items, None, None)
+        .await
+        .unwrap();
     (store, cache_dir, playlist, owner)
 }
 

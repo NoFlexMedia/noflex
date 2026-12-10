@@ -5203,13 +5203,17 @@ type Mutation {
 	deletePlaylist(id: ID!): Playlist
 	"""
 	Replace a playlist's entries wholesale. Every target must
-	resolve; the error names the first id that doesn't. Owner or
-	admin only.
+	resolve; the error names the first id that doesn't. Entries the
+	caller can't see stay where they were. With `version`, the change is
+	refused (code `CONFLICT`) if someone else's landed since that
+	version was read: read the playlist again and redo the change.
+	Its owner, an editor it's shared with, or an admin.
 	"""
-	setPlaylistItems(id: ID!, items: [PlayTargetInput!]!): Playlist!
+	setPlaylistItems(id: ID!, items: [PlayTargetInput!]!, version: Int): Playlist!
 	"""
 	Append entries to the end of a playlist. Same validation as
-	`setPlaylistItems`. Owner or admin only.
+	`setPlaylistItems`; it never conflicts. Its owner, an editor it's
+	shared with, or an admin.
 	"""
 	addPlaylistItems(id: ID!, items: [PlayTargetInput!]!): Playlist!
 	"""
@@ -6149,6 +6153,26 @@ type Mutation {
 	and plays when picked. `hidden: false` lets it play again.
 	"""
 	setTrackHidden(id: ID!, hidden: Boolean!): UserData!
+	"""
+	Share a playlist of the caller's with someone, to edit its items or
+	only to listen, or change how it's shared with them. Name them by
+	their exact `username`, or by `userId` when they're among
+	`playlistShareContacts` or already have it. Owner or admin only.
+	"""
+	sharePlaylist(id: ID!, username: String, userId: ID, canEdit: Boolean!): Playlist!
+	"""
+	Stop sharing a playlist with someone: its owner (or an admin) may
+	take it from anyone, and anyone it's shared with may give it up.
+	Returns the share removed, or null when there was none.
+	"""
+	unsharePlaylist(id: ID!, userId: ID!): PlaylistShare
+	"""
+	A playlist of the caller's own with what one they can play holds:
+	a smart playlist's rules (which then read their own view of the
+	library), or the entries of another that they can see, in order.
+	Named `title`, or after the original.
+	"""
+	copyPlaylist(id: ID!, title: String): Playlist!
 }
 
 """
@@ -8578,9 +8602,29 @@ type Playlist {
 	createdAt: DateTime!
 	updatedAt: DateTime!
 	"""
+	Goes up with every change to its items: send it with
+	`setPlaylistItems` to have the change refused if someone else's
+	landed first.
+	"""
+	version: Int!
+	"""
 	Its items are the tracks matching rules, found as it's read.
 	"""
 	smart: Boolean!
+	"""
+	Whose it is.
+	"""
+	owner: PlaylistPerson
+	"""
+	What the caller may do with it: `OWNER` for their own (and for an
+	administrator), `EDIT` or `LISTEN` as it's shared with them.
+	"""
+	access: PlaylistAccess!
+	"""
+	Who it's shared with, first shared first. Only its owner sees
+	this; it's empty for anyone else.
+	"""
+	shares: [PlaylistShare!]!
 	"""
 	Its cover, relative to this server, as `Image.url` is: a mosaic of
 	the covers of the first four albums its tracks come from, or the
@@ -8599,6 +8643,24 @@ type Playlist {
 	`ITEM_PAGE_DEFAULT` (50), max `ITEM_PAGE_MAX` (100).
 	"""
 	items(first: Int, after: String): PlaylistItemConnection!
+}
+
+"""
+What someone may do with a playlist.
+"""
+enum PlaylistAccess {
+	"""
+	Theirs: they rename, delete, share it and edit its rules.
+	"""
+	OWNER
+	"""
+	Shared with them to edit: they add, remove and reorder its items.
+	"""
+	EDIT
+	"""
+	Shared with them to listen.
+	"""
+	LISTEN
 }
 
 type PlaylistConnection {
@@ -8671,6 +8733,27 @@ type PlaylistItemEdge {
 	A cursor for use in pagination
 	"""
 	cursor: String!
+}
+
+"""
+Someone a playlist belongs to or is shared with, as others see them:
+never their username, which signs them in.
+"""
+type PlaylistPerson {
+	id: ID!
+	name: String!
+}
+
+"""
+Someone a playlist is shared with, and how.
+"""
+type PlaylistShare {
+	person: PlaylistPerson!
+	"""
+	They add, remove and reorder its items; otherwise they listen.
+	"""
+	canEdit: Boolean!
+	sharedAt: DateTime!
 }
 
 """
@@ -9952,16 +10035,16 @@ type Query {
 	"""
 	playlists(first: Int, after: String): PlaylistConnection!
 	"""
-	The caller's playlists whose title holds `text` (ignoring case and
-	accents), best first: a title that is the text, then one starting
+	The caller's playlists, and those shared with them, whose title holds
+	`text` (ignoring case and accents), best first: a title that is the text, then one starting
 	with it, then one with a word starting with it, then the rest, each
 	by title. Search's playlists, asked for beside `search`. `first`
 	defaults to 10, max 50.
 	"""
 	searchPlaylists(text: String!, first: Int): [Playlist!]!
 	"""
-	A single playlist by id. Null when it doesn't exist or belongs
-	to someone else (admins see all).
+	A single playlist by id. Null when it doesn't exist, or belongs to
+	someone else who hasn't shared it with the caller (admins see all).
 	"""
 	playlist(id: ID!): Playlist
 	"""
@@ -10495,6 +10578,16 @@ type Query {
 	library's own radio. Read when Music's home opens.
 	"""
 	musicMixes: [MusicMix!]!
+	"""
+	Playlists others have shared with the caller, ordered by title.
+	`first` defaults to 50, max 100.
+	"""
+	sharedPlaylists(first: Int, after: String): PlaylistConnection!
+	"""
+	The people the caller shares playlists with, or has them shared by,
+	most recent first: whom to offer when sharing another.
+	"""
+	playlistShareContacts: [PlaylistPerson!]!
 }
 
 """

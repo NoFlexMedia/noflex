@@ -156,6 +156,7 @@ fn playlist() -> Playlist {
         created_at: T0,
         changed_at: T0 + 60_000,
         smart: false,
+        readonly: false,
     }
 }
 
@@ -358,7 +359,14 @@ impl Library for Fake {
     }
     async fn playlists(&self) -> LibResult<Vec<Playlist>> {
         self.check()?;
-        Ok(vec![playlist()])
+        let shared = Playlist {
+            id: "shared".into(),
+            name: "Ana's mix".into(),
+            owner: "Ana".into(),
+            readonly: true,
+            ..playlist()
+        };
+        Ok(vec![playlist(), shared])
     }
     async fn get_playlist(&self, id: &str) -> LibResult<PlaylistDetail> {
         self.check()?;

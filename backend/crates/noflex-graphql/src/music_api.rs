@@ -23,7 +23,9 @@ use noflex_plugin_host::music::{
 };
 use noflex_storage::{
     RequestUser, Storage, StorageError,
-    domain::{ContentCategory, LibraryKind, MediaFile, Playlist, SMART_PLAYLIST_MAX, Work},
+    domain::{
+        ContentCategory, LibraryKind, MediaFile, Playlist, PlaylistAccess, SMART_PLAYLIST_MAX, Work,
+    },
     play_queue::{MAX_QUEUE_ITEMS, PlayQueue as StoredQueue, QueueItems, RepeatMode},
     query::{
         ListWorksQuery, MatchMode, PageCursor, SearchFilters, SortOrder, WorkFacet,
@@ -720,11 +722,33 @@ impl MusicApi {
             .collect())
     }
 
-    /// The playlist `id`, if it's the listener's.
+    /// The playlist `id`, if it's the listener's or shared with them, and
+    /// what they may do with it.
+    async fn playlist_of(
+        &self,
+        listener: &Listener,
+        id: PlaylistId,
+    ) -> MusicResult<(Playlist, PlaylistAccess)> {
+        let playlist = self
+            .storage
+            .get_playlist(id)
+            .await
+            .map_err(internal)?
+            .ok_or(MusicError::NotFound)?;
+        let access = self
+            .storage
+            .playlist_access(id, listener.user)
+            .await
+            .map_err(internal)?
+            .ok_or(MusicError::NotFound)?;
+        Ok((playlist, access))
+    }
+
+    /// The playlist `id`, if it's the listener's own.
     async fn own_playlist(&self, listener: &Listener, id: PlaylistId) -> MusicResult<Playlist> {
-        match self.storage.get_playlist(id).await.map_err(internal)? {
-            Some(playlist) if playlist.owner_id == listener.user => Ok(playlist),
-            _ => Err(MusicError::NotFound),
+        match self.playlist_of(listener, id).await? {
+            (playlist, PlaylistAccess::Owner) => Ok(playlist),
+            _ => Err(MusicError::BadInput("only its owner can do that".into())),
         }
     }
 
@@ -799,14 +823,28 @@ impl MusicApi {
         playlist: &Playlist,
         tracks: &[Work],
     ) -> MusicResult<wit::Playlist> {
+        // Apps tell their own by the username they signed in with; anyone
+        // else's is the name others know them by.
         let owner = self
             .storage
             .get_user(playlist.owner_id)
             .await
             .map_err(internal)?
-            .map(|user| user.username)
+            .map(|user| {
+                if user.id == listener.user {
+                    user.username
+                } else {
+                    user.shown_name().to_string()
+                }
+            })
             .unwrap_or_default();
-        let _ = listener;
+        let readonly = playlist.owner_id != listener.user
+            && self
+                .storage
+                .playlist_access(playlist.id, listener.user)
+                .await
+                .map_err(internal)?
+                != Some(PlaylistAccess::Edit);
         let ids: Vec<WorkId> = tracks.iter().map(|t| t.id).collect();
         let runtimes = self.storage.work_runtimes(&ids).await.map_err(internal)?;
         Ok(wit::Playlist {
@@ -822,6 +860,7 @@ impl MusicApi {
             created_at: millis(playlist.created_at),
             changed_at: millis(playlist.updated_at),
             smart: playlist.smart.is_some(),
+            readonly,
         })
     }
 
@@ -1503,6 +1542,19 @@ impl MusicService for MusicApi {
             }
             cursor = page.end_cursor;
         }
+        let mut cursor = None;
+        loop {
+            let page = self
+                .storage
+                .list_shared_playlists(listener.user, 100, cursor)
+                .await
+                .map_err(internal)?;
+            playlists.extend(page.items);
+            if !page.has_next {
+                break;
+            }
+            cursor = page.end_cursor;
+        }
         let mut out = Vec::with_capacity(playlists.len());
         for playlist in playlists {
             let tracks: Vec<Work> = self
@@ -1521,7 +1573,7 @@ impl MusicService for MusicApi {
         listener: &Listener,
         id: PlaylistId,
     ) -> MusicResult<wit::PlaylistDetail> {
-        let playlist = self.own_playlist(listener, id).await?;
+        let (playlist, _) = self.playlist_of(listener, id).await?;
         self.playlist_detail(listener, &playlist).await
     }
 
@@ -1650,6 +1702,7 @@ impl MusicService for MusicApi {
             created_at: now,
             updated_at: now,
             smart: None,
+            version: 0,
         };
         self.storage
             .create_playlist(&playlist)
@@ -1657,7 +1710,7 @@ impl MusicService for MusicApi {
             .map_err(internal)?;
         let targets: Vec<PlayTarget> = tracks.into_iter().map(PlayTarget::Work).collect();
         self.storage
-            .set_playlist_items(playlist.id, &targets)
+            .set_playlist_items(playlist.id, &targets, None, None)
             .await
             .map_err(internal)?;
         self.playlist_detail(listener, &playlist).await
@@ -1669,7 +1722,18 @@ impl MusicService for MusicApi {
         id: PlaylistId,
         change: PlaylistChange,
     ) -> MusicResult<()> {
-        let mut playlist = self.own_playlist(listener, id).await?;
+        let (mut playlist, access) = self.playlist_of(listener, id).await?;
+        // An editor it's shared with changes its tracks; only its owner
+        // renames it.
+        let renames = change.name.is_some() || change.comment.is_some();
+        if access == PlaylistAccess::Listen {
+            return Err(MusicError::BadInput(
+                "it's shared with you to listen to".into(),
+            ));
+        }
+        if renames && access != PlaylistAccess::Owner {
+            return Err(MusicError::BadInput("only its owner can rename it".into()));
+        }
         let edits_tracks =
             change.replace.is_some() || !change.add.is_empty() || !change.remove_indexes.is_empty();
         if edits_tracks && playlist.smart.is_some() {
@@ -1730,7 +1794,7 @@ impl MusicService for MusicApi {
                 )));
             }
             self.storage
-                .set_playlist_items(playlist.id, &targets)
+                .set_playlist_items(playlist.id, &targets, None, Some(request_user(listener)))
                 .await
                 .map_err(internal)?;
         }

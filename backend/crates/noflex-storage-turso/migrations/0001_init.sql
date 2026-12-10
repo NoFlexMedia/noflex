@@ -787,11 +787,27 @@ CREATE TABLE IF NOT EXISTS playlists (
     updated_at TEXT NOT NULL,
     -- A smart playlist's rules (`noflex_storage::domain::SmartRules`), whose
     -- tracks are found as it's read; null for a list of chosen items.
-    smart_json TEXT
+    smart_json TEXT,
+    -- Goes up with every change to its items, so an edit made against an
+    -- older list is refused rather than undoing someone else's.
+    version    INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS playlists_owner_title
     ON playlists(owner_id, title, id);
+
+-- Who a playlist's owner shared it with, each to listen or to edit its
+-- items. Only the owner renames, deletes or shares it.
+CREATE TABLE IF NOT EXISTS playlist_shares (
+    playlist_id BLOB NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    user_id     BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    can_edit    INTEGER NOT NULL DEFAULT 0,
+    shared_at   TEXT NOT NULL,
+    PRIMARY KEY (playlist_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS playlist_shares_user
+    ON playlist_shares(user_id, playlist_id);
 
 CREATE TABLE IF NOT EXISTS playlist_items (
     playlist_id BLOB NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,

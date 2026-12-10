@@ -12106,6 +12106,7 @@ fn make_playlist(owner_id: UserId, title: &str) -> Playlist {
         created_at: now,
         updated_at: now,
         smart: None,
+        version: 0,
     }
 }
 
@@ -12549,6 +12550,8 @@ async fn visible_item_pagination<S: Storage + ?Sized>(store: &S) {
                 PlayTarget::Work(visible_two.id),
                 PlayTarget::Work(hidden_tail.id),
             ],
+            None,
+            None,
         )
         .await
         .expect("playlist items");
@@ -12584,6 +12587,178 @@ async fn visible_item_pagination<S: Storage + ?Sized>(store: &S) {
             .items
             .len(),
         5
+    );
+
+    // Shared with the restricted user to edit: they read only what they
+    // may, and their whole-list edit keeps the rest where it was.
+    use crate::domain::PlaylistAccess;
+    let shared = make_playlist(other.id, "Shared");
+    store
+        .create_playlist(&shared)
+        .await
+        .expect("shared playlist");
+    let w = PlayTarget::Work;
+    let version = store
+        .set_playlist_items(
+            shared.id,
+            &[
+                w(visible_one.id),
+                w(hidden_two.id),
+                w(visible_two.id),
+                w(hidden_tail.id),
+            ],
+            None,
+            None,
+        )
+        .await
+        .expect("shared items");
+    assert_eq!(
+        store
+            .playlist_access(shared.id, user.id)
+            .await
+            .expect("access"),
+        None
+    );
+    assert!(
+        store
+            .playlist_items(shared.id, principal, 10, None)
+            .await
+            .expect("before sharing")
+            .items
+            .is_empty()
+    );
+    store
+        .share_playlist(shared.id, user.id, false)
+        .await
+        .expect("share");
+    store
+        .share_playlist(shared.id, user.id, true)
+        .await
+        .expect("share to edit");
+    assert_eq!(
+        store
+            .playlist_access(shared.id, user.id)
+            .await
+            .expect("access"),
+        Some(PlaylistAccess::Edit)
+    );
+    assert_eq!(
+        store
+            .playlist_access(shared.id, other.id)
+            .await
+            .expect("access"),
+        Some(PlaylistAccess::Owner)
+    );
+    assert_eq!(
+        store
+            .playlist_items(shared.id, principal, 10, None)
+            .await
+            .expect("shared page")
+            .items,
+        vec![w(visible_one.id), w(visible_two.id)]
+    );
+    let stale = store
+        .set_playlist_items(
+            shared.id,
+            &[w(visible_two.id)],
+            Some(version - 1),
+            Some(principal),
+        )
+        .await;
+    assert!(matches!(stale, Err(StorageError::Conflict(_))), "{stale:?}");
+    let next = store
+        .set_playlist_items(
+            shared.id,
+            &[w(visible_two.id), w(visible_one.id)],
+            Some(version),
+            Some(principal),
+        )
+        .await
+        .expect("edit");
+    assert_eq!(next, version + 1);
+    assert_eq!(
+        store
+            .playlist_items(shared.id, admin_principal(store).await, 10, None)
+            .await
+            .expect("whole list")
+            .items,
+        vec![
+            w(visible_two.id),
+            w(hidden_tail.id),
+            w(visible_one.id),
+            w(hidden_two.id),
+        ],
+        "what the editor can't see follows what it followed"
+    );
+    store
+        .append_playlist_items(shared.id, &[w(hidden_one.id)])
+        .await
+        .expect("append");
+    assert_eq!(
+        store
+            .get_playlist(shared.id)
+            .await
+            .expect("read")
+            .expect("there")
+            .version,
+        version + 2,
+        "an append moves the version too"
+    );
+    let listed = store
+        .list_shared_playlists(user.id, 10, None)
+        .await
+        .expect("shared with them");
+    assert_eq!(
+        listed.items.iter().map(|p| p.id).collect::<Vec<_>>(),
+        [shared.id]
+    );
+    assert!(
+        store
+            .list_shared_playlists(other.id, 10, None)
+            .await
+            .expect("shared with the owner")
+            .items
+            .is_empty()
+    );
+    let shares = store.playlist_shares(shared.id).await.expect("shares");
+    assert_eq!(shares.len(), 1);
+    assert!(shares[0].user_id == user.id && shares[0].can_edit);
+    assert_eq!(
+        store
+            .playlist_share_contacts(other.id)
+            .await
+            .expect("contacts"),
+        [user.id]
+    );
+    assert_eq!(
+        store
+            .playlist_share_contacts(user.id)
+            .await
+            .expect("contacts"),
+        [other.id]
+    );
+    assert!(matches!(
+        store.share_playlist(shared.id, other.id, true).await,
+        Err(StorageError::InvalidInput(_))
+    ));
+    let removed = store
+        .unshare_playlist(shared.id, user.id)
+        .await
+        .expect("unshare");
+    assert_eq!(removed.map(|share| share.user_id), Some(user.id));
+    assert_eq!(
+        store
+            .unshare_playlist(shared.id, user.id)
+            .await
+            .expect("again"),
+        None
+    );
+    assert_eq!(
+        store
+            .playlist_access(shared.id, user.id)
+            .await
+            .expect("access"),
+        None
     );
 }
 
@@ -12739,7 +12914,7 @@ async fn playlist_items_mixed_targets<S: Storage + ?Sized>(store: &S) {
         PlayTarget::Work(work.id),
     ];
     store
-        .set_playlist_items(playlist.id, &targets)
+        .set_playlist_items(playlist.id, &targets, None, None)
         .await
         .expect("set items");
     let first = store
@@ -12799,7 +12974,7 @@ async fn playlist_items_mixed_targets<S: Storage + ?Sized>(store: &S) {
 
     // set on a missing playlist is NotFound.
     let err = store
-        .set_playlist_items(PlaylistId::new(), &[PlayTarget::Work(work.id)])
+        .set_playlist_items(PlaylistId::new(), &[PlayTarget::Work(work.id)], None, None)
         .await
         .expect_err("set on missing");
     assert!(matches!(err, StorageError::NotFound));

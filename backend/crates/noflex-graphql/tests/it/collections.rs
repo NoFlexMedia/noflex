@@ -838,3 +838,189 @@ async fn playlist_queries_reject_anonymous() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_shared_playlist_is_heard_edited_and_copied_as_its_owner_allows() {
+    let (schema, jwt, store) = authed_schema().await;
+    let admin = setup_admin(&schema, &jwt).await;
+    let bob = create_user(&schema, admin, "bob").await;
+    let lib = seed_library(&store, "shared-playlists").await;
+    store
+        .grant_library_access(bob.user_id, lib.id)
+        .await
+        .expect("grant");
+    let first = seed_work(lib.id, "First");
+    let second = seed_work(lib.id, "Second");
+    for work in [&first, &second] {
+        store.upsert_work(work).await.expect("work");
+    }
+    let run = |query: String, who: Principal| {
+        let schema = schema.clone();
+        async move {
+            schema
+                .execute(Request::new(query).data(who).data(as_request_user(who)))
+                .await
+        }
+    };
+    let ok = |resp: async_graphql::Response| {
+        assert!(resp.errors.is_empty(), "{:?}", resp.errors);
+        resp.data.into_json().unwrap()
+    };
+    let code = |resp: async_graphql::Response| {
+        resp.errors
+            .first()
+            .and_then(|e| e.extensions.as_ref())
+            .and_then(|x| x.get("code"))
+            .map(|c| c.to_string())
+            .unwrap_or_default()
+    };
+    let id = ok(run(
+        r#"mutation { createPlaylist(title: "Road trip") { id } }"#.into(),
+        admin,
+    )
+    .await)["createPlaylist"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(run(
+        format!(
+            r#"mutation {{ setPlaylistItems(id: "{id}", items: [
+                {{ id: "{}", kind: WORK }}, {{ id: "{}", kind: WORK }}
+            ]) {{ version }} }}"#,
+            first.id, second.id
+        ),
+        admin,
+    )
+    .await);
+
+    let nobody = run(
+        format!(r#"mutation {{ sharePlaylist(id: "{id}", username: "nobody", canEdit: false) {{ id }} }}"#),
+        admin,
+    )
+    .await;
+    assert_eq!(
+        nobody.errors[0].message,
+        "nobody on this server goes by that username"
+    );
+    let shared = ok(run(
+        format!(
+            r#"mutation {{ sharePlaylist(id: "{id}", username: "bob", canEdit: false) {{
+                shares {{ person {{ name }} canEdit }}
+            }} }}"#
+        ),
+        admin,
+    )
+    .await);
+    assert_eq!(
+        shared["sharePlaylist"]["shares"],
+        serde_json::json!([{ "person": { "name": "bob" }, "canEdit": false }])
+    );
+
+    // Bob finds it among what's shared with him, and in search, and hears it.
+    let seen = ok(run(
+        format!(
+            r#"{{ sharedPlaylists {{ nodes {{ title owner {{ name }} access }} }}
+                searchPlaylists(text: "road") {{ title }}
+                playlist(id: "{id}") {{ access shares {{ canEdit }} items {{ nodes {{ work {{ title }} }} }} }} }}"#
+        ),
+        bob,
+    )
+    .await);
+    assert_eq!(
+        seen["sharedPlaylists"]["nodes"],
+        serde_json::json!([{ "title": "Road trip", "owner": { "name": "admin" }, "access": "LISTEN" }])
+    );
+    assert_eq!(
+        seen["searchPlaylists"],
+        serde_json::json!([{ "title": "Road trip" }])
+    );
+    assert_eq!(seen["playlist"]["access"], "LISTEN");
+    assert_eq!(
+        seen["playlist"]["shares"],
+        serde_json::json!([]),
+        "only its owner sees who has it"
+    );
+    assert_eq!(
+        seen["playlist"]["items"]["nodes"].as_array().unwrap().len(),
+        2
+    );
+
+    // To listen is only to listen.
+    let edit = |version: Option<i64>| {
+        format!(
+            r#"mutation {{ setPlaylistItems(id: "{id}", items: [{{ id: "{}", kind: WORK }}]{}) {{ version }} }}"#,
+            second.id,
+            version
+                .map(|v| format!(", version: {v}"))
+                .unwrap_or_default()
+        )
+    };
+    assert_eq!(code(run(edit(None), bob).await), "\"FORBIDDEN\"");
+    assert_eq!(
+        code(
+            run(
+                format!(r#"mutation {{ updatePlaylist(id: "{id}", title: "Mine") {{ id }} }}"#),
+                bob
+            )
+            .await
+        ),
+        "\"FORBIDDEN\""
+    );
+
+    // Given it to edit, his edit against an old version is refused.
+    ok(run(
+        format!(
+            r#"mutation {{ sharePlaylist(id: "{id}", userId: "{}", canEdit: true) {{ id }} }}"#,
+            bob.user_id
+        ),
+        admin,
+    )
+    .await);
+    assert_eq!(code(run(edit(Some(0)), bob).await), "\"CONFLICT\"");
+    let edited = ok(run(edit(Some(1)), bob).await);
+    assert_eq!(edited["setPlaylistItems"]["version"], 2);
+    assert_eq!(
+        code(
+            run(
+                format!(r#"mutation {{ deletePlaylist(id: "{id}") {{ id }} }}"#),
+                bob
+            )
+            .await
+        ),
+        "\"FORBIDDEN\""
+    );
+
+    // A copy is his own.
+    let copy = ok(run(
+        format!(r#"mutation {{ copyPlaylist(id: "{id}") {{ title access items {{ nodes {{ work {{ title }} }} }} }} }}"#),
+        bob,
+    )
+    .await);
+    assert_eq!(
+        copy["copyPlaylist"],
+        serde_json::json!({ "title": "Road trip", "access": "OWNER", "items": { "nodes": [{ "work": { "title": "Second" } }] } })
+    );
+    let contacts = ok(run(r#"{ playlistShareContacts { name } }"#.into(), admin).await);
+    assert_eq!(
+        contacts["playlistShareContacts"],
+        serde_json::json!([{ "name": "bob" }])
+    );
+
+    // He gives it up.
+    let left = ok(run(
+        format!(
+            r#"mutation {{ unsharePlaylist(id: "{id}", userId: "{}") {{ canEdit }} }}"#,
+            bob.user_id
+        ),
+        bob,
+    )
+    .await);
+    assert_eq!(left["unsharePlaylist"]["canEdit"], true);
+    let gone = ok(run(
+        format!(r#"{{ sharedPlaylists {{ nodes {{ id }} }} playlist(id: "{id}") {{ id }} }}"#),
+        bob,
+    )
+    .await);
+    assert_eq!(gone["sharedPlaylists"]["nodes"], serde_json::json!([]));
+    assert_eq!(gone["playlist"], serde_json::Value::Null);
+}

@@ -27,6 +27,10 @@ mutation ReportProgress($id: ID!, $position: Int!, $state: PlaybackState!) {
   }
 }
 
+mutation SetSubtitleOffset($media: ID!, $index: Int!, $offset: Int!) {
+  setSubtitleOffset(mediaFileId: $media, subtitleIndex: $index, offsetMs: $offset)
+}
+
 mutation SetPlaybackSpeed($id: ID!, $speed: Float) {
   setPlaybackSpeed(target: {kind: WORK, id: $id}, speed: $speed) {
     ...UserDataFields

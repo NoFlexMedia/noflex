@@ -77,6 +77,7 @@ import markSteamdeck from "simple-icons/icons/steamdeck.svg?vector";
 import markUbuntu from "simple-icons/icons/ubuntu.svg?vector";
 import markVivaldi from "simple-icons/icons/vivaldi.svg?vector";
 import microphone from "@phosphor-icons/core/assets/regular/microphone.svg?vector";
+import minus from "@phosphor-icons/core/assets/regular/minus.svg?vector";
 import monitorPlay from "@phosphor-icons/core/assets/regular/monitor-play.svg?vector";
 import moon from "@phosphor-icons/core/assets/regular/moon.svg?vector";
 import musicNotes from "@phosphor-icons/core/assets/regular/music-notes.svg?vector";
@@ -106,6 +107,7 @@ import subtitles from "@phosphor-icons/core/assets/regular/subtitles.svg?vector"
 import subtitlesFill from "@phosphor-icons/core/assets/fill/subtitles-fill.svg?vector";
 import tag from "@phosphor-icons/core/assets/duotone/tag-duotone.svg?vector";
 import television from "@phosphor-icons/core/assets/regular/television.svg?vector";
+import timer from "@phosphor-icons/core/assets/regular/timer.svg?vector";
 import televisionSimple from "@phosphor-icons/core/assets/regular/television-simple.svg?vector";
 import translate from "@phosphor-icons/core/assets/regular/translate.svg?vector";
 import tray from "@phosphor-icons/core/assets/regular/tray.svg?vector";
@@ -198,6 +200,7 @@ export const ICON_VECTORS = {
   "mark-ubuntu": markUbuntu,
   "mark-vivaldi": markVivaldi,
   microphone,
+  minus,
   "monitor-play": monitorPlay,
   moon,
   "music-notes": musicNotes,
@@ -228,6 +231,7 @@ export const ICON_VECTORS = {
   tag,
   television,
   "television-simple": televisionSimple,
+  timer,
   translate,
   tray,
   "tray-arrow-down": trayArrowDown,

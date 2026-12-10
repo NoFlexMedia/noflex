@@ -59,7 +59,7 @@ const detail = {
   editions: [{ __typename: "Edition", id: "rec", workId: "book", name: "Unabridged", runtimeMs: 6 * MINUTE, segments: [], segmentFetch: null, chapters, trickplay: null }],
 };
 const media = {
-  mediaFiles: [{ __typename: "MediaFile", id: "m4b", editionId: "rec", path: "/book.m4b", partIndex: 1, sizeBytes: 1, container: "mp4", probe: { duration_ms: 6 * MINUTE, audio: [] }, fileUrl: "/files/book.m4b", subtitleTracks: [] }],
+  mediaFiles: [{ __typename: "MediaFile", id: "m4b", editionId: "rec", path: "/book.m4b", partIndex: 1, sizeBytes: 1, container: "mp4", probe: { duration_ms: 6 * MINUTE, audio: [] }, fileUrl: "/files/book.m4b", subtitleTracks: [], subtitleOffsets: [] }],
 };
 const data = (body: unknown) => new Response(JSON.stringify({ data: body }), { headers: { "Content-Type": "application/json" } });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));

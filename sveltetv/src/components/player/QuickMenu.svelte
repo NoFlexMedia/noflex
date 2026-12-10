@@ -24,6 +24,7 @@
 </script>
 
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { Column, Text, View, type ElementNode, type FocusNode } from "svelte-tv-native";
   import { FocusScope } from "svelte-tv-native/primitives";
   import { fly } from "svelte-tv-native/transition";
@@ -43,6 +44,8 @@
     /** A page of the menu: its title is a row that goes back, as Left does. */
     back?: () => void;
     choices: QuickChoice[];
+    /** A page that isn't a list of choices, `height` tall and given its width; a node of it takes `autofocus`. */
+    body?: { height: number; content: Snippet<[number]> };
     value: string;
     onPick: (value: string) => void;
     onDismiss: () => void;
@@ -50,12 +53,12 @@
     fallbackFocus: () => ElementNode | undefined;
   }
 
-  let { anchor, bottom, maxHeight, gutter, title, back, choices, value, onPick, onDismiss, onKeyPress, fallbackFocus }: Props = $props();
+  let { anchor, bottom, maxHeight, gutter, title, back, choices, body, value, onPick, onDismiss, onKeyPress, fallbackFocus }: Props = $props();
   let list = $state.raw<ElementNode>();
 
   const width = QUICK_MENU_WIDTH;
   const inner = width - PAD * 2;
-  const height = $derived(quickMenuHeight(choices.length, maxHeight));
+  const height = $derived(body ? Math.min(maxHeight, PAD * 2 + HEADER + body.height) : quickMenuHeight(choices.length, maxHeight));
   const x = $derived(Math.max(gutter, Math.min(SCREEN.width - gutter - width, anchor - width / 2)));
   const y = $derived(bottom - height);
   const listHeight = $derived(height - PAD * 2 - HEADER);
@@ -98,6 +101,11 @@
               fontSize={18} fontWeight={weight.semibold} letterSpacing={2} color={color.text3}>{title.toUpperCase()}</Text>
           </view>
         {/if}
+        {#if body}
+          <View bind:ref={list} width={inner} height={listHeight} forwardFocus={0}>
+            {@render body.content(inner)}
+          </View>
+        {:else}
         <View width={inner} height={listHeight} clipping forwardFocus={0}>
           <Column ref={(node) => { list = node; }} width={inner} height={listHeight} gap={GAP} scroll="auto" selected={current}>
             {#each choices as item, index (item.value)}
@@ -129,6 +137,7 @@
             {/each}
           </Column>
         </View>
+        {/if}
       </Column>
       </view>
     {/key}

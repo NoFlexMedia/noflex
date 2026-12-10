@@ -34,7 +34,8 @@ export interface Profile {
 }
 export interface ServerInfo { id?: string; localUrls?: string[]; name: string; version: string; backend: string; isConfigured: boolean }
 export interface Connection<T> { nodes: readonly T[]; pageInfo?: { hasNextPage: boolean; endCursor?: string | null } }
-export interface SubtitleDelivery { index: number; language?: string | null; title?: string | null; forced: boolean; default: boolean; url: string }
+/** `offsetMs`: how far the viewer shifts the track, later when positive. */
+export interface SubtitleDelivery { index: number; language?: string | null; title?: string | null; forced: boolean; default: boolean; url: string; offsetMs: number }
 export interface PlaybackSession {
   sessionId: string;
   route: string;

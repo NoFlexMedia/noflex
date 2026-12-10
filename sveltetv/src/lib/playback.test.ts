@@ -31,7 +31,7 @@ const detail: WorkDetail$unmasked = {
   editions: [{ __typename: "Edition", id: "cut", workId: work.id, name: "Default", runtimeMs: 1000, segments: [], segmentFetch: null, chapters: [], trickplay: null }],
 };
 const media: MediaFiles$unmasked = {
-  mediaFiles: [{ __typename: "MediaFile", id: "file", editionId: "cut", path: "/sintel.mkv", partIndex: 1, sizeBytes: 100, container: "mkv", probe: { audio: [] }, fileUrl: null, subtitleTracks: [] }],
+  mediaFiles: [{ __typename: "MediaFile", id: "file", editionId: "cut", path: "/sintel.mkv", partIndex: 1, sizeBytes: 100, container: "mkv", probe: { audio: [] }, fileUrl: null, subtitleTracks: [], subtitleOffsets: [] }],
 };
 const unknownStream = {
   __typename: "StreamSummary", container: null, videoCodec: null, videoProfile: null, videoLevel: null, bitDepth: null,
@@ -179,3 +179,4 @@ describe("playback ownership", () => {
     cleanup.release(data({ stopPlaybackSession: true }));
   });
 });
+

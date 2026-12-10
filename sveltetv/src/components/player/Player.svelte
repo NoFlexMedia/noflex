@@ -5,13 +5,14 @@
   import { activeElement, type ElementNode } from "svelte-tv-native";
   import { BakedGradient, FocusScope, Row } from "svelte-tv-native/primitives";
   import { fade } from "svelte-tv-native/transition";
+  import { CachePolicy } from "houdini/runtime";
   import { timecode } from "$format";
   import { clampSpeed, SPEED_DEFAULT, SPEED_PRESETS, SPEED_STEPPER, speedLabel } from "$listening";
-  import { chapterStops, createHeldSeek, createSeekBubble, subtitleBottom, subtitlePlace, TRANSCODE_REACH, type SeekBubbleState, type Stop } from "$player";
+  import { chapterStops, clampSubtitleShift, createHeldSeek, createSeekBubble, subtitleBottom, subtitlePlace, subtitleTiming, TRANSCODE_REACH, type SeekBubbleState, type Stop } from "$player";
   import { AutoQuality, decodeChoice, encodeChoice, frameLabel, megabits, ORIGINAL, sameChoice } from "$quality";
   import { offerAt, skipAction, type Segment as SharedSegment } from "$segments";
   import { audioChoices, isImageSubtitle, subtitleChoices } from "$tracks";
-  import { MARK_PLAYED, REPORT_PROGRESS, STOP_PLAYBACK } from "$lib/graphql/documents.js";
+  import { MARK_PLAYED, MEDIA_FILES, REPORT_PROGRESS, SET_SUBTITLE_OFFSET, STOP_PLAYBACK } from "$lib/graphql/documents.js";
   import { scheduleSyncWatchState } from "$lib/sync.svelte.js";
   import { request } from "$lib/graphql.svelte.js";
   import { host } from "$lib/host.js";
@@ -37,6 +38,7 @@
   import type { MenuChoice } from "./ChoiceSheet.svelte";
   import QuickMenu, { type QuickChoice } from "./QuickMenu.svelte";
   import PlaybackInfo from "./PlaybackInfo.svelte";
+  import SubtitleTiming, { SUBTITLE_TIMING_HEIGHT } from "./SubtitleTiming.svelte";
   import Timeline from "./Timeline.svelte";
   import TransportButton, { TRANSPORT_HEIGHT, transportWidth } from "./TransportButton.svelte";
   import ValueSelector from "./ValueSelector.svelte";
@@ -47,6 +49,9 @@
   const HEARTBEAT_MS = 15_000;
   const SCRUB_COMMIT_MS = 600;
   const RESTART_COMMIT_MS = 350;
+  // A run of timing steps is saved once it settles, and a burned track is drawn
+  // shifted only by a session started after that.
+  const SHIFT_SAVE_MS = 600;
   /** The most the playback route's chip may take, from the right edge. */
   const ROUTE_ROOM = 600;
   const BAR_WIDTH = SCREEN.width - GUTTER * 2;
@@ -73,7 +78,7 @@
   const topScrim = gradient([0x000000cc, 0x00000000], toward.down);
   const bottomScrim = gradient([0x00000000, 0x000000a6, 0x000000eb, 0x000000f2], toward.down, [0, (SCRIM * 0.45) / (SCRIM + LIFT), (SCRIM * 0.8) / (SCRIM + LIFT), 1]);
 
-  type Menu = "audio" | "subtitle" | "settings" | "speed" | "fineSpeed" | "skip" | "quality";
+  type Menu = "audio" | "subtitle" | "timing" | "settings" | "speed" | "fineSpeed" | "skip" | "quality";
   type Progress = "PLAYING" | "PAUSED" | "STOPPED";
   interface Stream {
     source: Playback;
@@ -100,6 +105,8 @@
   let chromeTimer: ReturnType<typeof setTimeout> | undefined;
   let scrubTimer: ReturnType<typeof setTimeout> | undefined;
   let restartTimer: ReturnType<typeof setTimeout> | undefined;
+  let shiftTimer: ReturnType<typeof setTimeout> | undefined;
+  let unsavedShift: { file: string; index: number; value: number } | null = null;
   let countdownTimer: ReturnType<typeof setInterval> | undefined;
 
   const owner = untrack(sessionOwner);
@@ -134,6 +141,10 @@
   let chaptersOpen = $state(false);
   let focusedStop = $state.raw<Stop | null>(null);
   let subtitleIndex = $state<number | null>(null);
+  /** The viewer's shift of each of this file's subtitle tracks, by index; later when positive. */
+  let shifts = $state<Record<number, number>>({});
+  /** The subtitles menu's row to focus, when it isn't the track shown. */
+  let subtitleRow = $state<string | null>(null);
   let cues = $state.raw<Cue[]>([]);
   let caption = $state("");
   let level = $state.raw<{ height: number; bitrateBps: number } | null>(null);
@@ -199,6 +210,7 @@
     floor: chrome ? 300 : 54,
   }));
   const subtitleUrl = $derived(playback?.burnedSubtitle == null ? playback?.subtitles?.find((item) => item.index === subtitleIndex)?.url : undefined);
+  const subtitleShift = $derived(subtitleIndex == null ? 0 : shifts[subtitleIndex] ?? 0);
 
   function showChrome() {
     chrome = true;
@@ -309,6 +321,8 @@
       declinedNext = false;
       frame = null;
       subtitleIndex = source.subtitleIndex ?? null;
+      void saveShift(false);
+      shifts = Object.fromEntries((source.subtitles ?? []).map((track) => [track.index, track.offsetMs]));
       closeChapters(false);
       cancelCountdown();
       clearTimeout(scrubTimer);
@@ -417,11 +431,7 @@
           autoSkipped.add(due.segment.startMs);
           seekTo(due.segment.endMs / 1000);
         }
-        if (cues.length) {
-          const found = cueAt(cues, engine.position(), cueIndex);
-          cueIndex = found.index;
-          caption = found.text;
-        }
+        showCue(active, engine);
         if (offer?.kind !== "next") cancelCountdown();
         else if (!closing && !advancing && !declinedNext && app.playbackPrefs.autoplayNext && countdownTimer == null && !engine.paused()) startCountdown();
         break;
@@ -475,6 +485,64 @@
     return () => abort.abort();
   });
 
+  function showCue(active: Stream, engine: VideoPlayer) {
+    if (!cues.length) return;
+    // Cues are in the title's time, which a linear transcode's stream starts partway into.
+    // Shifted later, the words due now are the ones from that long ago.
+    const found = cueAt(cues, active.offset + engine.position() - subtitleShift / 1000, cueIndex);
+    cueIndex = found.index;
+    caption = found.text;
+  }
+
+  // A shift shows at once, paused too.
+  $effect(() => {
+    subtitleShift;
+    untrack(() => { if (stream?.engine) showCue(stream, stream.engine); });
+  });
+
+  // A burned track's shift comes from the file, from the network: one set on another device since is theirs here too.
+  const fileId = $derived(playback?.mediaFileId);
+  $effect(() => {
+    const id = fileId;
+    const editionId = untrack(() => playback?.edition?.id);
+    if (!id || !editionId) return;
+    let stale = false;
+    request(MEDIA_FILES, { edition: editionId, bestFor: null }, { policy: CachePolicy.NetworkOnly, isCurrent: isViewer }).then((data) => {
+      if (stale) return;
+      // A delivered track's shift came with its session.
+      for (const { index, offsetMs } of data.mediaFiles.find((item) => item.id === id)?.subtitleOffsets ?? []) if (!(index in shifts)) shifts[index] = offsetMs;
+    }).catch(() => {});
+    return () => { stale = true; };
+  });
+
+  function setShift(ms: number) {
+    const index = subtitleIndex;
+    const file = playback?.mediaFileId;
+    if (index == null || !file) return;
+    const value = clampSubtitleShift(ms);
+    if (value === (shifts[index] ?? 0)) return;
+    shifts[index] = value;
+    unsavedShift = { file, index, value };
+    clearTimeout(shiftTimer);
+    shiftTimer = setTimeout(() => void saveShift(true), SHIFT_SAVE_MS);
+  }
+
+  async function saveShift(restart: boolean) {
+    clearTimeout(shiftTimer);
+    const unsaved = unsavedShift;
+    unsavedShift = null;
+    if (!unsaved) return;
+    try {
+      const data = await request(SET_SUBTITLE_OFFSET, { media: unsaved.file, index: unsaved.index, offset: unsaved.value }, { isCurrent: isViewer });
+      // A step taken while this was saving is the one that counts.
+      if (!unsavedShift && playback?.mediaFileId === unsaved.file) shifts[unsaved.index] = data.setSubtitleOffset;
+    } catch {
+      toast("The subtitle timing couldn’t be saved.", "error");
+      return;
+    }
+    if (restart && !destroyed && playback?.mediaFileId === unsaved.file && playback.burnedSubtitle === unsaved.index) void changeStream(unsaved.index, positionMs());
+  }
+
   $effect(() => {
     showBuffer = false;
     if (!waiting || error) return;
@@ -504,6 +572,7 @@
     clearTimeout(chromeTimer);
     seekBubbleController.reset();
     clearPlaybackTimers();
+    void saveShift(false);
     void finishStream();
   });
 
@@ -727,9 +796,15 @@
     ...(backdropArt ? [{ value: "backdrop", label: "Blurred background", icon: "image", on: settings.playerBackdrop }] : []),
     ...(reporting.allowed && REPORTABLE.includes(playback?.work?.kind ?? "") ? [{ value: "report", label: "Report a problem", icon: "flag", on: false }] : []),
   ]);
+  const subtitleValue = $derived(subtitleIndex == null ? "off" : String(subtitleIndex));
+  const subtitleOptions: QuickChoice[] = $derived([
+    ...subtitleChoices(playback?.subtitleTracks).map((item) => ({ ...item, on: item.value === subtitleValue })),
+    ...(subtitleIndex != null ? [{ value: "timing", label: "Timing", icon: "timer", hint: subtitleTiming(subtitleShift), more: true, on: false }] : []),
+  ]);
   const menus = $derived({
     audio: { title: "Audio", choices: audioOptions, value: String(tracks.length > 1 ? audioTrack : playback?.audioStream ?? 0) },
-    subtitle: { title: "Subtitles", choices: subtitleChoices(playback?.subtitleTracks), value: subtitleIndex == null ? "off" : String(subtitleIndex) },
+    subtitle: { title: "Subtitles", choices: subtitleOptions, value: subtitleRow ?? subtitleValue },
+    timing: { title: "Timing", choices: [], value: "" },
     settings: { title: "Settings", choices: settingsOptions, value: settingsRow },
     quality: { title: "Quality", choices: qualityOptions, value: encodeChoice(choice) },
     skip: { title: "Skip by", choices: SKIP_STEPS.map((value) => ({ value: String(value), label: `${value} seconds` })), value: String(settings.skipStep) },
@@ -747,11 +822,13 @@
   function openMenu(view: Menu) {
     if (closing) return;
     menu = view;
+    subtitleRow = null;
     showChrome();
   }
 
   function dismissMenu() {
     if (menu === "fineSpeed") menu = "speed";
+    else if (menu === "timing") menu = "subtitle";
     else if (menu === "quality" || menu === "speed" || menu === "skip") menu = "settings";
     else closeMenu();
   }
@@ -789,6 +866,7 @@
         else void changeStream(playback?.burnedSubtitle ?? null, positionMs(), { audioStream: Number(value) });
         break;
       case "subtitle": {
+        if (value === "timing") { menu = "timing"; subtitleRow = value; return; }
         const index = value === "off" ? null : Number(value);
         const needsBurn = index != null && (isImageSubtitle(playback?.subtitleTracks?.[index]) || !playback?.subtitles?.some((item) => item.index === index));
         if (needsBurn || playback?.burnedSubtitle != null) {
@@ -895,7 +973,7 @@
                 <TransportButton icon="translate" label="Audio" open={menu === "audio"} onPress={() => openMenu("audio")} />
               {/if}
               {#if playback?.subtitleTracks?.length}
-                <TransportButton icon={subtitleIndex != null ? "subtitles-fill" : "subtitles"} label="Subtitles" on={subtitleIndex != null} open={menu === "subtitle"} onPress={() => openMenu("subtitle")} />
+                <TransportButton icon={subtitleIndex != null ? "subtitles-fill" : "subtitles"} label="Subtitles" on={subtitleIndex != null} open={menu === "subtitle" || menu === "timing"} onPress={() => openMenu("subtitle")} />
               {/if}
               <TransportButton icon="gear" label="Settings" open={menu === "settings" || menu === "quality" || menu === "skip" || menu === "speed" || menu === "fineSpeed"} onPress={() => openMenu("settings")} />
             </Row>
@@ -985,9 +1063,14 @@
     {@const open = menus[menu]}
     <!-- Opened over its button, as the web's menus are; Quality and Skip by are pages of Settings. -->
     <QuickMenu
-      anchor={optionCentre(menu === "audio" || menu === "subtitle" ? menu : "settings")} bottom={MENU_BOTTOM + lift} maxHeight={MENU_BOTTOM - 180} gutter={GUTTER}
-      title={open.title} choices={open.choices} value={open.value} back={menu === "quality" || menu === "skip" || menu === "speed" ? dismissMenu : undefined}
+      anchor={optionCentre(menu === "audio" ? menu : menu === "subtitle" || menu === "timing" ? "subtitle" : "settings")} bottom={MENU_BOTTOM + lift} maxHeight={MENU_BOTTOM - 180} gutter={GUTTER}
+      title={open.title} choices={open.choices} value={open.value} back={menu === "quality" || menu === "skip" || menu === "speed" || menu === "timing" ? dismissMenu : undefined}
+      body={menu === "timing" ? { height: SUBTITLE_TIMING_HEIGHT, content: timingPage } : undefined}
       onPick={pickOption} onDismiss={dismissMenu} onKeyPress={mediaKey}
       fallbackFocus={() => controls && !controls.destroyed ? controls : root} />
   {/if}
 </FocusScope>
+
+{#snippet timingPage(width: number)}
+  <SubtitleTiming {width} shift={subtitleShift} onShift={setShift} />
+{/snippet}

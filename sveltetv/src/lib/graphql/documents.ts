@@ -36,6 +36,7 @@ import CollectionsArtifact, { type Collections } from '$houdini/artifacts/Collec
 import StartPlaybackArtifact, { type StartPlayback } from '$houdini/artifacts/StartPlayback';
 import StopPlaybackArtifact, { type StopPlayback } from '$houdini/artifacts/StopPlayback';
 import ReportProgressArtifact, { type ReportProgress } from '$houdini/artifacts/ReportProgress';
+import SetSubtitleOffsetArtifact, { type SetSubtitleOffset } from '$houdini/artifacts/SetSubtitleOffset';
 import SetPlaybackSpeedArtifact, { type SetPlaybackSpeed } from '$houdini/artifacts/SetPlaybackSpeed';
 import SetFavoriteArtifact, { type SetFavorite } from '$houdini/artifacts/SetFavorite';
 import MarkPlayedArtifact, { type MarkPlayed } from '$houdini/artifacts/MarkPlayed';
@@ -116,6 +117,7 @@ export const COLLECTIONS = document<Collections>(CollectionsArtifact);
 export const START_PLAYBACK = document<StartPlayback>(StartPlaybackArtifact);
 export const STOP_PLAYBACK = document<StopPlayback>(StopPlaybackArtifact);
 export const REPORT_PROGRESS = document<ReportProgress>(ReportProgressArtifact);
+export const SET_SUBTITLE_OFFSET = document<SetSubtitleOffset>(SetSubtitleOffsetArtifact);
 export const SET_PLAYBACK_SPEED = document<SetPlaybackSpeed>(SetPlaybackSpeedArtifact);
 export const SET_FAVORITE = document<SetFavorite>(SetFavoriteArtifact);
 export const MARK_PLAYED = document<MarkPlayed>(MarkPlayedArtifact);

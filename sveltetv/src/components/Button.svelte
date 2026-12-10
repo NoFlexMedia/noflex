@@ -9,9 +9,10 @@
    * `quiet`: a lower-key fill for a row of secondary choices beside the actions.
    * `announce`: what's spoken, where the label alone wouldn't say what the button is for.
    * `ref`: hands over the focusable node, for a page that moves focus to it.
-   * @type {{label: string, onPress: () => void, primary?: boolean, quiet?: boolean, disabled?: boolean, width?: number, height?: number, icon?: string, iconOnly?: boolean, iconSize?: number, autofocus?: boolean, id?: string, announce?: string, ref?: (node: import('svelte-tv-native').ElementNode) => void}}
+   * `repeats`: a held OK presses again with each of the remote's repeats, as a stepper's does.
+   * @type {{label: string, onPress: () => void, primary?: boolean, quiet?: boolean, disabled?: boolean, width?: number, height?: number, icon?: string, iconOnly?: boolean, iconSize?: number, autofocus?: boolean, id?: string, announce?: string, ref?: (node: import('svelte-tv-native').ElementNode) => void, repeats?: boolean}}
    */
-  let { label, onPress, primary = false, quiet = false, disabled = false, width, height = 64, icon, iconOnly = false, iconSize, autofocus = false, id, announce = label, ref } = $props();
+  let { label, onPress, primary = false, quiet = false, disabled = false, width, height = 64, icon, iconOnly = false, iconSize, autofocus = false, id, announce = label, ref, repeats = false } = $props();
   /** @type {import('svelte-tv-native').ElementNode | undefined} */
   let node = $state.raw();
   let focused = $state(false);
@@ -51,7 +52,7 @@
 
   /** @param {KeyboardEvent} event */
   function press(event) {
-    if (disabled || event?.repeat) return true;
+    if (disabled || (event?.repeat && !repeats)) return true;
     pressed = true;
     clearTimeout(release);
     release = setTimeout(() => { pressed = false; }, duration.fast);

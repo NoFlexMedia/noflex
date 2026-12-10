@@ -130,6 +130,7 @@ fragment SessionFields on PlaybackSession {
     forced
     default
     url
+    offsetMs
   }
   decision {
     plan

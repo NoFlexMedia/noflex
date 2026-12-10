@@ -165,6 +165,10 @@ query WorkCrumb($id: ID!) @cache(policy: CacheOrNetwork) {
 query MediaFiles($edition: ID!, $bestFor: ClientCapabilities) @cache(policy: CacheAndNetwork) {
   mediaFiles(editionId: $edition, bestFor: $bestFor) {
     ...MediaFileFull
+    subtitleOffsets {
+      index
+      offsetMs
+    }
   }
 }
 

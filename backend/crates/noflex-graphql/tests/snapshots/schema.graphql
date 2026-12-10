@@ -8551,6 +8551,14 @@ type Playlist {
 	"""
 	smart: Boolean!
 	"""
+	Its cover, relative to this server, as `Image.url` is: a mosaic of
+	the covers of the first four albums its tracks come from, or the
+	one album's cover when they come from fewer. Null when none of them
+	has a cover. Changes as those albums do, and carries a token like
+	`Image.url`'s; append `&w=` (it's square) to size it.
+	"""
+	coverUrl: String
+	"""
 	A smart playlist's rules, sort and limit, as set; null for chosen
 	items.
 	"""

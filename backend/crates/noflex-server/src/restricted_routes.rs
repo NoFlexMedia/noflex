@@ -377,6 +377,9 @@ async fn serve_image(
     Path((target_kind, target_id, kind)): Path<(String, String, String)>,
     Query(query): Query<images::ImageQuery>,
 ) -> Response {
+    if target_kind == "playlist" {
+        return playlist_cover(state, principal, &target_id, &kind, query).await;
+    }
     let (principal, _) = match stream::byte_route_principal(
         state.storage.as_ref(),
         &principal,
@@ -424,6 +427,39 @@ async fn serve_image(
             .into_response();
     };
     images::serve_image(&state.storage, &state.image_cache_dir, target, kind, query).await
+}
+
+/// `/images/playlist/{id}/primary`: a playlist's cover, to its owner.
+async fn playlist_cover(
+    state: RestrictedRouteState,
+    principal: Principal,
+    playlist: &str,
+    kind: &str,
+    query: images::ImageQuery,
+) -> Response {
+    let Some(id) = parse_path_id(playlist, noflex_core::PlaylistId::from_uuid) else {
+        return invalid_id_response(playlist);
+    };
+    if kind != "primary" {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
+    let (principal, _) = match stream::byte_route_principal(
+        state.storage.as_ref(),
+        &principal,
+        &state.jwt,
+        query.token.as_deref(),
+        &stream::playlist_cover_token_target(id),
+    )
+    .await
+    {
+        Ok(resolved) => resolved,
+        Err(status) => return status.into_response(),
+    };
+    let user = noflex_storage::RequestUser {
+        user_id: principal.user_id,
+        is_admin: principal.is_admin,
+    };
+    images::serve_playlist_cover(&state.storage, &state.image_cache_dir, id, user, query).await
 }
 
 async fn trickplay_vtt(

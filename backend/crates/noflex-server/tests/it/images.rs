@@ -425,3 +425,162 @@ async fn a_jpeg_renders_as_a_jpeg() {
     let decoded = image::load_from_memory(&body_bytes(resp).await).expect("decode render");
     assert_eq!((decoded.width(), decoded.height()), (150, 100));
 }
+
+/// A music library with `albums` albums of one track each, every album with
+/// a cover of its own colour, and a playlist of those tracks in order.
+async fn playlist_of(
+    albums: usize,
+) -> (
+    Arc<dyn Storage>,
+    std::path::PathBuf,
+    noflex_storage::domain::Playlist,
+    noflex_core::UserId,
+) {
+    use noflex_core::{LibraryId, MetadataStatus, PlayTarget, UserId, UserRole, WorkId, WorkKind};
+    use noflex_storage::domain::{Library, LibraryKind, Playlist, User, Work};
+    use time::OffsetDateTime;
+
+    let dir = std::env::temp_dir().join(format!("noflex-cover-{}", uuid::Uuid::now_v7()));
+    let cache_dir = dir.join("cache");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    let store = TursoStore::open_temp().await.unwrap();
+    store.migrate().await.unwrap();
+    let store: Arc<dyn Storage> = Arc::new(store);
+    let now = OffsetDateTime::now_utc();
+    let owner = UserId::new();
+    store
+        .upsert_user(&User {
+            id: owner,
+            username: "owner".into(),
+            display_name: None,
+            password_hash: String::new(),
+            is_admin: true,
+            role: UserRole::Admin,
+            created_at: now,
+            avatar_updated_at: None,
+            has_pin: false,
+        })
+        .await
+        .unwrap();
+    let library = Library {
+        id: LibraryId::new(),
+        name: "Music".into(),
+        kind: LibraryKind::Music,
+        paths: vec![dir.to_string_lossy().into_owned()],
+        ..Default::default()
+    };
+    store.upsert_library(&library).await.unwrap();
+    let work = |kind, title: String, parent| Work {
+        id: WorkId::new(),
+        kind,
+        parent_id: parent,
+        library_id: library.id,
+        title: title.clone(),
+        sort_title: title,
+        year: None,
+        release_date: None,
+        overview: None,
+        external_ids: vec![],
+        index_number: None,
+        index_end: None,
+        parent_index: None,
+        metadata_status: MetadataStatus::Unconfirmed,
+        tagline: None,
+        original_title: None,
+        community_rating: None,
+        locked_fields: vec![],
+        metadata_provider: None,
+        scan_key: None,
+        added_at: now,
+        updated_at: now,
+    };
+    let mut items = Vec::new();
+    for n in 0..albums {
+        let album = work(WorkKind::Album, format!("Album {n}"), None);
+        let track = work(WorkKind::Track, format!("Track {n}"), Some(album.id));
+        store.upsert_work(&album).await.unwrap();
+        store.upsert_work(&track).await.unwrap();
+        let path = cache_dir.join(format!("cover-{n}.png"));
+        let shade = (n as u8) * 60;
+        image::RgbImage::from_pixel(300, 300, image::Rgb([shade, 255 - shade, 0]))
+            .save(&path)
+            .unwrap();
+        store
+            .upsert_image(&noflex_storage::domain::Image {
+                target: target(album.id),
+                kind: noflex_core::ImageKind::Primary,
+                source: noflex_storage::domain::ImageSource::Local,
+                path: path.to_string_lossy().into_owned(),
+                width: Some(300),
+                height: Some(300),
+                language: None,
+                provider: None,
+            })
+            .await
+            .unwrap();
+        items.push(PlayTarget::Work(track.id));
+    }
+    let playlist = Playlist {
+        id: noflex_core::PlaylistId::new(),
+        owner_id: owner,
+        title: "Mix".into(),
+        overview: None,
+        created_at: now,
+        updated_at: now,
+        smart: None,
+    };
+    store.create_playlist(&playlist).await.unwrap();
+    store.set_playlist_items(playlist.id, &items).await.unwrap();
+    (store, cache_dir, playlist, owner)
+}
+
+#[tokio::test]
+async fn a_playlist_s_cover_is_four_albums_or_its_one() {
+    use noflex_server::images::serve_playlist_cover;
+
+    let (store, cache_dir, playlist, owner) = playlist_of(5).await;
+    let user = noflex_storage::RequestUser {
+        user_id: owner,
+        is_admin: false,
+    };
+    let response = serve_playlist_cover(&store, &cache_dir, playlist.id, user, no_resize()).await;
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let cover = image::load_from_memory(&body_bytes(response).await)
+        .unwrap()
+        .into_rgb8();
+    assert_eq!(cover.dimensions(), (600, 600));
+    // Two by two, in the order the albums' tracks come; the fifth left out.
+    let shade = |x, y| cover.get_pixel(x, y).0[0];
+    assert!(shade(150, 150) < 20, "the first album, top left");
+    assert!((50..70).contains(&shade(450, 150)), "the second, top right");
+    assert!(
+        (110..130).contains(&shade(150, 450)),
+        "the third, bottom left"
+    );
+    assert!(
+        (170..190).contains(&shade(450, 450)),
+        "the fourth, bottom right"
+    );
+
+    let stranger = noflex_storage::RequestUser {
+        user_id: noflex_core::UserId::new(),
+        is_admin: false,
+    };
+    let response =
+        serve_playlist_cover(&store, &cache_dir, playlist.id, stranger, no_resize()).await;
+    assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
+
+    let (store, cache_dir, playlist, owner) = playlist_of(1).await;
+    let user = noflex_storage::RequestUser {
+        user_id: owner,
+        is_admin: false,
+    };
+    let response = serve_playlist_cover(&store, &cache_dir, playlist.id, user, no_resize()).await;
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let cover = image::load_from_memory(&body_bytes(response).await).unwrap();
+    assert_eq!(
+        (cover.width(), cover.height()),
+        (300, 300),
+        "one album's cover as it is"
+    );
+}

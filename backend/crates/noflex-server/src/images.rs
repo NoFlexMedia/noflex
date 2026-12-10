@@ -328,6 +328,151 @@ fn fill_from_top(img: &image::DynamicImage, w: u32, h: u32) -> image::DynamicIma
         .resize_exact(w, h, image::imageops::FilterType::Lanczos3)
 }
 
+/// How wide a playlist's cover is unless asked otherwise, and at most.
+const COVER_SIZE: u32 = 600;
+const COVER_MAX: u32 = 2048;
+
+/// `playlist`'s cover for `user` (its owner or an administrator; anyone else
+/// gets `404`): the covers of the first four albums its tracks come from,
+/// two by two, square, or the one album's cover as stored or resized when
+/// they come from fewer. A mosaic is made once per albums, images and size,
+/// and kept in the image cache.
+pub async fn serve_playlist_cover(
+    storage: &Arc<dyn Storage>,
+    cache_dir: &Path,
+    playlist: noflex_core::PlaylistId,
+    user: noflex_storage::RequestUser,
+    query: ImageQuery,
+) -> Response {
+    let not_found = || (StatusCode::NOT_FOUND, "image not found").into_response();
+    let failed = |error: String| {
+        tracing::error!(%error, "playlist cover failed");
+        (StatusCode::INTERNAL_SERVER_ERROR, "cover failed").into_response()
+    };
+    let playlist = match storage.get_playlist(playlist).await {
+        Ok(Some(p)) if user.is_admin || p.owner_id == user.user_id => p,
+        Ok(_) => return not_found(),
+        Err(e) => return failed(e.to_string()),
+    };
+    let albums = match playlist.cover_albums(storage.as_ref(), user).await {
+        Ok(albums) => albums,
+        Err(e) => return failed(e.message),
+    };
+    let mut covers = Vec::new();
+    for album in albums {
+        let target = ImageTarget::Work(album);
+        let order = match target.source_order(storage.as_ref()).await {
+            Ok(order) => order,
+            Err(e) => return failed(e.to_string()),
+        };
+        match storage.image(target, ImageKind::Primary, order).await {
+            Ok(Some(image)) => covers.push(image),
+            Ok(None) => {}
+            Err(e) => return failed(e.to_string()),
+        }
+        if covers.len() == 4 {
+            break;
+        }
+    }
+    if covers.len() < 4 {
+        let Some(first) = covers.first() else {
+            return not_found();
+        };
+        return serve_image(storage, cache_dir, first.target, ImageKind::Primary, query).await;
+    }
+    let size = query
+        .w
+        .or(query.h)
+        .unwrap_or(COVER_SIZE)
+        .clamp(64, COVER_MAX);
+    let cache_root = match RootCapability::new(cache_dir).await {
+        Ok(root) => root,
+        Err(error) => return failed(error.to_string()),
+    };
+    // The images' paths name what's drawn: provider art is replaced under
+    // a new name, and a file's own cover moves with its album.
+    let key = covers
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, image| {
+            image.path.bytes().fold(hash, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            })
+        });
+    let cached = cache_dir
+        .join("playlist")
+        .join(playlist.id.to_string())
+        .join(format!("{key:016x}-{size}.jpg"));
+    if let Ok(opened) = cache_root.open(&cached).await {
+        return serve_cover(opened).await;
+    }
+    let mut sources = Vec::with_capacity(4);
+    for image in &covers {
+        let roots = match image_source_roots(storage, image.target, cache_root.path()).await {
+            Ok(roots) => roots,
+            Err(status) => return status.into_response(),
+        };
+        match open_from_roots(&roots, Path::new(&image.path)).await {
+            Ok(opened) => sources.push(opened.into_file().into_std().await),
+            Err(error) => {
+                tracing::warn!(%error, path = %image.path, "rejected playlist cover source");
+                return not_found();
+            }
+        }
+    }
+    let dest = cached.clone();
+    let made = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let tile = size / 2;
+        let mut canvas = image::RgbImage::new(tile * 2, tile * 2);
+        for (n, source) in sources.into_iter().enumerate() {
+            let decoded = image::ImageReader::new(std::io::BufReader::new(source))
+                .with_guessed_format()
+                .map_err(|e| e.to_string())?
+                .decode()
+                .map_err(|e| e.to_string())?
+                .resize_to_fill(tile, tile, image::imageops::FilterType::Lanczos3)
+                .into_rgb8();
+            let (x, y) = ((n as u32 % 2) * tile, (n as u32 / 2) * tile);
+            image::imageops::replace(&mut canvas, &decoded, i64::from(x), i64::from(y));
+        }
+        let jpeg = noflex_core::jpeg::encode_rgb(
+            canvas.as_raw(),
+            canvas.width(),
+            canvas.height(),
+            JPEG_QUALITY,
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let tmp = dest.with_extension(format!("{}.tmp", uuid::Uuid::now_v7()));
+        std::fs::write(&tmp, jpeg).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &dest).map_err(|e| e.to_string())
+    })
+    .await;
+    match made {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => return failed(error),
+        Err(error) => return failed(error.to_string()),
+    }
+    match cache_root.open(&cached).await {
+        Ok(opened) => serve_cover(opened).await,
+        Err(error) => failed(error.to_string()),
+    }
+}
+
+async fn serve_cover(opened: OpenedFile) -> Response {
+    serve_file(
+        opened,
+        None,
+        ServeOpts {
+            content_disposition: None,
+            cache_control: Some("private, max-age=86400"),
+            content_type: Some("image/jpeg"),
+        },
+    )
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

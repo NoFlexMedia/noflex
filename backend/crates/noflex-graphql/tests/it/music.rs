@@ -516,6 +516,32 @@ async fn a_queue_saves_as_a_playlist_in_the_order_it_plays() {
         "in play order, each once"
     );
 
+    // Its cover is its albums': none yet, then the one album's.
+    let cover = "{ playlists { nodes { id coverUrl } } }";
+    let listed = run(&f, cover, json!({})).await["playlists"]["nodes"][0].clone();
+    assert_eq!(listed["coverUrl"], json!(null));
+    f.store
+        .upsert_image(&noflex_storage::domain::Image {
+            target: noflex_storage::domain::ImageTarget::Work(f.album),
+            kind: noflex_core::ImageKind::Primary,
+            source: noflex_storage::domain::ImageSource::Local,
+            path: "/music/cover.jpg".into(),
+            width: Some(10),
+            height: Some(10),
+            language: None,
+            provider: None,
+        })
+        .await
+        .unwrap();
+    let listed = run(&f, cover, json!({})).await["playlists"]["nodes"][0].clone();
+    assert!(
+        listed["coverUrl"].as_str().unwrap().starts_with(&format!(
+            "/images/playlist/{}/primary?v=",
+            listed["id"].as_str().unwrap()
+        )),
+        "{listed}"
+    );
+
     let stranger = UserId::new();
     assert!(
         fails(

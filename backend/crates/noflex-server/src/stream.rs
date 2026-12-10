@@ -221,6 +221,22 @@ impl noflex_storage::MediaUrlSigner for JwtMediaUrlSigner {
         .map_err(|error| error.to_string())
     }
 
+    fn sign_playlist_cover_token(
+        &self,
+        user: UserId,
+        session: Option<SessionId>,
+        playlist: noflex_core::PlaylistId,
+    ) -> Result<String, String> {
+        noflex_auth::issue_bucketed_media_token(
+            &self.jwt,
+            user,
+            session,
+            &playlist_cover_token_target(playlist),
+            time::OffsetDateTime::now_utc(),
+        )
+        .map_err(|error| error.to_string())
+    }
+
     fn sign_image_token(
         &self,
         user: UserId,
@@ -345,6 +361,12 @@ pub fn avatar_token_target(user: &str) -> String {
 /// Token target naming every image of `target`.
 pub fn image_token_target(target: noflex_storage::ImageTarget) -> String {
     format!("img:{}:{}", target.kind_str(), target.id())
+}
+
+/// What a playlist cover's token is scoped to: the image route's own
+/// `img:{kind}:{id}` shape.
+pub fn playlist_cover_token_target(playlist: noflex_core::PlaylistId) -> String {
+    format!("img:playlist:{playlist}")
 }
 
 /// Append `?token=` to every URI of an m3u8 body: URI lines and the

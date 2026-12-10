@@ -52,6 +52,14 @@ impl MediaUrlSigner for FileSigner {
     ) -> Result<String, String> {
         Err("unused".into())
     }
+    fn sign_playlist_cover_token(
+        &self,
+        _: UserId,
+        _: Option<SessionId>,
+        _: noflex_core::PlaylistId,
+    ) -> Result<String, String> {
+        Err("unused".into())
+    }
     fn sign_artwork_candidate_token(
         &self,
         _: UserId,

@@ -279,6 +279,14 @@ pub trait MediaUrlSigner: Send + Sync {
         session: Option<SessionId>,
         target: ImageTarget,
     ) -> Result<String, String>;
+    /// Token for `playlist`'s cover, deterministic like
+    /// [`MediaUrlSigner::sign_image_token`].
+    fn sign_playlist_cover_token(
+        &self,
+        user: UserId,
+        session: Option<SessionId>,
+        playlist: noflex_core::PlaylistId,
+    ) -> Result<String, String>;
     /// Token for a user's picture, deterministic like
     /// [`MediaUrlSigner::sign_image_token`].
     fn sign_avatar_token(
@@ -4169,7 +4177,77 @@ impl Collection {
     }
 }
 
+/// How many of a playlist's first tracks its cover is drawn from.
+const COVER_TRACKS: u32 = 100;
+
 impl Playlist {
+    /// The albums of the playlist's first tracks that `user` can see, each
+    /// once, in the order their tracks come: what its cover is made of.
+    pub async fn cover_albums<S: crate::Storage + ?Sized>(
+        &self,
+        storage: &S,
+        user: crate::RequestUser,
+    ) -> async_graphql::Result<Vec<WorkId>> {
+        let fail = |e: crate::StorageError| async_graphql::Error::new(e.to_string());
+        let works: Vec<Work> = match &self.smart {
+            Some(smart) => {
+                self.smart_tracks(storage, user, smart, COVER_TRACKS, None)
+                    .await?
+                    .items
+            }
+            None => {
+                let targets = storage
+                    .playlist_items(self.id, user, COVER_TRACKS, None)
+                    .await
+                    .map_err(fail)?
+                    .items;
+                let mut ids = Vec::with_capacity(targets.len());
+                let editions: Vec<EditionId> = targets
+                    .iter()
+                    .filter_map(|t| match t {
+                        noflex_core::PlayTarget::Edition(id) => Some(*id),
+                        noflex_core::PlayTarget::Work(_) => None,
+                    })
+                    .collect();
+                let editions: std::collections::HashMap<EditionId, WorkId> = storage
+                    .get_editions(&editions)
+                    .await
+                    .map_err(fail)?
+                    .into_iter()
+                    .map(|e| (e.id, e.work_id))
+                    .collect();
+                for target in targets {
+                    match target {
+                        noflex_core::PlayTarget::Work(id) => ids.push(id),
+                        noflex_core::PlayTarget::Edition(id) => ids.extend(editions.get(&id)),
+                    }
+                }
+                let mut works: std::collections::HashMap<WorkId, Work> = storage
+                    .get_works(&ids)
+                    .await
+                    .map_err(fail)?
+                    .into_iter()
+                    .map(|w| (w.id, w))
+                    .collect();
+                ids.iter().filter_map(|id| works.remove(id)).collect()
+            }
+        };
+        let mut albums = Vec::new();
+        for work in works {
+            let album = match work.kind {
+                WorkKind::Track => work.parent_id,
+                WorkKind::Album => Some(work.id),
+                _ => None,
+            };
+            if let Some(album) = album
+                && !albums.contains(&album)
+            {
+                albums.push(album);
+            }
+        }
+        Ok(albums)
+    }
+
     /// A page of `smart`'s tracks as `user` may see them. With a limit, the
     /// list is one page of at most that many, whatever `first` asks.
     pub async fn smart_tracks<S: crate::Storage + ?Sized>(
@@ -4215,6 +4293,62 @@ impl Playlist {
     /// Its items are the tracks matching rules, found as it's read.
     async fn smart(&self) -> bool {
         self.smart.is_some()
+    }
+
+    /// Its cover, relative to this server, as `Image.url` is: a mosaic of
+    /// the covers of the first four albums its tracks come from, or the
+    /// one album's cover when they come from fewer. Null when none of them
+    /// has a cover. Changes as those albums do, and carries a token like
+    /// `Image.url`'s; append `&w=` (it's square) to size it.
+    async fn cover_url(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<String>> {
+        let storage = complex_storage(ctx)?;
+        let user = crate::access::request_user(ctx)?;
+        if !user.is_admin && self.owner_id != user.user_id {
+            return Ok(None);
+        }
+        let mut covered = Vec::new();
+        for album in self.cover_albums(storage.as_ref(), user).await? {
+            let target = ImageTarget::Work(album);
+            let order = target
+                .source_order(storage.as_ref())
+                .await
+                .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            if storage
+                .image(target, noflex_core::ImageKind::Primary, order)
+                .await
+                .map_err(|e| async_graphql::Error::new(e.to_string()))?
+                .is_some()
+            {
+                covered.push(album);
+                if covered.len() == 4 {
+                    break;
+                }
+            }
+        }
+        if covered.is_empty() {
+            return Ok(None);
+        }
+        // FNV-1a of the albums drawn, so the URL moves when they do.
+        let version = covered
+            .iter()
+            .flat_map(|album| *album.into_uuid().as_bytes())
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+        let path = format!(
+            "/images/playlist/{}/primary?v={:08x}",
+            self.id, version as u32
+        );
+        let Some(signer) = ctx.data_opt::<std::sync::Arc<dyn MediaUrlSigner>>() else {
+            return Ok(Some(path));
+        };
+        let token = signer
+            .sign_playlist_cover_token(user.user_id, crate::access::caller_session(ctx), self.id)
+            .map_err(async_graphql::Error::new)?;
+        Ok(Some(format!("{path}&token={}", percent_encode(&token))))
     }
 
     /// A smart playlist's rules, sort and limit, as set; null for chosen

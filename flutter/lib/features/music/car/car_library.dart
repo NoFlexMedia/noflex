@@ -254,8 +254,9 @@ class CarLibrary implements MediaLibrary {
     ];
   }
 
-  /// Library radio and a few stations of each kind: the moods and genres
-  /// with the most music, and the last few decades.
+  /// Library radio, deep cuts, random albums, time travel, and a few
+  /// stations of each kind: the moods and genres with the most music, and
+  /// the last few decades.
   Future<List<MediaItem>> _stations() async {
     final data = await _run(
       GMusicRadioFacetsReq((b) => b..fetchPolicy = FetchPolicy.CacheFirst),
@@ -280,6 +281,16 @@ class CarLibrary implements MediaLibrary {
         CarId(CarKind.radio, [GRadioKind.LIBRARY.name]),
         'Library radio',
         subtitle: 'Everything, mixed',
+      ),
+      carPlayable(
+        CarId(CarKind.radio, [GRadioKind.DEEP_CUTS.name]),
+        'Deep cuts',
+        subtitle: 'The less-heard tracks of artists you love',
+      ),
+      carPlayable(
+        CarId(CarKind.radio, [GRadioKind.RANDOM_ALBUM.name]),
+        'Random albums',
+        subtitle: 'Whole albums, back to back',
       ),
       carPlayable(
         CarId(CarKind.radio, [GRadioKind.TIME_TRAVEL.name]),

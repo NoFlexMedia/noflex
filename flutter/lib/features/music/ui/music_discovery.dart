@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Finding something to play: the mixes made from the listener's listening,
-// stations by genre, mood, style and decade, Sonic Adventure (a journey
+// library radio, deep cuts and random albums, stations by genre, mood,
+// style and decade, Sonic Adventure (a journey
 // between two tracks), Sonic Sage (music for a description) and the mix
 // builder. Each starts
 // a server queue; a station keeps itself going.
@@ -344,6 +345,26 @@ class RadioSection extends StatelessWidget {
                   music.playSource(
                     radioSource(GRadioKind.LIBRARY),
                     label: 'radio:library',
+                  ),
+                ),
+              ),
+              chip(
+                'Deep cuts',
+                PhosphorIconsRegular.shovel,
+                () => unawaited(
+                  music.playSource(
+                    radioSource(GRadioKind.DEEP_CUTS),
+                    label: 'radio:deep-cuts',
+                  ),
+                ),
+              ),
+              chip(
+                'Random albums',
+                PhosphorIconsRegular.vinylRecord,
+                () => unawaited(
+                  music.playSource(
+                    radioSource(GRadioKind.RANDOM_ALBUM),
+                    label: 'radio:random-album',
                   ),
                 ),
               ),

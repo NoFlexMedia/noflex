@@ -153,3 +153,54 @@ export function treeFromStored(stored: any, operatorsOf: (facet: string) => Oper
   const groups = (stored?.groups ?? []).map((group: any) => treeFromStored(group, operatorsOf));
   return { match: screaming(String(stored?.mode ?? stored?.match ?? "All")), items: [...rules, ...groups] };
 }
+
+// ---- browsing by genre, mood, style and decade -----------------------------------------------
+
+/** What Music can be browsed by, each with the radio that plays it. Labels have no facet to filter by, so they aren't. */
+export const BROWSE_FACETS = [
+  { key: "genre", facet: "GENRE", title: "Genres", one: "Genre", radio: "GENRE" },
+  { key: "mood", facet: "MOOD", title: "Moods", one: "Mood", radio: "MOOD" },
+  { key: "style", facet: "STYLE", title: "Styles", one: "Style", radio: "STYLE" },
+  { key: "decade", facet: "YEARS", title: "Decades", one: "Decade", radio: "DECADE" },
+] as const;
+export type BrowseKey = (typeof BROWSE_FACETS)[number]["key"];
+export const browseFacet = (key: string) => BROWSE_FACETS.find((each) => each.key === key);
+
+/** One facet's values as a browse list, most common first; a decade (`1990-1999`) reads "1990s", newest first. */
+export function browseValues(facets: readonly FacetValues[], key: BrowseKey): Choice[] {
+  const facet = browseFacet(key)!.facet;
+  const values = [...(facets.find((entry) => entry.facet === facet)?.values ?? [])].map((value) => ({ value: value.value, label: value.label, count: value.workCount }));
+  if (key !== "decade") return values.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  return values
+    .filter((value) => Number.isFinite(Number.parseInt(value.value, 10)))
+    .map((value) => ({ ...value, label: `${Number.parseInt(value.value, 10)}s` }))
+    .sort((a, b) => Number.parseInt(b.value, 10) - Number.parseInt(a.value, 10));
+}
+
+/** The `works` filter for one browse value's albums or tracks. */
+export function browseFilter(key: BrowseKey, value: string, kind: "ALBUM" | "TRACK" = "ALBUM") {
+  return { kinds: [kind], rules: { rules: [{ facet: browseFacet(key)!.facet, values: [value] }] } };
+}
+
+/** The station for one browse value: a decade's radio takes its first year. */
+export function browseRadio(key: BrowseKey, value: string): { kind: string; value: string } {
+  const facet = browseFacet(key)!;
+  return { kind: facet.radio, value: key === "decade" ? String(Number.parseInt(value, 10)) : value };
+}
+
+// ---- the Albums tab's release types -----------------------------------------------------------
+
+/** The Albums tab's release types, as the web's `?type=` names them. */
+export const RELEASE_TYPES = [
+  { value: "", label: "All" },
+  { value: "album", label: "Albums" },
+  { value: "ep,single", label: "EPs and singles" },
+  { value: "live", label: "Live" },
+  { value: "compilation", label: "Compilations" },
+];
+
+/** `works`' filter for albums of `type` (`ALBUM_TYPE` slugs, comma-separated), or all of them. */
+export function albumsFilter(type: string | null) {
+  const values = type ? type.split(",").filter(Boolean) : [];
+  return { kinds: ["ALBUM"], ...(values.length ? { rules: { rules: [{ facet: "ALBUM_TYPE", values }] } } : {}) };
+}

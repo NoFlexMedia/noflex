@@ -5,7 +5,7 @@
   import MusicGrid from "$components/music/browse/MusicGrid.svelte";
   import SortBar from "$components/music/browse/SortBar.svelte";
   import Segmented from "$components/ui/Segmented.svelte";
-  import { RELEASE_TYPES } from "./types.js";
+  import { RELEASE_TYPES } from "$music/browse";
 
   let { data: route } = $props();
   const SORTS = [{ value: "DATE_ADDED_DESC", label: "Recently added" }, { value: "TITLE_ASC", label: "Title A–Z" }, { value: "YEAR_DESC", label: "Newest release" }, { value: "YEAR_ASC", label: "Oldest release" }, { value: "RANDOM", label: "Shuffle" }];

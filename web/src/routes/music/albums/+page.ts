@@ -2,7 +2,7 @@
 
 import { MusicAlbumsStore } from "$houdini";
 import { routeQuery } from "$lib/graphql.js";
-import { albumsFilter } from "./types.js";
+import { albumsFilter } from "$music/browse";
 
 const store = new MusicAlbumsStore();
 

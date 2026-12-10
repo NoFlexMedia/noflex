@@ -5,6 +5,7 @@
   import { fieldOf, fieldsFor } from "$lib/filterFields.js";
   import { fetchQuery, request } from "$lib/graphql.js";
   import { radioChoicesFromFacets, screaming, treeFromStored } from "$music/browse";
+  import { SMART_LIMIT_MAX, SMART_SORTS } from "$music/smart";
   import { attempt } from "$lib/ui.svelte.js";
   import { newGroup, newRule, pruned, ruleValues } from "$lib/workFilters.js";
   import RuleGroup from "$components/filters/RuleGroup.svelte";
@@ -23,13 +24,6 @@
 
   // Each section's fields together, so the picker heads each section once.
   const FIELDS = fieldsFor("music").map((field, index, all) => ({ field, at: all.findIndex((other) => other.section === field.section) * 100 + index })).sort((a, b) => a.at - b.at).map((entry) => entry.field);
-  const SORTS = [
-    { value: "DATE_ADDED_DESC", label: "Newest added" },
-    { value: "TITLE_ASC", label: "Title A–Z" },
-    { value: "YEAR_DESC", label: "Newest release" },
-    { value: "YEAR_ASC", label: "Oldest release" },
-    { value: "RANDOM", label: "Shuffled each time" },
-  ];
 
   const editor = new RuleEditor(() => {});
   let title = $state("");
@@ -69,7 +63,7 @@
     };
   }
   let meant = $derived(pruned(editor.tree));
-  let limitValue = $derived(limit ? Math.max(1, Math.min(500, Math.round(Number(limit)) || 0)) : null);
+  let limitValue = $derived(limit ? Math.max(1, Math.min(SMART_LIMIT_MAX, Math.round(Number(limit)) || 0)) : null);
   let ready = $derived(!!title.trim() && !!meant && !saving);
 
   async function save(event) {
@@ -106,11 +100,11 @@
     <div class="row">
       <label class="field grow">
         <span>Order</span>
-        <Select bind:value={sort} items={SORTS} label="Order" />
+        <Select bind:value={sort} items={SMART_SORTS} label="Order" />
       </label>
       <label class="field">
         <span>At most</span>
-        <span class="with-unit"><input class="input" type="number" min="1" max="500" bind:value={limit} placeholder="All" aria-label="At most this many tracks" /><small>tracks</small></span>
+        <span class="with-unit"><input class="input" type="number" min="1" max={SMART_LIMIT_MAX} bind:value={limit} placeholder="All" aria-label="At most this many tracks" /><small>tracks</small></span>
       </label>
     </div>
   </form>

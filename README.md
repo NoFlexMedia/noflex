@@ -37,7 +37,7 @@ NoFlex is a self-hosted media server for movies, shows, music and photos, writte
 
 ### Sandboxed plugins
 
-- **Every integration is a WebAssembly plugin**, first-party ones included: TMDb, TheTVDB, MusicBrainz, OMDb, OpenSubtitles, OpenID Connect, Trakt, webhooks and local embeddings.
+- **Every integration is a WebAssembly plugin**, first-party ones included: TMDb, TheTVDB, MusicBrainz, Wikipedia, LRCLIB, OMDb, OpenSubtitles, OpenID Connect, Trakt, webhooks and local embeddings.
 - **Capability-gated and audit-logged.** A plugin declares what it needs up front, reaches only the hosts it names, never touches the database, and has every call logged. Plugins may use any license.
 
 ### And the rest
@@ -52,7 +52,8 @@ NoFlex is a self-hosted media server for movies, shows, music and photos, writte
 - **Parental controls:** allowed ratings, per-library access, and bitrate limits for each person.
 - **Collections, playlists, invites,** OpenID Connect sign-in on the web (the apps and TVs sign in with a code you approve there), and API keys.
 - **A status page:** live CPU, memory and network, who's streaming and why it transcodes, and what's been played.
-- **Music and photos,** browsed beside your films.
+- **Music:** gapless playback leveled by loudness, sweet fades between tracks, an equalizer, timed lyrics, radios and mixes picked by how tracks sound, offline downloads on the web and in the app, Android Auto, and an OpenSubsonic API for Subsonic apps (sign in with an API key).
+- **Photos,** browsed beside your films.
 
 ## Layout and tech stack
 

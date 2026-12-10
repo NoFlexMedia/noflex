@@ -41,10 +41,12 @@ test("quoted text is credited only by SourceCredit", () => {
   for (const path of files(root)) {
     const file = relative(root, path);
     if (file === "components/music/SourceCredit.svelte") continue;
-    const source = readFileSync(path, "utf8");
-    // A credit line of its own, or a quoted overview or lyrics' credit drawn without the component.
-    if (music(file) && /licenseUrl|CC BY-SA|Lyrics from/.test(source)) offenders.push(file);
-    else if (/overviewSource|lyrics\??\.credit\b/.test(source) && !/<(SourceCredit|About)\b/.test(source)) offenders.push(file);
+    const raw = readFileSync(path, "utf8");
+    // What's passed to the component is its own; the rest of the file mustn't draw a credit line.
+    const rest = raw.replace(/<SourceCredit\b[^>]*>/g, "");
+    if (music(file) && /licenseUrl|CC BY-SA|Lyrics from/.test(rest)) offenders.push(file);
+    // A quoted overview or lyrics' credit read, and nothing there to credit it.
+    else if (/overviewSource|lyrics\??\.credit\b/.test(raw) && !/<(SourceCredit|About)\b/.test(raw)) offenders.push(file);
   }
   assert.deepEqual(offenders, []);
 });

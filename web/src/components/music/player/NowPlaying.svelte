@@ -25,7 +25,9 @@
   import SpeakerX from "phosphor-svelte/lib/SpeakerX";
   import Waveform from "phosphor-svelte/lib/Waveform";
   import X from "phosphor-svelte/lib/X";
+  import { CachePolicy, TrackLyricsStore } from "$houdini";
   import { timecode } from "$format";
+  import { request } from "$lib/graphql.js";
   import { countdownLabel } from "$listening";
   import { MUSIC_SLEEP_MINUTES, sleepChoiceLabel } from "$music/sleep";
   import { ambientColor, sized } from "$lib/images.js";
@@ -79,7 +81,28 @@
   // ---- panels ------------------------------------------------------------------------
   let panel = $state(null);
   const togglePanel = (name) => (panel = panel === name ? null : name);
-  let hasLyrics = $derived(!!track?.musicTrack?.hasLyrics);
+  // Lyrics are asked for whatever the track says (DESIGN.md Music): the first ask
+  // for a track without lyrics of its own has the server look online, and it
+  // shows Lyrics once some arrive. A miss is asked again the next time the track
+  // plays, since a slow answer online is kept for then.
+  let lyrics = $state(undefined);
+  let lyricsFailed = $state(false);
+  let lyricsFor = $derived(music.expanded ? track?.id ?? null : null);
+  let knownToHave = $derived(!!track?.musicTrack?.hasLyrics);
+  $effect(() => {
+    const id = lyricsFor;
+    lyrics = undefined;
+    lyricsFailed = false;
+    if (!id) return;
+    let stale = false;
+    const policy = untrack(() => knownToHave) ? CachePolicy.CacheOrNetwork : CachePolicy.NetworkOnly;
+    request(new TrackLyricsStore(), { id }, { policy }).then(
+      (data) => { if (!stale) lyrics = data.trackLyrics ?? null; },
+      () => { if (!stale) { lyrics = null; lyricsFailed = true; } },
+    );
+    return () => { stale = true; };
+  });
+  let hasLyrics = $derived(knownToHave || !!lyrics?.lines?.length);
   $effect(() => { if (panel === "lyrics" && !hasLyrics) untrack(() => (panel = null)); });
 
   let muted = $state(null);
@@ -217,7 +240,7 @@
       {#if panel}
         <aside class="pane" transition:fly={{ x: 40, duration: motionMs(320), easing: expoOut }} aria-label={panel === "queue" ? "Queue" : panel === "lyrics" ? "Lyrics" : panel === "similar" ? "Similar tracks" : "Devices"}>
           {#if panel === "queue"}<QueuePanel onclose={() => (panel = null)} portal={root} />
-          {:else if panel === "lyrics"}<LyricsPanel onclose={() => (panel = null)} />
+          {:else if panel === "lyrics"}<LyricsPanel onclose={() => (panel = null)} {lyrics} failed={lyricsFailed} />
           {:else if panel === "similar"}<SimilarPanel onclose={() => (panel = null)} />
           {:else}<DevicesPanel onclose={() => (panel = null)} />{/if}
         </aside>

@@ -1,30 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Lyrics (DESIGN.md Music): timed lyrics follow the song, the current line in
      full white and the rest dimmed, the page easing to keep it a third of the
-     way down; a tap on a line seeks there. Untimed lyrics are a plain page. -->
+     way down; a tap on a line seeks there. Untimed lyrics are a plain page.
+     Lyrics found online end with their credit line (SourceCredit). -->
 <script>
-  import { CachePolicy, TrackLyricsStore } from "$houdini";
-  import { request } from "$lib/graphql.js";
   import { music, seek } from "$lib/music/player.svelte.js";
   import { prefersReducedMotion } from "$lib/ui.svelte.js";
+  import SourceCredit from "$components/music/SourceCredit.svelte";
 
-  let { onclose } = $props();
-
-  let lyrics = $state(null);
-  let failed = $state(false);
-  let trackId = $derived(music.current?.track?.id);
-  $effect(() => {
-    const id = trackId;
-    lyrics = null;
-    failed = false;
-    if (!id) return;
-    let stale = false;
-    request(new TrackLyricsStore(), { id }, { policy: CachePolicy.CacheOrNetwork }).then(
-      (data) => { if (!stale) { lyrics = data.trackLyrics ?? { synced: false, lines: [] }; } },
-      () => { if (!stale) failed = true; },
-    );
-    return () => { stale = true; };
-  });
+  /** `lyrics`: the playing track's (`TrackLyrics`), undefined while they're asked for; `failed` when asking didn't work. */
+  let { onclose, lyrics = undefined, failed = false } = $props();
 
   let lines = $derived(lyrics?.lines ?? []);
   let synced = $derived(!!lyrics?.synced);
@@ -59,7 +44,7 @@
 <div class="page" class:synced bind:this={page} onwheel={() => (browsing = Date.now())} ontouchmove={() => (browsing = Date.now())}>
   {#if failed}
     <p class="note">The lyrics couldn’t be loaded.</p>
-  {:else if !lyrics}
+  {:else if lyrics === undefined}
     <p class="note"><span class="spinner sm"></span></p>
   {:else if !lines.length}
     <p class="note">No lyrics for this track.</p>
@@ -72,6 +57,7 @@
   {:else}
     <div class="plain">{#each lines as line, index (index)}<p>{line.text || " "}</p>{/each}</div>
   {/if}
+  {#if lines.length}<SourceCredit source={lyrics?.credit} lead="Lyrics from" class="lyrics-credit" />{/if}
 </div>
 
 <style>
@@ -85,4 +71,5 @@
   button.now { color: var(--text); }
   .plain { display: grid; gap: 4px; color: var(--text-2); font-size: 1.02rem; line-height: 1.55; }
   .note { display: flex; justify-content: center; padding: 24px; color: var(--text-3); }
+  .page :global(.lyrics-credit) { margin-top: 28px; padding: 0 6px; }
 </style>

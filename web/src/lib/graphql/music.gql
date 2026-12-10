@@ -178,8 +178,10 @@ query MusicTransition($from: ID!, $to: ID!, $maxOverlap: Int!) @cache(policy: Ca
   musicTransition(from: $from, to: $to, maxOverlapMs: $maxOverlap) { mode outgoingEndMs fadeOutStartMs incomingStartMs fadeInMs overlapMs }
 }
 
+# The first ask for a track without lyrics of its own has the server look
+# online (a few seconds at most), so Now playing asks for every track it plays.
 query TrackLyrics($id: ID!) @cache(policy: CacheOrNetwork) {
-  trackLyrics(id: $id) { synced source lines { startMs text } }
+  trackLyrics(id: $id) { synced source lines { startMs text } credit { ...TextSourceFields } }
 }
 
 # ---- Connect ---------------------------------------------------------------------------------

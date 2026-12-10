@@ -5,6 +5,8 @@
 // playing shows the track. The session's player is a stand-in: what plays,
 // and where, is the page's (it hands over `show`), and every command the
 // system sends goes back to the page, which steers the decks and the queue.
+// `MusicService` hosts the session from the first track until the music
+// stops, which keeps the app running in the background while it plays.
 
 package dev.noflex.tv;
 
@@ -45,8 +47,12 @@ final class MusicSession {
     void show(JSONObject state) {
         facade.state = state;
         facade.invalidate();
-        if (state != null && session == null) session = new MediaSession.Builder(context, facade).setId("music").build();
+        if (state != null && session == null) {
+            session = new MediaSession.Builder(context, facade).setId("music").build();
+            MusicService.hold(context, session);
+        }
         if (state == null && session != null) {
+            MusicService.letGo(context);
             session.release();
             session = null;
         }

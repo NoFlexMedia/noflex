@@ -22,6 +22,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Dictation in the app (Dictation.java); refused, the system's voice screen listens instead. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Music keeps playing behind the home screen (MusicService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <!-- usesCleartextTraffic: a home server is usually plain HTTP on the LAN.
          enableOnBackInvokedCallback: Back reaches MainActivity's OnBackInvokedCallback on
@@ -47,5 +50,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Music's session, in the foreground while it plays; exported for the system's
+             controllers (Google TV's now playing, the assistant). -->
+        <service
+            android:name=".MusicService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

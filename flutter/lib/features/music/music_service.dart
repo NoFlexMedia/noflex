@@ -50,6 +50,7 @@ import 'engine/mpv_music_engine.dart';
 import 'engine/usb_bit_perfect.dart';
 import 'music_models.dart';
 import 'music_settings.dart';
+import 'music_sleep.dart';
 import 'track_sources.dart';
 
 /// How often the place is told to the server while playing.
@@ -140,6 +141,7 @@ class MusicService implements MediaSessionSource {
        _engineFactory = engine ?? MpvMusicEngine.new,
        sources = sources ?? ServerTrackSources(),
        settings = settings ?? MusicSettings() {
+    _sleep = SleepTimer(_Sleeper(this));
     _focus?.register(PlaybackKind.music, (
       pause: () => unawaited(pause()),
       resume: () => unawaited(resume()),
@@ -207,6 +209,16 @@ class MusicService implements MediaSessionSource {
 
   /// Counts jumps, for whatever extrapolates [position] (the lock screen).
   final seeks = signal(0);
+
+  /// The sleep timer, while one runs.
+  final sleep = signal<MusicSleep?>(null);
+
+  /// What's left of it, in whole seconds, for its countdown.
+  final sleepLeftSec = signal<int?>(null);
+  late final SleepTimer _sleep;
+
+  /// How far the sleep timer has faded the sound, on top of [volume].
+  double _sleepGain = 1;
 
   late final current = computed(() {
     final state = queue.value;
@@ -894,8 +906,14 @@ class MusicService implements MediaSessionSource {
 
   Future<void> setVolume(double value) async {
     volume.value = value.clamp(0, 1);
-    await _engine?.setVolume(volume.value);
+    await _engine?.setVolume(volume.value * _sleepGain);
   }
+
+  /// Pauses after [minutes], or at the end of the track playing with
+  /// [endOfTrack], fading out over the last ten seconds; with neither, turns
+  /// the timer off.
+  void setSleep({int? minutes, bool endOfTrack = false}) =>
+      _sleep.set(minutes: minutes, endOfTrack: endOfTrack);
 
   // ---- the queue ---------------------------------------------------------------
 
@@ -1106,25 +1124,6 @@ class MusicService implements MediaSessionSource {
     if (changed != null) _changed(changed, changed.items);
   }
 
-  /// Keeps the queue going past its end with similar tracks, or not.
-  Future<void> setAutoplay(bool on) async {
-    final state = queue.peek();
-    if (state == null || state.local) return;
-    queue.value = state.copyWith(autoplay: on);
-    final data = await _toasts.attempt(
-      () => _graphql.run(
-        GPlayQueueSetAutoplayReq(
-          (b) => b.vars
-            ..id = state.id
-            ..autoplay = on,
-        ),
-      ),
-    );
-    final changed = data?.playQueueSetAutoplay;
-    if (changed != null) _changed(changed, changed.items);
-  }
-
-  /// Brings a guest DJ in to slip picks between tracks, or sends them off.
   /// Drops what's left of the source after the current track, keeping what
   /// the listener put on next. Past what's loaded only clearing reaches the
   /// end, so a long queue is cleared and what was next put back.
@@ -1201,6 +1200,25 @@ class MusicService implements MediaSessionSource {
     return all;
   }
 
+  /// Keeps the queue going past its end with similar tracks, or not.
+  Future<void> setAutoplay(bool on) async {
+    final state = queue.peek();
+    if (state == null || state.local) return;
+    queue.value = state.copyWith(autoplay: on);
+    final data = await _toasts.attempt(
+      () => _graphql.run(
+        GPlayQueueSetAutoplayReq(
+          (b) => b.vars
+            ..id = state.id
+            ..autoplay = on,
+        ),
+      ),
+    );
+    final changed = data?.playQueueSetAutoplay;
+    if (changed != null) _changed(changed, changed.items);
+  }
+
+  /// Brings a guest DJ in to slip picks between tracks, or sends them off.
   Future<void> setDj(GGuestDj? dj) async {
     final state = queue.peek();
     if (state == null || state.local) return;
@@ -1363,6 +1381,7 @@ class MusicService implements MediaSessionSource {
       unawaited(_report(track.work, position.peek(), GPlaybackState.STOPPED));
       unawaited(_tellPosition(currentItemId.peek(), position.peek()));
     }
+    _sleep.set();
     await _clearPlayback();
     batch(() {
       queue.value = null;
@@ -1380,6 +1399,7 @@ class MusicService implements MediaSessionSource {
   }
 
   Future<void> dispose() async {
+    _sleep.dispose();
     for (final stop in [..._stops, ..._engineStops]) {
       stop();
     }
@@ -1461,4 +1481,48 @@ class MusicService implements MediaSessionSource {
 
   @override
   Future<void> sessionSpeed(double speed) async {}
+}
+
+/// The sleep timer's view of the music, and the music's of the timer.
+class _Sleeper implements SleepHost {
+  _Sleeper(this._music);
+  final MusicService _music;
+
+  void _left() {
+    final left = _music._sleep.leftMs;
+    _music.sleepLeftSec.value = left == null ? null : (left / 1000).ceil();
+  }
+
+  @override
+  bool get playing => _music.playing.peek();
+
+  @override
+  ({int itemId, int leftMs})? get track {
+    final item = _music.currentItemId.peek();
+    if (item == null || _music.current.peek() == null) return null;
+    return (
+      itemId: item,
+      leftMs: _music.duration.peek() - _music.position.peek(),
+    );
+  }
+
+  @override
+  void fade(double gain) {
+    _left();
+    if (gain == _music._sleepGain) return;
+    _music._sleepGain = gain;
+    unawaited(_music._engine?.setVolume(_music.volume.peek() * gain));
+  }
+
+  @override
+  void expire() {
+    unawaited(_music.pause());
+    _music._toasts.show('The sleep timer paused the music');
+  }
+
+  @override
+  void changed(MusicSleep? sleep) {
+    _music.sleep.value = sleep;
+    _left();
+  }
 }

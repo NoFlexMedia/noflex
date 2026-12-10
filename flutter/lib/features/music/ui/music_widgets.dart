@@ -14,6 +14,7 @@ import '../../../di.dart';
 import '../../../layout/window.dart';
 import '../../../models/work.dart';
 import '../../../services/nav_service.dart';
+import '../../../services/watch_state.dart';
 import '../../../theme.dart';
 import '../../../widgets/artwork.dart';
 import '../../../widgets/nf_press.dart';
@@ -493,4 +494,45 @@ class _MusicAboutState extends State<MusicAbout> {
       ),
     );
   }
+}
+
+/// Five stars to rate [work] with: a tap rates it, a tap on the star it's
+/// rated at clears it.
+class MusicStars extends StatelessWidget {
+  const MusicStars({super.key, required this.work, this.size = 18});
+  final WorkSummary work;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      final rating = getIt<WatchStateService>().of(work).rating;
+      final filled = rating == null ? 0 : (rating / 2).round().clamp(0, 5);
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var n = 1; n <= 5; n++)
+            Tooltip(
+              message: n == filled
+                  ? 'Clear rating'
+                  : 'Rate $n ${n == 1 ? 'star' : 'stars'}',
+              child: InkResponse(
+                radius: size,
+                onTap: () => unawaited(setStars(work, n == filled ? 0 : n)),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(
+                    n <= filled
+                        ? PhosphorIconsFill.star
+                        : PhosphorIconsRegular.star,
+                    size: size,
+                    color: n <= filled ? NfColors.accent : NfColors.text3,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    },
+  );
 }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Now playing: the art large over its blurred, tinted copy; title, artist and
-// album; the scrubber; shuffle, previous, play, next and repeat; then Lyrics,
-// Queue and Devices, and the line saying what's really playing. Wide windows
-// put lyrics or the queue in a pane beside the art; narrow ones show them in
-// its place. Changing tracks crossfades the art and words for a sweet fade
+// Now playing: the art large over its blurred, tinted copy; title, artist,
+// album and the listener's stars; the scrubber; shuffle, previous, play, next
+// and repeat; then Lyrics, Queue, Similar, Sleep and Devices, and the line
+// saying what's really playing. Wide windows put lyrics, the queue or similar
+// tracks in a pane beside the art; narrow ones show them in its place. Changing tracks crossfades the art and words for a sweet fade
 // and simply swaps them at a gapless join.
 
 import 'dart:async';
@@ -23,6 +23,7 @@ import '../../../services/watch_state.dart';
 import '../../../theme.dart';
 import '../../../utils/device_icon.dart';
 import '../../../utils/format.dart';
+import '../../books/listening.dart';
 import '../../../utils/images.dart';
 import '../../../widgets/ambient_glow.dart';
 import '../../../widgets/heart_button.dart';
@@ -35,6 +36,7 @@ import '../album_covers.dart';
 import '../music_format.dart';
 import '../music_models.dart';
 import '../music_service.dart';
+import '../music_sleep.dart';
 import '../offline/music_offline.dart';
 import '../waveform.dart';
 import 'lyrics_view.dart';
@@ -42,9 +44,10 @@ import 'music_menu.dart';
 import 'music_motion.dart';
 import 'music_widgets.dart';
 import 'queue_view.dart';
+import 'similar_tracks.dart';
 import 'waveform_bar.dart';
 
-enum _Pane { lyrics, queue }
+enum _Pane { lyrics, queue, similar }
 
 /// Wider than this, lyrics or the queue sit beside the art.
 const _sideBySide = 900.0;
@@ -223,6 +226,7 @@ class _SidePane extends StatelessWidget {
                 for (final (value, label) in const [
                   (_Pane.queue, 'Queue'),
                   (_Pane.lyrics, 'Lyrics'),
+                  (_Pane.similar, 'Similar'),
                 ])
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
@@ -239,7 +243,11 @@ class _SidePane extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: pane == _Pane.queue ? const QueueView() : const LyricsView(),
+            child: switch (pane) {
+              _Pane.queue => const QueueView(),
+              _Pane.lyrics => const LyricsView(),
+              _Pane.similar => const SimilarTracksView(),
+            },
           ),
         ],
       ),
@@ -319,6 +327,7 @@ class _Player extends StatelessWidget {
             child: switch (pane) {
               _Pane.lyrics => const LyricsView(),
               _Pane.queue => const QueueView(),
+              _Pane.similar => const SimilarTracksView(),
               null => Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 520),
@@ -373,21 +382,22 @@ class _Player extends StatelessWidget {
                 const _Transport(),
                 const SizedBox(height: 14),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
-                    _PaneButton(
-                      icon: PhosphorIconsRegular.quotes,
-                      label: 'Lyrics',
-                      on: (wide ? side : pane) == _Pane.lyrics,
-                      onTap: () => onPane(_Pane.lyrics),
-                    ),
-                    _PaneButton(
-                      icon: PhosphorIconsRegular.queue,
-                      label: 'Queue',
-                      on: (wide ? side : pane) == _Pane.queue,
-                      onTap: () => onPane(_Pane.queue),
-                    ),
-                    const _DevicesButton(),
+                    for (final (value, icon, label) in const [
+                      (_Pane.lyrics, PhosphorIconsRegular.quotes, 'Lyrics'),
+                      (_Pane.queue, PhosphorIconsRegular.queue, 'Queue'),
+                      (_Pane.similar, PhosphorIconsRegular.waveform, 'Similar'),
+                    ])
+                      Expanded(
+                        child: _Tool(
+                          icon: icon,
+                          label: label,
+                          on: (wide ? side : pane) == value,
+                          onTap: () => onPane(value),
+                        ),
+                      ),
+                    const Expanded(child: _SleepButton()),
+                    const Expanded(child: _DevicesButton()),
                   ],
                 ),
                 const _QueueModes(),
@@ -468,6 +478,11 @@ class _Words extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: nfText(16, weight: 550, color: NfColors.text),
             ),
+          ),
+          // The stars' own padding lines their first up with the words.
+          Transform.translate(
+            offset: const Offset(-4, 0),
+            child: MusicStars(work: track.work, size: 16),
           ),
           if (album != null && music.queue.peek()?.source.kind != 'album')
             InkWell(
@@ -588,32 +603,105 @@ class _Transport extends SignalWidget {
   }
 }
 
-class _PaneButton extends StatelessWidget {
-  const _PaneButton({
+/// One of the tools under the transport: an icon over its name, in the
+/// accent while it's on.
+class _Tool extends StatelessWidget {
+  const _Tool({
     required this.icon,
     required this.label,
-    required this.on,
     required this.onTap,
+    this.on = false,
+    this.tooltip,
   });
 
   final IconData icon;
   final String label;
   final bool on;
   final VoidCallback onTap;
+  final String? tooltip;
 
   @override
-  Widget build(BuildContext context) => TextButton.icon(
-    onPressed: onTap,
-    icon: Icon(icon, size: 18, color: on ? NfColors.accent : NfColors.text2),
-    label: Text(
-      label,
-      style: nfText(
-        13,
-        weight: 600,
-        color: on ? NfColors.accent : NfColors.text2,
+  Widget build(BuildContext context) {
+    final color = on ? NfColors.accent : NfColors.text2;
+    final tool = InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(NfRadii.m),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 20, color: color),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: nfText(
+                12,
+                weight: 600,
+                color: color,
+                features: NfType.tabular,
+              ),
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+    return tooltip == null ? tool : Tooltip(message: tooltip, child: tool);
+  }
+}
+
+/// The sleep timer: off, some minutes, or the end of the track. While it
+/// runs it reads what's left, in the accent.
+class _SleepButton extends SignalWidget {
+  const _SleepButton();
+
+  Future<void> _choose(MusicService music) async {
+    const off = 0;
+    const track = -1;
+    final sleep = music.sleep.peek();
+    final choice = await pickOption<int>(
+      title: 'Sleep timer',
+      subtitle: 'Fades out over the last ten seconds, then pauses',
+      selected: switch (sleep) {
+        SleepAfterMinutes(:final minutes) => minutes,
+        SleepAfterTrack() => track,
+        null => null,
+      },
+      options: [
+        for (final minutes in musicSleepMinutes)
+          NfOption(minutes, 'Pause in ${sleepChoiceLabel(minutes)}'),
+        const NfOption(track, 'Pause at the end of this track'),
+        if (sleep != null) const NfOption(off, 'Turn off'),
+      ],
+    );
+    if (choice == null) return;
+    if (choice == track) {
+      music.setSleep(endOfTrack: true);
+    } else {
+      music.setSleep(minutes: choice == off ? null : choice);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final music = getIt<MusicService>();
+    final sleep = music.sleep.value;
+    final left = music.sleepLeftSec.value;
+    final label = switch (sleep) {
+      null => 'Sleep',
+      SleepAfterTrack() => 'End of track',
+      SleepAfterMinutes() => countdownLabel((left ?? 0) * 1000),
+    };
+    return _Tool(
+      icon: sleep == null ? PhosphorIconsRegular.moon : PhosphorIconsFill.moon,
+      label: label,
+      on: sleep != null,
+      tooltip: sleep == null ? 'Sleep timer' : 'Sleep timer: $label',
+      onTap: () => unawaited(_choose(music)),
+    );
+  }
 }
 
 /// How the queue keeps going: autoplay once it runs out, and a guest DJ
@@ -709,17 +797,10 @@ class _DevicesButton extends SignalWidget {
   @override
   Widget build(BuildContext context) {
     final count = getIt<ConnectService>().available.value.length;
-    return TextButton.icon(
-      onPressed: () => unawaited(_choose()),
-      icon: const Icon(
-        PhosphorIconsRegular.speakerHifi,
-        size: 18,
-        color: NfColors.text2,
-      ),
-      label: Text(
-        count == 0 ? 'This device' : 'Devices',
-        style: nfText(13, weight: 600, color: NfColors.text2),
-      ),
+    return _Tool(
+      icon: PhosphorIconsRegular.speakerHifi,
+      label: count == 0 ? 'This device' : 'Devices',
+      onTap: () => unawaited(_choose()),
     );
   }
 }

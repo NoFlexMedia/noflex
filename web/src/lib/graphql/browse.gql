@@ -40,7 +40,7 @@ query WorkDetail($id: ID!) {
 
 # With bestFor, each part's versions come best for that device first.
 query MediaFiles($edition: ID!, $bestFor: ClientCapabilities) {
-  mediaFiles(editionId: $edition, bestFor: $bestFor) { ...MediaFileFull }
+  mediaFiles(editionId: $edition, bestFor: $bestFor) { ...MediaFileFull subtitleOffsets { index offsetMs } }
 }
 
 # A container's children, every page loaded, for browsing.

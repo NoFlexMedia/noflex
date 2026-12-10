@@ -10,7 +10,7 @@ mutation StartPlayback($media: ID!, $capabilities: ClientCapabilities!, $subtitl
     startPositionMs
     adaptive
     qualities { label width height bitrateBps }
-    subtitles { index language title forced default url }
+    subtitles { index language title forced default url offsetMs }
     decision {
       route
       plan
@@ -35,6 +35,10 @@ mutation ReportProgress($id: ID!, $position: Int!, $state: PlaybackState!) {
 
 mutation SetPlaybackSpeed($id: ID!, $speed: Float) {
   setPlaybackSpeed(target: { kind: WORK, id: $id }, speed: $speed) { ...UserDataFields }
+}
+
+mutation SetSubtitleOffset($media: ID!, $index: Int!, $offset: Int!) {
+  setSubtitleOffset(mediaFileId: $media, subtitleIndex: $index, offsetMs: $offset)
 }
 
 mutation SetFavorite($id: ID!, $favorite: Boolean!) {

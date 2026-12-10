@@ -32,7 +32,8 @@ export interface PlaybackDecision {
   tonemap: boolean;
 }
 
-export interface SubtitleDelivery { index: number; language?: string | null; title?: string | null; forced: boolean; default: boolean; url: string }
+/** `offsetMs`: how far the viewer shifts the track, later when positive. */
+export interface SubtitleDelivery { index: number; language?: string | null; title?: string | null; forced: boolean; default: boolean; url: string; offsetMs: number }
 
 export interface Session {
   sessionId: string;

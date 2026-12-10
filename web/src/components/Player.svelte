@@ -27,15 +27,18 @@
   import SlidersHorizontal from "phosphor-svelte/lib/SlidersHorizontal";
   import Stack from "phosphor-svelte/lib/Stack";
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
+  import Minus from "phosphor-svelte/lib/Minus";
+  import Plus from "phosphor-svelte/lib/Plus";
   import Subtitles from "phosphor-svelte/lib/Subtitles";
+  import Timer from "phosphor-svelte/lib/Timer";
   import Translate from "phosphor-svelte/lib/Translate";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import X from "phosphor-svelte/lib/X";
   import { DropdownMenu, Slider } from "bits-ui";
   import { siAirplayvideo } from "simple-icons";
-  import { CachePolicy, ControlWatchRoomStore, MarkPlayedStore, MediaFilesStore, ReportProgressStore, StopPlaybackStore, WatchRoomEventsStore, WatchRoomStore } from "$houdini";
+  import { ControlWatchRoomStore, MarkPlayedStore, MediaFilesStore, ReportProgressStore, SetSubtitleOffsetStore, StopPlaybackStore, WatchRoomEventsStore, WatchRoomStore } from "$houdini";
   import { reportOnExit, webUrl } from "$lib/api.js";
-  import { chapterStops, createSeekBubble, PLAN_LABELS, SUBTITLE_PLACES, subtitleBottom, subtitlePlace, TRANSCODE_REACH } from "$player";
+  import { chapterStops, clampSubtitleShift, createSeekBubble, PLAN_LABELS, SUBTITLE_PLACES, SUBTITLE_STEP_MS, subtitleBottom, subtitlePlace, subtitleTiming, TRANSCODE_REACH } from "$player";
   import { codecName, endsAt, languageName, levelName, profileName, timecode } from "$format";
   import { audioChoices, subtitleLabel } from "$tracks";
   import { hlsOptions } from "$lib/hls.js";
@@ -43,6 +46,7 @@
   import { request, writeUserData } from "$lib/graphql.js";
   import { onReconnect } from "$lib/live.js";
   import { canMinimize, closePlayer, measured, miniPlayer, nextSibling, player, playWork, rememberQuality, restartSession, setMiniPlayer, stopSession } from "$lib/playback.svelte.js";
+  import { STEP_REPEAT_MS } from "$listening";
   import { AutoQuality, frameLabel, megabits, sameChoice } from "$quality";
   import { offerAt, skipAction } from "$segments";
   import { reportSoon } from "$lib/receiver.svelte.js";
@@ -129,6 +133,24 @@
   function settingsKeys(event) {
     if (settingsPage === "quality" && event.key === "ArrowLeft") showSettings("main");
     else if (settingsPage === "main" && event.key === "ArrowRight" && event.target.closest?.("[data-opens]")) showSettings("quality");
+    else return;
+    event.preventDefault();
+  }
+  // Timing is a page of Subtitles in the same way.
+  let subtitlesOpen = $state(false);
+  let subtitlesPage = $state("main");
+  let subtitlesMoved = $state(false);
+  let subtitlesBody = $state();
+  $effect(() => { if (!subtitlesOpen) { subtitlesPage = "main"; subtitlesMoved = false; } });
+  async function showSubtitles(page) {
+    subtitlesPage = page;
+    subtitlesMoved = true;
+    await tick();
+    (subtitlesBody?.querySelector(page === "main" ? "[data-opens]" : "[data-current]"))?.focus();
+  }
+  function subtitlesKeys(event) {
+    if (subtitlesPage === "timing" && event.key === "ArrowLeft") showSubtitles("main");
+    else if (subtitlesPage === "main" && event.key === "ArrowRight" && event.target.closest?.("[data-opens]")) showSubtitles("timing");
     else return;
     event.preventDefault();
   }
@@ -356,20 +378,30 @@
   });
 
   // A new title starts on what was chosen for it; restarts of this one keep
-  // what's been chosen since.
+  // what's been chosen since. A restart hands the player a new `playback`, so
+  // the file is compared by value.
+  let fileId = $derived(playback.mediaFileId);
   $effect(() => {
-    playback.mediaFileId;
-    untrack(() => { subtitleIndex = playback.subtitleIndex ?? null; burned = playback.burnedSubtitle ?? null; });
+    fileId;
+    untrack(() => {
+      subtitleIndex = playback.subtitleIndex ?? null;
+      burned = playback.burnedSubtitle ?? null;
+      saveShift(false);
+      shifts = Object.fromEntries((playback.subtitles ?? []).map((track) => [track.index, track.offsetMs]));
+    });
   });
 
   // Burn-in choices come from the media file: sidecars and muxed text tracks alike.
   $effect(() => {
-    const id = playback.mediaFileId;
+    const id = fileId;
     if (!id || !edition) return;
-    request(new MediaFilesStore(), { edition: edition.id }, { policy: CachePolicy.CacheOrNetwork }).then((data) => {
+    // From the network, as a shift set on another device since is theirs here too.
+    request(new MediaFilesStore(), { edition: edition.id }).then((data) => {
       const file = data.mediaFiles.find((item) => item.id === id);
       subtitleTracks = (file?.subtitleTracks ?? []).map((track, index) => ({ ...track, index }));
       audioStreams = file?.probe?.audio ?? [];
+      // A delivered track's shift came with the session.
+      for (const { index, offsetMs } of file?.subtitleOffsets ?? []) if (!(index in shifts)) shifts[index] = offsetMs;
     }).catch(() => {});
   });
 
@@ -729,8 +761,8 @@
     showChrome();
     if (feedback) pulse(seconds > 0 ? ArrowClockwise : ArrowCounterClockwise);
   }
-  /** `side` puts it over the half that was tapped (-1 left, 1 right). */
-  function pulse(icon, side = 0) { flash = { icon, key: Date.now(), side }; }
+  /** `side` puts it over the half that was tapped (-1 left, 1 right); `label` names what changed. */
+  function pulse(icon, side = 0, label = null) { flash = { icon, key: Date.now(), side, label }; }
 
   // ---- the seek bubble ------------------------------------------------------
   // The label's fade (--t-fast) and then the pill's shrink (--t).
@@ -879,6 +911,95 @@
     };
   });
 
+  // ---- subtitle timing ------------------------------------------------------
+  /** The viewer's shift of each of this file's subtitle tracks, by index; later when positive. */
+  let shifts = $state({});
+  let showingSubtitle = $derived(burned ?? subtitleIndex);
+  let subtitleShift = $derived(showingSubtitle == null ? 0 : shifts[showingSubtitle] ?? 0);
+  // A run of steps is saved once it settles, and a burned track is only drawn
+  // shifted by a session started after that.
+  const SHIFT_SAVE_MS = 600;
+  let shiftTimer;
+  let unsavedShift = null;
+  /** `announce`: name the new shift over the picture, for a key that has no menu open. */
+  function setShift(ms, announce = false) {
+    const index = showingSubtitle;
+    const file = playback.mediaFileId;
+    if (index == null || !file) return;
+    const value = clampSubtitleShift(ms);
+    if (announce) pulse(Subtitles, 0, subtitleTiming(value));
+    if (value === (shifts[index] ?? 0)) return;
+    shifts[index] = value;
+    unsavedShift = { file, index, value };
+    clearTimeout(shiftTimer);
+    shiftTimer = setTimeout(() => saveShift(true), SHIFT_SAVE_MS);
+  }
+  function nudgeShift(direction) {
+    if (showingSubtitle == null) pulse(Subtitles, 0, "Subtitles are off");
+    else setShift(subtitleShift + direction * SUBTITLE_STEP_MS, true);
+  }
+  // The timing page's Earlier and Later repeat while held; a key's own repeat does that for keys.
+  let holdTimer;
+  let heldStep = false;
+  function holdShift(event, direction) {
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    heldStep = true;
+    setShift(subtitleShift + direction * SUBTITLE_STEP_MS);
+    clearTimeout(holdTimer);
+    const again = () => { setShift(subtitleShift + direction * SUBTITLE_STEP_MS); holdTimer = setTimeout(again, STEP_REPEAT_MS); };
+    holdTimer = setTimeout(again, 400);
+  }
+  const releaseShift = () => clearTimeout(holdTimer);
+  /** A press by pointer stepped on its way down; the select it ends in doesn't step again. */
+  function selectShift(direction) {
+    if (heldStep) heldStep = false;
+    else setShift(subtitleShift + direction * SUBTITLE_STEP_MS);
+  }
+  async function saveShift(restart) {
+    clearTimeout(shiftTimer);
+    const unsaved = unsavedShift;
+    unsavedShift = null;
+    if (!unsaved) return;
+    try {
+      const data = await request(new SetSubtitleOffsetStore(), { media: unsaved.file, index: unsaved.index, offset: unsaved.value });
+      // A step taken while this was saving is the one that counts.
+      if (!unsavedShift && playback.mediaFileId === unsaved.file) shifts[unsaved.index] = data.setSubtitleOffset;
+    } catch {
+      toast("The subtitle timing couldn’t be saved", "error");
+      return;
+    }
+    if (restart && burned === unsaved.index && playback.mediaFileId === unsaved.file) changeStream({});
+  }
+
+  // A text track's cues move by the shift themselves, so its active cues, and
+  // picture-in-picture's own drawing, follow it with nothing fetched again.
+  const cueShift = new WeakMap();
+  $effect(() => {
+    const wanted = $state.snapshot(shifts);
+    if (!video) return;
+    const sync = (element) => {
+      // A track still loading has cues yet to arrive; its load shifts them all.
+      if (element.readyState !== HTMLTrackElement.LOADED || !element.track.cues) return;
+      const to = wanted[element.dataset.index] ?? 0;
+      const by = (to - (cueShift.get(element.track) ?? 0)) / 1000;
+      if (!by) return;
+      for (const cue of element.track.cues) { cue.startTime += by; cue.endTime += by; }
+      cueShift.set(element.track, to);
+    };
+    const all = () => { for (const element of video.querySelectorAll("track")) sync(element); };
+    const loaded = (event) => { if (event.target instanceof HTMLTrackElement) sync(event.target); };
+    all();
+    // A disabled track has no cues to move, so one turned on catches up.
+    const tracks = video.textTracks;
+    tracks.addEventListener("change", all);
+    video.addEventListener("load", loaded, true);
+    return () => {
+      tracks.removeEventListener("change", all);
+      video.removeEventListener("load", loaded, true);
+    };
+  });
+
   // Sized to the screen rather than the picture, so a wide film's subtitles read as large as any other's.
   let cueSize = $derived(Math.min(60, Math.max(14, Math.min(boxHeight, (boxWidth * 9) / 16) * 0.045)));
   let pictureHeight = $derived(frame ? Math.min(boxHeight, (boxWidth * frame.height) / frame.width) : boxHeight);
@@ -994,6 +1115,8 @@
       s: () => !isGuest && skipSegment(),
       i: () => (infoOpen = !infoOpen),
       c: () => { if (stops.length) stripOpen = !stripOpen; },
+      g: () => nudgeShift(-1),
+      h: () => nudgeShift(1),
       Escape: () => { if (!document.fullscreenElement) leave(); },
       Home: () => seekTo(0),
     }[event.key];
@@ -1171,8 +1294,9 @@
     root?.focus();
     return () => {
       document.removeEventListener("fullscreenchange", onFullscreen);
-      clearTimeout(idleTimer); clearInterval(heartbeat); clearInterval(countdownTimer); clearTimeout(restartTimer);
+      clearTimeout(idleTimer); clearInterval(heartbeat); clearInterval(countdownTimer); clearTimeout(restartTimer); clearTimeout(holdTimer);
       seekBubble.reset();
+      saveShift(false);
       finish();
     };
   });
@@ -1216,8 +1340,19 @@
 <!-- Subtitles and Settings sit in the bottom bar, or at the top of a phone's upright picture. -->
 {#snippet subtitleMenu(side)}
   {#if !isGuest}
-    <Menu portal={root} {side} width={260}>
+    <Menu portal={root} {side} width={260} bind:open={subtitlesOpen} onkeydown={subtitlesKeys}>
       {#snippet trigger(props)}<button {...props} class="ctl" class:on={subtitleIndex != null} aria-label="Subtitles"><Subtitles size={20} /></button>{/snippet}
+      <div class="paged" class:moved={subtitlesMoved} class:back={subtitlesPage === "main"} bind:this={subtitlesBody}>
+      {#if subtitlesPage === "timing"}
+        <DropdownMenu.Item class="nf-menu-item settings-back" closeOnSelect={false} onSelect={() => showSubtitles("main")}><CaretLeft size={17} /><span>Timing</span></DropdownMenu.Item>
+        <div class="nf-menu-sep"></div>
+        <div class="timing">
+          <DropdownMenu.Item class="nf-menu-item" data-current closeOnSelect={false} onpointerdown={(event) => holdShift(event, -1)} onpointerup={releaseShift} onpointercancel={releaseShift} onSelect={() => selectShift(-1)}><Minus size={17} /><span>Earlier</span></DropdownMenu.Item>
+          <output class="tabular" aria-live="polite">{subtitleTiming(subtitleShift)}</output>
+          <DropdownMenu.Item class="nf-menu-item" closeOnSelect={false} onpointerdown={(event) => holdShift(event, 1)} onpointerup={releaseShift} onpointercancel={releaseShift} onSelect={() => selectShift(1)}><span>Later</span><Plus size={17} /></DropdownMenu.Item>
+        </div>
+        <DropdownMenu.Item class="nf-menu-item" closeOnSelect={false} disabled={!subtitleShift} onSelect={() => setShift(0)}><ArrowCounterClockwise size={17} /><span>Reset</span></DropdownMenu.Item>
+      {:else}
       <div class="nf-menu-label">Subtitles</div>
       <MenuItem icon={subtitleIndex == null ? Check : null} onSelect={() => chooseSubtitle(null)}>Off</MenuItem>
       {#each delivered as track (track.index)}<MenuItem icon={subtitleIndex === track.index && burned == null ? Check : null} onSelect={() => chooseSubtitle(track.index)}>{trackLabel(track)}</MenuItem>{/each}
@@ -1229,6 +1364,13 @@
       {/if}
       <div class="nf-menu-sep"></div>
       <MenuItem icon={MagnifyingGlass} onSelect={() => (searchingSubtitles = true)}>Search online…</MenuItem>
+      {#if showingSubtitle != null}
+        <DropdownMenu.Item class="nf-menu-item" data-opens="timing" closeOnSelect={false} onSelect={() => showSubtitles("timing")}>
+          <Timer size={17} /><span>Timing</span><small>{subtitleTiming(subtitleShift)}</small><CaretRight size={15} class="caret" />
+        </DropdownMenu.Item>
+      {/if}
+      {/if}
+      </div>
     </Menu>
   {/if}
 {/snippet}
@@ -1237,7 +1379,7 @@
   <Menu portal={root} {side} width={260} bind:open={settingsOpen} onkeydown={settingsKeys}>
     {#snippet trigger(props)}<button {...props} class="ctl" aria-label="Settings"><Gear size={20} /></button>
 {/snippet}
-  <div class="settings" class:moved={settingsMoved} class:back={settingsPage === "main"} bind:this={settingsBody}>
+  <div class="paged" class:moved={settingsMoved} class:back={settingsPage === "main"} bind:this={settingsBody}>
     {#if settingsPage === "quality"}
       <DropdownMenu.Item class="nf-menu-item settings-back" closeOnSelect={false} onSelect={() => showSettings("main")}><CaretLeft size={17} /><span>Quality</span></DropdownMenu.Item>
       <div class="nf-menu-sep"></div>
@@ -1331,7 +1473,7 @@
     {/if}
 
     {#if waiting && !error}<div class="center waiting"><span class="loader"></span></div>{/if}
-    {#if flash}{#key flash.key}<div class="center flash" class:back={flash.side < 0} class:ahead={flash.side > 0} aria-hidden="true"><span><flash.icon size={34} weight={flash.icon === Play || flash.icon === Pause ? "fill" : undefined} /></span></div>{/key}{/if}
+    {#if flash}{#key flash.key}<div class="center flash" class:back={flash.side < 0} class:ahead={flash.side > 0} class:labelled={flash.label} aria-hidden="true"><span><flash.icon size={flash.label ? 24 : 34} weight={flash.icon === Play || flash.icon === Pause ? "fill" : undefined} />{#if flash.label}<strong class="tabular">{flash.label}</strong>{/if}</span></div>{/key}{/if}
 
     {#if error && mini}
       <div class="center mini-error" role="alert"><WarningCircle size={22} /><span class="sr-only">{error}</span></div>
@@ -1475,14 +1617,18 @@
 
 <style>
   .quality { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; }
-  .settings.moved { animation: settings-in 200ms var(--ease-out); }
-  .settings.moved.back { animation-name: settings-back; }
+  .paged.moved { animation: settings-in 200ms var(--ease-out); }
+  .paged.moved.back { animation-name: settings-back; }
   @keyframes settings-in { from { opacity: 0; transform: translateX(16px); } }
   @keyframes settings-back { from { opacity: 0; transform: translateX(-16px); } }
-  .settings :global([data-opens] small) { font-variant-numeric: tabular-nums; }
-  .settings :global([data-opens] .caret) { margin-left: -5px; color: var(--text-3); }
-  .settings :global(.settings-back) { color: var(--text); font-weight: 600; }
+  .paged :global([data-opens] small) { font-variant-numeric: tabular-nums; }
+  .paged :global([data-opens] .caret) { margin-left: -5px; color: var(--text-3); }
+  .paged :global(.settings-back) { color: var(--text); font-weight: 600; }
   .quality small { color: var(--text-3); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+  .timing { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 2px; }
+  .timing :global(.nf-menu-item) { justify-content: center; gap: 6px; }
+  .timing :global(.nf-menu-item > span) { flex: none; }
+  .timing output { min-width: 7.5em; text-align: center; font-size: 0.86rem; font-weight: 600; }
   .player :global(.skip-steps) { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
   .player :global(.skip-steps .nf-menu-item) { justify-content: center; font-variant-numeric: tabular-nums; }
   .player :global(.skip-steps .nf-menu-item[data-state="checked"]) { color: var(--accent); background: var(--surface-2); }
@@ -1536,6 +1682,11 @@
   .flash.back { justify-items: start; padding-left: 12%; }
   .flash.ahead { justify-items: end; padding-right: 12%; }
   @keyframes flash { 0% { opacity: 0; transform: scale(0.7); } 25% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.25); } }
+  /* Words take longer to read than an icon, and hold still while they're read, above the middle's buttons. */
+  .flash.labelled { place-items: start center; padding-top: 96px; }
+  .flash.labelled span { grid-auto-flow: column; gap: 10px; width: auto; height: 56px; padding: 0 22px; border-radius: 99px; animation: flash-label 1400ms var(--ease-out) forwards; }
+  .flash.labelled strong { font-size: 1.05rem; font-weight: 600; }
+  @keyframes flash-label { 0% { opacity: 0; transform: scale(0.9); } 12%, 70% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
   .error { pointer-events: auto; align-content: center; gap: 14px; text-align: center; background: rgb(0 0 0 / 0.6); }
   .error .row { justify-content: center; }
 

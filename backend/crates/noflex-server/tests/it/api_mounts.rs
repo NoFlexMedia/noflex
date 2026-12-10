@@ -472,6 +472,29 @@ async fn a_track_is_sent_with_ranges_as_stored_or_encoded() {
         "within maxBitRate"
     );
 
+    // `transcodeOffset`: an encode asked for from 2 s in starts there.
+    let (status, _, late) = f
+        .send(
+            Request::get(format!("{mp3}&timeOffset=2"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let served = f.dir.join("late.mp3");
+    std::fs::write(&served, &late).unwrap();
+    let late = noflex_scanner::ffprobe::probe_media_file(&served, None)
+        .await
+        .expect("an MP3 that decodes");
+    let (whole, late) = (
+        probe.duration_ms.unwrap_or_default(),
+        late.duration_ms.unwrap_or_default(),
+    );
+    assert!(
+        whole.abs_diff(late + 2_000) < 300,
+        "3 s whole, about 1 s from 2 s in: {whole} and {late} ms"
+    );
+
     // Nobody else's key sends the track: the app hears it isn't there.
     let (status, headers, body) = f
         .send(

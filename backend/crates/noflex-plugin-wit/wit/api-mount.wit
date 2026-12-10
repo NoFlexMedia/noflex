@@ -83,6 +83,9 @@ interface api-mount {
         format: audio-format,
         /// A ceiling for a lossy encode; none for the format's default.
         max-bitrate-kbps: option<u32>,
+        /// Where an encode starts, into the track; 0 from its start. The
+        /// file as stored is always sent whole.
+        start-ms: u64,
         /// Send it as a file to keep (`Content-Disposition: attachment`).
         download: bool,
     }

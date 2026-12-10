@@ -68,6 +68,8 @@ pub struct Media {
     pub track: String,
     pub format: AudioFormat,
     pub max_bitrate_kbps: Option<u32>,
+    /// Where an encode starts, in ms into the track (`timeOffset`).
+    pub start_ms: u64,
     pub download: bool,
 }
 
@@ -275,6 +277,7 @@ fn extensions(format: &Format) -> Reply {
             extension("apiKeyAuthentication"),
             extension("formPost"),
             extension("songLyrics"),
+            extension("transcodeOffset"),
         ],
     );
     let (content_type, content) = render::write(format, &root);
@@ -654,11 +657,17 @@ async fn dispatch<L: Library>(
             let id = params.required("id")?;
             let track = library.get_track(id).await?;
             let max_bitrate = params.number::<u32>("maxBitRate")?.filter(|max| *max > 0);
-            Ok(Out::Reply(Reply::Media(stream_media(
-                &track,
-                params.get("format"),
-                max_bitrate,
-            ))))
+            let offset = params.number::<f64>("timeOffset")?.unwrap_or(0.0);
+            if !offset.is_finite() || offset < 0.0 {
+                return Err(Fail::invalid("timeOffset"));
+            }
+            let mut media = stream_media(&track, params.get("format"), max_bitrate);
+            // `transcodeOffset`: an encode starts there; the file as stored
+            // is sent whole, as a player seeks in it by bytes.
+            if media.format != AudioFormat::Original {
+                media.start_ms = (offset * 1000.0) as u64;
+            }
+            Ok(Out::Reply(Reply::Media(media)))
         }
         "download" => {
             let id = params.required("id")?;
@@ -667,6 +676,7 @@ async fn dispatch<L: Library>(
                 track: id.to_owned(),
                 format: AudioFormat::Original,
                 max_bitrate_kbps: None,
+                start_ms: 0,
                 download: true,
             })))
         }
@@ -686,6 +696,7 @@ pub fn stream_media(track: &Track, format: Option<&str>, max_bitrate: Option<u32
         track: track.id.clone(),
         format,
         max_bitrate_kbps: max_bitrate,
+        start_ms: 0,
         download: false,
     };
     match format.map(str::to_ascii_lowercase).as_deref() {
@@ -1410,6 +1421,7 @@ mod tests {
                 {"name": "apiKeyAuthentication", "versions": [1]},
                 {"name": "formPost", "versions": [1]},
                 {"name": "songLyrics", "versions": [1]},
+                {"name": "transcodeOffset", "versions": [1]},
             ])
         );
     }
@@ -1993,9 +2005,32 @@ mod tests {
                 track: TRACK2.into(),
                 format: AudioFormat::Original,
                 max_bitrate_kbps: None,
+                start_ms: 0,
                 download: true,
             })
         );
+        // `transcodeOffset`: an encode starts there; the file as stored
+        // is sent whole.
+        let offset = |params: &[(&str, &str)]| {
+            let mut all = vec![("id", TRACK2)];
+            all.extend_from_slice(params);
+            match call_as(&library, Ok(caller()), "stream", &all) {
+                Reply::Media(media) => media.start_ms,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            offset(&[("format", "opus"), ("timeOffset", "61.5")]),
+            61_500
+        );
+        assert_eq!(offset(&[("format", "raw"), ("timeOffset", "61")]), 0);
+        let bad = text(call_as(
+            &library,
+            Ok(caller()),
+            "stream",
+            &[("id", TRACK2), ("timeOffset", "-3"), ("f", "json")],
+        ));
+        assert!(bad.contains("\"code\":0"), "{bad}");
         assert_eq!(
             call_as(
                 &library,

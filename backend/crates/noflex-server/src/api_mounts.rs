@@ -49,6 +49,16 @@ const MAX_PAIRS: usize = 4096;
 const MAX_FORM_BYTES: usize = 1024 * 1024;
 
 /// What the mount edge serves from.
+/// How a mount asked for a track to be sent.
+#[derive(Debug, Clone, Copy)]
+struct Asked {
+    format: AudioFormat,
+    max_bitrate_kbps: Option<u32>,
+    /// Where an encode starts, in ms into the track.
+    start_ms: u64,
+    download: bool,
+}
+
 pub struct ApiMounts {
     pub registry: Arc<PluginRegistry>,
     pub storage: Arc<dyn Storage>,
@@ -132,12 +142,18 @@ impl ApiMounts {
                     track,
                     format,
                     max_bitrate_kbps,
+                    start_ms,
                     download,
                 },
                 Some(principal),
             ) => {
-                self.media(&principal, track, format, max_bitrate_kbps, download, range)
-                    .await
+                let asked = Asked {
+                    format,
+                    max_bitrate_kbps,
+                    start_ms,
+                    download,
+                };
+                self.media(&principal, track, asked, range).await
             }
             (ApiAnswer::Artwork { work, size }, Some(principal)) => {
                 self.artwork(&principal, work, size).await
@@ -217,15 +233,21 @@ impl ApiMounts {
 
     /// Send `track` as asked, to a caller who can see it: as stored, or
     /// remuxed or encoded once into the audio cache, with ranges either way.
+    /// An encode asked for from a time starts there; the file as stored is
+    /// sent whole.
     async fn media(
         &self,
         principal: &Principal,
         track: WorkId,
-        format: AudioFormat,
-        max_bitrate_kbps: Option<u32>,
-        download: bool,
+        asked: Asked,
         range: Option<&str>,
     ) -> Response {
+        let Asked {
+            format,
+            max_bitrate_kbps,
+            start_ms,
+            download,
+        } = asked;
         let storage = self.storage.as_ref();
         if let Err(status) = stream::work_access(storage, principal, track).await {
             return status.into_response();
@@ -299,7 +321,7 @@ impl ApiMounts {
                 if plan.route != AudioRoute::Direct
                     && (transcodes || plan.route == AudioRoute::Remux) =>
             {
-                let name = cache.prepare(&file, &probe, &plan);
+                let name = cache.prepare_from(&file, &probe, &plan, start_ms);
                 cache.serve(&name, range).await
             }
             _ => stream::serve_media_file(&self.storage, file.id, range).await,

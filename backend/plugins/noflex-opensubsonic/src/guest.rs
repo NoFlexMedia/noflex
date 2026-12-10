@@ -340,6 +340,7 @@ impl api_mount::Guest for OpenSubsonic {
                     AudioFormat::Mp3 => api_mount::AudioFormat::Mp3,
                 },
                 max_bitrate_kbps: media.max_bitrate_kbps,
+                start_ms: media.start_ms,
                 download: media.download,
             }),
             Reply::Artwork { work, size } => {

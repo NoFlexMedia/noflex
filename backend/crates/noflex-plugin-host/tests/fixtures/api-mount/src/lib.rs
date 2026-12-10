@@ -82,6 +82,7 @@ impl Guest for Fixture {
                 track: param(&request, "id").into(),
                 format: AudioFormat::Aac,
                 max_bitrate_kbps: Some(128),
+                start_ms: 0,
                 download: false,
             }),
             "cover" => Response::Artwork(Artwork {

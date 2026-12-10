@@ -330,6 +330,7 @@ async fn a_mount_answers_only_once_granted_and_acts_for_its_caller() {
             track,
             format: AudioFormat::Aac,
             max_bitrate_kbps: Some(128),
+            start_ms: 0,
             download: false,
         })
     );

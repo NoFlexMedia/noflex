@@ -158,9 +158,39 @@ impl AudioCache {
         probe: &ProbeReport,
         plan: &AudioDeliveryPlan,
     ) -> String {
-        let name = Self::name_for(media, plan);
+        self.prepare_from(media, probe, plan, 0)
+    }
+
+    /// [`prepare`](Self::prepare), the file starting `start_ms` into the
+    /// track: an encode a player asked for from a time (OpenSubsonic's
+    /// `timeOffset`), its own file beside the whole track's.
+    pub fn prepare_from(
+        self: &Arc<Self>,
+        media: &MediaFile,
+        probe: &ProbeReport,
+        plan: &AudioDeliveryPlan,
+        start_ms: u64,
+    ) -> String {
+        let mut name = Self::name_for(media, plan);
+        if start_ms > 0 {
+            let hash = sha2::Sha256::digest(format!("{name}|{start_ms}").as_bytes());
+            let hex: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
+            name = format!("{}-{hex}.{}", media.id, plan.container.extension());
+        }
         let input = TranscodeInput::File(PathBuf::from(&media.path));
-        let args = plan.ffmpeg_args(&input, probe, &self.part_path(&name));
+        let mut args = plan.ffmpeg_args(&input, probe, &self.part_path(&name));
+        if start_ms > 0
+            && let Some(at) = args.iter().position(|arg| arg == "-i")
+        {
+            // Before the input, so ffmpeg seeks it rather than decoding up to it.
+            args.splice(
+                at..at,
+                [
+                    "-ss".to_string(),
+                    format!("{:.3}", start_ms as f64 / 1000.0),
+                ],
+            );
+        }
         let started = {
             let mut variants = lock(&self.variants);
             let variant = variants.entry(name.clone()).or_insert_with(|| Variant {

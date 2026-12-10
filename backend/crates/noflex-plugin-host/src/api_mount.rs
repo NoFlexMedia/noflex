@@ -192,6 +192,8 @@ pub enum ApiAnswer {
         track: WorkId,
         format: AudioFormat,
         max_bitrate_kbps: Option<u32>,
+        /// Where an encode starts, in ms into the track.
+        start_ms: u64,
         download: bool,
     },
     /// Artwork the server sends, to a caller who can see the work.
@@ -363,6 +365,7 @@ fn checked(answer: wit::Response, bound: bool) -> Result<ApiAnswer, ApiMountErro
             track: work(&media.track)?,
             format: media.format,
             max_bitrate_kbps: media.max_bitrate_kbps,
+            start_ms: media.start_ms,
             download: media.download,
         },
         wit::Response::Artwork(artwork) => ApiAnswer::Artwork {
@@ -423,6 +426,7 @@ mod tests {
                 track: WorkId::new().to_string(),
                 format: AudioFormat::Original,
                 max_bitrate_kbps: None,
+                start_ms: 0,
                 download: false,
             })
         };

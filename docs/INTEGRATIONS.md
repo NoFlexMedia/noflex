@@ -173,4 +173,6 @@ Things to know:
 
 - **Formats.** A track plays as stored unless the app asks for less. An app asking for Opus gets Opus, for AAC gets AAC, for MP3 gets MP3, and a bitrate limit encodes AAC at it. Encodes are made once and kept in the audio cache, so seeking in them is free. An administrator's quality limits for that person hold here too.
 - **Guessing keys** locks the guessing device out for a while, as wrong passwords do; other devices aren't affected.
-- Starting an encode partway into a track (OpenSubsonic's `transcodeOffset`), playback on the server itself ("jukebox"), podcasts, internet radio, shares and managing users aren't offered.
+- **Seeking before an encode is made.** An app that asks for an encode from a time (OpenSubsonic's `transcodeOffset`) gets one starting there; the file as stored is always sent whole, to seek in by bytes.
+- **Scanning.** Apps see whether a scan is running, and an administrator's app can start one of every music library.
+- Playback on the server itself ("jukebox"), podcasts, internet radio, bookmarks, shares and managing users aren't offered: apps asking find each empty.

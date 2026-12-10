@@ -2718,6 +2718,23 @@ impl Storage for TursoStore {
             repo::user_data::write(conn, user, target, &data).await
         })
     }
+    async fn set_track_hidden(
+        &self,
+        user: UserId,
+        track: WorkId,
+        hidden: bool,
+    ) -> StorageResult<()> {
+        let target = PlayTarget::Work(track);
+        transact!(self, Lane::Concurrent, |conn| async {
+            let mut data = repo::user_data::get(conn, user, target).await?;
+            data.hidden = hidden;
+            repo::user_data::write(conn, user, target, &data).await
+        })
+    }
+    async fn hidden_tracks(&self, user: UserId) -> StorageResult<Vec<WorkId>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::user_data::hidden_tracks(&conn, user).await
+    }
     async fn set_rating(
         &self,
         user: UserId,

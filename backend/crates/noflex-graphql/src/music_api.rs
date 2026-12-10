@@ -1254,7 +1254,14 @@ impl MusicService for MusicApi {
         if let Some(genre) = &query.genre {
             q.rules = Some(genre_rule(&self.genre_slug(listener, genre).await?));
         }
-        let works = self.storage.list_works(&q).await.map_err(internal)?.items;
+        let mut works = self.storage.list_works(&q).await.map_err(internal)?.items;
+        // A shuffle never picks what the listener hid.
+        let ids: Vec<WorkId> = works.iter().map(|w| w.id).collect();
+        let hidden =
+            crate::radio::hidden_among(self.storage.as_ref(), request_user(listener), &ids)
+                .await
+                .map_err(gql)?;
+        works.retain(|w| !hidden.contains(&w.id));
         self.hydrate_tracks(listener, works).await
     }
 

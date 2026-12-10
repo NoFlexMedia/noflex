@@ -6068,6 +6068,8 @@ type Mutation {
 	A new queue of `source`'s tracks the caller can see, starting at
 	`startWorkId` when it's among them (else at `startIndex`, else the
 	first). Shuffled, that track plays first and the rest at random.
+	Tracks the caller hid are left out, but for the one it starts at and
+	a track named on its own.
 	"""
 	createPlayQueue(source: PlayQueueSourceInput!, startWorkId: ID, startIndex: Int, shuffle: Boolean! = false, repeat: RepeatMode! = OFF, autoplay: Boolean! = false): PlayQueue!
 	"""
@@ -6124,6 +6126,14 @@ type Mutation {
 	none.
 	"""
 	deletePlayQueue(id: ID!): PlayQueue
+	"""
+	Hide a track from everything picked for the caller ("Don't play
+	this"): radios, shuffles, mixes, the guest DJ, Sonic Adventure and
+	Sage, autoplay, and a straight play-through of its album or playlist
+	unless it's the track they started on. It still lists where it is,
+	and plays when picked. `hidden: false` lets it play again.
+	"""
+	setTrackHidden(id: ID!, hidden: Boolean!): UserData!
 }
 
 """
@@ -10444,6 +10454,11 @@ type Query {
 	"""
 	sonicSearch(text: String!, libraryId: ID, first: Int): [Work!]!
 	"""
+	The tracks the caller hid ("Don't play this"), the latest first, for
+	putting back. Only those they can still see.
+	"""
+	hiddenTracks: [Work!]!
+	"""
 	One of the caller's queues; null when it isn't theirs or is gone.
 	"""
 	playQueue(id: ID!): PlayQueue
@@ -12972,6 +12987,12 @@ type UserData {
 	`playbackPreferences.audiobookSpeed` applies.
 	"""
 	playbackSpeed: Float
+	"""
+	The listener said never to pick this track for them ("Don't play
+	this"): radios, shuffles, mixes, autoplay and play-throughs of its
+	album or playlist pass it by. It still lists, and plays when picked.
+	"""
+	hidden: Boolean!
 }
 
 """

@@ -225,7 +225,8 @@ async fn tracks_matching(
 }
 
 /// Weigh `tracks` by how loved they are: everyone's plays, softened, and
-/// the listener's own rating and favourites.
+/// the listener's own rating and favourites. Tracks the listener hid are
+/// left out: every station's candidates pass through here.
 async fn weighed(
     storage: &dyn Storage,
     user: RequestUser,
@@ -241,6 +242,7 @@ async fn weighed(
         .map_err(internal)?;
     Ok(tracks
         .into_iter()
+        .filter(|track| !mine.get(&track.id).is_some_and(|d| d.hidden))
         .map(|track| {
             let played = plays.get(&track.id).copied().unwrap_or(0) as f64;
             let own = mine.get(&track.id);
@@ -634,13 +636,28 @@ async fn narrowed(
     Ok(candidates)
 }
 
-/// An album's tracks the caller can see, in disc order.
+/// Which of `tracks` `user` hid ("Don't play this").
+pub(crate) async fn hidden_among(
+    storage: &dyn Storage,
+    user: RequestUser,
+    tracks: &[WorkId],
+) -> async_graphql::Result<HashSet<WorkId>> {
+    Ok(storage
+        .work_user_data(user.user_id, tracks)
+        .await
+        .map_err(internal)?
+        .into_iter()
+        .filter_map(|(id, data)| data.hidden.then_some(id))
+        .collect())
+}
+
+/// An album's tracks the caller can see and hasn't hidden, in disc order.
 async fn album_tracks(
     storage: &dyn Storage,
     user: RequestUser,
     album: WorkId,
 ) -> async_graphql::Result<Vec<Work>> {
-    Ok(storage
+    let tracks = storage
         .list_works(&ListWorksQuery {
             access_user_id: Some(user.user_id),
             parent: Some(album),
@@ -651,7 +668,13 @@ async fn album_tracks(
         })
         .await
         .map_err(internal)?
-        .items)
+        .items;
+    let ids: Vec<WorkId> = tracks.iter().map(|t| t.id).collect();
+    let hidden = hidden_among(storage, user, &ids).await?;
+    Ok(tracks
+        .into_iter()
+        .filter(|t| !hidden.contains(&t.id))
+        .collect())
 }
 
 /// A few tracks per year, oldest first, from where the station is up to.
@@ -783,7 +806,7 @@ async fn deep_cuts(
 }
 
 /// `tracks` weighed by how rarely anyone, the listener most of all, has
-/// played them, times `base`.
+/// played them, times `base`; those the listener hid left out.
 async fn rarest_first(
     storage: &dyn Storage,
     user: RequestUser,
@@ -799,6 +822,7 @@ async fn rarest_first(
     let credits = storage.track_artists(&ids).await.map_err(internal)?;
     Ok(tracks
         .into_iter()
+        .filter(|track| !mine.get(&track.id).is_some_and(|d| d.hidden))
         .map(|track| {
             let everyone = plays.get(&track.id).copied().unwrap_or(0) as f64;
             let own = mine.get(&track.id).map_or(0.0, |d| d.play_count as f64);

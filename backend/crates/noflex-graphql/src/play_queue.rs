@@ -447,6 +447,38 @@ async fn expand_all(
     Ok(tracks)
 }
 
+/// The tracks a listener named themselves in `source`, which play even
+/// when hidden: a track played, queued or radio'd on its own, and a
+/// journey's two ends.
+fn picked_directly(source: &PlayQueueSourceInput) -> HashSet<WorkId> {
+    match source {
+        PlayQueueSourceInput::Works(ids) if ids.len() == 1 => ids.iter().copied().collect(),
+        PlayQueueSourceInput::Adventure(input) => [input.from, input.to].into(),
+        PlayQueueSourceInput::Radio(input) if input.kind == radio::RadioKind::Track => {
+            input.seed.into_iter().collect()
+        }
+        _ => HashSet::new(),
+    }
+}
+
+/// `tracks` without those the listener hid ("Don't play this"), but for
+/// `keep` (what they picked themselves).
+async fn without_hidden(
+    storage: &dyn Storage,
+    user: RequestUser,
+    tracks: Vec<WorkId>,
+    keep: &HashSet<WorkId>,
+) -> async_graphql::Result<Vec<WorkId>> {
+    let hidden = radio::hidden_among(storage, user, &tracks).await?;
+    if hidden.is_empty() {
+        return Ok(tracks);
+    }
+    Ok(tracks
+        .into_iter()
+        .filter(|t| !hidden.contains(t) || keep.contains(t))
+        .collect())
+}
+
 /// Apply `change` to `owner`'s queue `id` and store it. With `version`, a
 /// queue changed since is refused; without, the change is made to whatever
 /// is current, retried if another lands in between.
@@ -544,6 +576,8 @@ impl PlayQueueMutation {
     /// A new queue of `source`'s tracks the caller can see, starting at
     /// `startWorkId` when it's among them (else at `startIndex`, else the
     /// first). Shuffled, that track plays first and the rest at random.
+    /// Tracks the caller hid are left out, but for the one it starts at and
+    /// a track named on its own.
     #[allow(clippy::too_many_arguments)]
     async fn create_play_queue(
         &self,
@@ -559,12 +593,19 @@ impl PlayQueueMutation {
         let storage = storage(ctx)?;
         let registry = ctx.data_opt::<Arc<noflex_plugin_host::PluginRegistry>>();
         let (tracks, title) = resolve(storage.as_ref(), registry, user, &source).await?;
-        let start = start_work_id
+        let chosen = start_work_id
+            .filter(|w| tracks.contains(w))
+            .or_else(|| start_index.and_then(|i| tracks.get(i as usize).copied()));
+        // A hidden track plays only when it's the one the listener started
+        // on, or named on its own.
+        let mut keep = picked_directly(&source);
+        keep.extend(chosen);
+        let tracks = without_hidden(storage.as_ref(), user, tracks, &keep).await?;
+        let start = chosen
             .and_then(|w| tracks.iter().position(|t| *t == w))
-            .or(start_index.map(|i| i as usize))
             .unwrap_or(0);
         // Shuffling a whole source with no chosen track starts anywhere.
-        let start = if shuffle && start_work_id.is_none() && start_index.is_none() {
+        let start = if shuffle && chosen.is_none() {
             (seed() as usize) % tracks.len().max(1)
         } else {
             start
@@ -608,7 +649,9 @@ impl PlayQueueMutation {
     ) -> async_graphql::Result<PlayQueue> {
         let user = access::request_user(ctx)?;
         let registry = ctx.data_opt::<Arc<noflex_plugin_host::PluginRegistry>>();
-        let (tracks, _) = resolve(storage(ctx)?.as_ref(), registry, user, &source).await?;
+        let storage = storage(ctx)?.as_ref();
+        let (tracks, _) = resolve(storage, registry, user, &source).await?;
+        let tracks = without_hidden(storage, user, tracks, &picked_directly(&source)).await?;
         change(ctx, id, user.user_id, version, |_, items| {
             items.add(&tracks, placement, QueueOrigin::Added);
             Ok(())

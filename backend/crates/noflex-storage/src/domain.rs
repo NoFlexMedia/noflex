@@ -1282,6 +1282,10 @@ pub struct UserData {
     /// device. Null until they change it there, when their
     /// `playbackPreferences.audiobookSpeed` applies.
     pub playback_speed: Option<f64>,
+    /// The listener said never to pick this track for them ("Don't play
+    /// this"): radios, shuffles, mixes, autoplay and play-throughs of its
+    /// album or playlist pass it by. It still lists, and plays when picked.
+    pub hidden: bool,
 }
 
 /// One title's state as a plugin imports it for a user, through

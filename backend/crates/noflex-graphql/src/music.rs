@@ -386,6 +386,77 @@ impl MusicQuery {
             .map(|(work, _)| work)
             .collect())
     }
+
+    /// The tracks the caller hid ("Don't play this"), the latest first, for
+    /// putting back. Only those they can still see.
+    async fn hidden_tracks(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<Work>> {
+        let user = access::request_user(ctx)?;
+        let storage = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        let ids = storage
+            .hidden_tracks(user.user_id)
+            .await
+            .map_err(internal)?;
+        let visible: std::collections::HashSet<WorkId> = storage
+            .accessible_work_ids(user.user_id, &ids)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .collect();
+        let ids: Vec<WorkId> = ids.into_iter().filter(|id| visible.contains(id)).collect();
+        let mut works: std::collections::HashMap<WorkId, Work> = storage
+            .get_works(&ids)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .map(|w| (w.id, w))
+            .collect();
+        Ok(ids.iter().filter_map(|id| works.remove(id)).collect())
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct MusicMutation;
+
+#[Object]
+impl MusicMutation {
+    /// Hide a track from everything picked for the caller ("Don't play
+    /// this"): radios, shuffles, mixes, the guest DJ, Sonic Adventure and
+    /// Sage, autoplay, and a straight play-through of its album or playlist
+    /// unless it's the track they started on. It still lists where it is,
+    /// and plays when picked. `hidden: false` lets it play again.
+    async fn set_track_hidden(
+        &self,
+        ctx: &Context<'_>,
+        id: WorkId,
+        hidden: bool,
+    ) -> async_graphql::Result<noflex_storage::UserData> {
+        let user = access::request_user(ctx)?;
+        let storage = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        let track = storage
+            .get_work(id)
+            .await
+            .map_err(internal)?
+            .filter(|w| w.kind == WorkKind::Track);
+        let visible = match track {
+            Some(track) => access::visible_work(storage, user, track).await?,
+            None => None,
+        };
+        if visible.is_none() {
+            return Err(async_graphql::Error::new("track not found"));
+        }
+        storage
+            .set_track_hidden(user.user_id, id, hidden)
+            .await
+            .map_err(internal)?;
+        storage
+            .user_data(user.user_id, noflex_core::PlayTarget::Work(id))
+            .await
+            .map_err(internal)
+    }
 }
 
 #[cfg(test)]

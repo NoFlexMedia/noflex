@@ -2028,6 +2028,17 @@ pub trait Storage: Send + Sync + 'static {
         target: PlayTarget,
         favorite: bool,
     ) -> StorageResult<()>;
+    /// Hide `track` from what's picked for `user` ("Don't play this"), or
+    /// let it play again. Hiding again keeps when it was first hidden.
+    async fn set_track_hidden(
+        &self,
+        user: UserId,
+        track: WorkId,
+        hidden: bool,
+    ) -> StorageResult<()>;
+    /// The tracks `user` hid, the latest first. Visibility isn't applied:
+    /// callers filter.
+    async fn hidden_tracks(&self, user: UserId) -> StorageResult<Vec<WorkId>>;
     /// Rate `target` 0–10 for `user`, or clear the rating with `None`. The
     /// rating counts as this server's from `now`, so an import's older one
     /// doesn't win it back.

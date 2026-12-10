@@ -24,8 +24,8 @@ use crate::{
 // that set it, so a plugin's sync reads it as this server's.
 const UPSERT: &str = "INSERT INTO user_data (\
     user_id, target_kind, target_id, played, position_ms, play_count, rating, favorite, \
-    last_played, played_at, book_locator, book_progress, playback_speed, favorited_at\
-) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) \
+    last_played, played_at, book_locator, book_progress, playback_speed, favorited_at, hidden_at\
+) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15) \
 ON CONFLICT(user_id, target_kind, target_id) DO UPDATE SET \
     played_source = CASE WHEN excluded.played IS user_data.played \
         AND excluded.played_at IS user_data.played_at THEN user_data.played_source END, \
@@ -43,10 +43,12 @@ ON CONFLICT(user_id, target_kind, target_id) DO UPDATE SET \
     book_locator = excluded.book_locator, \
     book_progress = excluded.book_progress, \
     playback_speed = excluded.playback_speed, \
-    favorited_at = excluded.favorited_at";
+    favorited_at = excluded.favorited_at, \
+    hidden_at = CASE WHEN excluded.hidden_at IS NULL THEN NULL \
+        ELSE COALESCE(user_data.hidden_at, excluded.hidden_at) END";
 
 const GET: &str = "SELECT played, position_ms, play_count, rating, favorite, last_played, played_at, \
-    book_locator, book_progress, playback_speed, favorited_at FROM user_data WHERE user_id = ?1 AND target_kind = ?2 AND target_id = ?3";
+    book_locator, book_progress, playback_speed, favorited_at, hidden_at FROM user_data WHERE user_id = ?1 AND target_kind = ?2 AND target_id = ?3";
 
 // A track stopped partway isn't something to resume from Home: music picks up
 // from its play queue.
@@ -154,7 +156,7 @@ pub(crate) async fn for_works(
         let sql = format!(
             "WITH requested(id) AS (VALUES {ids}) \
              SELECT played, position_ms, play_count, rating, favorite, last_played, played_at, \
-             book_locator, book_progress, playback_speed, favorited_at, target_id \
+             book_locator, book_progress, playback_speed, favorited_at, hidden_at, target_id \
              FROM requested r CROSS JOIN user_data ud INDEXED BY sqlite_autoindex_user_data_1 \
              ON ud.user_id = ?1 AND ud.target_kind = 'work' AND ud.target_id = r.id"
         );
@@ -166,7 +168,7 @@ pub(crate) async fn for_works(
         );
         let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
         while let Some(row) = rows.next().await.map_err(map_turso)? {
-            let id = row.get_value(11).map_err(map_turso)?;
+            let id = row.get_value(12).map_err(map_turso)?;
             let work = WorkId::from_uuid(blob_to_uuid(col_blob(&id)?)?);
             out.insert(work, row_to_user_data(&row));
         }
@@ -198,6 +200,8 @@ pub(crate) async fn write(
         data.book_progress.map(Value::Real).unwrap_or(Value::Null),
         data.playback_speed.map(Value::Real).unwrap_or(Value::Null),
         optional_dt(data.favorited_at.filter(|_| data.favorite))?,
+        // A track already hidden keeps when it was (the upsert's COALESCE).
+        optional_dt(data.hidden.then(OffsetDateTime::now_utc))?,
     ];
     conn.execute(UPSERT, params).await.map_err(map_turso)?;
     Ok(())
@@ -449,6 +453,7 @@ fn row_to_user_data(row: &turso::Row) -> UserData {
     let book_progress = row.get_value(8).map_err(map_turso).unwrap_or(Value::Null);
     let playback_speed = row.get_value(9).map_err(map_turso).unwrap_or(Value::Null);
     let favorited_at = row.get_value(10).map_err(map_turso).unwrap_or(Value::Null);
+    let hidden_at = row.get_value(11).map_err(map_turso).unwrap_or(Value::Null);
     let dt = |value: &Value| match col_text_opt(value).unwrap_or(None) {
         Some(s) => crate::convert::text_to_dt(&s).ok(),
         None => None,
@@ -466,6 +471,7 @@ fn row_to_user_data(row: &turso::Row) -> UserData {
         book_locator: col_text_opt(&book_locator).unwrap_or(None),
         book_progress: real_opt(&book_progress),
         playback_speed: real_opt(&playback_speed),
+        hidden: !matches!(hidden_at, Value::Null),
     }
 }
 
@@ -486,8 +492,8 @@ fn optional_dt(at: Option<OffsetDateTime>) -> StorageResult<Value> {
 
 // Total order for history paging: newest first, ties broken by target.
 const HISTORY: &str = "SELECT target_kind, target_id, played, position_ms, play_count, rating, \
-    favorite, last_played, played_at, book_locator, book_progress, playback_speed FROM user_data \
-    WHERE user_id = ?1 AND last_played IS NOT NULL AND (?2 IS NULL OR last_played < ?2 \
+    favorite, last_played, played_at, book_locator, book_progress, playback_speed, hidden_at \
+    FROM user_data WHERE user_id = ?1 AND last_played IS NOT NULL AND (?2 IS NULL OR last_played < ?2 \
         OR (last_played = ?2 AND (target_kind < ?3 OR (target_kind = ?3 AND target_id < ?4)))) \
     ORDER BY last_played DESC, target_kind DESC, target_id DESC LIMIT ?5";
 
@@ -587,6 +593,7 @@ pub(crate) async fn play_history(
                 book_locator: col_text_opt(&row.get_value(9).map_err(map_turso)?)?,
                 book_progress: real_opt(&row.get_value(10).map_err(map_turso)?),
                 playback_speed: real_opt(&row.get_value(11).map_err(map_turso)?),
+                hidden: col_text_opt(&row.get_value(12).map_err(map_turso)?)?.is_some(),
             },
             // Re-render so rows written before timestamp normalization
             // still yield a cursor that compares correctly.
@@ -920,6 +927,26 @@ pub(crate) async fn set_subtitle_offset(
         .map_err(map_turso)?;
     }
     Ok(())
+}
+
+/// `user`'s hidden tracks ("Don't play this"), the latest hidden first.
+pub(crate) async fn hidden_tracks(conn: &Connection, user: UserId) -> StorageResult<Vec<WorkId>> {
+    let mut rows = conn
+        .query(
+            "SELECT target_id FROM user_data INDEXED BY user_data_hidden \
+             WHERE user_id = ?1 AND hidden_at IS NOT NULL AND target_kind = 'work' \
+             ORDER BY hidden_at DESC",
+            vec![Value::Blob(uuid_to_blob(user.into_uuid()))],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        out.push(WorkId::from_uuid(blob_to_uuid(col_blob(
+            &row.get_value(0).map_err(map_turso)?,
+        )?)?));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

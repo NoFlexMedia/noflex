@@ -256,6 +256,7 @@ pub struct Mutation(
     photo_intelligence::PhotoIntelligenceMutation,
     photo_analysis::PhotoAnalysisMutation,
     play_queue::PlayQueueMutation,
+    music::MusicMutation,
 );
 
 pub struct Subscription;

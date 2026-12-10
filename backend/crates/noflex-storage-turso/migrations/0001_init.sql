@@ -365,6 +365,10 @@ CREATE TABLE IF NOT EXISTS user_data (
     -- The speed the viewer plays this title at (0.5 to 4); NULL follows
     -- their default.
     playback_speed REAL,
+    -- When the listener said never to pick this track for them ("Don't
+    -- play this"): radios, shuffles, mixes and play-throughs pass it by.
+    -- NULL while it plays as any other.
+    hidden_at      TEXT,
     -- The plugin whose import set the play, rating or favorite, so its own
     -- sync never reads them back as new; NULL once this server changes them.
     played_source   TEXT,
@@ -381,6 +385,10 @@ CREATE INDEX IF NOT EXISTS user_data_user_favorite
 
 CREATE INDEX IF NOT EXISTS user_data_target
     ON user_data(target_kind, target_id);
+
+-- `hidden_tracks`, newest first.
+CREATE INDEX IF NOT EXISTS user_data_hidden
+    ON user_data(user_id, hidden_at);
 
 -- `list_play_history` keyset order.
 CREATE INDEX IF NOT EXISTS user_data_history

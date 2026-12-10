@@ -38,6 +38,8 @@ pub struct MusicMix {
 /// Fewer tracks than this in a window isn't a mix.
 const MIN_TRACKS: usize = 10;
 
+/// What `user` played between `from` and `to`, most first, less what they
+/// can no longer see or have hidden.
 async fn window(
     storage: &dyn Storage,
     user: RequestUser,
@@ -54,9 +56,10 @@ async fn window(
         .accessible_work_ids(user.user_id, &ids)
         .await
         .map_err(internal)?;
+    let hidden = crate::radio::hidden_among(storage, user, &ids).await?;
     Ok(listened
         .into_iter()
-        .filter(|l| visible.contains(&l.track))
+        .filter(|l| visible.contains(&l.track) && !hidden.contains(&l.track))
         .collect())
 }
 

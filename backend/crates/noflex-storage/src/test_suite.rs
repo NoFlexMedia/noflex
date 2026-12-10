@@ -114,6 +114,7 @@ where
     subtitle_offsets_are_each_viewers_own(store).await;
     mark_played_play_count(store).await;
     set_favorite_roundtrip(store).await;
+    hidden_tracks_list_latest_first_and_survive_other_writes(store).await;
     set_rating_roundtrip(store).await;
     continue_watching_resumes_unfinished_works(store).await;
     continue_watching_leaves_music_to_its_queue(store).await;
@@ -3765,6 +3766,92 @@ async fn mark_played_play_count<S: Storage + ?Sized>(store: &S) {
 
     store.delete_work(work.id).await.ok();
     store.delete_user(user.id).await.ok();
+    store.delete_library(library.id).await.ok();
+}
+
+async fn hidden_tracks_list_latest_first_and_survive_other_writes<S: Storage + ?Sized>(store: &S) {
+    let library = test_library("Hidden Lib");
+    store.upsert_library(&library).await.expect("library");
+    let user = make_user("hidden-user", false);
+    store.upsert_user(&user).await.expect("user");
+    let other = make_user("hidden-other", false);
+    store.upsert_user(&other).await.expect("other");
+    let first = make_work(library.id, "First", OffsetDateTime::now_utc());
+    let second = make_work(library.id, "Second", OffsetDateTime::now_utc());
+    store.upsert_work(&first).await.expect("first");
+    store.upsert_work(&second).await.expect("second");
+
+    store
+        .set_track_hidden(user.id, first.id, true)
+        .await
+        .expect("hide first");
+    // Timestamps are to the nanosecond; make sure the second is later.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    store
+        .set_track_hidden(user.id, second.id, true)
+        .await
+        .expect("hide second");
+    assert_eq!(
+        store.hidden_tracks(user.id).await.expect("hidden"),
+        vec![second.id, first.id],
+        "latest first"
+    );
+    assert!(
+        store
+            .hidden_tracks(other.id)
+            .await
+            .expect("other")
+            .is_empty()
+    );
+
+    let target = noflex_core::PlayTarget::Work(first.id);
+    // Other writes to the row keep it hidden, and when.
+    store
+        .set_favorite(user.id, target, true)
+        .await
+        .expect("favorite");
+    store
+        .record_listen(user.id, target, OffsetDateTime::now_utc(), 1_000)
+        .await
+        .expect("listen");
+    store
+        .set_track_hidden(user.id, first.id, true)
+        .await
+        .expect("hide again");
+    let data = store.user_data(user.id, target).await.expect("data");
+    assert!(data.hidden && data.favorite);
+    assert_eq!(
+        store.hidden_tracks(user.id).await.expect("hidden"),
+        vec![second.id, first.id],
+        "hiding again keeps when it was first hidden"
+    );
+    let many = store
+        .work_user_data(user.id, &[first.id, second.id])
+        .await
+        .expect("many");
+    assert!(many.values().all(|d| d.hidden));
+
+    store
+        .set_track_hidden(user.id, second.id, false)
+        .await
+        .expect("unhide");
+    assert_eq!(
+        store.hidden_tracks(user.id).await.expect("hidden"),
+        vec![first.id]
+    );
+    assert!(
+        !store
+            .user_data(user.id, noflex_core::PlayTarget::Work(second.id))
+            .await
+            .expect("data")
+            .hidden
+    );
+
+    for work in [first.id, second.id] {
+        store.delete_work(work).await.ok();
+    }
+    store.delete_user(user.id).await.ok();
+    store.delete_user(other.id).await.ok();
     store.delete_library(library.id).await.ok();
 }
 

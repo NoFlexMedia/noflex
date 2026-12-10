@@ -170,7 +170,11 @@ class _ArtistPageState extends State<ArtistPage> {
                 if (node.overview case final text?
                     when text.trim().isNotEmpty) ...[
                   const SizedBox(height: 20),
-                  MusicAbout(text: text.trim(), label: 'Biography'),
+                  MusicAbout(
+                    text: text.trim(),
+                    label: 'Biography',
+                    centered: true,
+                  ),
                 ],
                 if (top.isNotEmpty) ...[
                   MusicSectionHead(

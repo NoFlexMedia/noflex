@@ -1,12 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { isElementNode, View } from "svelte-tv-native";
   import { FocusScope, Row } from "svelte-tv-native/primitives";
   import { timecode } from "$format";
   import { countdownLabel } from "$listening";
   import { MUSIC_SLEEP_MINUTES, sleepChoiceLabel } from "$music/sleep";
-  import { MUSIC_CONNECT_DEVICES } from "$lib/graphql/documents.js";
+  import { CachePolicy } from "houdini/runtime";
+  import type { ResultOf } from "$lib/graphql/document.js";
+  import { MUSIC_CONNECT_DEVICES, TRACK_LYRICS } from "$lib/graphql/documents.js";
   import { request } from "$lib/graphql.svelte.js";
   import { setHidden, similarTracks } from "$lib/music/actions.js";
   import { saveQueueAsPlaylist } from "$lib/music/playlists.js";
@@ -67,6 +69,27 @@
   const ROW_Y = $derived(wide ? 760 : INFO_Y + 360);
 
   const djLabel = $derived(GUEST_DJS.find((dj) => dj.value === music.queue?.dj)?.label);
+
+  // Lyrics are asked for whatever the track says (DESIGN.md Music): the first ask
+  // for a track without lyrics of its own has the server look online, and Lyrics
+  // shows once some arrive. A miss is asked again the next time the track plays.
+  let lyrics = $state.raw<ResultOf<typeof TRACK_LYRICS>["trackLyrics"] | undefined>(undefined);
+  let lyricsFailed = $state(false);
+  const lyricsFor = $derived(track?.id ?? null);
+  $effect(() => {
+    const id = lyricsFor;
+    lyrics = undefined;
+    lyricsFailed = false;
+    if (!id) return;
+    let stale = false;
+    const known = !!untrack(() => track?.musicTrack?.hasLyrics);
+    request(TRACK_LYRICS, { id }, { policy: known ? CachePolicy.CacheOrNetwork : CachePolicy.NetworkOnly }).then(
+      (data) => { if (!stale) lyrics = data.trackLyrics ?? null; },
+      () => { if (!stale) { lyrics = null; lyricsFailed = true; } },
+    );
+    return () => { stale = true; };
+  });
+  const hasLyrics = $derived(!!track?.musicTrack?.hasLyrics || !!lyrics?.lines.length);
 
   // ---- idle: controls fade, then the screen drifts and dims ------------------------
   const CONTROLS_IDLE_MS = 8_000;
@@ -252,8 +275,10 @@
         busy={music.waiting && !music.playing} onPress={toggle} />
       <TransportButton id="music-next" icon="skip-forward" label="Next" nudge={1} onPress={next} />
       <TransportButton id="music-repeat" icon={repeatIcon} label={repeatLabel} on={music.queue?.repeat !== "OFF"} onPress={cycleRepeat} />
-      <TransportButton id="music-lyrics" icon="microphone-stage" label="Lyrics" open={pane === "lyrics"} on={pane === "lyrics"}
-        onPress={() => { pane = pane === "lyrics" ? null : "lyrics"; }} />
+      {#if hasLyrics || pane === "lyrics"}
+        <TransportButton id="music-lyrics" icon="microphone-stage" label="Lyrics" open={pane === "lyrics"} on={pane === "lyrics"}
+          onPress={() => { pane = pane === "lyrics" ? null : "lyrics"; }} />
+      {/if}
       <TransportButton id="music-queue" icon="queue" label="Queue" open={pane === "queue"} on={pane === "queue"}
         onPress={() => { pane = pane === "queue" ? null : "queue"; }} />
       <TransportButton id="music-autoplay" icon="infinity" label={music.queue?.autoplay ? "Autoplay on" : "Autoplay off"} announce="Autoplay"
@@ -273,7 +298,7 @@
         {#if pane === "queue"}
           <QueuePane width={PANE_WIDTH} height={SCREEN.height - 240} />
         {:else}
-          <LyricsPane width={PANE_WIDTH} height={SCREEN.height - 240} />
+          <LyricsPane width={PANE_WIDTH} height={SCREEN.height - 240} {lyrics} failed={lyricsFailed} />
         {/if}
       </view>
     </view>

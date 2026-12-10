@@ -25,6 +25,7 @@
 - **The receiver adopts each item as it starts** (`adopt`, on `PLAYER_LOAD_COMPLETE`): a queue's next track arrives without a `LOAD`, so per-track state and progress reporting follow the item, not the load.
 - **Leveling only attenuates**: `gainDb` above 0 is played at 0, since an element's volume stops at 1.
 - **Items preload 20 s before the one before ends** (`QUEUE_PRELOAD_S`), so tracks run on near gapless. One media element can't overlap two tracks, so Cast plays no sweet fades; a sender treats every transition as plain.
+- Both senders send music this way: the app's `cast_music.dart` and the web's `castQueue` in `cast.svelte.ts`, which has never run on a real device either.
 - **The server's play queue stays the truth.** The sender loads a window of it, reports `playQueuePosition` as the device's current item changes, and inserts what the server adds (radio refills, autoplay, the guest DJ) with `QUEUE_INSERT`. The receiver never calls the server's queue API.
 
 ## Senders

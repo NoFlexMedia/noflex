@@ -1,4 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# The first ask of a track without lyrics of its own looks online, waiting a
+# few seconds; a slower answer is there the next time.
 query TrackLyrics($id: ID!) {
-  trackLyrics(id: $id) { synced lines { startMs text } }
+  trackLyrics(id: $id) {
+    synced
+    lines { startMs text }
+    source
+    credit { name url license licenseUrl }
+  }
 }

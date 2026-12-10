@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// The playing track's lyrics. Timed ones follow along: the current line in
-// full white, the rest dimmed, the page easing to keep it a third of the way
-// down; a tap on a line seeks there. Untimed lyrics are a plain page.
+// The playing track's lyrics, its files' own or found online. Timed ones
+// follow along: the current line in full white, the rest dimmed, the page
+// easing to keep it a third of the way down; a tap on a line seeks there.
+// Untimed lyrics are a plain page. Lyrics found online end crediting where
+// they're from.
 
 import 'dart:async';
 
+import 'package:ferry/ferry.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -17,6 +20,7 @@ import '../../../graphql/queries/__generated__/track_lyrics.var.gql.dart';
 import '../../../graphql/query.dart';
 import '../../../services/graphql.dart';
 import '../../../theme.dart';
+import '../../../widgets/source_credit.dart';
 import '../music_service.dart';
 import 'music_motion.dart';
 
@@ -31,6 +35,23 @@ int lyricLineAt(List<int?> starts, int positionMs) {
     at = i;
   }
   return at;
+}
+
+/// Asks for [trackId]'s lyrics before they're opened. The first ask of a
+/// track without lyrics of its own looks online, which takes seconds; the
+/// answer then waits in the cache for [LyricsView].
+Future<void> askLyrics(String trackId) async {
+  try {
+    await getIt<GraphqlService>().run(
+      GTrackLyricsReq(
+        (b) => b
+          ..vars.id = trackId
+          ..fetchPolicy = FetchPolicy.NetworkOnly,
+      ),
+    );
+  } on Exception {
+    // The pane asks again when it's opened.
+  }
 }
 
 class LyricsView extends StatelessWidget {
@@ -101,12 +122,38 @@ class _LyricsState extends State<_Lyrics> {
         return const _NoLyrics();
       }
       final lines = lyrics.lines.toList();
+      final credit = switch (lyrics.credit) {
+        final credit? => Padding(
+          padding: const EdgeInsets.only(top: 20),
+          child: SourceCredit(
+            lead: 'Lyrics from',
+            source: QuotedSource(
+              name: credit.name,
+              url: credit.url,
+              license: credit.license,
+              licenseUrl: credit.licenseUrl,
+            ),
+          ),
+        ),
+        null => null,
+      };
       if (!lyrics.synced) {
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 48),
-          child: Text(
-            [for (final line in lines) line.text].join('\n'),
-            style: nfText(18, weight: 550, height: 1.6, color: NfColors.text2),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                [for (final line in lines) line.text].join('\n'),
+                style: nfText(
+                  18,
+                  weight: 550,
+                  height: 1.6,
+                  color: NfColors.text2,
+                ),
+              ),
+              ?credit,
+            ],
           ),
         );
       }
@@ -157,6 +204,7 @@ class _LyricsState extends State<_Lyrics> {
                     ),
                   ),
                 ),
+              ?credit,
             ],
           ),
         ),

@@ -94,10 +94,20 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   final _pane = signal<_Pane?>(null);
   final _side = signal(_Pane.queue);
   late final void Function() _stopWatching;
+  late final void Function() _stopAsking;
+  String? _lyricsAsked;
 
   @override
   void initState() {
     super.initState();
+    // Lyrics are asked for as each track starts, not only when opened: the
+    // first ask of a track without its own looks online, which takes seconds.
+    _stopAsking = effect(() {
+      final id = getIt<MusicService>().currentTrack.value?.id;
+      if (id == null || id == _lyricsAsked) return;
+      _lyricsAsked = id;
+      untracked(() => unawaited(askLyrics(id)));
+    });
     // Nothing left to show once the music is put away.
     _stopWatching = effect(() {
       if (!getIt<MusicService>().active.value) {
@@ -111,6 +121,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   @override
   void dispose() {
     _stopWatching();
+    _stopAsking();
     super.dispose();
   }
 

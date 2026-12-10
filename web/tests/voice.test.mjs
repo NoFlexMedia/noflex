@@ -45,3 +45,12 @@ test("free-text fields in Music and search take dictation", () => {
   }
   assert.deepEqual(missing, []);
 });
+
+test("a dictating field's microphone is placed by the button, whatever order the styles load in", () => {
+  // A rule in app.css ties with the button's own `.voice` and loses or wins by load order, which differs between
+  // the dev server and a build; the button's `:global(.with-voice) > .voice` outranks it everywhere.
+  const app = readFileSync(join(root, "app.css"), "utf8");
+  assert.doesNotMatch(app, /\.voice\b[^{]*\{[^}]*position/);
+  const button = readFileSync(join(root, "components/ui/VoiceButton.svelte"), "utf8");
+  assert.match(button, /:global\(\.with-voice\) > \.voice \{[^}]*position: absolute/);
+});

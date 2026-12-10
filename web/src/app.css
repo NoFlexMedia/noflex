@@ -254,11 +254,10 @@ dialog::backdrop { background: rgb(3 4 6 / 0.72); backdrop-filter: blur(6px); }
 .field textarea { resize: vertical; min-height: 84px; line-height: 1.45; }
 .input:hover, .field input:hover, .field select:hover, .field textarea:hover, .select:hover { border-color: var(--line-strong); }
 .input:focus, .field input:focus, .field select:focus, .field textarea:focus, .select:focus { outline: none; border-color: rgb(165 220 255 / 0.6); background: rgb(255 255 255 / 0.06); box-shadow: 0 0 0 4px rgb(165 220 255 / 0.12); }
-/* A field that takes dictation: its VoiceButton sits inside the field's end (DESIGN.md Voice input). */
+/* A field that takes dictation (DESIGN.md Voice input): room at its end for the VoiceButton, which places itself there. */
 .with-voice { position: relative; display: block; min-width: 0; }
 .with-voice > input { width: 100%; }
 .with-voice:has(> .voice) > input:not([type="checkbox"]):not([type="radio"]) { padding-right: 46px; }
-.with-voice > .voice { position: absolute; right: 5px; top: 50%; translate: 0 -50%; }
 .select { width: auto; min-height: 38px; padding-block: 7px; border-radius: 999px; }
 select option { background: #15171c; color: var(--text); }
 ::placeholder { color: var(--text-3); }

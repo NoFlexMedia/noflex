@@ -48,6 +48,9 @@
 
 <style>
   .voice { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: var(--text-2); transition: background var(--t) var(--ease-out), color var(--t), transform var(--t-release) var(--ease-spring); }
+  /* Inside a `.with-voice` field it sits at the field's end. The rule lives here, outranking `.voice` itself, so it
+     holds whichever order the stylesheets load in; in app.css it would only tie with `.voice`. */
+  :global(.with-voice) > .voice { position: absolute; right: 5px; top: 50%; translate: 0 -50%; }
   .voice:hover { background: var(--surface-3); color: var(--text); }
   .voice:active { transform: scale(var(--press-small)); transition-duration: var(--t), var(--t), var(--t-press); }
   .voice:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

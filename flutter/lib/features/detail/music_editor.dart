@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:built_collection/built_collection.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
@@ -62,19 +63,21 @@ class MusicEditor extends StatefulWidget {
 }
 
 class _Performer {
-  _Performer(String name, this.role) : name = TextEditingController(text: name);
+  _Performer(String name, GCreditRole role)
+    : name = TextEditingController(text: name),
+      role = signal(role);
   final TextEditingController name;
-  GCreditRole role;
+  final Signal<GCreditRole> role;
 }
 
 class _MusicEditorState extends State<MusicEditor> {
-  GMusicEditDetailsData_work? _work;
-  GAlbumType _type = GAlbumType.ALBUM;
+  final _work = signal<GMusicEditDetailsData_work?>(null);
+  final _type = signal(GAlbumType.ALBUM);
   final _artist = TextEditingController();
   final _label = TextEditingController();
   final _catalog = TextEditingController();
-  final _performers = <_Performer>[];
-  var _busy = false;
+  final _performers = signal(<_Performer>[]);
+  final _busy = signal(false);
 
   @override
   void initState() {
@@ -87,7 +90,7 @@ class _MusicEditorState extends State<MusicEditor> {
     for (final field in [_artist, _label, _catalog]) {
       field.dispose();
     }
-    for (final performer in _performers) {
+    for (final performer in _performers.value) {
       performer.name.dispose();
     }
     super.dispose();
@@ -100,31 +103,30 @@ class _MusicEditorState extends State<MusicEditor> {
       );
       final work = data.work;
       if (!mounted || work == null) return;
-      setState(() {
-        _work = work;
-        if (work.musicAlbum case final album?) {
-          _type = album.albumType;
-          _artist.text = album.artistCredit;
-          _label.text = album.label ?? '';
-          _catalog.text = album.catalogNumber ?? '';
-        }
-        for (final performer in _performers) {
-          performer.name.dispose();
-        }
-        _performers
-          ..clear()
-          ..addAll([
-            for (final credit in [...?work.musicTrack?.artists])
-              _Performer(credit.artist.title, credit.role),
-          ]);
+      if (work.musicAlbum case final album?) {
+        _artist.text = album.artistCredit;
+        _label.text = album.label ?? '';
+        _catalog.text = album.catalogNumber ?? '';
+      }
+      final old = _performers.value;
+      batch(() {
+        _work.value = work;
+        if (work.musicAlbum case final album?) _type.value = album.albumType;
+        _performers.value = [
+          for (final credit in [...?work.musicTrack?.artists])
+            _Performer(credit.artist.title, credit.role),
+        ];
       });
+      for (final performer in old) {
+        performer.name.dispose();
+      }
     } on Exception {
       // The rest of the sheet works without it.
     }
   }
 
   Future<void> _saveRelease() async {
-    final was = _work?.musicAlbum;
+    final was = _work.value?.musicAlbum;
     if (was == null) return;
     String? changed(TextEditingController field, String? original) {
       final value = field.text.trim();
@@ -134,14 +136,14 @@ class _MusicEditorState extends State<MusicEditor> {
     final artist = changed(_artist, was.artistCredit);
     final label = changed(_label, was.label);
     final catalog = changed(_catalog, was.catalogNumber);
-    final type = _type == was.albumType ? null : _type;
+    final type = _type.value == was.albumType ? null : _type.value;
     if (type == null &&
         (artist == null || artist.isEmpty) &&
         label == null &&
         catalog == null) {
       return;
     }
-    setState(() => _busy = true);
+    _busy.value = true;
     final data = await getIt<ToastService>().attempt(
       () => getIt<GraphqlService>().run(
         GUpdateMusicAlbumReq(
@@ -158,7 +160,7 @@ class _MusicEditorState extends State<MusicEditor> {
       success: 'Saved. Edited fields are now locked.',
     );
     if (!mounted) return;
-    setState(() => _busy = false);
+    _busy.value = false;
     if (data != null) {
       widget.onSaved();
       unawaited(_load());
@@ -167,12 +169,12 @@ class _MusicEditorState extends State<MusicEditor> {
 
   Future<void> _savePerformers() async {
     final artists = [
-      for (final performer in _performers)
+      for (final performer in _performers.value)
         if (performer.name.text.trim() case final name when name.isNotEmpty)
           GTrackArtistInput(
             (b) => b
               ..name = name
-              ..role = performer.role,
+              ..role = performer.role.value,
           ),
     ];
     if (artists.isEmpty) {
@@ -182,7 +184,7 @@ class _MusicEditorState extends State<MusicEditor> {
       );
       return;
     }
-    setState(() => _busy = true);
+    _busy.value = true;
     final data = await getIt<ToastService>().attempt(
       () => getIt<GraphqlService>().run(
         GSetTrackArtistsReq(
@@ -194,7 +196,7 @@ class _MusicEditorState extends State<MusicEditor> {
       success: 'Saved. The credits are now locked.',
     );
     if (!mounted) return;
-    setState(() => _busy = false);
+    _busy.value = false;
     if (data != null) {
       widget.onSaved();
       unawaited(_load());
@@ -204,25 +206,25 @@ class _MusicEditorState extends State<MusicEditor> {
   Future<void> _pickType() async {
     final picked = await pickOption<GAlbumType>(
       title: 'Release type',
-      selected: _type,
+      selected: _type.value,
       options: [
         for (final entry in _releaseTypes.entries)
           NfOption(entry.key, entry.value),
       ],
     );
-    if (picked != null && mounted) setState(() => _type = picked);
+    if (picked != null && mounted) _type.value = picked;
   }
 
   Future<void> _pickRole(_Performer performer) async {
     final picked = await pickOption<GCreditRole>(
       title: 'Credited as',
-      selected: performer.role,
+      selected: performer.role.value,
       options: const [
         NfOption(GCreditRole.MAIN, 'Main'),
         NfOption(GCreditRole.FEATURED, 'Featured'),
       ],
     );
-    if (picked != null && mounted) setState(() => performer.role = picked);
+    if (picked != null && mounted) performer.role.value = picked;
   }
 
   Widget _heading(IconData icon, String title) => Padding(
@@ -237,13 +239,15 @@ class _MusicEditorState extends State<MusicEditor> {
   );
 
   @override
-  Widget build(BuildContext context) {
-    final work = _work;
-    if (work == null) return const SizedBox.shrink();
-    if (work.musicAlbum != null) return _release();
-    if (work.musicTrack != null) return _credits();
-    return const SizedBox.shrink();
-  }
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      final work = _work.value;
+      if (work == null) return const SizedBox.shrink();
+      if (work.musicAlbum != null) return _release();
+      if (work.musicTrack != null) return _credits();
+      return const SizedBox.shrink();
+    },
+  );
 
   Widget _release() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -265,7 +269,7 @@ class _MusicEditorState extends State<MusicEditor> {
       Align(
         alignment: Alignment.centerLeft,
         child: NfButton(
-          label: _releaseTypes[_type] ?? _type.name,
+          label: _releaseTypes[_type.value] ?? _type.value.name,
           size: NfButtonSize.small,
           icon: const Icon(PhosphorIconsRegular.caretDown),
           onPressed: () => unawaited(_pickType()),
@@ -299,7 +303,7 @@ class _MusicEditorState extends State<MusicEditor> {
           label: 'Save release',
           style: NfButtonStyle.primary,
           size: NfButtonSize.small,
-          busy: _busy,
+          busy: _busy.value,
           onPressed: () => unawaited(_saveRelease()),
         ),
       ),
@@ -323,7 +327,7 @@ class _MusicEditorState extends State<MusicEditor> {
         ],
       ),
       const SizedBox(height: 10),
-      for (final performer in _performers)
+      for (final performer in _performers.value)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Row(
@@ -331,7 +335,7 @@ class _MusicEditorState extends State<MusicEditor> {
               Expanded(child: NfField(controller: performer.name)),
               const SizedBox(width: 8),
               NfButton(
-                label: performer.role == GCreditRole.FEATURED
+                label: performer.role.value == GCreditRole.FEATURED
                     ? 'Featured'
                     : 'Main',
                 size: NfButtonSize.small,
@@ -341,10 +345,13 @@ class _MusicEditorState extends State<MusicEditor> {
               NfIconButton(
                 icon: PhosphorIconsRegular.x,
                 label: 'Remove ${performer.name.text}',
-                onPressed: () => setState(() {
-                  _performers.remove(performer);
+                onPressed: () {
+                  _performers.value = [
+                    for (final other in _performers.value)
+                      if (other != performer) other,
+                  ];
                   performer.name.dispose();
-                }),
+                },
               ),
             ],
           ),
@@ -359,20 +366,21 @@ class _MusicEditorState extends State<MusicEditor> {
             size: NfButtonSize.small,
             style: NfButtonStyle.ghost,
             icon: const Icon(PhosphorIconsRegular.plus),
-            onPressed: () => setState(
-              () => _performers.add(
-                _Performer(
-                  '',
-                  _performers.isEmpty ? GCreditRole.MAIN : GCreditRole.FEATURED,
-                ),
+            onPressed: () => _performers.value = [
+              ..._performers.value,
+              _Performer(
+                '',
+                _performers.value.isEmpty
+                    ? GCreditRole.MAIN
+                    : GCreditRole.FEATURED,
               ),
-            ),
+            ],
           ),
           NfButton(
             label: 'Save',
             style: NfButtonStyle.primary,
             size: NfButtonSize.small,
-            busy: _busy,
+            busy: _busy.value,
             onPressed: () => unawaited(_savePerformers()),
           ),
         ],

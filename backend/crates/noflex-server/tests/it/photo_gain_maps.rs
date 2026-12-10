@@ -358,6 +358,23 @@ async fn a_large_still_is_pictured_and_copied_in_bounded_memory() {
     if !encodes_av1() || !cfg!(target_os = "linux") {
         return;
     }
+    // Peak RSS is the process's, and the suite's other tests share this
+    // process, so the measured run happens in a child running only this one.
+    const ALONE: &str = "NOFLEX_TEST_LARGE_STILL_ALONE";
+    if std::env::var_os(ALONE).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "photo_gain_maps::a_large_still_is_pictured_and_copied_in_bounded_memory",
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .env(ALONE, "1")
+            .status()
+            .expect("run alone");
+        assert!(status.success(), "the measured run failed");
+        return;
+    }
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("large.jpg");
     let made = std::process::Command::new("ffmpeg")

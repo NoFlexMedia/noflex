@@ -186,3 +186,26 @@ export function subtitleBottom(place: SubtitlePlace, { screen, picture, text, li
   if (under - pair >= floor) return Math.max(floor, under - text);
   return Math.max(floor, under - line);
 }
+
+/** How far one press of Earlier or Later shifts a subtitle track. */
+export const SUBTITLE_STEP_MS = 100;
+
+/** The furthest a subtitle track can be shifted either way, as the server allows. */
+export const SUBTITLE_SHIFT_LIMIT_MS = 600_000;
+
+/** `ms` held within the server's limit and on the step's grid. */
+export function clampSubtitleShift(ms: number): number {
+  const stepped = Math.round(ms / SUBTITLE_STEP_MS) * SUBTITLE_STEP_MS;
+  return Math.max(-SUBTITLE_SHIFT_LIMIT_MS, Math.min(SUBTITLE_SHIFT_LIMIT_MS, stepped)) || 0;
+}
+
+/** A subtitle shift as the timing row reads it: later is positive. */
+export function subtitleTiming(ms: number): string {
+  const shift = clampSubtitleShift(ms);
+  if (shift === 0) return "In sync";
+  const tenths = Math.round(Math.abs(shift) / 100);
+  const minutes = Math.floor(tenths / 600);
+  const seconds = (tenths % 600) / 10;
+  const amount = minutes ? `${minutes}:${seconds.toFixed(1).padStart(4, "0")}` : `${seconds.toFixed(1)} s`;
+  return `${amount} ${shift > 0 ? "later" : "earlier"}`;
+}

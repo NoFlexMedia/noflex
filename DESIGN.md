@@ -185,6 +185,8 @@ When a screen of posters first appears (a rail, a grid, a season's episodes, a t
 - **What isn't reached for mid-film sits in Settings** (quality, speed, the blurred background, playback info), keeping the transport to what's used while watching.
 - **Skip intro and Up next float outside the controls**, so they show while the controls are hidden and one press takes them.
 - **Subtitles sit in the picture**, not in the letterbox, and lift clear of the controls while they show.
+- **Subtitle timing is a page of the subtitles menu**: its last row, shown while a track is on, reads `In sync` or the shift (`0.4 s later`, `1.5 s earlier`). The page has Earlier and Later, which step by 0.1 s and repeat while held, the shift between them, and Reset. Later means the words come later. A keyboard nudges it with G (earlier) and H (later), naming the new shift briefly over the picture. The shift belongs to the viewer and that track of that file, so it follows them to every device and every rewatch; the wording and step are `subtitleTiming` and `SUBTITLE_STEP_MS` in `$player`.
+- **Dialogue boost is a switch at the foot of the audio menu**, and the same switch in the viewer's playback settings: one preference, on every device, until they turn it off. It lifts speech above music and effects and evens out loud scenes. Where the device can't shape sound itself, the server does, and switching restarts the stream where it was, as changing the audio track does.
 - **The bars are never dead black**: the area the picture leaves is filled with its blurred artwork.
 
 ### Seek bubble

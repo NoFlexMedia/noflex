@@ -1,0 +1,11 @@
+{
+  "//": "SPDX-License-Identifier: AGPL-3.0-only. Subtitle timing: lib/ts/player.ts and flutter/lib/features/player/subtitle_timing.dart are both tested against these.",
+  "stepMs": 100,
+  "limitMs": 600000,
+  "clamp": [
+    [0, 0], [100, 100], [149, 100], [150, 200], [-149, -100], [-151, -200], [600000, 600000], [600049, 600000], [-700000, -600000], [-0, 0]
+  ],
+  "label": [
+    [0, "In sync"], [40, "In sync"], [100, "0.1 s later"], [-400, "0.4 s earlier"], [1500, "1.5 s later"], [-12300, "12.3 s earlier"], [59900, "59.9 s later"], [60000, "1:00.0 later"], [-95500, "1:35.5 earlier"], [600000, "10:00.0 later"]
+  ]
+}

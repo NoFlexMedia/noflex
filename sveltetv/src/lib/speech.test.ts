@@ -32,7 +32,7 @@ describe("dictation", () => {
     send({ type: "text", text: "blue train", final: true });
     send({ type: "end", error: null });
     expect(heard).toEqual([["blue", false], ["blue train", true]]);
-    expect(ended).toHaveBeenCalledWith(null);
+    expect(ended).toHaveBeenCalledWith(null, false);
     expect(dictation.owner).toBeNull();
   });
 
@@ -46,7 +46,7 @@ describe("dictation", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "GoBack", bubbles: true }));
     expect(fake.cancel).toHaveBeenCalled();
     expect(scene).not.toHaveBeenCalled();
-    expect(ended).toHaveBeenCalledWith(null);
+    expect(ended).toHaveBeenCalledWith(null, true);
     send({ type: "text", text: "late", final: true });
     expect(heard).not.toHaveBeenCalled();
     document.removeEventListener("keydown", scene);

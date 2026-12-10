@@ -15,7 +15,7 @@
    * Dictation for a text field (DESIGN.md Voice input), the one way a TV field
    * takes it: a round microphone beside the field. OK listens for one phrase
    * and writes the words in after what was typed as they're heard; OK again
-   * stops, and Back drops it. While it listens it's the accent, with a ring
+   * stops, and Back drops it, putting back what was typed. While it listens it's the accent, with a ring
    * that swells with the voice and breathes while it's quiet. While `active`
    * (its field is the one being typed in), the remote's search or microphone
    * key does the same. Where nothing recognises speech, nothing is drawn.
@@ -40,7 +40,11 @@
   export function toggle(): void {
     if (listening) { stopListening(); return; }
     before = value;
-    listen(me, prompt, heard, (error) => { if (error) toast(error, "error"); });
+    listen(me, prompt, heard, (error, dropped) => {
+      // Back drops the phrase: the field goes back to what was typed.
+      if (dropped) onText(before, false);
+      if (error) toast(error, "error");
+    });
   }
 
   function heard(text: string, final: boolean): void {

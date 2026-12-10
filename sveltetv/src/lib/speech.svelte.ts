@@ -99,7 +99,7 @@ export const dictation = $state<{ owner: symbol | null; level: number; live: boo
 interface Listening {
   owner: symbol;
   onText: (text: string, final: boolean) => void;
-  onEnd: (error: string | null) => void;
+  onEnd: (error: string | null, dropped: boolean) => void;
   cancelled: boolean;
 }
 let session: Listening | null = null;
@@ -125,7 +125,7 @@ function heard(current: Listening, event: DictationEvent): void {
       dictation.owner = null;
       dictation.level = 0;
       window.removeEventListener("keydown", backDrops, true);
-      current.onEnd(current.cancelled ? null : event.error);
+      current.onEnd(current.cancelled ? null : event.error, current.cancelled);
       break;
     }
   }
@@ -134,9 +134,9 @@ function heard(current: Listening, event: DictationEvent): void {
 /**
  * Listen for one phrase as `owner`. `onText` hears the words so far
  * (`final` once the phrase is done); `onEnd` hears that it stopped, with
- * what failed, if anything did.
+ * what failed, if anything did, and whether Back dropped it.
  */
-export function listen(owner: symbol, prompt: string, onText: (text: string, final: boolean) => void, onEnd: (error: string | null) => void): void {
+export function listen(owner: symbol, prompt: string, onText: (text: string, final: boolean) => void, onEnd: (error: string | null, dropped: boolean) => void): void {
   const engine = recognizer();
   if (!engine) return;
   if (session) cancelListening();

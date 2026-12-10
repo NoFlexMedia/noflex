@@ -126,9 +126,9 @@ Count badges are 18 tall on the web and in the app (type 0.66rem/10.5, weight 75
 
 ## Voice input
 
-Where the platform recognises speech, every free-text field the viewer might rather say than type takes dictation: search, Sonic Sage's description, the mix builder's search, names and the words in a smart playlist's rules. Where it can't (Firefox has no speech recognition), nothing about it shows.
+Where the platform recognises speech, every free-text field the viewer might rather say than type takes dictation: search, Sonic Sage's description, the mix builder's search, names and the words in a smart playlist's rules. Where it can't (Firefox has no speech recognition; Linux and, for now, Windows in the app), nothing about it shows. Passwords and numbers never take it.
 
-- **A microphone at the field's end**, an icon button inside the field's edge, quiet until hovered. A press listens for one phrase; pressing again (it's a stop now) ends it.
+- **A microphone at the field's end**, an icon button inside the field's edge, quiet until hovered. A press listens for one phrase; pressing again (it's a stop now) ends it and keeps the words, as does a pause; where a cancel shows beside it, it puts back what the field said before.
 - **Listening is the accent**: the button fills with it, and a ring behind it swells with the voice's level and breathes while it's quiet. Under reduced motion the ring holds still.
 - **Words land as they're heard**, after whatever was typed, so the viewer sees it working; a finished phrase acts where acting is the point (Sonic Sage plays it; a search just searches).
 - Failures say what to fix ("Microphone access is off for this site.") as a toast; silence and a stop aren't failures.
@@ -136,6 +136,7 @@ Where the platform recognises speech, every free-text field the viewer might rat
 | Client | Built by |
 | --- | --- |
 | Web | `components/ui/VoiceButton.svelte` over `lib/speech.svelte.ts`, in a `.with-voice` field; `tests/voice.test.mjs` fails on dictation anywhere else, or a field in Music or search without it |
+| App | `VoiceInputButton` in `widgets/voice_input.dart`, through `NfField(voice: true)`; `test/voice_input_test.dart` holds Music's and Search's fields to it |
 
 ## Moments
 
@@ -260,14 +261,6 @@ Music is a listening room, not a shelf of films: square art, the queue always on
 - **The queue moves as it changes**: a row picked up to move lifts off the list, reordered rows slide to their new places and removed ones fade.
 - **Music loads in its own shapes**: square cards in rails and grids, track rows with their number, cover, two lines and length, and an album's or artist's head, shimmering. On web these are `SquareSkeleton` and `TrackSkeleton`; in the app `music_motion.dart`'s pieces and `HeartButton`, with `test/music_motion_test.dart` holding music to skeletons and reduced motion.
 - **Audio settings** (Settings → Playback → Music) hold quality on Wi-Fi and on mobile data, downloads' quality, sweet fades and their longest overlap, loudness leveling (off, by track, by album, or automatic: album when an album plays in order), the equalizer with its preamp and presets, and, where the platform allows, exclusive and bit-perfect output and sample-rate matching. The equalizer is ten sliders on a curve with a preamp beside them; dragging a slider bends the curve live, and a preset or reset morphs the curve into its shape while each handle springs to its gain. Behind the curve the spectrum of what's playing moves, only while it plays and is on screen, and only where the player can measure it cheaply (web, not the app): nothing moves there that isn't measured.
-
-### Voice input
-
-Wherever the platform has a recognizer (Android, iOS, macOS), a search or free-text field ends in a microphone, so what's wanted can be said rather than typed: the app's search, Music's searches, Sonic Sage, the mix builder, and playlist and rule names. A press starts listening: the microphone fills with the accent and an accent disc behind it swells with how loud the room is (with reduced motion it brightens instead), and the words appear in the field as they're heard, searching as typing would. A second press stops and keeps them, as does a pause; the ✕ beside it cancels and puts back what the field said before. Where there's no recognizer (Linux, Windows for now) no microphone is drawn, and a refused microphone says where to allow it. Passwords and numbers never get one.
-
-| Client | Built by |
-| --- | --- |
-| App | `VoiceInputButton` in `widgets/voice_input.dart`, through `NfField(voice: true)`; `test/voice_input_test.dart` holds Music's and Search's fields to it |
 
 ### Arrivals and departures
 

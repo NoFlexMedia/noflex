@@ -1,17 +1,18 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  import UserPlus from "phosphor-svelte/lib/UserPlus";
   import X from "phosphor-svelte/lib/X";
   import { AddPhotoAlbumMemberStore, RemovePhotoAlbumMemberStore, SetPhotoAlbumMemberRoleStore, SetPhotoAlbumShareLocationStore } from "$houdini";
   import { request } from "$lib/graphql.js";
   import { attempt, confirmAction } from "$lib/ui.svelte.js";
+  import PeoplePicker from "$components/PeoplePicker.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
 
   /**
    * Who an album (`album`, a `PhotoAlbumPage` album) is shared with. Its
-   * owner invites people on this server by their username, which they have
-   * to know: nobody's account is listed. `onchanged()` follows any change.
+   * owner adds people on this server through `PeoplePicker`: by their exact
+   * username, or from everyone's names when an administrator lets them see
+   * who's here. `onchanged()` follows any change.
    */
   let { open = $bindable(false), album, onchanged = null } = $props();
 
@@ -20,18 +21,18 @@
     { value: "CONTRIBUTOR", label: "Can add" },
   ];
   let owner = $derived(album?.access === "OWNER");
-  let username = $state("");
   let role = $state("VIEWER");
   let busy = $state(false);
+  // Who has it already, its owner among them.
+  let have = $derived([album?.owner?.id, ...(album?.members ?? []).map((member) => member.userId)].filter(Boolean));
 
-  async function invite(event) {
-    event.preventDefault();
+  async function add(who) {
     busy = true;
-    const added = await attempt(() => request(new AddPhotoAlbumMemberStore(), { id: album.id, username: username.trim(), role }));
+    const added = await attempt(() => request(new AddPhotoAlbumMemberStore(), { id: album.id, username: null, userId: null, ...who, role }));
     busy = false;
-    if (!added) return;
-    username = "";
+    if (!added) return false;
     onchanged?.();
+    return true;
   }
 
   async function setRole(member, next) {
@@ -59,11 +60,9 @@
 
 <Dialog bind:open title="Shared with" description={owner ? "People on this server see this album once you add them. Anyone you let add can put their own photos in, which stay on their storage." : null} variant="sheet" width={460}>
   {#if owner}
-    <form class="invite" onsubmit={invite}>
-      <label class="field grow">Username<input bind:value={username} autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Their username on this server" required /></label>
-      <div class="field">Role<Select bind:value={role} items={ROLES} label="Role" /></div>
-      <button class="btn primary" disabled={busy || !username.trim()}><UserPlus size={18} />Add</button>
-    </form>
+    <PeoplePicker {open} exclude={have} {busy} action="Add" onpick={add}>
+      {#snippet beside()}<div class="field">Role<Select bind:value={role} items={ROLES} label="Role" /></div>{/snippet}
+    </PeoplePicker>
   {/if}
   <ul class="members">
     <li>
@@ -93,8 +92,6 @@
 </Dialog>
 
 <style>
-  .invite { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 20px; }
-  .grow { flex: 1; min-width: 180px; }
   .members { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
   .members li { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
   .who { display: grid; gap: 2px; flex: 1; min-width: 0; }

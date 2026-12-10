@@ -172,12 +172,6 @@ query PlaylistShareContacts @cache(policy: NetworkOnly) {
   playlistShareContacts { id name }
 }
 
-# Everyone on the server matching what's typed, for a viewer an administrator lets
-# see who's on it (viewer.canBrowsePeople); anyone else is refused.
-query ShareDirectory($text: String!) @dedupe(cancelFirst: true, match: Operation) @cache(policy: NoCache) {
-  shareDirectory(text: $text, first: 8) { id name username avatarUrl }
-}
-
 # Share with someone named by exact username or picked from contacts or the directory, or change how.
 mutation SharePlaylist($id: ID!, $username: String, $userId: ID, $canEdit: Boolean!) {
   sharePlaylist(id: $id, username: $username, userId: $userId, canEdit: $canEdit) { id shares { ...PlaylistShareFields } }

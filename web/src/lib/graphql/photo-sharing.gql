@@ -126,8 +126,8 @@ mutation RemoveFromPhotoAlbum($id: ID!, $workIds: [ID!]!) {
   removeFromPhotoAlbum(id: $id, workIds: $workIds) { ...PhotoAlbumCard }
 }
 
-mutation AddPhotoAlbumMember($id: ID!, $username: String!, $role: AlbumRole!) {
-  addPhotoAlbumMember(id: $id, username: $username, role: $role) { albumId userId name role addedAt }
+mutation AddPhotoAlbumMember($id: ID!, $username: String, $userId: ID, $role: AlbumRole!) {
+  addPhotoAlbumMember(id: $id, username: $username, userId: $userId, role: $role) { albumId userId name role addedAt }
 }
 
 mutation SetPhotoAlbumMemberRole($id: ID!, $userId: ID!, $role: AlbumRole!) {

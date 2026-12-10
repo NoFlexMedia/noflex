@@ -28,8 +28,12 @@ pub struct SubtitleDelivery {
     pub default: bool,
     /// Format the `url` serves.
     pub codec: SubtitleCodec,
-    /// Token-bearing, so `<track src>` works without headers.
+    /// Token-bearing, so `<track src>` works without headers. A player
+    /// that can't shift cues itself adds `&offsetMs=` with `offsetMs`.
     pub url: String,
+    /// How far the caller shifts this track, later when positive, as
+    /// `setSubtitleOffset` keeps it.
+    pub offset_ms: i64,
 }
 
 /// What `startPlaybackSession` hands the client.
@@ -154,7 +158,7 @@ pub struct PlaybackStart {
     pub media_file_id: MediaFileId,
     pub capabilities: ClientCapabilities,
     /// Index into the media file's subtitle tracks to burn in; forces a
-    /// video re-encode.
+    /// video re-encode. It's shifted as the caller keeps that track.
     pub burn_subtitle: Option<u32>,
     /// Client/device label for the active-streams view.
     pub device: Option<String>,

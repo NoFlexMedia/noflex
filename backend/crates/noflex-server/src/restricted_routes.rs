@@ -220,8 +220,16 @@ async fn stream_subtitle(
     State(state): State<RestrictedRouteState>,
     axum::Extension(principal): axum::Extension<Principal>,
     Path((id, index)): Path<(String, String)>,
-    Query(query): Query<stream::TokenQuery>,
+    Query(query): Query<stream::SubtitleQuery>,
 ) -> Response {
+    let Some(offset_ms) = noflex_transcoder::subtitles::shift_on_grid(query.offset_ms.unwrap_or(0))
+    else {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            "a subtitle shift is at most 10 minutes either way",
+        )
+            .into_response();
+    };
     let id = match parse_path_id(&id, noflex_core::MediaFileId::from_uuid) {
         Some(id) => id,
         None => return invalid_id_response(&id),
@@ -252,6 +260,7 @@ async fn stream_subtitle(
         state.subtitles.as_deref(),
         id,
         index,
+        offset_ms,
     )
     .await
 }

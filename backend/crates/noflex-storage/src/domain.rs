@@ -571,6 +571,23 @@ pub struct SubtitleTrack {
     pub downloaded: Option<DownloadedSubtitle>,
 }
 
+impl SubtitleTrack {
+    /// What a viewer's shift of this track is kept under: unlike its index,
+    /// it stays the same as sidecars and downloaded subtitles come and go. A
+    /// downloaded subtitle by its id, a sidecar by its file name, a muxed
+    /// track by its stream. `None` for a track that is none of these.
+    pub fn timing_key(&self) -> Option<String> {
+        if let Some(downloaded) = &self.downloaded {
+            return Some(format!("downloaded:{}", downloaded.id));
+        }
+        if let Some(path) = &self.path {
+            let name = std::path::Path::new(path).file_name()?;
+            return Some(format!("sidecar:{}", name.to_string_lossy()));
+        }
+        self.stream_index.map(|stream| format!("stream:{stream}"))
+    }
+}
+
 impl From<&DownloadedSubtitle> for SubtitleTrack {
     fn from(subtitle: &DownloadedSubtitle) -> Self {
         Self {
@@ -750,6 +767,52 @@ impl MediaFile {
             })?;
         Ok(self.subtitle_tracks_with(&downloaded))
     }
+
+    /// How far the caller shifts each subtitle track they've shifted, by
+    /// its index in `subtitleTracks` as it is now. Set with
+    /// `setSubtitleOffset`.
+    async fn subtitle_offsets(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Vec<SubtitleOffset>> {
+        let user = crate::access::request_user(ctx)?;
+        let storage = complex_storage(ctx)?;
+        let internal = |e: crate::StorageError| {
+            tracing::error!(media = %self.id, error = %e, "subtitle offsets lookup failed");
+            async_graphql::Error::new("storage error")
+        };
+        let offsets = storage
+            .subtitle_offsets(user.user_id, self.id)
+            .await
+            .map_err(internal)?;
+        if offsets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let downloaded = storage
+            .downloaded_subtitles_for_media(self.id)
+            .await
+            .map_err(internal)?;
+        Ok(self
+            .subtitle_tracks_with(&downloaded)
+            .iter()
+            .enumerate()
+            .filter_map(|(index, track)| {
+                Some(SubtitleOffset {
+                    index: u32::try_from(index).ok()?,
+                    offset_ms: *offsets.get(&track.timing_key()?)?,
+                })
+            })
+            .collect())
+    }
+}
+
+/// How far a viewer shifts one subtitle track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, SimpleObject)]
+pub struct SubtitleOffset {
+    /// The track's index in `subtitleTracks`.
+    pub index: u32,
+    /// Later when positive.
+    pub offset_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]

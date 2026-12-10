@@ -307,6 +307,48 @@ impl SubtitlesMutation {
         })
     }
 
+    /// Shift the caller's subtitle track `subtitleIndex` of a media file by
+    /// `offsetMs`, later when positive, on every device: at most 10 minutes
+    /// either way, kept to the nearest 0.1 s, and `0` puts it back in sync.
+    /// Returns the shift kept. A track burned in is shifted when its session
+    /// starts, so a player changing it restarts the session where it was.
+    async fn set_subtitle_offset(
+        &self,
+        ctx: &Context<'_>,
+        media_file_id: ID,
+        subtitle_index: u32,
+        offset_ms: i64,
+    ) -> async_graphql::Result<i64> {
+        let offset_ms =
+            noflex_transcoder::subtitles::shift_on_grid(offset_ms).ok_or_else(|| {
+                async_graphql::Error::new("a subtitle shift is at most 10 minutes either way")
+            })?;
+        let (media, user) = playable_media(ctx, &media_file_id).await?;
+        let storage = storage(ctx)?;
+        let internal = |e: noflex_storage::error::StorageError| {
+            tracing::error!(media = %media.id, error = %e, "subtitles: shift failed");
+            async_graphql::Error::new("storage error")
+        };
+        let downloaded = storage
+            .downloaded_subtitles_for_media(media.id)
+            .await
+            .map_err(internal)?;
+        let key = usize::try_from(subtitle_index)
+            .ok()
+            .and_then(|index| {
+                media
+                    .subtitle_tracks_with(&downloaded)
+                    .get(index)?
+                    .timing_key()
+            })
+            .ok_or_else(|| async_graphql::Error::new("subtitle track not found"))?;
+        storage
+            .set_subtitle_offset(user, media.id, &key, offset_ms)
+            .await
+            .map_err(internal)?;
+        Ok(offset_ms)
+    }
+
     /// Remove a downloaded subtitle from its media file, for everyone.
     /// Whoever downloaded it or an administrator may. Returns what was
     /// removed, or null when there was nothing to remove.

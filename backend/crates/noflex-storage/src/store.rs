@@ -1854,6 +1854,25 @@ pub trait Storage: Send + Sync + 'static {
         target: PlayTarget,
         speed: Option<f64>,
     ) -> StorageResult<()>;
+    /// How far `user` shifts each subtitle track of `media`, in ms, by
+    /// [`SubtitleTrack::timing_key`](crate::domain::SubtitleTrack::timing_key).
+    /// Tracks they never shifted are absent.
+    async fn subtitle_offsets(
+        &self,
+        user: UserId,
+        media: MediaFileId,
+    ) -> StorageResult<HashMap<String, i64>>;
+    /// Shift `user`'s subtitle track `track_key` of `media` by `offset_ms`,
+    /// later when positive; `0` forgets it. Fails with
+    /// [`StorageError::NotFound`](crate::error::StorageError::NotFound) when
+    /// `media` isn't there.
+    async fn set_subtitle_offset(
+        &self,
+        user: UserId,
+        media: MediaFileId,
+        track_key: &str,
+        offset_ms: i64,
+    ) -> StorageResult<()>;
     /// `played: false` also clears the resume position and the reading place:
     /// unwatched starts over.
     async fn mark_played(

@@ -13,7 +13,7 @@ use noflex_core::{
 use noflex_graphql::{
     PlaybackError, PlaybackRouteKind, PlaybackSession, PlaybackStart, SubtitleDelivery,
 };
-use noflex_storage::domain::{MediaFile, OptimizedVersion, UserRestrictions};
+use noflex_storage::domain::{MediaFile, OptimizedVersion, SubtitleTrack, UserRestrictions};
 use noflex_transcoder::{
     AudioPlan, ClientCapabilities, DecideOptions, EncodedVideo, Encoder, JobHandle, LadderEntry,
     PlaybackDecision, PlaybackDecisionInfo, PlaybackRoute, SegmentConfig, SegmentGrid,
@@ -30,7 +30,8 @@ use time::OffsetDateTime;
 
 use super::{
     ActiveSession, DetachedStart, Held, LadderStep, PlaybackJobTarget, ServerPlaybackSessions,
-    even, photo::PhotoStart, pick_encoder, pick_ladder, sidecar_codec, subtitle_tracks, within,
+    even, photo::PhotoStart, pick_encoder, pick_ladder, sidecar_codec, subtitle_offset,
+    subtitle_tracks, within,
 };
 
 /// A start settled up to its route: what plays, for whom, and how the
@@ -48,6 +49,8 @@ pub(super) struct PreparedStart {
     pub(super) capabilities: ClientCapabilities,
     pub(super) policy: UserRestrictions,
     pub(super) burn_source: Option<SubtitleBurnSource>,
+    /// How far the user shifts the burned-in track, in ms.
+    pub(super) burn_offset_ms: i64,
     pub(super) decision: PlaybackDecision,
     /// The whole ladder the file is offered at, best first.
     pub(super) ladder: Vec<LadderStep>,
@@ -94,6 +97,7 @@ struct RunTemplate {
     tonemap: TonemapOptions,
     audio_stream: Option<usize>,
     subtitle_burn: Option<SubtitleBurnSource>,
+    subtitle_offset_ms: i64,
 }
 
 impl RunTemplate {
@@ -111,6 +115,7 @@ impl RunTemplate {
         request.tonemap = self.tonemap;
         request.audio_stream = self.audio_stream;
         request.subtitle_burn = self.subtitle_burn.clone();
+        request.subtitle_offset_ms = self.subtitle_offset_ms;
         request
     }
 }
@@ -207,9 +212,21 @@ impl ServerPlaybackSessions {
         let probe = ProbeReport::deserialize(&media.probe.0)
             .map_err(|e| anyhow::anyhow!("media file {} has no readable probe: {e}", media.id))?;
 
-        let burn_source = match burn_subtitle {
-            Some(index) => Some(self.burn_source(&media, index).await?),
-            None => None,
+        let tracks = subtitle_tracks(self.storage.as_ref(), &media).await?;
+        let offsets = self.storage.subtitle_offsets(user, media.id).await?;
+        // A bad index is a client error whatever the route, so it's settled first.
+        let (burn_source, burn_offset_ms) = match burn_subtitle {
+            Some(index) => {
+                let track = usize::try_from(index)
+                    .ok()
+                    .and_then(|index| tracks.get(index))
+                    .ok_or(PlaybackError::SubtitleNotFound)?;
+                (
+                    Some(self.burn_source(track).await?),
+                    subtitle_offset(&offsets, track),
+                )
+            }
+            None => (None, 0),
         };
         let audio_stream = audio_stream
             .map(|stream| {
@@ -233,8 +250,7 @@ impl ServerPlaybackSessions {
         let subtitles = if burn_source.is_some() {
             Vec::new()
         } else {
-            let tracks = subtitle_tracks(self.storage.as_ref(), &media).await?;
-            self.subtitle_deliveries(user, login, &media, &tracks, &capabilities)?
+            self.subtitle_deliveries(user, login, &media, &tracks, &offsets, &capabilities)?
         };
         let now = OffsetDateTime::now_utc();
         let active = ActiveSession {
@@ -264,6 +280,7 @@ impl ServerPlaybackSessions {
             capabilities,
             policy,
             burn_source,
+            burn_offset_ms,
             decision,
             ladder,
             steps,
@@ -319,19 +336,12 @@ impl ServerPlaybackSessions {
         }
     }
 
-    /// Where burned-in subtitle track `index` of `media` comes from. A bad
-    /// index is a client error whatever the route, so it's settled first.
+    /// Where burned-in subtitle `track` comes from.
     async fn burn_source(
         &self,
-        media: &MediaFile,
-        index: u32,
+        track: &SubtitleTrack,
     ) -> Result<SubtitleBurnSource, PlaybackError> {
         let not_found = || PlaybackError::SubtitleNotFound;
-        let tracks = subtitle_tracks(self.storage.as_ref(), media).await?;
-        let track = usize::try_from(index)
-            .ok()
-            .and_then(|index| tracks.get(index))
-            .ok_or_else(not_found)?;
         match (track.path.as_deref(), track.stream_index, &track.downloaded) {
             (Some(path), _, _) => Ok(SubtitleBurnSource::External(PathBuf::from(path))),
             (None, Some(stream), _) => {
@@ -471,6 +481,7 @@ impl ServerPlaybackSessions {
             tonemap: self.tonemap_for(&start.probe, plan).await?,
             audio_stream: start.decision.audio_stream,
             subtitle_burn: start.burn_source.clone(),
+            subtitle_offset_ms: start.burn_offset_ms,
         };
         // A video encode with a known length goes on a grid of segments the
         // player can seek anywhere in.

@@ -9,6 +9,92 @@ use noflex_core::SubtitleCodec;
 
 use crate::ffmpeg_argv::TranscodeInput;
 
+/// The furthest a viewer may shift a subtitle track either way, in ms.
+pub const SHIFT_LIMIT_MS: i64 = 600_000;
+
+/// The step subtitle shifts are kept to, in ms: what one press of a
+/// player's Earlier or Later moves.
+pub const SHIFT_STEP_MS: i64 = 100;
+
+/// `offset_ms` on the [`SHIFT_STEP_MS`] grid, halves rounding up as
+/// `clampSubtitleShift` in `lib/ts/player.ts` does; `None` beyond
+/// [`SHIFT_LIMIT_MS`] either way.
+pub fn shift_on_grid(offset_ms: i64) -> Option<i64> {
+    (offset_ms.abs() <= SHIFT_LIMIT_MS)
+        .then(|| (offset_ms + SHIFT_STEP_MS / 2).div_euclid(SHIFT_STEP_MS) * SHIFT_STEP_MS)
+}
+
+/// `vtt` with every cue `offset_ms` later (earlier when negative). A cue
+/// that would end before the start is dropped, and one that would start
+/// before it starts at zero. Blocks that aren't cues are kept as they are.
+pub fn shift_webvtt(vtt: &str, offset_ms: i64) -> String {
+    let mut out = String::with_capacity(vtt.len());
+    for block in vtt.split("\n\n") {
+        let mut lines: Vec<String> = block.lines().map(str::to_string).collect();
+        if let Some(timing) = lines.iter_mut().take(2).find(|line| line.contains("-->")) {
+            match shift_timing(timing, offset_ms) {
+                Some(Some(shifted)) => *timing = shifted,
+                Some(None) => continue,
+                None => {}
+            }
+        }
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(&lines.join("\n"));
+    }
+    if vtt.ends_with('\n') && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+/// A cue timing line shifted by `offset_ms`, its settings kept: `None` when
+/// it doesn't parse, `Some(None)` when the cue would end before zero.
+fn shift_timing(line: &str, offset_ms: i64) -> Option<Option<String>> {
+    let (start, rest) = line.split_once("-->")?;
+    let rest = rest.trim_start();
+    let (end, settings) = rest
+        .split_once(char::is_whitespace)
+        .map_or((rest, ""), |(end, settings)| (end, settings.trim()));
+    let start = parse_vtt_time(start.trim())? + offset_ms;
+    let end = parse_vtt_time(end)? + offset_ms;
+    if end <= 0 {
+        return Some(None);
+    }
+    let mut shifted = format!(
+        "{} --> {}",
+        vtt_time(start.max(0).unsigned_abs()),
+        vtt_time(end.unsigned_abs())
+    );
+    if !settings.is_empty() {
+        shifted.push(' ');
+        shifted.push_str(settings);
+    }
+    Some(Some(shifted))
+}
+
+/// `[HH:]MM:SS.mmm` → milliseconds.
+fn parse_vtt_time(s: &str) -> Option<i64> {
+    let (clock, millis) = s.split_once('.')?;
+    if millis.len() != 3 {
+        return None;
+    }
+    let number = |part: &str| {
+        part.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| part.parse::<i64>().ok())
+            .flatten()
+    };
+    let parts: Vec<&str> = clock.split(':').collect();
+    let (hours, minutes, seconds) = match parts[..] {
+        [h, m, s] => (number(h)?, number(m)?, number(s)?),
+        [m, s] => (0, number(m)?, number(s)?),
+        _ => return None,
+    };
+    Some(((hours * 60 + minutes) * 60 + seconds) * 1000 + number(millis)?)
+}
+
 /// Whether [`to_webvtt`] can convert `codec`.
 pub fn converts_to_webvtt(codec: SubtitleCodec) -> bool {
     matches!(
@@ -264,6 +350,44 @@ mod tests {
         assert!(converts_to_webvtt(SubtitleCodec::Ssa));
         assert!(!extracts_to_webvtt(SubtitleCodec::DvdSub));
         assert!(extracts_to_webvtt(SubtitleCodec::Eia608));
+    }
+
+    #[test]
+    fn shifts_land_on_the_players_grid_within_the_limit() {
+        // The same cases as lib/subtitle-timing-cases.json's clamp, where in range.
+        for (asked, kept) in [
+            (0, 0),
+            (100, 100),
+            (149, 100),
+            (150, 200),
+            (-149, -100),
+            (-150, -100),
+            (-151, -200),
+            (600_000, 600_000),
+            (-600_000, -600_000),
+        ] {
+            assert_eq!(shift_on_grid(asked), Some(kept), "{asked}");
+        }
+        assert_eq!(shift_on_grid(600_001), None);
+        assert_eq!(shift_on_grid(-700_000), None);
+    }
+
+    #[test]
+    fn shifting_moves_every_cue_and_drops_what_ends_before_the_start() {
+        let vtt = "WEBVTT\n\nNOTE kept as it is\n\n\
+                   1\n00:00.500 --> 00:01.000\ngone\n\n\
+                   00:00:01.200 --> 00:00:03.000 line:0 align:start\nclipped\n\n\
+                   01:00:00.000 --> 01:00:02.250\nlater\n";
+        assert_eq!(
+            shift_webvtt(vtt, -1_500),
+            "WEBVTT\n\nNOTE kept as it is\n\n\
+             00:00:00.000 --> 00:00:01.500 line:0 align:start\nclipped\n\n\
+             00:59:58.500 --> 01:00:00.750\nlater\n"
+        );
+        assert_eq!(
+            shift_webvtt("WEBVTT\n\n00:01.000 --> 00:02.000\nhi\n", 2_000),
+            "WEBVTT\n\n00:00:03.000 --> 00:00:04.000\nhi\n"
+        );
     }
 
     #[test]

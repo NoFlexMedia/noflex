@@ -276,6 +276,21 @@ CREATE INDEX IF NOT EXISTS user_data_target
 CREATE INDEX IF NOT EXISTS user_data_history
     ON user_data(user_id, last_played DESC, target_kind DESC, target_id DESC);
 
+-- How far a viewer shifts a subtitle track of a file, in ms, later when
+-- positive. A track is keyed by `SubtitleTrack::timing_key`, not its index,
+-- which moves as sidecars and downloaded subtitles come and go. Only
+-- non-zero shifts are kept.
+CREATE TABLE IF NOT EXISTS subtitle_offsets (
+    user_id       BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    media_file_id BLOB NOT NULL REFERENCES media_files(id) ON DELETE CASCADE,
+    track_key     TEXT NOT NULL,
+    offset_ms     INTEGER NOT NULL,
+    PRIMARY KEY (user_id, media_file_id, track_key)
+);
+
+CREATE INDEX IF NOT EXISTS subtitle_offsets_media
+    ON subtitle_offsets(media_file_id);
+
 CREATE TABLE IF NOT EXISTS tags (
     id         BLOB PRIMARY KEY,
     namespace  TEXT NOT NULL,

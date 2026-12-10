@@ -203,6 +203,8 @@ pub struct TranscodeRequest {
     /// Index among the source's audio streams; `None` is the first.
     pub audio_stream: Option<usize>,
     pub subtitle_burn: Option<SubtitleBurnSource>,
+    /// Shifts the burned-in subtitle by this many ms, later when positive.
+    pub subtitle_offset_ms: i64,
     /// What the master playlist announces for this job, carried here so
     /// the playlist route renders from the job registry alone.
     pub variant: HlsVariant,
@@ -235,6 +237,7 @@ impl TranscodeRequest {
             duration_secs: None,
             audio_stream: None,
             subtitle_burn: None,
+            subtitle_offset_ms: 0,
             variant: HlsVariant {
                 bandwidth_bps: 1,
                 resolution: None,
@@ -271,7 +274,7 @@ pub fn build_ffmpeg_argv(req: &TranscodeRequest) -> Vec<String> {
     push_input(&mut argv, req, req.duration_secs);
     if req.image_subtitle_input() == 1 {
         argv.push("-noaccurate_seek".to_string());
-        push_input(&mut argv, req, None);
+        push_subtitle_input(&mut argv, req);
     }
 
     push_streams(&mut argv, req);
@@ -320,6 +323,26 @@ fn push_input(argv: &mut Vec<String>, req: &TranscodeRequest, duration: Option<f
         argv.extend(["-format_whitelist".to_string(), (*formats).to_string()]);
     }
     argv.extend(["-i".to_string(), req.input.ffmpeg_arg()]);
+}
+
+/// The second opening an image burn-in reads its subtitles from, seeked so
+/// they land `req.subtitle_offset_ms` later than the picture: the output
+/// time of an input's packet is its time less `-ss`, plus `-itsoffset`.
+/// A later shift seeks that much earlier, so a cue that runs into the
+/// start is still read.
+fn push_subtitle_input(argv: &mut Vec<String>, req: &TranscodeRequest) {
+    let lead = req.start_secs.unwrap_or(0.0) - req.subtitle_offset_ms as f64 / 1000.0;
+    if lead > 0.0 {
+        argv.extend(["-ss".to_string(), format!("{lead}")]);
+    } else if lead < 0.0 {
+        argv.extend(["-itsoffset".to_string(), format!("{}", -lead)]);
+    }
+    argv.extend([
+        "-protocol_whitelist".to_string(),
+        req.input.protocol_whitelist().to_string(),
+        "-i".to_string(),
+        req.input.ffmpeg_arg(),
+    ]);
 }
 
 fn push_streams(argv: &mut Vec<String>, req: &TranscodeRequest) {
@@ -782,13 +805,18 @@ fn video_filter(req: &TranscodeRequest, width: u32, height: u32, tonemap: bool) 
     if let Some(subtitles) = subtitles {
         // An input seek restarts timestamps at zero, but the subtitles filter
         // matches cues by source time: shift frames back to source time for
-        // it, then rebase.
+        // it, then rebase. A frame shown at `t` gets the cue for `t` less the
+        // viewer's shift.
+        let shift = req.subtitle_offset_ms as f64 / 1000.0;
         match req.start_secs.filter(|start| *start > 0.0) {
             Some(start) => chain.extend([
-                format!("setpts=PTS+{start}/TB"),
+                setpts_by(start - shift),
                 subtitles,
                 "setpts=PTS-STARTPTS".to_string(),
             ]),
+            None if shift != 0.0 => {
+                chain.extend([setpts_by(-shift), subtitles, setpts_by(shift)]);
+            }
             None => chain.push(subtitles),
         }
     }
@@ -807,6 +835,15 @@ fn video_filter(req: &TranscodeRequest, width: u32, height: u32, tonemap: bool) 
     }
     chain.push(output.to_string());
     VideoFilter::Chain(chain.join(","))
+}
+
+/// `setpts` moving every frame by `secs`.
+fn setpts_by(secs: f64) -> String {
+    if secs < 0.0 {
+        format!("setpts=PTS-{}/TB", -secs)
+    } else {
+        format!("setpts=PTS+{secs}/TB")
+    }
 }
 
 /// `picture` over the first video stream, then the `subtitles` stream
@@ -1508,6 +1545,52 @@ mod tests {
         assert!(argv.iter().position(|a| a == "-ss").unwrap() < i);
         assert_eq!(after(&argv, "-ss"), "30.5");
         assert_eq!(after(&argv, "-t"), "120");
+    }
+
+    #[test]
+    fn a_burned_in_text_track_shows_its_cues_shifted() {
+        let mut r = req(Encoder::Software264);
+        r.subtitle_burn = Some(SubtitleBurnSource::External("/s/a.srt".into()));
+        r.subtitle_offset_ms = 1_500;
+        assert_eq!(
+            vf(&build_ffmpeg_argv(&r)),
+            "scale=-2:1080,setpts=PTS-1.5/TB,subtitles=filename='/s/a.srt',setpts=PTS+1.5/TB,\
+             format=yuv420p"
+        );
+        r.start_secs = Some(600.0);
+        r.subtitle_offset_ms = -2_000;
+        assert!(
+            vf(&build_ffmpeg_argv(&r))
+                .contains("setpts=PTS+602/TB,subtitles=filename='/s/a.srt',setpts=PTS-STARTPTS")
+        );
+    }
+
+    #[test]
+    fn a_burned_in_image_track_is_read_shifted() {
+        let opening = |start_secs, subtitle_offset_ms| {
+            let mut r = req(Encoder::Software264);
+            r.start_secs = start_secs;
+            r.subtitle_offset_ms = subtitle_offset_ms;
+            r.subtitle_burn = Some(SubtitleBurnSource::EmbeddedImage(0));
+            let argv = build_ffmpeg_argv(&r);
+            let second = argv.iter().rposition(|a| a == "-i").expect("-i");
+            let from = argv
+                .iter()
+                .position(|a| a == "-noaccurate_seek")
+                .expect("second opening");
+            argv[from + 1..second].join(" ")
+        };
+        // Later reads from that much earlier; earlier from that much later.
+        assert_eq!(
+            opening(Some(12.0), 2_000),
+            "-ss 10 -protocol_whitelist file"
+        );
+        assert_eq!(opening(None, -500), "-ss 0.5 -protocol_whitelist file");
+        assert_eq!(
+            opening(Some(1.0), 3_000),
+            "-itsoffset 2 -protocol_whitelist file"
+        );
+        assert_eq!(opening(None, 0), "-protocol_whitelist file");
     }
 
     #[test]

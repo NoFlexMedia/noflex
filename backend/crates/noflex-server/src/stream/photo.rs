@@ -174,6 +174,7 @@ impl ServerPlaybackSessions {
             capabilities,
             policy,
             burn_source: None,
+            burn_offset_ms: 0,
             decision,
             ladder,
             steps,

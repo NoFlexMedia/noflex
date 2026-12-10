@@ -880,6 +880,7 @@ async fn serve_subtitle_returns_bytes_and_content_type() {
             None,
             id,
             index,
+            0,
         )
         .await;
         assert_eq!(resp.status(), axum::http::StatusCode::OK);
@@ -894,6 +895,25 @@ async fn serve_subtitle_returns_bytes_and_content_type() {
             .expect("body");
         assert_eq!(std::str::from_utf8(&body).expect("utf8"), expected);
     }
+
+    // A player that can't shift cues itself has them shifted.
+    let resp = serve_subtitle(
+        &store,
+        std::path::Path::new("ffmpeg"),
+        &dir,
+        None,
+        id,
+        0,
+        -1_500,
+    )
+    .await;
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    assert_eq!(
+        std::str::from_utf8(&body).expect("utf8"),
+        "WEBVTT\n\n1\n00:00:00.000 --> 00:00:00.500\nHello\n"
+    );
 }
 
 #[tokio::test]
@@ -915,9 +935,9 @@ async fn serve_subtitle_missing_track_returns_404() {
     .await;
 
     let ffmpeg = std::path::Path::new("ffmpeg");
-    let resp = serve_subtitle(&store, ffmpeg, &dir, None, id, 0).await;
+    let resp = serve_subtitle(&store, ffmpeg, &dir, None, id, 0, 0).await;
     assert_eq!(resp.status(), axum::http::StatusCode::NOT_FOUND);
-    let resp = serve_subtitle(&store, ffmpeg, &dir, None, id, 7).await;
+    let resp = serve_subtitle(&store, ffmpeg, &dir, None, id, 7, 0).await;
     assert_eq!(resp.status(), axum::http::StatusCode::NOT_FOUND);
 }
 
@@ -956,7 +976,7 @@ async fn embedded_text_subtitles_are_extracted_once_and_cached() {
             .expect("body");
         String::from_utf8(bytes.to_vec()).expect("utf8")
     };
-    let first = body(serve_subtitle(&store, &ffmpeg, &cache, None, id, 1).await).await;
+    let first = body(serve_subtitle(&store, &ffmpeg, &cache, None, id, 1, 0).await).await;
     assert!(first.starts_with("WEBVTT"), "{first}");
     let argv = std::fs::read_to_string(dir.join("argv")).expect("argv");
     assert!(argv.contains("0:s:1"), "{argv}");
@@ -968,12 +988,12 @@ async fn embedded_text_subtitles_are_extracted_once_and_cached() {
     // A second request is served from the cache, not a new ffmpeg run.
     write_ffmpeg("#!/bin/sh\nexit 1\n");
     assert_eq!(
-        body(serve_subtitle(&store, &ffmpeg, &cache, None, id, 1).await).await,
+        body(serve_subtitle(&store, &ffmpeg, &cache, None, id, 1, 0).await).await,
         first
     );
 
     // Bitmap tracks can only be burned in.
-    let resp = serve_subtitle(&store, &ffmpeg, &cache, None, id, 0).await;
+    let resp = serve_subtitle(&store, &ffmpeg, &cache, None, id, 0, 0).await;
     assert_eq!(resp.status(), axum::http::StatusCode::NOT_FOUND);
 }
 
@@ -1026,6 +1046,13 @@ async fn session_burn_subtitle_forces_transcode() {
     let mock = make_mock_ffmpeg(&ffmpeg_dir);
     let transcoder = Arc::new(FfmpegJobManager::new(mock, ffmpeg_dir.join("cache")));
     let service = session_service(&store, &transcoder);
+    // Each burned track is shifted as the viewer keeps it.
+    for (key, offset_ms) in [("sidecar:movie.en.srt", 1_500), ("stream:2", -300)] {
+        store
+            .set_subtitle_offset(user, id, key, offset_ms)
+            .await
+            .expect("shift");
+    }
 
     // The probe exactly matches web caps — without the burn
     // request this session would direct-play.
@@ -1052,6 +1079,7 @@ async fn session_burn_subtitle_forces_transcode() {
         job.request.subtitle_burn,
         Some(SubtitleBurnSource::External(srt_path.clone()))
     );
+    assert_eq!(job.request.subtitle_offset_ms, 1_500);
     assert!(matches!(
         job.request.plan.video,
         VideoPlan::Encode {
@@ -1095,6 +1123,7 @@ async fn session_burn_subtitle_forces_transcode() {
         job.request.subtitle_burn,
         Some(SubtitleBurnSource::EmbeddedImage(2))
     );
+    assert_eq!(job.request.subtitle_offset_ms, -300);
     stop_and_wait(&service, &transcoder, user, &job_id).await;
 }
 
@@ -1190,6 +1219,7 @@ async fn downloaded_subtitles_play_and_burn_in_like_sidecars() {
         Some(&downloads),
         id,
         1,
+        0,
     )
     .await;
     assert_eq!(resp.status(), axum::http::StatusCode::OK);
@@ -1209,7 +1239,8 @@ async fn downloaded_subtitles_play_and_burn_in_like_sidecars() {
         used.last_used_at > subtitle.last_used_at,
         "serving is a use"
     );
-    let without = serve_subtitle(&store, std::path::Path::new("ffmpeg"), &dir, None, id, 1).await;
+    let without =
+        serve_subtitle(&store, std::path::Path::new("ffmpeg"), &dir, None, id, 1, 0).await;
     assert_eq!(without.status(), axum::http::StatusCode::NOT_FOUND);
 
     let burned = service
@@ -1372,6 +1403,10 @@ async fn direct_session_delivers_text_subtitles_and_tracks_activity() {
         ffmpeg_dir.join("cache"),
     ));
     let service = session_service(&store, &transcoder);
+    store
+        .set_subtitle_offset(user, id, "sidecar:movie.en.srt", -400)
+        .await
+        .expect("shift");
 
     // A text sidecar never forces a transcode.
     let session = service
@@ -1390,6 +1425,7 @@ async fn direct_session_delivers_text_subtitles_and_tracks_activity() {
     assert!(session.decision.reasons.is_empty());
     assert_eq!(session.subtitles.len(), 1);
     assert_eq!(session.subtitles[0].index, 0);
+    assert_eq!(session.subtitles[0].offset_ms, -400);
     assert_url_token(
         &session.subtitles[0].url,
         &format!("/stream/{id}/subtitles/0"),

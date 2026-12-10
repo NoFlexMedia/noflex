@@ -311,3 +311,81 @@ async fn searching_and_downloading_need_a_title_the_caller_can_play() {
     .await;
     assert_eq!(code(&download).as_deref(), Some("NOT_OFFERED"));
 }
+
+#[tokio::test]
+async fn a_subtitle_shift_is_the_viewers_own_and_follows_its_track() {
+    let f = fixture().await;
+    let first = downloaded(&f, f.viewer, "file-1").await;
+    downloaded(&f, f.viewer, "file-2").await;
+    let shift = |index: u32, offset_ms: i64| {
+        format!(
+            r#"mutation {{ setSubtitleOffset(mediaFileId: "{}", subtitleIndex: {index},
+                offsetMs: {offset_ms}) }}"#,
+            f.media
+        )
+    };
+    let offsets = format!(
+        r#"{{ mediaFiles(editionId: "{}") {{ subtitleOffsets {{ index offsetMs }} }} }}"#,
+        f.edition
+    );
+    let read = |as_user| {
+        let offsets = offsets.clone();
+        let f = &f;
+        async move {
+            let resp = run(f, as_user, offsets).await;
+            assert!(resp.errors.is_empty(), "{:?}", resp.errors);
+            resp.data.into_json().unwrap()["mediaFiles"][0]["subtitleOffsets"].clone()
+        }
+    };
+
+    let kept = run(&f, f.viewer, shift(2, 1_249)).await;
+    assert!(kept.errors.is_empty(), "{:?}", kept.errors);
+    assert_eq!(
+        kept.data.into_json().unwrap()["setSubtitleOffset"],
+        1_200,
+        "kept on the players' 0.1 s grid"
+    );
+    let kept = run(&f, f.viewer, shift(0, -400)).await;
+    assert!(kept.errors.is_empty(), "{:?}", kept.errors);
+    assert_eq!(
+        read(f.viewer).await,
+        serde_json::json!([
+            { "index": 0, "offsetMs": -400 },
+            { "index": 2, "offsetMs": 1_200 },
+        ])
+    );
+    assert_eq!(
+        read(f.other).await,
+        serde_json::json!([]),
+        "the viewer's own"
+    );
+
+    // Removing a downloaded track before it moves the shift with its track.
+    f.store
+        .delete_downloaded_subtitle(first.id)
+        .await
+        .expect("delete");
+    assert_eq!(
+        read(f.viewer).await,
+        serde_json::json!([
+            { "index": 0, "offsetMs": -400 },
+            { "index": 1, "offsetMs": 1_200 },
+        ])
+    );
+    let cleared = run(&f, f.viewer, shift(0, 0)).await;
+    assert!(cleared.errors.is_empty(), "{:?}", cleared.errors);
+    assert_eq!(
+        read(f.viewer).await,
+        serde_json::json!([{ "index": 1, "offsetMs": 1_200 }])
+    );
+
+    let too_far = run(&f, f.viewer, shift(0, 600_001)).await;
+    assert_eq!(
+        too_far.errors[0].message,
+        "a subtitle shift is at most 10 minutes either way"
+    );
+    let no_track = run(&f, f.viewer, shift(5, 100)).await;
+    assert_eq!(no_track.errors[0].message, "subtitle track not found");
+    let hidden = run(&f, f.outsider, shift(0, 100)).await;
+    assert_eq!(hidden.errors[0].message, "media file not found");
+}

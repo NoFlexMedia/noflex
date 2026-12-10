@@ -2476,6 +2476,25 @@ impl Storage for TursoStore {
             repo::user_data::write(conn, user, target, &data).await
         })
     }
+    async fn subtitle_offsets(
+        &self,
+        user: UserId,
+        media: MediaFileId,
+    ) -> StorageResult<HashMap<String, i64>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::user_data::subtitle_offsets(&conn, user, media).await
+    }
+    async fn set_subtitle_offset(
+        &self,
+        user: UserId,
+        media: MediaFileId,
+        track_key: &str,
+        offset_ms: i64,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::user_data::set_subtitle_offset(conn, user, media, track_key, offset_ms)
+        })
+    }
     async fn mark_played(
         &self,
         user: UserId,

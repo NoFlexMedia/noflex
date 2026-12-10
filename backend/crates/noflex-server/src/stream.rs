@@ -70,6 +70,16 @@ pub struct TokenQuery {
     pub token: Option<String>,
 }
 
+/// `?token=` and `?offsetMs=` on the subtitle route.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubtitleQuery {
+    pub token: Option<String>,
+    /// Shifts every cue, later when positive, for a player that can't shift
+    /// them itself: at most 10 minutes either way, kept to 0.1 s.
+    pub offset_ms: Option<i64>,
+}
+
 /// Resolve the caller of a byte route. A header-authenticated principal
 /// wins; otherwise `?token=` must verify, name `target`, its `sub` must
 /// still be a user, and its session (if bound to one) must still be live
@@ -425,7 +435,8 @@ pub async fn serve_media_file(
 /// once and cached under `cache_dir`, keyed by the file's size and mtime
 /// so a replaced file never serves stale cues. Downloaded tracks are read
 /// from `downloads`' cache, which counts as a use; without it they're `404`.
-/// Bitmap tracks are `404` (they can only be burned in).
+/// Bitmap tracks are `404` (they can only be burned in). Every cue is shifted
+/// by `offset_ms`, later when positive.
 pub async fn serve_subtitle(
     storage: &Arc<dyn Storage>,
     ffmpeg: &Path,
@@ -433,6 +444,7 @@ pub async fn serve_subtitle(
     downloads: Option<&SubtitleService>,
     id: MediaFileId,
     index: usize,
+    offset_ms: i64,
 ) -> Response {
     let media = match storage.media_file_by_id(id).await {
         Ok(Some(m)) => m,
@@ -522,6 +534,10 @@ pub async fn serve_subtitle(
             return (StatusCode::NOT_FOUND, "subtitle track not found").into_response();
         }
     };
+    let vtt = match offset_ms {
+        0 => vtt,
+        offset_ms => subtitles::shift_webvtt(&vtt, offset_ms),
+    };
     (
         StatusCode::OK,
         [(axum::http::header::CONTENT_TYPE, "text/vtt; charset=utf-8")],
@@ -592,6 +608,14 @@ async fn subtitle_tracks(
 ) -> noflex_storage::StorageResult<Vec<SubtitleTrack>> {
     let downloaded = storage.downloaded_subtitles_for_media(media.id).await?;
     Ok(media.subtitle_tracks_with(&downloaded))
+}
+
+/// How far `offsets` (a user's, by [`SubtitleTrack::timing_key`]) shift `track`.
+fn subtitle_offset(offsets: &HashMap<String, i64>, track: &SubtitleTrack) -> i64 {
+    track
+        .timing_key()
+        .and_then(|key| offsets.get(&key).copied())
+        .unwrap_or(0)
 }
 
 fn sidecar_codec(raw: &str) -> Option<SubtitleCodec> {
@@ -1305,15 +1329,16 @@ impl ServerPlaybackSessions {
     }
 
     /// Text tracks among `tracks` (`media`'s, as [`subtitle_tracks`] lists
-    /// them) the client can render once converted to a format it declared.
-    /// The URL reuses the direct-file token scope, which the subtitle route
-    /// checks.
+    /// them) the client can render once converted to a format it declared,
+    /// each with the user's shift of it from `offsets`. The URL reuses the
+    /// direct-file token scope, which the subtitle route checks.
     fn subtitle_deliveries(
         &self,
         user: UserId,
         login: Option<SessionId>,
         media: &MediaFile,
         tracks: &[SubtitleTrack],
+        offsets: &HashMap<String, i64>,
         caps: &ClientCapabilities,
     ) -> anyhow::Result<Vec<SubtitleDelivery>> {
         if !caps.subtitle_codecs.contains(&SubtitleCodec::WebVtt) {
@@ -1350,6 +1375,7 @@ impl ServerPlaybackSessions {
                     default: t.default,
                     codec: SubtitleCodec::WebVtt,
                     url: format!("/stream/{}/subtitles/{i}?token={token}", media.id),
+                    offset_ms: subtitle_offset(offsets, t),
                 })
             })
             .collect())
@@ -1596,11 +1622,19 @@ impl PlaybackSessionService for ServerPlaybackSessions {
             )
         };
         let tracks = subtitle_tracks(self.storage.as_ref(), media).await?;
+        let offsets = self.storage.subtitle_offsets(user, media.id).await?;
         Ok(Some(SmartDownloadFile {
             url,
             size_bytes,
             optimized,
-            subtitles: self.subtitle_deliveries(user, login, media, &tracks, capabilities)?,
+            subtitles: self.subtitle_deliveries(
+                user,
+                login,
+                media,
+                &tracks,
+                &offsets,
+                capabilities,
+            )?,
         }))
     }
 

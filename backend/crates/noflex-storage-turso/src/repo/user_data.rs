@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use noflex_core::{PlayTarget, PlayTargetKind, UserId, WorkId};
+use noflex_core::{MediaFileId, PlayTarget, PlayTargetKind, UserId, WorkId};
 use noflex_storage::{
     domain::{HistoryPage, HistoryRow, UserData, UserStateEntry, UserStateImport, WatchedWork},
     error::{StorageError, StorageResult},
@@ -815,6 +815,79 @@ pub(crate) async fn linked_users(conn: &Connection, plugin_id: &str) -> StorageR
         )?)?));
     }
     Ok(users)
+}
+
+pub(crate) async fn subtitle_offsets(
+    conn: &Connection,
+    user: UserId,
+    media: MediaFileId,
+) -> StorageResult<HashMap<String, i64>> {
+    let mut rows = conn
+        .query(
+            "SELECT track_key, offset_ms FROM subtitle_offsets \
+             WHERE user_id = ?1 AND media_file_id = ?2",
+            vec![
+                Value::Blob(uuid_to_blob(user.into_uuid())),
+                Value::Blob(uuid_to_blob(media.into_uuid())),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut offsets = HashMap::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let key = row.get_value(0).map_err(map_turso)?;
+        let offset = row.get_value(1).map_err(map_turso)?;
+        offsets.insert(col_text(&key)?.to_string(), col_int(&offset)?);
+    }
+    Ok(offsets)
+}
+
+pub(crate) async fn set_subtitle_offset(
+    conn: &Connection,
+    user: UserId,
+    media: MediaFileId,
+    track_key: &str,
+    offset_ms: i64,
+) -> StorageResult<()> {
+    let media = Value::Blob(uuid_to_blob(media.into_uuid()));
+    // Concurrent writers never overlap the serial deletes of media files, so
+    // a file seen here outlives this write.
+    let mut exists = conn
+        .query(
+            "SELECT 1 FROM media_files WHERE id = ?1",
+            vec![media.clone()],
+        )
+        .await
+        .map_err(map_turso)?;
+    if exists.next().await.map_err(map_turso)?.is_none() {
+        return Err(StorageError::NotFound);
+    }
+    let mut params = vec![
+        Value::Blob(uuid_to_blob(user.into_uuid())),
+        media,
+        Value::Text(track_key.to_string()),
+    ];
+    if offset_ms == 0 {
+        conn.execute(
+            "DELETE FROM subtitle_offsets \
+             WHERE user_id = ?1 AND media_file_id = ?2 AND track_key = ?3",
+            params,
+        )
+        .await
+        .map_err(map_turso)?;
+    } else {
+        params.push(Value::Integer(offset_ms));
+        conn.execute(
+            "INSERT INTO subtitle_offsets (user_id, media_file_id, track_key, offset_ms) \
+             VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT(user_id, media_file_id, track_key) \
+             DO UPDATE SET offset_ms = excluded.offset_ms",
+            params,
+        )
+        .await
+        .map_err(map_turso)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

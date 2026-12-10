@@ -104,6 +104,7 @@ where
     record_progress_roundtrip(store).await;
     reading_progress_resumes_and_starts_over(store).await;
     playback_speed_outlasts_progress(store).await;
+    subtitle_offsets_are_each_viewers_own(store).await;
     mark_played_play_count(store).await;
     set_favorite_roundtrip(store).await;
     continue_watching_resumes_unfinished_works(store).await;
@@ -3618,6 +3619,84 @@ async fn playback_speed_outlasts_progress<S: Storage + ?Sized>(store: &S) {
     assert_eq!(data.playback_speed, None);
 
     store.delete_user(user.id).await.ok();
+    store.delete_library(library.id).await.ok();
+}
+
+/// A viewer's subtitle shifts are theirs alone, per file and track; zero
+/// forgets one, and they go with the viewer and with the file.
+async fn subtitle_offsets_are_each_viewers_own<S: Storage + ?Sized>(store: &S) {
+    let at = OffsetDateTime::now_utc();
+    let library = test_library("Shift Lib");
+    store.upsert_library(&library).await.expect("library");
+    let work = make_work(library.id, "Shifted", at);
+    store.upsert_work(&work).await.expect("work");
+    let edition = make_edition(work.id, "Default");
+    store.upsert_edition(&edition).await.expect("edition");
+    let media = make_media(edition.id, "/shifted/film.mkv", at);
+    store.upsert_media_file(&media).await.expect("media");
+    let other = make_media(edition.id, "/shifted/film.part2.mkv", at);
+    store.upsert_media_file(&other).await.expect("other media");
+    let viewer = make_user("shift-viewer", false);
+    store.upsert_user(&viewer).await.expect("viewer");
+    let friend = make_user("shift-friend", false);
+    store.upsert_user(&friend).await.expect("friend");
+
+    let set = |user, media, key: &'static str, ms| async move {
+        store
+            .set_subtitle_offset(user, media, key, ms)
+            .await
+            .expect("set offset");
+    };
+    set(viewer.id, media.id, "stream:2", 1_500).await;
+    set(viewer.id, media.id, "sidecar:film.en.srt", -400).await;
+    set(viewer.id, media.id, "stream:2", 2_000).await;
+    set(friend.id, media.id, "stream:2", -100).await;
+    set(viewer.id, other.id, "stream:2", 300).await;
+    let offsets = |user| async move {
+        store
+            .subtitle_offsets(user, media.id)
+            .await
+            .expect("offsets")
+    };
+    assert_eq!(
+        offsets(viewer.id).await,
+        std::collections::HashMap::from([
+            ("stream:2".to_string(), 2_000),
+            ("sidecar:film.en.srt".to_string(), -400),
+        ]),
+        "the latest shift per track, and only this file's"
+    );
+    assert_eq!(
+        offsets(friend.id).await,
+        std::collections::HashMap::from([("stream:2".to_string(), -100)])
+    );
+
+    set(viewer.id, media.id, "sidecar:film.en.srt", 0).await;
+    assert_eq!(
+        offsets(viewer.id).await,
+        std::collections::HashMap::from([("stream:2".to_string(), 2_000)]),
+        "zero forgets it"
+    );
+
+    let gone = make_media(edition.id, "/shifted/missing.mkv", at);
+    assert!(
+        matches!(
+            store
+                .set_subtitle_offset(viewer.id, gone.id, "stream:0", 100)
+                .await,
+            Err(crate::error::StorageError::NotFound)
+        ),
+        "a media file that isn't there takes no shift"
+    );
+
+    store.delete_user(friend.id).await.expect("delete friend");
+    assert!(offsets(friend.id).await.is_empty(), "gone with the viewer");
+    store
+        .delete_media_file(media.id)
+        .await
+        .expect("delete media");
+    assert!(offsets(viewer.id).await.is_empty(), "gone with the file");
+    store.delete_user(viewer.id).await.ok();
     store.delete_library(library.id).await.ok();
 }
 

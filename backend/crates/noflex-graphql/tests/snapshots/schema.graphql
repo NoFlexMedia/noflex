@@ -3699,6 +3699,12 @@ type MediaFile {
 	position here is the index `burnSubtitle` and `subtitles` use.
 	"""
 	subtitleTracks: [SubtitleTrack!]!
+	"""
+	How far the caller shifts each subtitle track they've shifted, by
+	its index in `subtitleTracks` as it is now. Set with
+	`setSubtitleOffset`.
+	"""
+	subtitleOffsets: [SubtitleOffset!]!
 }
 
 type MediaRequest {
@@ -4764,6 +4770,14 @@ type Mutation {
 	`NOT_OFFERED`.
 	"""
 	downloadSubtitle(mediaFileId: ID!, provider: String!, handle: String!): DownloadedSubtitleTrack!
+	"""
+	Shift the caller's subtitle track `subtitleIndex` of a media file by
+	`offsetMs`, later when positive, on every device: at most 10 minutes
+	either way, kept to the nearest 0.1 s, and `0` puts it back in sync.
+	Returns the shift kept. A track burned in is shifted when its session
+	starts, so a player changing it restarts the session where it was.
+	"""
+	setSubtitleOffset(mediaFileId: ID!, subtitleIndex: Int!, offsetMs: Int!): Int!
 	"""
 	Remove a downloaded subtitle from its media file, for everyone.
 	Whoever downloaded it or an administrator may. Returns what was
@@ -11156,9 +11170,15 @@ type SubtitleDelivery {
 	"""
 	codec: SubtitleCodec!
 	"""
-	Token-bearing, so `<track src>` works without headers.
+	Token-bearing, so `<track src>` works without headers. A player
+	that can't shift cues itself adds `&offsetMs=` with `offsetMs`.
 	"""
 	url: String!
+	"""
+	How far the caller shifts this track, later when positive, as
+	`setSubtitleOffset` keeps it.
+	"""
+	offsetMs: Int!
 }
 
 """
@@ -11201,6 +11221,20 @@ type SubtitleOffer {
 	The provider's own rating; higher is better.
 	"""
 	score: Float
+}
+
+"""
+How far a viewer shifts one subtitle track.
+"""
+type SubtitleOffset {
+	"""
+	The track's index in `subtitleTracks`.
+	"""
+	index: Int!
+	"""
+	Later when positive.
+	"""
+	offsetMs: Int!
 }
 
 """

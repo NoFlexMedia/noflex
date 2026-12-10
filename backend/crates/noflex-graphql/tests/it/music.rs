@@ -766,6 +766,87 @@ async fn an_albums_other_editions_share_its_title_or_release_group() {
 }
 
 #[tokio::test]
+async fn an_album_and_a_tracks_credits_are_edited_and_locked() {
+    let f = fixture().await;
+    let edited = run(
+        &f,
+        r#"mutation($id: ID!) {
+            updateMusicAlbum(workId: $id, fields: {
+                albumType: SINGLE, label: "  Ninja   Tune ", catalogNumber: "", albumArtist: "other band"
+            }) {
+                parentId lockedFields metadataStatus
+                musicAlbum { albumType label catalogNumber artistCredit }
+            }
+        }"#,
+        json!({ "id": f.album.to_string() }),
+    )
+    .await["updateMusicAlbum"]
+        .clone();
+    let other = f
+        .store
+        .list_works(&noflex_storage::query::ListWorksQuery {
+            kinds: vec![WorkKind::Artist],
+            recursive: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|a| a.title == "Other Band")
+        .unwrap();
+    assert_eq!(
+        edited["parentId"],
+        json!(other.id.to_string()),
+        "found by name"
+    );
+    assert_eq!(
+        edited["lockedFields"],
+        json!(["ALBUM_TYPE", "LABEL", "CATALOG_NUMBER", "ALBUM_ARTIST"])
+    );
+    assert_eq!(edited["metadataStatus"], json!("USER_EDITED"));
+    assert_eq!(
+        edited["musicAlbum"],
+        json!({ "albumType": "SINGLE", "label": "Ninja Tune", "catalogNumber": null, "artistCredit": "other band" })
+    );
+
+    let credited = run(
+        &f,
+        r#"mutation($id: ID!) {
+            setTrackArtists(workId: $id, artists: [
+                { name: "Guest" }, { name: "New Voice", role: FEATURED }, { name: "guest" }
+            ]) {
+                lockedFields
+                musicTrack { artistCredit artists { role artist { title } } }
+            }
+        }"#,
+        json!({ "id": f.hit.to_string() }),
+    )
+    .await["setTrackArtists"]
+        .clone();
+    assert_eq!(credited["lockedFields"], json!(["ARTISTS"]));
+    assert_eq!(
+        credited["musicTrack"],
+        json!({
+            "artistCredit": "Guest feat. New Voice",
+            "artists": [
+                { "role": "MAIN", "artist": { "title": "Guest" } },
+                { "role": "FEATURED", "artist": { "title": "New Voice" } },
+            ],
+        })
+    );
+    let refused = fails(
+        &f,
+        f.admin,
+        r#"mutation($id: ID!) { setTrackArtists(workId: $id, artists: [{ name: "  " }]) { id } }"#,
+        json!({ "id": f.hit.to_string() }),
+    )
+    .await;
+    assert!(refused.contains("needs an artist"), "{refused}");
+}
+
+#[tokio::test]
 async fn a_label_radio_plays_the_labels_albums() {
     let f = fixture().await;
     let (title, tracks) =

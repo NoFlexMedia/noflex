@@ -413,3 +413,125 @@ async fn a_retagged_track_moves_and_empties_its_old_album() {
     assert_eq!(tracks.len(), 1);
     assert_eq!(tracks[0].title, "One (Album Version)");
 }
+
+#[tokio::test]
+async fn a_rescan_keeps_music_edited_by_hand() {
+    use noflex_core::{MetadataStatus, WorkField};
+    use noflex_storage::{
+        music::{MusicAlbum, TrackArtist},
+        store::atomic,
+    };
+
+    let h = common::build(LibraryKind::Music).await;
+    let path = h.lib_root.join("Band/Debut/01.flac");
+    let tags = |comment| {
+        [
+            ("album", "Debut"),
+            ("album_artist", "Band"),
+            ("artist", "Band"),
+            ("title", "One"),
+            ("track", "1"),
+            ("label", "Tagged Label"),
+            ("catalognumber", "TAG-1"),
+            ("RELEASETYPE", "album"),
+            ("comment", comment),
+        ]
+    };
+    encode(&path, &tags("first"));
+    let scanner = FilesystemScanner::new(h.storage.clone());
+    scanner.scan_library(h.library_id).await.expect("scan");
+    let storage = h.storage.as_ref();
+    let library = h.library_id.into_uuid();
+    let band = by_key(
+        storage,
+        &format!("music:artist:{library}:{}", slugify("Band")),
+    )
+    .await;
+    let mut album = children(storage, band.id).await.remove(0);
+    let track = children(storage, album.id).await.remove(0);
+
+    // What `updateMusicAlbum` and `setTrackArtists` write.
+    let mut other = album.clone();
+    other.id = WorkId::new();
+    other.kind = WorkKind::Artist;
+    other.parent_id = None;
+    other.title = "Someone Else".into();
+    other.scan_key = Some(noflex_scanner::music_artist_key(
+        h.library_id,
+        "Someone Else",
+    ));
+    other.external_ids = vec![];
+    storage.upsert_work(&other).await.unwrap();
+    album.parent_id = Some(other.id);
+    album.metadata_status = MetadataStatus::UserEdited;
+    album.locked_fields = vec![
+        WorkField::AlbumType,
+        WorkField::Label,
+        WorkField::AlbumArtist,
+    ];
+    let mut edited_track = track.clone();
+    edited_track.locked_fields = vec![WorkField::Artists];
+    let mut row = storage.music_tracks(&[track.id]).await.unwrap()[&track.id].clone();
+    row.artist_credit = "Someone Else".into();
+    let edited = album.clone();
+    let other_id = other.id;
+    atomic(storage, |tx| {
+        Box::pin(async move {
+            tx.upsert_work(&edited).await?;
+            tx.upsert_work(&edited_track).await?;
+            tx.set_music_album(
+                edited.id,
+                &MusicAlbum {
+                    artist_credit: "Someone Else".into(),
+                    album_type: AlbumType::Single,
+                    album_type_tagged: true,
+                    label: Some("Edited Label".into()),
+                    catalog_number: Some("TAG-1".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+            tx.set_music_track(
+                &row,
+                &[TrackArtist {
+                    artist: other_id,
+                    role: CreditRole::Main,
+                }],
+            )
+            .await?;
+            Ok(())
+        })
+    })
+    .await
+    .unwrap();
+
+    // Retagged: a different length makes the rescan see a change.
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    let mut retagged = tags("second").to_vec();
+    retagged.retain(|(key, _)| *key != "catalognumber");
+    retagged.push(("catalognumber", "TAG-2"));
+    encode(&path, &retagged);
+    let summary = scanner.scan_library(h.library_id).await.expect("rescan");
+    assert_eq!(summary.updated, 1);
+
+    let album_now = storage.get_work(album.id).await.unwrap().unwrap();
+    assert_eq!(album_now.parent_id, Some(other.id), "the album stays moved");
+    let info = &storage.music_albums(&[album.id]).await.unwrap()[&album.id];
+    assert_eq!(info.artist_credit, "Someone Else");
+    assert_eq!(info.album_type, AlbumType::Single);
+    assert_eq!(info.label.as_deref(), Some("Edited Label"));
+    assert_eq!(
+        info.catalog_number.as_deref(),
+        Some("TAG-2"),
+        "what wasn't edited follows the tags"
+    );
+    let credits = &storage.track_artists(&[track.id]).await.unwrap()[&track.id];
+    assert_eq!(
+        credits.iter().map(|c| c.artist).collect::<Vec<_>>(),
+        [other.id]
+    );
+    assert_eq!(
+        storage.music_tracks(&[track.id]).await.unwrap()[&track.id].artist_credit,
+        "Someone Else"
+    );
+}

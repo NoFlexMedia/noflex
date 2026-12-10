@@ -514,6 +514,7 @@ impl MetadataService {
             }
         }
         if work.kind == WorkKind::Album
+            && !work.locked_fields.contains(&WorkField::AlbumType)
             && let Some(album_type) = payload.album_type
             && let Err(error) = self
                 .storage

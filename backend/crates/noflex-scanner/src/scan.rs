@@ -50,6 +50,8 @@ use crate::{
 mod books;
 mod music;
 
+pub use music::artist_key as music_artist_key;
+
 static SCAN_LOCKS: LazyLock<Mutex<HashMap<LibraryId, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 

@@ -39,6 +39,7 @@ mod metadata;
 mod multi_server;
 mod music;
 mod music_api;
+mod music_metadata;
 mod photo_admin;
 mod photo_analysis;
 mod photo_devices;
@@ -223,6 +224,7 @@ pub struct Mutation(
     credentials::CredentialsMutation,
     deletion::DeletionMutation,
     metadata::MetadataMutation,
+    music_metadata::MusicMetadataMutation,
     external_auth::ExternalAuthMutation,
     plugin_analysis::PluginAnalysisMutation,
     plugin_links::PluginLinksMutation,

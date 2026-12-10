@@ -151,6 +151,16 @@ pub enum WorkField {
     ParentalRating,
     /// A book's series and its place in them.
     Series,
+    /// A music album's release type.
+    AlbumType,
+    /// A music album's record label.
+    Label,
+    /// A music album's catalogue number.
+    CatalogNumber,
+    /// Who a music album is by: its artist and how they're credited.
+    AlbumArtist,
+    /// Who performs a music track, in credit order.
+    Artists,
     PrimaryImage,
     BackdropImage,
     BannerImage,

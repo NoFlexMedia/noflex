@@ -86,7 +86,10 @@ impl Identity {
     }
 }
 
-fn artist_key(library: LibraryId, name: &str) -> String {
+/// The key the scanner files the artist named `name` in `library` under
+/// ([`Work::scan_key`]): an artist made by hand under it is the one the
+/// tags naming them find.
+pub fn artist_key(library: LibraryId, name: &str) -> String {
     format!("music:artist:{}:{}", library.into_uuid(), slugify(name))
 }
 
@@ -128,7 +131,10 @@ impl MusicKeys {
 /// `None` when nothing changes.
 fn refreshed(existing: &Work, desired: &Work) -> Option<Work> {
     let mut work = existing.clone();
-    work.parent_id = desired.parent_id;
+    // An album moved to another artist by hand stays there.
+    if !existing.locked_fields.contains(&WorkField::AlbumArtist) {
+        work.parent_id = desired.parent_id;
+    }
     work.index_number = desired.index_number;
     work.parent_index = desired.parent_index;
     if existing.metadata_status == MetadataStatus::Unconfirmed {
@@ -168,6 +174,51 @@ fn refreshed(existing: &Work, desired: &Work) -> Option<Work> {
         work
     })
 }
+
+/// `tagged` with what was edited by hand kept from `stored`: the fields
+/// `locked` names.
+fn kept_album(tagged: MusicAlbum, stored: Option<MusicAlbum>, locked: &[WorkField]) -> MusicAlbum {
+    let Some(stored) = stored else {
+        return tagged;
+    };
+    let keep = |field| locked.contains(&field);
+    MusicAlbum {
+        artist_credit: if keep(WorkField::AlbumArtist) {
+            stored.artist_credit
+        } else {
+            tagged.artist_credit
+        },
+        album_type: if keep(WorkField::AlbumType) {
+            stored.album_type
+        } else {
+            tagged.album_type
+        },
+        album_type_tagged: if keep(WorkField::AlbumType) {
+            stored.album_type_tagged
+        } else {
+            tagged.album_type_tagged
+        },
+        label: if keep(WorkField::Label) {
+            stored.label
+        } else {
+            tagged.label
+        },
+        catalog_number: if keep(WorkField::CatalogNumber) {
+            stored.catalog_number
+        } else {
+            tagged.catalog_number
+        },
+        ..tagged
+    }
+}
+
+/// The music fields an edit locks on an album.
+const ALBUM_LOCKS: [WorkField; 4] = [
+    WorkField::AlbumType,
+    WorkField::Label,
+    WorkField::CatalogNumber,
+    WorkField::AlbumArtist,
+];
 
 /// What the tags would make a work, to plan or refresh one from. Only the
 /// fields [`refreshed`] reads matter.
@@ -334,19 +385,24 @@ impl ScanRun<'_> {
     }
 
     /// The work at `key`, planned new from `desired` or refreshed from it.
-    /// Returns its id, the writes, and the parent it leaves when it moves.
+    /// Returns its id, the writes, the parent it leaves when it moves, and
+    /// the fields locked on it.
     async fn plan_tagged_work(
         &mut self,
         key: &str,
         desired: Work,
-    ) -> anyhow::Result<(WorkId, Vec<WriteOp>, Option<WorkId>)> {
+    ) -> anyhow::Result<(WorkId, Vec<WriteOp>, Option<WorkId>, Vec<WorkField>)> {
         if let Some(existing) = self.find_work_by_key(key).await? {
-            let left = existing.parent_id.filter(|p| Some(*p) != desired.parent_id);
-            let writes = refreshed(&existing, &desired)
+            let writes: Vec<WriteOp> = refreshed(&existing, &desired)
                 .map(WriteOp::UpdateWork)
                 .into_iter()
                 .collect();
-            return Ok((existing.id, writes, left));
+            let parent = match writes.first() {
+                Some(WriteOp::UpdateWork(work)) => work.parent_id,
+                _ => existing.parent_id,
+            };
+            let left = existing.parent_id.filter(|p| Some(*p) != parent);
+            return Ok((existing.id, writes, left, existing.locked_fields));
         }
         let (id, mut writes) = self
             .plan_work_node(
@@ -365,7 +421,7 @@ impl ScanRun<'_> {
             new.release_date = desired.release_date;
             new.external_ids = desired.external_ids;
         }
-        Ok((id, writes, None))
+        Ok((id, writes, None, Vec::new()))
     }
 
     /// Plan `path`'s artist, album and track works and what its tags record.
@@ -411,7 +467,8 @@ impl ScanRun<'_> {
         .into_iter()
         .flatten()
         .collect();
-        let (album_id, album_writes, _) = self.plan_tagged_work(&keys.album, album).await?;
+        let (album_id, album_writes, _, album_locks) =
+            self.plan_tagged_work(&keys.album, album).await?;
         let new_album = matches!(album_writes.first(), Some(WriteOp::Work(_)));
         writes.extend(album_writes);
 
@@ -430,7 +487,8 @@ impl ScanRun<'_> {
         track.external_ids = external("musicbrainz-recording", tags.mb_recording.as_deref())
             .into_iter()
             .collect();
-        let (track_id, track_writes, left) = self.plan_tagged_work(&keys.track, track).await?;
+        let (track_id, track_writes, left, track_locks) =
+            self.plan_tagged_work(&keys.track, track).await?;
         writes.extend(track_writes);
         let (edition_id, edition_write) = self.plan_edition(track_id, "Default").await?;
         writes.extend(edition_write.map(WriteOp::Edition));
@@ -465,30 +523,58 @@ impl ScanRun<'_> {
                 role: CreditRole::Main,
             });
         }
+        let mut artist_credit = tags
+            .artist_credit
+            .clone()
+            .unwrap_or_else(|| identity.artist.clone());
+        // Credits edited by hand stand until they're unlocked.
+        if track_locks.contains(&WorkField::Artists) {
+            let stored = self.storage.track_artists(&[track_id]).await?;
+            if let Some(kept) = stored.get(&track_id).filter(|kept| !kept.is_empty()) {
+                credits.clone_from(kept);
+                if let Some(row) = self
+                    .storage
+                    .music_tracks(&[track_id])
+                    .await?
+                    .remove(&track_id)
+                {
+                    artist_credit = row.artist_credit;
+                }
+            }
+        }
 
         // What the album's first track says stands for the album: its
         // release fields, genres and embedded cover.
         let leads = new_album || (track_number.unwrap_or(1) <= 1 && disc <= 1);
         if leads {
+            let stored = if ALBUM_LOCKS.iter().any(|field| album_locks.contains(field)) {
+                self.storage
+                    .music_albums(&[album_id])
+                    .await?
+                    .remove(&album_id)
+            } else {
+                None
+            };
+            let tagged = MusicAlbum {
+                artist_credit: tags
+                    .album_artist
+                    .clone()
+                    .unwrap_or_else(|| identity.artist.clone()),
+                album_type: tags.album_type.unwrap_or(if tags.compilation {
+                    AlbumType::Compilation
+                } else {
+                    AlbumType::Album
+                }),
+                album_type_tagged: tags.album_type.is_some() || tags.compilation,
+                compilation: identity.artist == VARIOUS_ARTISTS,
+                original_year: tags.original_year,
+                label: tags.label.clone(),
+                catalog_number: tags.catalog_number.clone(),
+                ..Default::default()
+            };
             writes.push(WriteOp::MusicAlbum(
                 album_id,
-                MusicAlbum {
-                    artist_credit: tags
-                        .album_artist
-                        .clone()
-                        .unwrap_or_else(|| identity.artist.clone()),
-                    album_type: tags.album_type.unwrap_or(if tags.compilation {
-                        AlbumType::Compilation
-                    } else {
-                        AlbumType::Album
-                    }),
-                    album_type_tagged: tags.album_type.is_some() || tags.compilation,
-                    compilation: identity.artist == VARIOUS_ARTISTS,
-                    original_year: tags.original_year,
-                    label: tags.label.clone(),
-                    catalog_number: tags.catalog_number.clone(),
-                    ..Default::default()
-                },
+                kept_album(tagged, stored, &album_locks),
             ));
             let album_tags = genre_tags(tags, &[]);
             if !album_tags.is_empty() {
@@ -504,10 +590,7 @@ impl ScanRun<'_> {
         writes.push(WriteOp::MusicTrack(
             MusicTrack {
                 work_id: track_id,
-                artist_credit: tags
-                    .artist_credit
-                    .clone()
-                    .unwrap_or_else(|| identity.artist.clone()),
+                artist_credit,
                 disc_total: tags.disc_total,
                 track_total: tags.track_total,
                 composer: tags.composer.clone(),

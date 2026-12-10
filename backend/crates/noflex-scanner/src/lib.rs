@@ -34,7 +34,7 @@ pub use parser::{
     slugify,
 };
 pub use registry::{ScanRegistry, ScanStatus, ScanStatusReader};
-pub use scan::BOOK_COVER_DIR;
+pub use scan::{BOOK_COVER_DIR, music_artist_key};
 pub use walker::VIDEO_EXTS;
 pub use watcher::Watcher;
 

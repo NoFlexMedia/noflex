@@ -4532,6 +4532,21 @@ type MusicAlbum {
 }
 
 """
+Edits to a music album's release. A field left null keeps its value; an
+empty label or catalogue number clears it.
+"""
+input MusicAlbumFieldsInput {
+	albumType: AlbumType
+	label: String
+	catalogNumber: String
+	"""
+	Who the album is by, as credited. The album moves under the artist
+	of that name in its library, made if there's none.
+	"""
+	albumArtist: String
+}
+
+"""
 How far music's background analyses have got across every library:
 how many tracks, and track files, there are, and how many each sweep has
 a current result for (of the bytes the file has now).
@@ -5317,6 +5332,21 @@ type Mutation {
 	it's taken from the work's ratings again. Admin only.
 	"""
 	setWorkFieldLock(workId: ID!, field: WorkField!, locked: Boolean!): Work!
+	"""
+	Edit a music album's release type, label, catalogue number or artist.
+	Each field given is written and locked, so rescans and metadata
+	refreshes keep it until it's unlocked (`setWorkFieldLock`). A new
+	artist takes the album under them; the one it leaves goes if that
+	left them with nothing. Admin only.
+	"""
+	updateMusicAlbum(workId: ID!, fields: MusicAlbumFieldsInput!): Work!
+	"""
+	Set who performs a music track, in credit order, and lock it, so
+	rescans keep it until `ARTISTS` is unlocked. Its credit line is
+	written from them ("A & B feat. C"). An artist it no longer credits
+	goes if that left them with nothing. Admin only.
+	"""
+	setTrackArtists(workId: ID!, artists: [TrackArtistInput!]!): Work!
 	"""
 	Begin an external login. `clientNonce` is a fresh random secret
 	(at least 32 characters) the browser keeps until
@@ -12860,6 +12890,15 @@ type TopPlayedLibrary {
 }
 
 """
+One performer of a track, by name: the artist of that name in the
+track's library, made if there's none.
+"""
+input TrackArtistInput {
+	name: String!
+	role: CreditRole! = MAIN
+}
+
+"""
 One direction-split byte counter.
 """
 type Traffic {
@@ -13981,6 +14020,26 @@ enum WorkField {
 	A book's series and its place in them.
 	"""
 	SERIES
+	"""
+	A music album's release type.
+	"""
+	ALBUM_TYPE
+	"""
+	A music album's record label.
+	"""
+	LABEL
+	"""
+	A music album's catalogue number.
+	"""
+	CATALOG_NUMBER
+	"""
+	Who a music album is by: its artist and how they're credited.
+	"""
+	ALBUM_ARTIST
+	"""
+	Who performs a music track, in credit order.
+	"""
+	ARTISTS
 	PRIMARY_IMAGE
 	BACKDROP_IMAGE
 	BANNER_IMAGE

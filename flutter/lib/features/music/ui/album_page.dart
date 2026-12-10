@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // An album: its art over the art-tinted ambient, title, artist, year, type
-// and format, Play and Shuffle, then its tracks by disc. Wide windows put
-// the art and words in a pane beside the tracks.
+// and format, Play and Shuffle, its description, then its tracks by disc.
+// Wide windows put the art and words in a pane beside the tracks.
 
 import 'dart:async';
 
@@ -135,6 +135,7 @@ class _AlbumPageState extends State<AlbumPage> {
             ],
             label: work?.musicAlbum?.label,
             badge: _badge.value,
+            overview: work?.overview,
           );
         }
         return Stack(
@@ -156,6 +157,7 @@ class _Layout extends StatelessWidget {
     required this.genres,
     this.label,
     this.badge,
+    this.overview,
   });
 
   final MusicAlbum album;
@@ -163,12 +165,18 @@ class _Layout extends StatelessWidget {
   final List<String> genres;
   final String? label;
   final String? badge;
+  final String? overview;
 
   @override
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top + kToolbarHeight;
     final gutter = context.gutter;
-    final head = _Head(album: album, tracks: tracks, badge: badge);
+    final head = _Head(
+      album: album,
+      tracks: tracks,
+      badge: badge,
+      overview: overview,
+    );
     final list = _Tracks(
       album: album,
       tracks: tracks,
@@ -205,10 +213,16 @@ class _Layout extends StatelessWidget {
 }
 
 class _Head extends StatelessWidget {
-  const _Head({required this.album, required this.tracks, this.badge});
+  const _Head({
+    required this.album,
+    required this.tracks,
+    this.badge,
+    this.overview,
+  });
   final MusicAlbum album;
   final List<MusicTrack> tracks;
   final String? badge;
+  final String? overview;
 
   @override
   Widget build(BuildContext context) {
@@ -291,6 +305,10 @@ class _Head extends StatelessWidget {
             );
           },
         ),
+        if (overview case final text? when text.trim().isNotEmpty) ...[
+          const SizedBox(height: 18),
+          MusicAbout(text: text.trim(), label: 'About this album'),
+        ],
       ],
     );
   }

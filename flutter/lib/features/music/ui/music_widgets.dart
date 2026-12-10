@@ -413,3 +413,84 @@ class MusicEmpty extends StatelessWidget {
     ),
   );
 }
+
+/// An artist's biography or an album's description: three lines, and More
+/// when there's more than that, which opens the rest in place.
+class MusicAbout extends StatefulWidget {
+  const MusicAbout({super.key, required this.text, required this.label});
+  final String text;
+
+  /// What the text is, for a screen reader ("Biography").
+  final String label;
+
+  @override
+  State<MusicAbout> createState() => _MusicAboutState();
+}
+
+class _MusicAboutState extends State<MusicAbout> {
+  final _open = signal(false);
+
+  @override
+  Widget build(BuildContext context) {
+    final style = NfType.bodyMuted;
+    return Semantics(
+      label: widget.label,
+      container: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // Measured clamped, so a short text never offers More.
+            final painter = TextPainter(
+              text: TextSpan(text: widget.text, style: style),
+              maxLines: 3,
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+            )..layout(maxWidth: constraints.maxWidth);
+            final overflows = painter.didExceedMaxLines;
+            painter.dispose();
+            return SignalBuilder(
+              builder: (context) {
+                final open = _open.value;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AnimatedSize(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : NfMotion.base,
+                      curve: NfMotion.easeOut,
+                      alignment: Alignment.topCenter,
+                      child: Text(
+                        widget.text,
+                        maxLines: open ? null : 3,
+                        overflow: open
+                            ? TextOverflow.visible
+                            : TextOverflow.ellipsis,
+                        style: style,
+                      ),
+                    ),
+                    if (overflows || open)
+                      TextButton(
+                        onPressed: () => _open.value = !open,
+                        style: TextButton.styleFrom(
+                          foregroundColor: NfColors.text,
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          minimumSize: const Size(0, 32),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: Text(
+                          open ? 'Less' : 'More',
+                          style: nfText(14, weight: 650),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

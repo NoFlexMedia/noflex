@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// An artist: a circular portrait over the ambient, Play and Shuffle, then
-// top tracks (five, expandable), albums grouped by type, and what else they
+// An artist: a circular portrait over the ambient, Play and Shuffle, the
+// biography, then top tracks (five, expandable), albums grouped by type, and what else they
 // appear on.
 
 import 'dart:async';
@@ -167,6 +167,11 @@ class _ArtistPageState extends State<ArtistPage> {
                     ),
                   ),
                 ),
+                if (node.overview case final text?
+                    when text.trim().isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  MusicAbout(text: text.trim(), label: 'Biography'),
+                ],
                 if (top.isNotEmpty) ...[
                   MusicSectionHead(
                     'Top tracks',

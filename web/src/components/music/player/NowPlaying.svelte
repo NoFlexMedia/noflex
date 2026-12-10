@@ -40,6 +40,8 @@
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
   import Heart from "$components/music/Heart.svelte";
+  import ShortcutsDialog from "$components/ShortcutsDialog.svelte";
+  import { shortcutsHelp } from "$lib/shortcuts.svelte.js";
   import Art from "./Art.svelte";
   import TransportButton from "./TransportButton.svelte";
   import WaveformBar from "./WaveformBar.svelte";
@@ -107,7 +109,7 @@
   function keys(event) {
     if (!music.expanded || event.defaultPrevented) return;
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName ?? "") && event.target.type !== "range") return;
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (event.key === "Escape") collapse();
     else if (event.key === " " || event.key === "k") toggle();
     else if (event.key === "ArrowLeft" || event.key === "j") seek(music.positionMs - 10_000);
@@ -130,6 +132,7 @@
       <button class="icon-btn" aria-label="Minimize" onclick={collapse}><CaretDown size={22} /></button>
       <p class="from"><span class="eyebrow">Playing from</span><strong>{music.queue?.title ?? ""}</strong></p>
       <span class="head-actions">
+        <button class="icon-btn hide-touch" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onclick={() => (shortcutsHelp.open = true)}><Keyboard size={20} /></button>
         <a class="icon-btn" href="/account?tab=music" aria-label="Music settings" title="Music settings" onclick={collapse}><GearSix size={20} /></a>
         <button class="icon-btn" aria-label="More for {track.title}" onclick={trackMenu}><DotsThree size={22} weight="bold" /></button>
         <button class="icon-btn" aria-label="Stop and close" onclick={() => stopMusic()}><X size={20} /></button>
@@ -214,6 +217,7 @@
         </aside>
       {/if}
     </div>
+    <ShortcutsDialog portal={root} />
   </div>
 {/if}
 
@@ -231,6 +235,7 @@
   .from { display: grid; justify-items: center; text-align: center; min-width: 0; }
   .from strong { font-size: 0.86rem; font-weight: 650; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .head-actions { display: flex; justify-self: end; gap: 2px; }
+  @media (hover: none) { .hide-touch { display: none; } }
 
   .stage { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; overflow-y: auto; padding: 8px 20px 32px; }
   .with-panel .stage { grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); gap: 28px; align-items: start; }

@@ -37,6 +37,8 @@
   import { navigating, page } from "$app/state";
   import { deactivateServer, servers } from "$lib/servers.svelte.js";
   import Toaster from "$components/Toaster.svelte";
+  import ShortcutsDialog from "$components/ShortcutsDialog.svelte";
+  import { musicKey, shortcutsHelp } from "$lib/shortcuts.svelte.js";
   import Topbar from "$components/Topbar.svelte";
   import WorkMenu from "$components/WorkMenu.svelte";
 
@@ -114,6 +116,11 @@
     } else if (event.key === "[" && !typing && !event.metaKey && !event.ctrlKey && !event.altKey && matchMedia("(min-width: 760px)").matches) {
       event.preventDefault();
       toggleSidebar();
+    } else if (event.key === "?" && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      shortcutsHelp.open = !shortcutsHelp.open;
+    } else {
+      musicKey(event);
     }
   }
 </script>
@@ -168,6 +175,7 @@
     {#if player.current}<Player playback={player.current} />{/if}
     <AudiobookPlayer />
     <NowPlaying />
+    {#if !music.expanded}<ShortcutsDialog />{/if}
     <MixBuilder />
   {/if}
   <NavProgress />

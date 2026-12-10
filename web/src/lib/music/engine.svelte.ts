@@ -32,7 +32,7 @@ import { equalPower, handover, type TransitionPlan } from "$music/fades";
 import { APPENDABLE, locate } from "$music/gapless";
 import { gainLabel, inAlbumOrder, level, needsLimiter, type Level } from "$music/leveling";
 import { playableUrl, prefetch, source, type Stream, type TrackFile, type Waveform } from "$lib/music/media.js";
-import { following, preceding } from "$music/order";
+import { following, preceding, sections } from "$music/order";
 import { Output, type Chain } from "$music/output";
 import { LocalQueue, ServerQueue, snapshotOf, type QueueBackend, type QueueSnapshot } from "$lib/music/queue.js";
 import { MseRun } from "$music/run";
@@ -761,6 +761,19 @@ export const setDj = (dj: GuestDj | null): void => void change((queue) => queue.
 export const removeItems = (ids: number[]): void => void change((queue) => queue.remove(ids));
 export const moveItem = (id: number, after: number | null): void => void change((queue) => queue.move(id, after));
 export const clearUpcoming = (): void => void change((queue) => queue.clearUpcoming());
+
+/** Drop what's left of the source after the current track, keeping what the listener put on next. */
+export function clearSource(): void {
+  const { next, rest } = sections(music.items, music.current?.itemId ?? null);
+  const unseen = (music.queue?.length ?? 0) > music.items.length;
+  void change(async (queue) => {
+    if (!next.length) return queue.clearUpcoming();
+    if (!unseen) return queue.remove(rest.map((item) => item.itemId));
+    // Past what's loaded only clearing reaches the end, so clear, then put back what was next.
+    await queue.clearUpcoming();
+    return queue.add({ works: next.flatMap((item) => (item.track?.id ? [item.track.id] : [])) }, "NEXT");
+  });
+}
 
 const REPEAT_CYCLE: Record<RepeatMode, RepeatMode> = { OFF: "ALL", ALL: "ONE", ONE: "OFF" };
 export function cycleRepeat(): void {

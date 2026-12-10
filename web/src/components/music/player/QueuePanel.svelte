@@ -14,16 +14,36 @@
   import Infinity from "phosphor-svelte/lib/Infinity";
   import UserSound from "phosphor-svelte/lib/UserSound";
   import X from "phosphor-svelte/lib/X";
+  import { goto } from "$app/navigation";
   import { timecode } from "$format";
   import { sections } from "$music/order";
-  import { music, moveItem, playItem, removeItems, setAutoplay, setDj } from "$lib/music/player.svelte.js";
+  import { clearSource, music, moveItem, playItem, removeItems, setAutoplay, setDj } from "$lib/music/player.svelte.js";
   import Chip from "$components/ui/Chip.svelte";
+  import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
-  import { motionMs } from "$lib/ui.svelte.js";
+  import VoiceButton from "$components/ui/VoiceButton.svelte";
+  import { saveQueueAsPlaylist } from "$lib/music/playlists.js";
+  import { attempt, motionMs, toast } from "$lib/ui.svelte.js";
   import EqGlyph from "$components/music/browse/EqGlyph.svelte";
   import Art from "./Art.svelte";
 
-  let { onclose } = $props();
+  /** `portal`: Now playing, so the save dialog shows over it. */
+  let { onclose, portal = undefined } = $props();
+
+  // ---- keeping the queue as a playlist --------------------------------------------
+  let saving = $state(false);
+  let naming = $state(false);
+  let name = $state("");
+  async function save(event) {
+    event.preventDefault();
+    if (!name.trim() || saving) return;
+    saving = true;
+    const id = await attempt(() => saveQueueAsPlaylist(name.trim()));
+    saving = false;
+    if (!id) return;
+    naming = false;
+    toast(`Saved as “${name.trim()}”`, "success", { label: "View", run: () => { music.expanded = false; goto(`/music/playlists/${id}`); } });
+  }
 
   const DJS = [
     { value: "", label: "No guest DJ", hint: "Only what you queued" },
@@ -129,7 +149,10 @@
 
 <div class="head">
   <h3>Queue</h3>
-  <button class="btn ghost sm" onclick={onclose}>Done</button>
+  <span class="head-actions">
+    {#if music.items.length && !music.remote}<button class="btn ghost sm" onclick={() => { name = music.queue?.title ?? ""; naming = true; }}>Save as playlist</button>{/if}
+    <button class="btn ghost sm" onclick={onclose}>Done</button>
+  </span>
 </div>
 
 <div class="body" bind:this={list}>
@@ -156,7 +179,7 @@
   {/if}
 
   {#if parts.rest.length}
-    <div class="section"><p class="label">From {music.queue?.title ?? "the queue"}</p><button class="btn ghost sm" onclick={() => removeItems(parts.rest.map((item) => item.itemId))}>Clear</button></div>
+    <div class="section"><p class="label">From {music.queue?.title ?? "the queue"}</p><button class="btn ghost sm" onclick={clearSource}>Clear</button></div>
     <ol class="list">{#each parts.rest as item (item.itemId)}<li animate:flip={{ duration: motionMs(280), easing: expoOut }} out:fade={{ duration: motionMs(160) }}>{@render row(item, true)}</li>{/each}</ol>
   {:else if !parts.next.length}
     <p class="empty">{music.queue?.autoplay || music.queue?.radio ? "Similar music follows when this ends." : "Nothing after this. Add tracks with Play next or Add to queue."}</p>
@@ -164,7 +187,17 @@
   {#if more}<p class="empty">and {more} more</p>{/if}
 </div>
 
+<Dialog bind:open={naming} title="Save as playlist" description="Everything in the queue, in this order." width={440} {portal}>
+  <form id="save-queue" onsubmit={save}><span class="with-voice"><input class="input wide" bind:value={name} aria-label="Name" placeholder="Playlist name" maxlength="120" required /><VoiceButton bind:value={name} label="Name" /></span></form>
+  {#snippet footer()}
+    <button class="btn ghost" type="button" onclick={() => (naming = false)}>Cancel</button>
+    <button class="btn primary" type="submit" form="save-queue" disabled={!name.trim() || saving}>{#if saving}<span class="spinner sm"></span>{/if}Save</button>
+  {/snippet}
+</Dialog>
+
 <style>
+  .head-actions { display: flex; gap: 4px; }
+  .wide { width: 100%; }
   .head { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 8px 16px; border-bottom: 1px solid var(--line); }
   h3 { font-size: 1rem; }
   .body { overflow-y: auto; padding: 8px 8px 16px; scrollbar-width: thin; }

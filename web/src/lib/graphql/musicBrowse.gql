@@ -126,6 +126,11 @@ mutation RenameMusicPlaylist($id: ID!, $title: String) {
   updatePlaylist(id: $id, title: $title) { id title }
 }
 
+# A playlist's entries, whole and in order: the page's own edit, or a queue saved as one.
+mutation SetMusicPlaylistItems($id: ID!, $items: [PlayTargetInput!]!) {
+  setPlaylistItems(id: $id, items: $items) { ...MusicPlaylistCard }
+}
+
 mutation DeleteMusicPlaylist($id: ID!) {
   deletePlaylist(id: $id) { id @Playlist_delete }
 }

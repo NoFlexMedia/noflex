@@ -76,6 +76,7 @@ export {
   removeItems,
   moveItem,
   clearUpcoming,
+  clearSource,
   stopMusic,
   applySettings,
   moveTo,

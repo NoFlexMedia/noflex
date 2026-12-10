@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { goto } from "$app/navigation";
+  import ArrowsDownUp from "phosphor-svelte/lib/ArrowsDownUp";
   import PencilSimple from "phosphor-svelte/lib/PencilSimple";
   import Play from "phosphor-svelte/lib/Play";
   import Playlist from "phosphor-svelte/lib/Playlist";
@@ -18,7 +19,9 @@
   import Dialog from "$components/ui/Dialog.svelte";
   import Cover from "$components/music/browse/Cover.svelte";
   import MusicCard from "$components/music/browse/MusicCard.svelte";
+  import PlaylistEditor from "$components/music/browse/PlaylistEditor.svelte";
   import SmartPlaylistEditor from "$components/music/browse/SmartPlaylistEditor.svelte";
+  import { setPlaylistWorks } from "$lib/music/playlists.js";
   import TrackList from "$components/music/browse/TrackList.svelte";
   import DownloadButton from "$components/music/offline/DownloadButton.svelte";
   import OfflinePage from "$components/music/offline/OfflinePage.svelte";
@@ -59,6 +62,27 @@
     if (!title.trim()) return;
     if (await attempt(() => request(new RenameMusicPlaylistStore(), { id: playlist.id, title: title.trim() }))) renaming = false;
   }
+  // Putting it in order: every entry is read first, since the order is saved whole.
+  let arranging = $state(false);
+  let reading = $state(false);
+  let saving = $state(false);
+  async function arrange() {
+    reading = true;
+    const read = await attempt(async () => {
+      while ($store.pageInfo?.hasNextPage) await nextPage(store);
+      return true;
+    });
+    reading = false;
+    if (read) arranging = true;
+  }
+  async function saveOrder(ids) {
+    saving = true;
+    const done = await attempt(() => setPlaylistWorks(playlist.id, ids), "Playlist saved");
+    if (done !== null) await refetch(store);
+    saving = false;
+    if (done !== null) arranging = false;
+  }
+
   async function remove() {
     if (!(await confirmAction({ title: `Delete “${playlist.title}”?`, message: "The playlist goes; its music stays in the library.", confirmLabel: "Delete", danger: true }))) return;
     if (await attempt(() => request(new DeleteMusicPlaylistStore(), { id: playlist.id }), "Playlist deleted")) goto("/music/playlists");
@@ -92,7 +116,8 @@
         <button class="btn" disabled={!works.length || busy} onclick={() => play({ shuffle: true })}><Shuffle size={18} />Shuffle</button>
         <DownloadButton playlist={{ id: playlist.id, title: playlist.title, smart: playlist.smart }} />
         {#if mine}
-          {#if playlist.smart}<button class="btn ghost" onclick={() => (editing = true)}><Sliders size={18} />Edit rules</button>{/if}
+          {#if playlist.smart}<button class="btn ghost" onclick={() => (editing = true)}><Sliders size={18} />Edit rules</button>
+          {:else if works.length}<button class="btn ghost" onclick={arrange} disabled={arranging || reading} aria-pressed={arranging}>{#if reading}<span class="spinner sm"></span>{:else}<ArrowsDownUp size={18} />{/if}Edit list</button>{/if}
           <button class="icon-btn" aria-label="Rename" title="Rename" onclick={() => { title = playlist.title; renaming = true; }}><PencilSimple size={19} /></button>
           <button class="icon-btn" aria-label="Delete playlist" title="Delete playlist" onclick={remove}><Trash size={19} /></button>
         {/if}
@@ -104,6 +129,8 @@
     <State icon={playlist.smart ? Sparkle : Playlist} title={playlist.smart ? "Nothing matches yet" : "Nothing in it yet"} message={playlist.smart ? "Loosen a rule, or let the library grow: it’s found afresh each time." : "Add tracks, albums and artists to it from their menus."}>
       {#if playlist.smart && mine}<button class="btn sm" onclick={() => (editing = true)}>Edit rules</button>{/if}
     </State>
+  {:else if arranging}
+    <PlaylistEditor {works} {saving} onsave={saveOrder} oncancel={() => (arranging = false)} />
   {:else}
     {#if tracks.length}<TrackList {tracks} art onplay={(track) => play({ startWorkId: track.id })} label="Tracks in {playlist.title}" />{/if}
     {#if others.length}

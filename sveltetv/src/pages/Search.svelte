@@ -4,7 +4,8 @@
   import { Column, hasFocus, Row, View, type ElementNode } from "svelte-tv-native";
   import { useNavigate, type RouteProps } from "svelte-tv-native/primitives/router";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
-  import { DISCOVER, DISCOVER_SEARCH, SEARCH } from "$lib/graphql/documents.js";
+  import { DISCOVER, DISCOVER_SEARCH, SEARCH, SEARCH_PLAYLISTS } from "$lib/graphql/documents.js";
+  import { playlistCard } from "$lib/music/playlists.js";
   import { cacheEpoch, request } from "$lib/graphql.svelte.js";
   import { canDictate } from "$lib/speech.svelte.js";
   import { discovery } from "$lib/requests.svelte.js";
@@ -74,6 +75,9 @@
   let filterControl: ElementNode | undefined;
   let outsideControl: ElementNode | undefined;
   let results = $state.raw<Work[]>([]);
+  /** The viewer's playlists and those shared with them whose names match, as cards. */
+  let playlistHits = $state.raw<Work[]>([]);
+  const playlistsWanted = $derived((!media || media.value === "music") && !libraryId && year == null);
   let meaning = $state.raw(new Set<string>());
   let outsideReply = $state.raw<{ scope: string; state: "loading" | "done" | "error"; items: DiscoverItem[] } | null>(null);
   const reply = $derived(canSearchOutside && outsideReply?.scope === scope ? outsideReply : null);
@@ -140,6 +144,7 @@
         if (!canSearchOutside && outsideControl && hasFocus(outsideControl)) focus(filterControl);
       });
       results = [];
+      playlistHits = [];
       meaning = new Set();
       error = "";
       outsideReply = null;
@@ -151,6 +156,12 @@
     // The scope also catches replies arriving before the next effect has cleaned up.
     const current = () => active && asked === scope && isAlive();
     const timer = setTimeout(async () => {
+      if (untrack(() => playlistsWanted)) {
+        request(SEARCH_PLAYLISTS, { text: value }, { isCurrent: current }).then(
+          (data) => { if (current()) playlistHits = data.searchPlaylists.map(playlistCard); },
+          () => { if (current()) playlistHits = []; },
+        );
+      }
       try {
         const data = await request(SEARCH, { text: value, mode: searchMode, kinds: [...kinds], filters: constraints }, { isCurrent: current });
         if (!current()) return;
@@ -297,10 +308,16 @@
   </view>
   <View id="search-results" x={(browsing ? 0 : RESULTS_X) - LIFT_X} y={BODY_Y - LIFT_Y} width={panelWidth + 2 * LIFT_X} height={BODY_HEIGHT + LIFT_Y}
     clipping forwardFocus={0} transition={richMotion() ? slide : undefined}
-    ref={(node) => { panel = node; }} skipFocus={!results.length && !outside.length && !error}
-    onFocusChanged={(has) => { browsing = has && results.length + outside.length > 0; }}
+    ref={(node) => { panel = node; }} skipFocus={!results.length && !outside.length && !playlistHits.length && !error}
+    onFocusChanged={(has) => { browsing = has && results.length + outside.length + playlistHits.length > 0; }}
     onUp={() => (!results.length && outside.length > 0 && focus(outsideControl)) || focus(filterControl)} onLeft={() => { keyboard?.focus(true); return true; }}>
-    <Column x={LIFT_X} y={split ? LIFT_Y - SPLIT_RISE : LIFT_Y} width={panelWidth} height={contentHeight} scroll="none" gap={0}>
+    <Column x={LIFT_X} y={split ? LIFT_Y - SPLIT_RISE : LIFT_Y} width={panelWidth} height={contentHeight} scroll={playlistHits.length ? "auto" : "none"} gap={0}>
+      {#if playlistHits.length}
+        <View width={panelWidth} height={RAIL_HEADING + COMPACT_POSTER.total + SPLIT_GAP} forwardFocus={0}>
+          <WorkRail id="search-playlists" title="Playlists" works={playlistHits} compact width={panelWidth}
+            onOpen={(work) => navigate(`/playlists/${work.id.slice("playlist:".length)}`)} />
+        </View>
+      {/if}
       {#if split}
         <View width={panelWidth} height={libraryHeight} forwardFocus={0}>
           <WorkRail id="search-library" title="In your library" works={results} compact width={panelWidth}

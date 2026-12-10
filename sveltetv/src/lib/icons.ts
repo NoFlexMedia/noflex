@@ -32,6 +32,7 @@ import circleNotch from "@phosphor-icons/core/assets/bold/circle-notch-bold.svg?
 import clockCounterClockwise from "@phosphor-icons/core/assets/regular/clock-counter-clockwise.svg?vector";
 import closedCaptioning from "@phosphor-icons/core/assets/regular/closed-captioning.svg?vector";
 import compass from "@phosphor-icons/core/assets/regular/compass.svg?vector";
+import copy from "@phosphor-icons/core/assets/regular/copy.svg?vector";
 import desktop from "@phosphor-icons/core/assets/regular/desktop.svg?vector";
 import deviceMobile from "@phosphor-icons/core/assets/regular/device-mobile.svg?vector";
 import deviceTablet from "@phosphor-icons/core/assets/regular/device-tablet.svg?vector";
@@ -110,6 +111,7 @@ import seekForward30 from "../icons/seek-forward-30.svg?vector";
 import seekForward5 from "../icons/seek-forward-5.svg?vector";
 import shieldCheck from "@phosphor-icons/core/assets/regular/shield-check.svg?vector";
 import shuffle from "@phosphor-icons/core/assets/regular/shuffle.svg?vector";
+import shareNetwork from "@phosphor-icons/core/assets/regular/share-network.svg?vector";
 import signOut from "@phosphor-icons/core/assets/regular/sign-out.svg?vector";
 import skipBack from "@phosphor-icons/core/assets/fill/skip-back-fill.svg?vector";
 import skipForward from "@phosphor-icons/core/assets/fill/skip-forward-fill.svg?vector";
@@ -173,6 +175,7 @@ export const ICON_VECTORS = {
   "clock-counter-clockwise": clockCounterClockwise,
   "closed-captioning": closedCaptioning,
   compass,
+  copy,
   desktop,
   "device-mobile": deviceMobile,
   "device-tablet": deviceTablet,
@@ -251,6 +254,7 @@ export const ICON_VECTORS = {
   "seek-forward-5": seekForward5,
   "shield-check": shieldCheck,
   shuffle,
+  "share-network": shareNetwork,
   "sign-out": signOut,
   "skip-back": skipBack,
   "skip-forward": skipForward,

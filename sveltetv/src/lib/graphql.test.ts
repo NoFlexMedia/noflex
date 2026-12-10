@@ -111,6 +111,9 @@ describe("documents", () => {
       MusicTransition: CachePolicy.CacheOrNetwork,
       TrackLyrics: CachePolicy.CacheOrNetwork,
       HiddenTracks: CachePolicy.NetworkOnly,
+      MusicSharedPlaylists: CachePolicy.CacheAndNetwork,
+      SearchPlaylists: CachePolicy.NetworkOnly,
+      PlaylistShareContacts: CachePolicy.NetworkOnly,
     });
   });
 });

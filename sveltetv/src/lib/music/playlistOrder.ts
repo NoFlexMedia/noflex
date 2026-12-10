@@ -16,6 +16,26 @@ export function moveEntry<T extends { id: string }>(order: readonly T[], id: str
 }
 
 /**
+ * A single move made again on the playlist as it is now, after someone
+ * else's change was refused against it: `id` goes just after `after` (first
+ * without it, or where it was when `after` has gone). Null when `id` itself
+ * has gone, so there's nothing to move.
+ */
+export function redoMove(fresh: readonly Entry[], id: string, after: string | null): Entry[] | null {
+  const moved = fresh.find((entry) => entry.id === id);
+  if (!moved) return null;
+  const rest = fresh.filter((entry) => entry.id !== id);
+  if (after != null && !rest.some((entry) => entry.id === after)) return [...fresh];
+  const at = after == null ? 0 : rest.findIndex((entry) => entry.id === after) + 1;
+  return [...rest.slice(0, at), moved, ...rest.slice(at)];
+}
+
+/** A single removal made again on the playlist as it is now; null when it's gone already. */
+export function redoRemove(fresh: readonly Entry[], id: string): Entry[] | null {
+  return fresh.some((entry) => entry.id === id) ? fresh.filter((entry) => entry.id !== id) : null;
+}
+
+/**
  * The whole playlist with `ids` (the shown entries, in their new order) put
  * where they were among every entry: what's past the loaded pages keeps its
  * place after them, and an entry missing from `ids` is taken out.

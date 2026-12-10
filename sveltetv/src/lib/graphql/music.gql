@@ -97,19 +97,35 @@ query MusicArtistAlbums($id: ID!) @cache(policy: CacheAndNetwork) {
   }
 }
 
+# A playlist as a card draws it: its cover (a mosaic the server makes of its
+# albums' covers, null when none has one) and whose it is when it's shared.
+fragment MusicPlaylistCard on Playlist {
+  id
+  title
+  overview
+  smart
+  updatedAt
+  coverUrl
+  access
+  owner { id name }
+}
+
 query MusicPlaylists @cache(policy: CacheAndNetwork) {
   playlists(first: 100) {
-    edges {
-      node {
-        id
-        title
-        overview
-        smart
-        updatedAt
-        items(first: 4) { nodes { id work { id kind title images { kind url } } } }
-      }
-    }
+    edges { node { ...MusicPlaylistCard } }
   }
+}
+
+# Others' playlists shared with the viewer, after their own.
+query MusicSharedPlaylists @cache(policy: CacheAndNetwork) {
+  sharedPlaylists(first: 100) {
+    edges { node { ...MusicPlaylistCard } }
+  }
+}
+
+# Search's Playlists: the viewer's and those shared with them.
+query SearchPlaylists($text: String!) @cache(policy: NetworkOnly) {
+  searchPlaylists(text: $text, first: 12) { ...MusicPlaylistCard }
 }
 
 query MusicPlaylist($id: ID!, $after: String) @cache(policy: CacheAndNetwork) {
@@ -120,6 +136,11 @@ query MusicPlaylist($id: ID!, $after: String) @cache(policy: CacheAndNetwork) {
     overview
     smart
     smartRules
+    coverUrl
+    version
+    access
+    owner { id name }
+    shares { person { id name } canEdit }
     items(first: 100, after: $after) {
       nodes { id kind work { ...MusicTrackRow } }
       pageInfo { hasNextPage endCursor }
@@ -152,8 +173,29 @@ mutation DeleteMusicPlaylist($id: ID!) {
   deletePlaylist(id: $id) { id }
 }
 
-mutation SetPlaylistItems($id: ID!, $items: [PlayTargetInput!]!) {
-  setPlaylistItems(id: $id, items: $items) { id updatedAt }
+# Refused (CONFLICT) when someone else's change landed since the version passed was read.
+mutation SetPlaylistItems($id: ID!, $items: [PlayTargetInput!]!, $version: Int) {
+  setPlaylistItems(id: $id, items: $items, version: $version) { id updatedAt version }
+}
+
+# ---- sharing playlists --------------------------------------------------------------------
+
+# Whom to offer when sharing: people the viewer shares with or is shared by. The server never lists its accounts.
+query PlaylistShareContacts @cache(policy: NetworkOnly) {
+  playlistShareContacts { id name }
+}
+
+mutation SharePlaylist($id: ID!, $username: String, $userId: ID, $canEdit: Boolean!) {
+  sharePlaylist(id: $id, username: $username, userId: $userId, canEdit: $canEdit) { id shares { person { id name } canEdit } }
+}
+
+mutation UnsharePlaylist($id: ID!, $userId: ID!) {
+  unsharePlaylist(id: $id, userId: $userId) { person { id } }
+}
+
+# "Save a copy": a playlist of the viewer's own with what this one holds.
+mutation CopyPlaylist($id: ID!, $title: String) {
+  copyPlaylist(id: $id, title: $title) { id title }
 }
 
 mutation AddPlaylistItems($id: ID!, $items: [PlayTargetInput!]!) {

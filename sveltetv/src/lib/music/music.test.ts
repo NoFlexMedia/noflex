@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { exoTrim } from "./exoTrim.js";
 import { currentLine } from "./lyrics.js";
 import { parseSettings, DEFAULTS } from "./settings.svelte.js";
-import { moveEntry, reordered } from "./playlistOrder.js";
+import { moveEntry, redoMove, redoRemove, reordered } from "./playlistOrder.js";
 import { snapshotOf } from "./queue.js";
 import { scrubStep, waveformBars } from "./waveform.js";
 
@@ -99,5 +99,16 @@ describe("a playlist's order", () => {
     const all = ["a", "b", "c", "d", "e"].map(entry);
     expect(reordered(all, ["c", "a", "b"]).map((each) => each.id)).toEqual(["c", "a", "b", "d", "e"]);
     expect(reordered(all, ["a", "c"], ["b"]).map((each) => each.id)).toEqual(["a", "c", "d", "e"]);
+  });
+  it("makes a refused move or removal again on what someone else left", () => {
+    // Someone else added "x" and took "b" out since this TV read the list.
+    const fresh = ["a", "x", "c", "d"].map(entry);
+    const ids = (list: { id: string }[] | null) => list?.map((each) => each.id) ?? null;
+    expect(ids(redoMove(fresh, "d", "a"))).toEqual(["a", "d", "x", "c"]);
+    expect(ids(redoMove(fresh, "c", null))).toEqual(["c", "a", "x", "d"]);
+    expect(ids(redoMove(fresh, "d", "b"))).toEqual(["a", "x", "c", "d"]);
+    expect(redoMove(fresh, "b", "a")).toBeNull();
+    expect(ids(redoRemove(fresh, "c"))).toEqual(["a", "x", "d"]);
+    expect(redoRemove(fresh, "b")).toBeNull();
   });
 });

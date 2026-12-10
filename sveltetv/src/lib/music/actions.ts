@@ -6,13 +6,13 @@
 
 import { CachePolicy } from "houdini/runtime";
 import { showActions } from "$lib/actionSheet.svelte.js";
-import { MUSIC_PLAYLISTS, MUSIC_SIMILAR_TRACKS, SET_RATING, SET_TRACK_HIDDEN, WORK_CRUMB } from "$lib/graphql/documents.js";
+import { MUSIC_PLAYLISTS, MUSIC_SHARED_PLAYLISTS, MUSIC_SIMILAR_TRACKS, SET_RATING, SET_TRACK_HIDDEN, WORK_CRUMB } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.svelte.js";
 import { askText } from "$lib/textPrompt.svelte.js";
 import { toast } from "$lib/ui.svelte.js";
 import { setUserData } from "$lib/watch.svelte.js";
 import { enqueue, markHidden, playMusic, startRadio } from "./engine.svelte.js";
-import { addToPlaylist, createPlaylist } from "./playlists.js";
+import { addToPlaylist, createPlaylist, whose } from "./playlists.js";
 import type { MusicSource, RadioKind } from "./types.js";
 
 export interface MusicWork { id: string; kind: string; parentId?: string | null; musicTrack?: { artists?: readonly { role: string; artist: { id: string } }[] } | null }
@@ -102,11 +102,18 @@ export async function similarTracks(track: { id: string; title: string }): Promi
   });
 }
 
-/** "Add to playlist": one of the viewer's own (smart ones fill themselves), or a new one named here. */
+/**
+ * "Add to playlist": one of the viewer's own (smart ones fill themselves),
+ * one shared with them to edit, or a new one named here.
+ */
 export async function addToPlaylistMenu(work: { id: string; title: string }): Promise<void> {
-  let lists: { id: string; title: string; smart: boolean }[];
+  let lists: { id: string; title: string; smart: boolean; hint?: string }[];
   try {
-    lists = (await request(MUSIC_PLAYLISTS, {}, { policy: CachePolicy.NetworkOnly })).playlists.edges.map(({ node }) => node).filter((list) => !list.smart);
+    const [own, shared] = await Promise.all([request(MUSIC_PLAYLISTS, {}, { policy: CachePolicy.NetworkOnly }), request(MUSIC_SHARED_PLAYLISTS, {}, { policy: CachePolicy.NetworkOnly })]);
+    lists = [
+      ...own.playlists.edges.map(({ node }) => node),
+      ...shared.sharedPlaylists.edges.map(({ node }) => node).filter((list) => list.access === "EDIT").map((list) => ({ ...list, hint: whose(list) })),
+    ].filter((list) => !list.smart);
   } catch (cause) { said(cause); return; }
   const add = (id: string, title: string) => addToPlaylist(id, [work.id]).then(() => toast(`Added to “${title}”`, "success"), said);
   const named = () => askText({
@@ -116,7 +123,7 @@ export async function addToPlaylistMenu(work: { id: string; title: string }): Pr
   if (!lists.length) { named(); return; }
   showActions({
     title: "Add to playlist", subtitle: work.title,
-    choices: [{ value: "new", label: "New playlist…" }, ...lists.map((list) => ({ value: list.id, label: list.title }))],
+    choices: [{ value: "new", label: "New playlist…" }, ...lists.map((list) => ({ value: list.id, label: list.title, hint: list.hint }))],
     pick: (value) => {
       if (value === "new") setTimeout(named);
       else void add(value, lists.find((list) => list.id === value)?.title ?? "the playlist");

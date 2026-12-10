@@ -11,12 +11,12 @@
   import { useNavigate } from "svelte-tv-native/primitives/router";
   import { albumsFilter, BROWSE_FACETS, browseValues, radioChoicesFromFacets, recentAlbumIds, RELEASE_TYPES } from "$music/browse";
   import { showActions } from "$lib/actionSheet.svelte.js";
-  import { MUSIC_ALBUMS, MUSIC_ALBUMS_BY_ID, MUSIC_ARTISTS, MUSIC_BROWSE_FACETS, MUSIC_HOME, MUSIC_PLAYLISTS, MUSIC_RADIO_CHOICES, MUSIC_TRACK_SEARCH, MUSIC_TRACKS, MY_PLAY_QUEUES } from "$lib/graphql/documents.js";
+  import { MUSIC_ALBUMS, MUSIC_ALBUMS_BY_ID, MUSIC_ARTISTS, MUSIC_BROWSE_FACETS, MUSIC_HOME, MUSIC_PLAYLISTS, MUSIC_RADIO_CHOICES, MUSIC_SHARED_PLAYLISTS, MUSIC_TRACK_SEARCH, MUSIC_TRACKS, MY_PLAY_QUEUES } from "$lib/graphql/documents.js";
   import { createQuery, request } from "$lib/graphql.svelte.js";
   import { pickImage } from "$lib/images.js";
   import { loadQueue, music, playMusic, startRadio } from "$lib/music/engine.svelte.js";
   import { mix, openMix } from "$lib/music/mix.svelte.js";
-  import { createPlaylist } from "$lib/music/playlists.js";
+  import { createPlaylist, playlistCard } from "$lib/music/playlists.js";
   import { askText } from "$lib/textPrompt.svelte.js";
   import type { RadioKind } from "$lib/music/types.js";
   import type { Work } from "$lib/types.js";
@@ -194,8 +194,9 @@
   // ---- the other tabs -------------------------------------------------------------------
 
   const playlists = createQuery(MUSIC_PLAYLISTS, () => (view === "playlists" ? {} as never : null));
-  const playlistCards = $derived((playlists.data()?.playlists.edges ?? []).map(({ node }) => card(`playlist:${node.id}`, "PLAYLIST", node.title,
-    node.items.nodes.find((item) => item.work?.images.length)?.work?.images as Work["images"] | undefined, node.smart ? "Smart playlist" : node.overview ?? "")));
+  const shared = createQuery(MUSIC_SHARED_PLAYLISTS, () => (view === "playlists" ? {} as never : null));
+  // The viewer's own, then those shared with them, each saying whose.
+  const playlistCards = $derived([...(playlists.data()?.playlists.edges ?? []), ...(shared.data()?.sharedPlaylists.edges ?? [])].map(({ node }) => playlistCard(node)));
 
   /** A new, empty playlist, named on the remote, opened to fill from the menus. */
   function newPlaylist() {
@@ -311,7 +312,7 @@
             {/if}
           {:else if playlists.error()}
             <CatalogState error title="Playlists are out of reach" detail={playlists.error()} action={playlists.refetch} />
-          {:else if !playlists.data()}
+          {:else if !playlists.data() || (!shared.data() && !shared.error())}
             <CatalogSkeleton columns={5} width={300} height={300} />
           {:else if !playlistCards.length}
             <CatalogState icon="playlist" title="No playlists yet" detail="Make one with New playlist above, or add to one from any track’s menu." />

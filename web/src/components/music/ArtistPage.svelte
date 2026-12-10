@@ -15,6 +15,7 @@
   import MusicCard from "./browse/MusicCard.svelte";
   import MusicRail from "./browse/MusicRail.svelte";
   import TrackList from "./browse/TrackList.svelte";
+  import About from "./About.svelte";
   import DownloadButton from "./offline/DownloadButton.svelte";
   import TrackSkeleton from "$components/music/browse/TrackSkeleton.svelte";
 
@@ -69,6 +70,8 @@
       </div>
     </div>
   </header>
+
+  {#if work.overview}<About text={work.overview} label="About {work.title}" />{/if}
 
   {#if failure($store) && !data}
     <State kind="error" title="This artist’s music didn’t load" message={failure($store)} action={() => refetch(store)} compact />

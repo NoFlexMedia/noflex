@@ -17,6 +17,7 @@
   import Cover from "./browse/Cover.svelte";
   import MusicRail from "./browse/MusicRail.svelte";
   import TrackList from "./browse/TrackList.svelte";
+  import About from "./About.svelte";
   import DownloadButton from "./offline/DownloadButton.svelte";
   import TrackSkeleton from "$components/music/browse/TrackSkeleton.svelte";
 
@@ -94,6 +95,8 @@
     </div>
   </header>
 
+  {#if work.overview}<div class="about"><About text={work.overview} label="About {work.title}" /></div>{/if}
+
   {#if failure($trackStore) && !tracks.length}
     <State kind="error" title="The tracks didn’t load" message={failure($trackStore)} action={() => refetch(trackStore)} compact />
   {:else if !tracksLoaded}
@@ -123,6 +126,7 @@
   .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
   .release { margin-top: 18px; padding: 0 12px; color: var(--text-3); font-size: 0.84rem; }
   .more { margin-top: 44px; }
+  .about { margin: -8px 0 28px; }
   @media (max-width: 599px) {
     .head { justify-content: center; text-align: center; }
     .info { justify-items: center; }

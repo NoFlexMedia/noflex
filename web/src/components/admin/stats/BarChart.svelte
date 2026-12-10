@@ -12,7 +12,6 @@
   const count = (n) => `${n} ${n === 1 ? noun : `${noun}s`}`;
 
   const value = (point) => (metric === "plays" ? point.plays : point.watchedMs / 3_600_000);
-  const show = (v) => (metric === "plays" ? `${compact(v)}` : `${v < 10 && v > 0 ? v.toFixed(1) : compact(Math.round(v))}`);
 
   // Ticks on clean steps so the axis reads at a glance.
   let ticks = $derived.by(() => {
@@ -25,6 +24,10 @@
     return [0, 1, 2, 3, 4].map((n) => n * clean);
   });
   let top = $derived(ticks.at(-1) || 1);
+  // Hours take as few decimals as keep every tick distinct: a few minutes of
+  // listening steps 0.025 h, which one decimal draws as 0.0, 0.0, 0.1, 0.1.
+  let decimals = $derived([0, 1, 2, 3].find((d) => new Set(ticks.map((t) => t.toFixed(d))).size === ticks.length) ?? 3);
+  const show = (v) => (metric === "plays" || (decimals === 0 && v >= 10) ? `${compact(Math.round(v))}` : v.toFixed(decimals));
   // Thin x labels so they never collide: at most ~8 across, and one per
   // 56px or so, as "Nov 29" needs on a phone.
   let axisWidth = $state(0);

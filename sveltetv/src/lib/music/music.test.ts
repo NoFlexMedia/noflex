@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { exoTrim } from "./exoTrim.js";
 import { currentLine } from "./lyrics.js";
 import { parseSettings, DEFAULTS } from "./settings.svelte.js";
+import { moveEntry, reordered } from "./playlistOrder.js";
 import { snapshotOf } from "./queue.js";
 import { scrubStep, waveformBars } from "./waveform.js";
 
@@ -83,5 +84,20 @@ describe("the seek bar's waveform", () => {
   });
   it("scrubs further the longer a key is held", () => {
     expect([0, 5, 6, 15, 16, 40].map(scrubStep)).toEqual([5_000, 5_000, 10_000, 10_000, 20_000, 20_000]);
+  });
+});
+
+describe("a playlist's order", () => {
+  const entry = (id: string) => ({ id, kind: "WORK" as const });
+  it("carries a row one place, and no further than either end", () => {
+    const order = ["a", "b", "c"].map(entry);
+    expect(moveEntry(order, "a", 1).map((each) => each.id)).toEqual(["b", "a", "c"]);
+    expect(moveEntry(order, "a", -1).map((each) => each.id)).toEqual(["a", "b", "c"]);
+    expect(moveEntry(order, "c", 1).map((each) => each.id)).toEqual(["a", "b", "c"]);
+  });
+  it("sends every entry back: what's shown in its new order, the rest after it, a removed one gone", () => {
+    const all = ["a", "b", "c", "d", "e"].map(entry);
+    expect(reordered(all, ["c", "a", "b"]).map((each) => each.id)).toEqual(["c", "a", "b", "d", "e"]);
+    expect(reordered(all, ["a", "c"], ["b"]).map((each) => each.id)).toEqual(["a", "c", "d", "e"]);
   });
 });

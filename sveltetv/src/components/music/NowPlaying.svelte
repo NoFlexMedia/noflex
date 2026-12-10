@@ -4,10 +4,19 @@
   import { isElementNode, View } from "svelte-tv-native";
   import { FocusScope, Row } from "svelte-tv-native/primitives";
   import { timecode } from "$format";
+  import { countdownLabel } from "$listening";
+  import { MUSIC_SLEEP_MINUTES, sleepChoiceLabel } from "$music/sleep";
+  import { MUSIC_CONNECT_DEVICES } from "$lib/graphql/documents.js";
+  import { request } from "$lib/graphql.svelte.js";
+  import { similarTracks } from "$lib/music/actions.js";
+  import { saveQueueAsPlaylist } from "$lib/music/playlists.js";
+  import { thisDeviceId } from "$lib/session.svelte.js";
+  import { askText } from "$lib/textPrompt.svelte.js";
+  import { toast } from "$lib/ui.svelte.js";
   import { showActions } from "$lib/actionSheet.svelte.js";
   import { host } from "$lib/host.js";
   import { sized } from "$lib/images.js";
-  import { albumTitleOf, coverOf, cycleRepeat, music, next, previous, seek, setAutoplay, setDj, setShuffle, stopMusic, toggle } from "$lib/music/engine.svelte.js";
+  import { albumTitleOf, coverOf, cycleRepeat, music, next, previous, seek, sendQueueTo, setAutoplay, setDj, setShuffle, setSleep, stopMusic, toggle } from "$lib/music/engine.svelte.js";
   import { GUEST_DJS } from "$lib/music/types.js";
   import { setFavorite } from "$lib/actions.svelte.js";
   import { userDataOf } from "$lib/watch.svelte.js";
@@ -25,8 +34,11 @@
    * Now playing, ten feet away (DESIGN.md Music): the art large over its
    * blurred copy, title, artist and album, the progress with elapsed and
    * remaining time, and shuffle, previous, play, next and repeat, play the
-   * largest. Lyrics and the queue open in a pane beside the art. Autoplay and
-   * the guest DJ sit with them, and the output line says what's really playing.
+   * largest. Lyrics and the queue open in a pane beside the art. Autoplay,
+   * the guest DJ and the sleep timer sit with them (what's left of a timer
+   * beside the status), and the output line says what's really playing. More
+   * holds the track's menu, similar tracks, keeping the queue as a playlist and
+   * sending it to another device.
    *
    * Left alone while playing, the controls fade; after a minute the art and
    * words dim and drift slowly about the screen, so nothing stays lit in one
@@ -54,7 +66,6 @@
   const BAR_Y = $derived(wide ? 600 : INFO_Y + 190);
   const ROW_Y = $derived(wide ? 760 : INFO_Y + 360);
 
-  const status = $derived(music.waiting ? "LOADING…" : music.playing ? "NOW PLAYING" : "PAUSED");
   const djLabel = $derived(GUEST_DJS.find((dj) => dj.value === music.queue?.dj)?.label);
 
   // ---- idle: controls fade, then the screen drifts and dims ------------------------
@@ -63,6 +74,8 @@
   const DRIFT_MS = 24_000;
   let quietSince = $state(Date.now());
   let now = $state(Date.now());
+  const sleepLeft = $derived(music.sleep ? (music.sleep.kind === "minutes" ? countdownLabel(music.sleep.endsAt - now) : "end of track") : "");
+  const status = $derived([music.waiting ? "LOADING…" : music.playing ? "NOW PLAYING" : "PAUSED", sleepLeft ? `SLEEP ${sleepLeft.toUpperCase()}` : ""].filter(Boolean).join("  ·  "));
   const clock = setInterval(() => { now = Date.now(); }, 1000);
   const controlsHidden = $derived(music.playing && now - quietSince > CONTROLS_IDLE_MS);
   const drifting = $derived(music.playing && now - quietSince > DRIFT_IDLE_MS);
@@ -107,6 +120,55 @@
       choices: [{ value: "off", label: "Off", on: !current }, ...GUEST_DJS.map((dj) => ({ value: dj.value, label: dj.label, hint: dj.detail, on: dj.value === current }))],
       pick: (value) => setDj(value === "off" ? null : value as never),
     });
+  }
+
+  function sleepMenu() {
+    const current = music.sleep;
+    const value = !current ? "off" : current.kind === "track" ? "track" : String(current.minutes);
+    showActions({
+      title: "Sleep timer", subtitle: current ? `Pauses in ${sleepLeft}, fading out over the last few seconds` : "Fades the music out, then pauses it",
+      value,
+      choices: [
+        { value: "off", label: "Off", on: !current },
+        ...MUSIC_SLEEP_MINUTES.map((minutes) => ({ value: String(minutes), label: sleepChoiceLabel(minutes), on: value === String(minutes) })),
+        { value: "track", label: "End of track", on: value === "track" },
+      ],
+      pick: (picked) => setSleep(picked === "off" ? null : picked === "track" ? "track" : { minutes: Number(picked) }),
+    });
+  }
+
+  const said = (cause: unknown) => toast(cause instanceof Error ? cause.message : String(cause), "error");
+  function saveQueue() {
+    askText({ title: "Save queue as playlist", detail: "Everything in the queue, in its order.", placeholder: "Playlist name", value: music.queue?.title ?? "", done: (title) => {
+      void saveQueueAsPlaylist(title).then(() => toast(`Saved as “${title}”`, "success"), said);
+    } });
+  }
+  async function playOn() {
+    let devices: { id: string; name: string; client: string | null }[];
+    try {
+      const self = thisDeviceId();
+      devices = (await request(MUSIC_CONNECT_DEVICES)).connectDevices.filter((item) => item.online && item.device.id !== self).map((item) => item.device);
+    } catch (cause) { said(cause); return; }
+    if (!devices.length) { toast("None of your other devices are open to play on right now."); return; }
+    showActions({ title: "Play on", subtitle: "The queue carries on there from here, and stops on this TV",
+      choices: devices.map((device) => ({ value: device.id, label: device.name, hint: device.client ?? undefined })),
+      pick: (id) => void sendQueueTo(id).then((sent) => { if (sent) toast(`Playing on ${devices.find((device) => device.id === id)?.name ?? "your device"}`, "success"); }) });
+  }
+  function moreMenu() {
+    const target = track;
+    if (!target) return;
+    showActions({ title: target.title, subtitle: target.musicTrack?.artistCredit ?? "", choices: [
+      { value: "track", label: "Track options", more: true },
+      { value: "similar", label: "Similar tracks", more: true },
+      { value: "save", label: "Save queue as playlist" },
+      { value: "device", label: "Play on another device", more: true },
+    ], pick: (value) => {
+      if (value === "track") setTimeout(() => openWorkMenu(target as never));
+      else if (value === "similar") void similarTracks(target);
+      // The action sheet hands focus back first, so the keyboard can hand it back to the same place.
+      else if (value === "save") setTimeout(saveQueue);
+      else void playOn();
+    } });
   }
 
   // The heart: favorite the playing track from here, as the menu does; filling it pops.
@@ -197,7 +259,8 @@
       <TransportButton id="music-dj" icon="vinyl-record" label={djLabel ? `DJ: ${djLabel}` : "Guest DJ"} announce="Guest DJ" on={!!djLabel} onPress={djMenu} />
       <TransportButton id="music-heart" icon={loved ? "heart-fill" : "heart"} label={loved ? "Favorite" : "Add to favorites"} announce="Favorite"
         on={loved} pop={hearts} onPress={love} />
-      <TransportButton id="music-more" icon="dots-three" label="More" onPress={() => { if (track) openWorkMenu(track as never); }} />
+      <TransportButton id="music-sleep" icon="moon" label={sleepLeft ? `Sleep: ${sleepLeft}` : "Sleep timer"} announce="Sleep timer" on={!!music.sleep} onPress={sleepMenu} />
+      <TransportButton id="music-more" icon="dots-three" label="More" onPress={moreMenu} />
     </Row>
   </View>
   {#if pane}

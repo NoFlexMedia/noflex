@@ -1,21 +1,23 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script module lang="ts">
   // Where Music was left, so Back from an album returns to the same tab and order.
-  const kept = new Map<string, { view: View; sort: string }>();
-  type View = "home" | "artists" | "albums" | "tracks" | "playlists";
+  const kept = new Map<string, { view: View; sort: string; type: string }>();
+  type View = "home" | "artists" | "albums" | "tracks" | "browse" | "playlists";
 </script>
 
 <script lang="ts">
   import { untrack } from "svelte";
   import { Column, Row } from "svelte-tv-native";
   import { useNavigate } from "svelte-tv-native/primitives/router";
-  import { radioChoicesFromFacets, recentAlbumIds } from "$music/browse";
+  import { albumsFilter, BROWSE_FACETS, browseValues, radioChoicesFromFacets, recentAlbumIds, RELEASE_TYPES } from "$music/browse";
   import { showActions } from "$lib/actionSheet.svelte.js";
-  import { MUSIC_ALBUMS, MUSIC_ALBUMS_BY_ID, MUSIC_ARTISTS, MUSIC_HOME, MUSIC_PLAYLISTS, MUSIC_RADIO_CHOICES, MUSIC_TRACK_SEARCH, MUSIC_TRACKS, MY_PLAY_QUEUES } from "$lib/graphql/documents.js";
+  import { MUSIC_ALBUMS, MUSIC_ALBUMS_BY_ID, MUSIC_ARTISTS, MUSIC_BROWSE_FACETS, MUSIC_HOME, MUSIC_PLAYLISTS, MUSIC_RADIO_CHOICES, MUSIC_TRACK_SEARCH, MUSIC_TRACKS, MY_PLAY_QUEUES } from "$lib/graphql/documents.js";
   import { createQuery, request } from "$lib/graphql.svelte.js";
   import { pickImage } from "$lib/images.js";
   import { loadQueue, music, playMusic, startRadio } from "$lib/music/engine.svelte.js";
   import { mix, openMix } from "$lib/music/mix.svelte.js";
+  import { createPlaylist } from "$lib/music/playlists.js";
+  import { askText } from "$lib/textPrompt.svelte.js";
   import type { RadioKind } from "$lib/music/types.js";
   import type { Work } from "$lib/types.js";
   import { toast } from "$lib/ui.svelte.js";
@@ -25,6 +27,7 @@
   import HeroRails, { type HeroRail } from "$components/HeroRails.svelte";
   import KeyboardSheet from "$components/keyboard/KeyboardSheet.svelte";
   import Sheet from "$components/Sheet.svelte";
+  import SmartPlaylistEditor from "$components/music/SmartPlaylistEditor.svelte";
   import CatalogSkeleton from "../CatalogSkeleton.svelte";
   import TrackShelf from "./TrackShelf.svelte";
   import { color, PAGE_WIDTH, PAGE_X, SCREEN, type, weight } from "$theme";
@@ -41,13 +44,18 @@
   let view = $state<View>(saved?.view ?? "home");
   let sort = $state(saved?.sort ?? "TITLE_ASC");
   let sorting = $state(false);
-  $effect(() => { kept.set(historyKey, { view, sort }); if (kept.size > 16) kept.delete(kept.keys().next().value!); });
+  /** The Albums tab's release type (`RELEASE_TYPES`' value, "" for all). */
+  let releaseType = $state(saved?.type ?? "");
+  let pickingType = $state(false);
+  let makingSmart = $state(false);
+  $effect(() => { kept.set(historyKey, { view, sort, type: releaseType }); if (kept.size > 16) kept.delete(kept.keys().next().value!); });
 
   const TABS: { value: View; label: string; icon: string }[] = [
     { value: "home", label: "Home", icon: "house" },
     { value: "artists", label: "Artists", icon: "user" },
     { value: "albums", label: "Albums", icon: "disc" },
     { value: "tracks", label: "Tracks", icon: "music-notes" },
+    { value: "browse", label: "Browse", icon: "compass" },
     { value: "playlists", label: "Playlists", icon: "playlist" },
   ];
   const SORTS: Record<"artists" | "albums" | "tracks", { value: string; label: string }[]> = {
@@ -170,11 +178,25 @@
     });
   }
 
+  // ---- browse --------------------------------------------------------------------------
+
+  const facets = createQuery(MUSIC_BROWSE_FACETS, () => (view === "browse" ? {} as never : null));
+  const browsing = $derived(BROWSE_FACETS.map((facet) => ({ ...facet, values: browseValues(facets.data()?.workFacets ?? [], facet.key) })).filter((facet) => facet.values.length));
+  const BROWSE_ROW = 64;
+  const BROWSE_HEAD = 64;
+
   // ---- the other tabs -------------------------------------------------------------------
 
   const playlists = createQuery(MUSIC_PLAYLISTS, () => (view === "playlists" ? {} as never : null));
   const playlistCards = $derived((playlists.data()?.playlists.edges ?? []).map(({ node }) => card(`playlist:${node.id}`, "PLAYLIST", node.title,
     node.items.nodes.find((item) => item.work?.images.length)?.work?.images as Work["images"] | undefined, node.smart ? "Smart playlist" : node.overview ?? "")));
+
+  /** A new, empty playlist, named on the remote, opened to fill from the menus. */
+  function newPlaylist() {
+    askText({ title: "New playlist", detail: "Add to it from any track’s, album’s or artist’s menu.", placeholder: "Playlist name", done: (title) => {
+      void createPlaylist(title).then((id) => navigate(`/playlists/${id}`), (cause) => toast(cause instanceof Error ? cause.message : String(cause), "error"));
+    } });
+  }
 </script>
 
 {#snippet tabs(primary: View)}
@@ -187,6 +209,14 @@
     {/if}
     {#if sorts}
       <Button id="music-sort" label={`Sort: ${sortLabel}`} icon="funnel-simple" quiet onPress={() => { sorting = true; }} />
+    {/if}
+    {#if primary === "albums"}
+      <Button id="music-type" label={releaseType ? RELEASE_TYPES.find((item) => item.value === releaseType)?.label ?? "Type" : "All types"} icon="disc" quiet
+        onPress={() => { pickingType = true; }} />
+    {/if}
+    {#if primary === "playlists"}
+      <Button id="music-new-playlist" label="New playlist" icon="plus" quiet onPress={newPlaylist} />
+      <Button id="music-new-smart" label="New smart playlist" icon="sparkle" quiet onPress={() => { makingSmart = true; }} />
     {/if}
   </Row>
 {/snippet}
@@ -238,21 +268,46 @@
                 emptyTitle="No artists yet" emptyDetail="Artists show once a music library has been scanned." errorTitle="Artists are out of reach" />
             {/key}
           {:else if view === "albums"}
-            {#key `${historyKey}:albums:${sort}`}
-              <BrowseGrid historyKey={`${historyKey}:albums:${sort}`} square
-                loadPage={(after) => request(MUSIC_ALBUMS, { sort: sort as never, after }) as never}
-                emptyTitle="No albums yet" emptyDetail="Albums show once a music library has been scanned." errorTitle="Albums are out of reach" />
+            {#key `${historyKey}:albums:${sort}:${releaseType}`}
+              <BrowseGrid historyKey={`${historyKey}:albums:${sort}:${releaseType}`} square
+                loadPage={(after) => request(MUSIC_ALBUMS, { sort: sort as never, filter: albumsFilter(releaseType) as never, after }) as never}
+                emptyTitle={releaseType ? "None of these yet" : "No albums yet"} emptyDetail={releaseType ? "Try another release type." : "Albums show once a music library has been scanned."}
+                errorTitle="Albums are out of reach" />
             {/key}
           {:else if view === "tracks"}
             {#key `${historyKey}:tracks:${sort}`}
               <TrackShelf loadPage={(after) => request(MUSIC_TRACKS, { sort: sort as never, after })} />
             {/key}
+          {:else if view === "browse"}
+            {#if facets.error()}
+              <CatalogState error title="Browsing is out of reach" detail={facets.error()} action={facets.refetch} />
+            {:else if !facets.data()}
+              <CatalogSkeleton columns={5} width={300} height={64} />
+            {:else if !browsing.length}
+              <CatalogState icon="compass" title="Nothing to browse by yet" detail="Genres, moods, styles and decades show once albums carry them." />
+            {:else}
+              <Column id="music-browse" width={PAGE_WIDTH} height={SCREEN.height - 228} gap={28} scroll="auto">
+                {#each browsing as facet (facet.key)}
+                  <view width={PAGE_WIDTH} height={BROWSE_HEAD + BROWSE_ROW} forwardFocus={0}>
+                    <Row id={`music-browse-${facet.key}`} y={BROWSE_HEAD} width={PAGE_WIDTH - 28} height={BROWSE_ROW} gap={14} scroll="auto">
+                      {#each facet.values as choice (choice.value)}
+                        <Button id={`music-browse-${facet.key}-${choice.value}`} label={`${choice.label}  ·  ${choice.count}`}
+                          announce={`${choice.label}, ${choice.count} ${choice.count === 1 ? "album" : "albums"}`}
+                          onPress={() => navigate(`/music/browse/${facet.key}/${encodeURIComponent(choice.value)}`)} />
+                      {/each}
+                    </Row>
+                    <!-- After the row, so the wrapper's focus goes to the row. -->
+                    <text height={BROWSE_HEAD - 12} lineHeight={BROWSE_HEAD - 12} fontSize={type.lead} fontWeight={weight.semibold} skipFocus>{facet.title}</text>
+                  </view>
+                {/each}
+              </Column>
+            {/if}
           {:else if playlists.error()}
             <CatalogState error title="Playlists are out of reach" detail={playlists.error()} action={playlists.refetch} />
           {:else if !playlists.data()}
             <CatalogSkeleton columns={5} width={300} height={300} />
           {:else if !playlistCards.length}
-            <CatalogState icon="playlist" title="No playlists yet" detail="Make playlists in NoFlex on the web or your phone, and they show here." />
+            <CatalogState icon="playlist" title="No playlists yet" detail="Make one with New playlist above, or add to one from any track’s menu." />
           {:else}
             <BrowseGrid historyKey={`${historyKey}:playlists`} square onOpen={(work) => navigate(`/playlists/${work.id.slice("playlist:".length)}`)}
               loadPage={async () => ({ works: { nodes: playlistCards, pageInfo: { hasNextPage: false, endCursor: null } } }) as never}
@@ -264,6 +319,12 @@
   </view>
 {/if}
 
+{#if makingSmart}
+  <SmartPlaylistEditor onSaved={(id) => { makingSmart = false; navigate(`/playlists/${id}`); }} onDismiss={() => { makingSmart = false; }} />
+{/if}
+{#if pickingType}
+  <Sheet title="Release type" value={releaseType} choices={RELEASE_TYPES} onPick={(value) => { releaseType = value; pickingType = false; }} onDismiss={() => { pickingType = false; }} />
+{/if}
 {#if sorting && sorts}
   <Sheet title="Sort" value={sort} choices={sorts} onPick={(value) => { sort = value; sorting = false; }} onDismiss={() => { sorting = false; }} />
 {/if}

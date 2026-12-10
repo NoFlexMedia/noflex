@@ -37,7 +37,9 @@
   import BookSeries from "$pages/books/BookSeries.svelte";
   import LibraryPerson from "$pages/books/LibraryPerson.svelte";
   import Playlist from "$pages/music/Playlist.svelte";
+  import MusicBrowseValue from "$pages/music/BrowseValue.svelte";
   import ActionSheet from "$components/ActionSheet.svelte";
+  import TextPrompt from "$components/TextPrompt.svelte";
   import NotificationsSheet from "$components/NotificationsSheet.svelte";
   import ReportSheet from "$components/ReportSheet.svelte";
   import RequestSheet from "$components/discover/RequestSheet.svelte";
@@ -117,6 +119,7 @@
     { path: "book-series/:id", component: BookSeries },
     { path: "people/:id", component: LibraryPerson },
     { path: "playlists/:id", component: Playlist },
+    { path: "music/browse/:key/:value", component: MusicBrowseValue },
   ] }];
 
   startSetUpReceiver();
@@ -161,6 +164,7 @@
           {#if !player.current && !audiobook.current}
             <WorkMenu navigate={router.navigate} />
             <ActionSheet />
+            <TextPrompt />
             {#if requestDialog.item}
               {#key requestDialog.item}
                 <RequestSheet item={requestDialog.item} seasons={requestDialog.seasons} />

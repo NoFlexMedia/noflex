@@ -5,11 +5,14 @@
 // Rate), so cards, rows and Now playing act the same.
 
 import { CachePolicy } from "houdini/runtime";
-import { SET_RATING, WORK_CRUMB } from "$lib/graphql/documents.js";
+import { showActions } from "$lib/actionSheet.svelte.js";
+import { MUSIC_PLAYLISTS, MUSIC_SIMILAR_TRACKS, SET_RATING, WORK_CRUMB } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.svelte.js";
+import { askText } from "$lib/textPrompt.svelte.js";
 import { toast } from "$lib/ui.svelte.js";
 import { setUserData } from "$lib/watch.svelte.js";
 import { enqueue, playMusic, startRadio } from "./engine.svelte.js";
+import { addToPlaylist, createPlaylist } from "./playlists.js";
 import type { MusicSource, RadioKind } from "./types.js";
 
 export interface MusicWork { id: string; kind: string; parentId?: string | null; musicTrack?: { artists?: readonly { role: string; artist: { id: string } }[] } | null }
@@ -57,4 +60,48 @@ export async function rate(id: string, stars: number | null): Promise<void> {
   } catch (cause) {
     toast(cause instanceof Error ? cause.message : String(cause), "error");
   }
+}
+
+/** Errors as a toast says them. */
+const said = (cause: unknown): void => toast(cause instanceof Error ? cause.message : String(cause), "error");
+
+/**
+ * Tracks that sound like `track`, in a sheet: picking one plays them all from
+ * it. The list is the server's (`Work.similar`), so it's empty until the
+ * library has been listened to.
+ */
+export async function similarTracks(track: { id: string; title: string }): Promise<void> {
+  let found: { id: string; title: string; musicTrack?: { artistCredit?: string | null } | null }[];
+  try {
+    found = (await request(MUSIC_SIMILAR_TRACKS, { id: track.id })).work?.similar ?? [];
+  } catch (cause) { said(cause); return; }
+  if (!found.length) { toast("Nothing in the library sounds like this yet."); return; }
+  const ids = found.map((each) => each.id);
+  showActions({
+    title: "Similar tracks", subtitle: `Like “${track.title}”`,
+    choices: found.map((each) => ({ value: each.id, label: each.title, hint: each.musicTrack?.artistCredit ?? "" })),
+    pick: (id) => void playMusic({ works: ids }, { startWorkId: id, key: id }),
+  });
+}
+
+/** "Add to playlist": one of the viewer's own (smart ones fill themselves), or a new one named here. */
+export async function addToPlaylistMenu(work: { id: string; title: string }): Promise<void> {
+  let lists: { id: string; title: string; smart: boolean }[];
+  try {
+    lists = (await request(MUSIC_PLAYLISTS, {}, { policy: CachePolicy.NetworkOnly })).playlists.edges.map(({ node }) => node).filter((list) => !list.smart);
+  } catch (cause) { said(cause); return; }
+  const add = (id: string, title: string) => addToPlaylist(id, [work.id]).then(() => toast(`Added to “${title}”`, "success"), said);
+  const named = () => askText({
+    title: "New playlist", detail: `With “${work.title}” in it`, placeholder: "Playlist name",
+    done: (title) => void createPlaylist(title).then((id) => add(id, title), said),
+  });
+  if (!lists.length) { named(); return; }
+  showActions({
+    title: "Add to playlist", subtitle: work.title,
+    choices: [{ value: "new", label: "New playlist…" }, ...lists.map((list) => ({ value: list.id, label: list.title }))],
+    pick: (value) => {
+      if (value === "new") setTimeout(named);
+      else void add(value, lists.find((list) => list.id === value)?.title ?? "the playlist");
+    },
+  });
 }

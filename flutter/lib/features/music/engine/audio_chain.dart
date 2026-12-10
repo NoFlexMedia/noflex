@@ -357,6 +357,78 @@ List<List<String>> fadeOutCommands(double startSec, double lengthSec) => [
   ['af-command', 'fade', 'd', secs(lengthSec), 'afade@out'],
 ];
 
+/// The `af-command` that moves a chain's fade-in to start at [startSec], in
+/// file time.
+List<List<String>> fadeInCommands(double startSec) => [
+  ['af-command', 'fade', 'st', secs(startSec), 'afade@in'],
+];
+
+/// One file's fade-out, moved into place with `af-command`, and when it has
+/// to be sent again.
+///
+/// mpv builds a file's filters only once it has opened it, and refuses a
+/// command for a filter that isn't there yet (media_kit only logs that), so
+/// a fade moved as the file loads, as the next track's plan usually is, would
+/// be lost and the track would end under the next one at full volume. A file
+/// reports a position only once its filters exist, so a fade moved before
+/// then is sent again at the first one. A seek rebuilds the filters from the
+/// chain's string, parking the fade again, so it's sent after each too.
+class LiveFadeOut {
+  ({double startSec, double lengthSec})? _fade;
+
+  /// The file has reported a position since it opened.
+  var _built = false;
+
+  /// [_fade] has been sent while the filters existed.
+  var _sent = false;
+
+  ({double startSec, double lengthSec})? get fade => _fade;
+
+  List<List<String>> get _commands {
+    final fade = _fade;
+    return fade == null
+        ? const []
+        : fadeOutCommands(fade.startSec, fade.lengthSec);
+  }
+
+  /// Moves the fade to [startSec] for [lengthSec]: the commands to send now.
+  List<List<String>> move(double startSec, double lengthSec) {
+    _fade = (startSec: startSec, lengthSec: lengthSec);
+    _sent = _built;
+    return _commands;
+  }
+
+  /// Parks the fade past the end again: the commands to send now.
+  List<List<String>> park() {
+    _fade = null;
+    return fadeOutCommands(fadeParkedSec, 1);
+  }
+
+  /// The file reported a position, so its filters exist: what's still to be
+  /// sent.
+  List<List<String>> positioned() {
+    _built = true;
+    if (_sent) return const [];
+    _sent = true;
+    return _commands;
+  }
+
+  /// A seek put the filters back as written: what has to be sent again.
+  List<List<String>> seeked() => _built ? _commands : const [];
+}
+
+/// How far short of `start=` a file may open and still count as there.
+const startToleranceSec = 0.25;
+
+/// How far short of [askedSec] a file opened at [atSec], in seconds, or null
+/// when it's where it was asked to be. mpv can't seek in a stream it can't
+/// range over, as a session still encoding is, and plays one from its top,
+/// ignoring `start=`.
+double? startShortfallSec({required double askedSec, required double atSec}) {
+  final short = askedSec - atSec;
+  return short > startToleranceSec ? short : null;
+}
+
 /// Where a track's real audio lies in its file, for mpv's `start` and `end`.
 ///
 /// mpv trims FLAC, Ogg (Opus pre-skip and end trim), MP3's LAME header and

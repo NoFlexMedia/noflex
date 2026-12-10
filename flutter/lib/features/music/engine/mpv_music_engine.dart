@@ -34,8 +34,9 @@ class MpvMusicEngine implements MusicEngine {
   var _config = const OutputConfig();
   double _volume = 1;
 
-  /// The sweet fade waiting for the outgoing track to reach its start.
-  ({EngineTrack track, CrossfadeJoin join})? _armed;
+  /// The sweet fade waiting for the outgoing track to reach its start, and
+  /// how much earlier than planned the incoming track has to start.
+  ({EngineTrack track, CrossfadeJoin join, int leadMs})? _armed;
 
   /// While fading: the deck going out, and where its track stops.
   _Deck? _outgoing;
@@ -149,7 +150,7 @@ class MpvMusicEngine implements MusicEngine {
           minFadeSec,
         ),
       );
-      _armed = (track: track, join: join);
+      _armed = (track: track, join: join, leadMs: 0);
       _check();
       return;
     }
@@ -212,13 +213,13 @@ class MpvMusicEngine implements MusicEngine {
   void _check() {
     final armed = _armed;
     if (armed == null || _outgoing != null) return;
-    final reached = _position.peek() >= armed.join.startAtMs;
+    final reached = _position.peek() >= armed.join.startAtMs - armed.leadMs;
     final ran = _now.eof;
     if (reached || ran) unawaited(_beginFade(armed));
   }
 
   Future<void> _beginFade(
-    ({EngineTrack track, CrossfadeJoin join}) armed,
+    ({EngineTrack track, CrossfadeJoin join, int leadMs}) armed,
   ) async {
     if (_armed != armed) return;
     _armed = null;
@@ -231,12 +232,34 @@ class MpvMusicEngine implements MusicEngine {
     batch(() {
       _fading.value = true;
       _currentKey.value = armed.track.key;
-      _position.value = armed.join.incomingStartMs;
+      _position.value = math.max(0, armed.join.incomingStartMs - armed.leadMs);
       _error.value = null;
     });
     await starting;
     // An outgoing track that already ran out has nothing left to fade.
     if (outgoing.eof) await _endFade();
+  }
+
+  /// [deck] opened [entry] at [atSec], in file time. One that opened short
+  /// of where it was asked to start can't be moved there, so the incoming
+  /// track of a sweet fade starts that much earlier: its fade-in keeps the
+  /// stretch before its planned start silent, and its sound lands where the
+  /// plan put it. Already sounding, it fades in from where it is rather than
+  /// waiting in silence.
+  void _opened(_Deck deck, _Entry entry, double atSec) {
+    final short = startShortfallSec(askedSec: entry.startSec, atSec: atSec);
+    if (short == null) return;
+    final armed = _armed;
+    if (deck == _other && armed != null && armed.track.key == entry.track.key) {
+      _armed = (
+        track: armed.track,
+        join: armed.join,
+        leadMs: (short * 1000).round(),
+      );
+      _check();
+    } else if (deck == _now && _outgoing != null && deck.current == entry) {
+      unawaited(deck.moveFadeIn(atSec));
+    }
   }
 
   Future<void> _endFade() async {
@@ -336,9 +359,11 @@ class _Entry {
   /// Where in the file it starts playing.
   final double startSec;
 
-  /// A fade-out moved into place with `af-command`, which a seek's filter
-  /// reset forgets: applied again after each.
-  ({double startSec, double lengthSec})? fadeOut;
+  /// Its fade-out, once the next track's plan is known.
+  final fade = LiveFadeOut();
+
+  /// It has reported where it opened.
+  var opened = false;
 }
 
 /// One libmpv player.
@@ -422,7 +447,10 @@ class _Deck {
     await configure(_engine._config);
     await setVolume(_engine._volume);
     await native.observeProperty('time-pos', (value) async {
-      timeSec = double.tryParse(value) ?? timeSec;
+      final at = double.tryParse(value);
+      if (at == null) return;
+      timeSec = at;
+      _positioned(at);
       _engine._changed(this);
     });
     await native.observeProperty('pause', (value) async {
@@ -442,6 +470,10 @@ class _Deck {
       timeSec = current?.startSec ?? 0;
       cacheSec = null;
       _engine._changed(this);
+      // A position read before this event was handled is this file's, and a
+      // paused file reports no other: it's read again rather than missed.
+      final entry = current;
+      if (entry != null) unawaited(_readPosition(entry));
     });
     await native.observeProperty('eof-reached', (value) async {
       eof = value == 'yes';
@@ -461,12 +493,10 @@ class _Deck {
     // on one stalls every event this player sends.
     await native.observeProperty('seeking', (value) async {
       if (value != 'no') return;
-      final fade = current?.fadeOut;
+      final fade = current?.fade.seeked() ?? const [];
       unawaited(() async {
         await applyEq(_engine._eq);
-        if (fade != null) {
-          await _commands(fadeOutCommands(fade.startSec, fade.lengthSec));
-        }
+        await _commands(fade);
       }());
     });
     for (final property in const [
@@ -493,6 +523,28 @@ class _Deck {
       if (message.isEmpty) return;
       _engine._error.value = message;
     });
+  }
+
+  /// The file playing reported [atSec]: its filters exist now, and it's
+  /// clear where it opened.
+  void _positioned(double atSec) {
+    final entry = current;
+    if (entry == null) return;
+    final pending = entry.fade.positioned();
+    if (pending.isNotEmpty) unawaited(_commands(pending));
+    if (!entry.opened) {
+      entry.opened = true;
+      _engine._opened(this, entry, atSec);
+    }
+  }
+
+  Future<void> _readPosition(_Entry entry) async {
+    final value = await _native.getProperty('time-pos');
+    final at = double.tryParse(value);
+    if (at == null || current != entry || entry.opened) return;
+    timeSec = at;
+    _positioned(at);
+    _engine._changed(this);
   }
 
   Future<void> configure(OutputConfig config) async {
@@ -622,15 +674,12 @@ class _Deck {
     _Entry entry, {
     required double startSec,
     required double lengthSec,
-  }) async {
-    entry.fadeOut = (startSec: startSec, lengthSec: lengthSec);
-    await _commands(fadeOutCommands(startSec, lengthSec));
-  }
+  }) => _commands(entry.fade.move(startSec, lengthSec));
 
-  Future<void> parkFade(_Entry entry) async {
-    entry.fadeOut = null;
-    await _commands(fadeOutCommands(fadeParkedSec, 1));
-  }
+  Future<void> parkFade(_Entry entry) => _commands(entry.fade.park());
+
+  Future<void> moveFadeIn(double startSec) =>
+      _commands(fadeInCommands(startSec));
 
   Future<void> applyEq(EqSettings eq) async {
     if (!eq.enabled) return;

@@ -225,4 +225,51 @@ void main() {
       expect(trim.endSec! * 44100, closeTo(1024 + 176400.5, 1e-6));
     });
   });
+
+  group('a sweet fade’s fade-out', () {
+    const out = [
+      ['af-command', 'fade', 'st', '200.0000', 'afade@out'],
+      ['af-command', 'fade', 'd', '6.0000', 'afade@out'],
+    ];
+
+    test('moved as the file loads, it is sent again once mpv has built '
+        'the filters, and only then', () {
+      final fade = LiveFadeOut();
+      // Sent at once, though mpv may refuse it: the filters aren't there.
+      expect(fade.move(200, 6), out);
+      expect(fade.positioned(), out);
+      expect(fade.positioned(), isEmpty);
+    });
+
+    test('moved once the file has played, it is sent once', () {
+      final fade = LiveFadeOut()..positioned();
+      expect(fade.move(200, 6), out);
+      expect(fade.positioned(), isEmpty);
+    });
+
+    test('a seek puts the filters back as written, so it follows each', () {
+      final fade = LiveFadeOut()..positioned();
+      fade.move(200, 6);
+      expect(fade.seeked(), out);
+      expect(fade.seeked(), out);
+    });
+
+    test('parked again, nothing is sent after', () {
+      final fade = LiveFadeOut()..move(200, 6);
+      expect(fade.park().first, contains(secs(fadeParkedSec)));
+      expect(fade.positioned(), isEmpty);
+      expect(fade.seeked(), isEmpty);
+    });
+  });
+
+  group('where a file opened', () {
+    test('at its start, or about it, is where it was asked to be', () {
+      expect(startShortfallSec(askedSec: 4, atSec: 3.999977), isNull);
+      expect(startShortfallSec(askedSec: 0, atSec: 0), isNull);
+    });
+
+    test('a stream mpv can’t seek in opens at its top, short by the start', () {
+      expect(startShortfallSec(askedSec: 4, atSec: 0), 4);
+    });
+  });
 }

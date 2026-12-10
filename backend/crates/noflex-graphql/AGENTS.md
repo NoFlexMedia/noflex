@@ -25,6 +25,12 @@ The canonical GraphQL schema and its resolvers, the only API clients use.
 - **`PhotoAsset.location` is a resolver, not a field**: its owner sees it, anyone else only where `photo_location_shown` says (`setPhotoAlbumShareLocation`, `setPartnerShareLocation`, `sharePhotoLibrary(shareLocation:)`), and the server strips it from the files they're served to match. `place`, places, the map and search read only the caller's own library. Keep any new field that says where a photo was taken behind the same check.
 - Photos are changed only by their owner: every organizing mutation passes the caller as `owner` and storage drops the rest, so an album member or partner gets back an empty list rather than an error.
 
+## Playlists
+
+- **Every playlist resolver asks `authed_playlist_for` with what it needs** (`Need::Listen`, `Edit` or `Own`, `src/collections.rs`): someone it isn't shared with gets "playlist not found", as for a missing row. A field on `Playlist` checks `Playlist::access_for`.
+- **People to share with are found by exact username (`photos::person_named`) or among `playlistShareContacts`**, never from a list, as Photos' are.
+- **A whole-list write passes its editor** (`set_playlist_items(.., Some(editor))`), so entries they can't see stay; only the server's own writes pass `None`.
+
 ## Users and sessions
 
 - **`User.name` is for showing, `User.username` for signing in.** Show `name` everywhere except where someone needs the credential or has to tell two people apart (admin lists show both, as anyone can choose any name). Key on `id`; a username can change.

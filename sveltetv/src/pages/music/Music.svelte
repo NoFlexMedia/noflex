@@ -15,6 +15,7 @@
   import { createQuery, request } from "$lib/graphql.svelte.js";
   import { pickImage } from "$lib/images.js";
   import { loadQueue, music, playMusic, startRadio } from "$lib/music/engine.svelte.js";
+  import { mix, openMix } from "$lib/music/mix.svelte.js";
   import type { RadioKind } from "$lib/music/types.js";
   import type { Work } from "$lib/types.js";
   import { toast } from "$lib/ui.svelte.js";
@@ -202,6 +203,7 @@
               <Row width={PAGE_WIDTH} height={68} gap={14} scroll="auto">
                 <Button id="music-radio" label="Radio" icon="radio" onPress={radioMenu} />
                 <Button id="music-adventure" label="Sonic Adventure" icon="path" onPress={startAdventure} />
+                <Button id="music-mix" label={mix.seeds.length ? `Mix builder · ${mix.seeds.length}` : "Mix builder"} icon="intersect-three" onPress={openMix} />
                 <Button id="music-sage" label="Sonic Sage" icon="chat-circle-text" onPress={sage} />
                 <Button id="music-shuffle-all" label="Shuffle the library" icon="shuffle" quiet onPress={() => void startRadio({ kind: "LIBRARY" })} />
               </Row>

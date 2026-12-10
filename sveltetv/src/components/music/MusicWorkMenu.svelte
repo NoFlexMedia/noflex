@@ -3,6 +3,7 @@
   import { favoriteLabel, setFavorite } from "$lib/actions.svelte.js";
   import { addToQueue, albumOf, artistOf, playNext, radioFrom, rate, shuffle, type MusicWork } from "$lib/music/actions.js";
   import { playWork } from "$lib/music/engine.svelte.js";
+  import { addToMix } from "$lib/music/mix.svelte.js";
   import { toast } from "$lib/ui.svelte.js";
   import { userDataOf } from "$lib/watch.svelte.js";
   import { closeWorkMenu, openedWorkMenu, type WorkMenuEntry } from "$lib/workMenu.svelte.js";
@@ -11,7 +12,7 @@
   /**
    * Every track, album and artist has the same menu (DESIGN.md Music), held OK
    * or the menu key on its card or row: play it, queue it, start a radio from
-   * it, go to its album or artist, and rate it.
+   * it, add it to the mix builder, go to its album or artist, and rate it.
    */
   let { entry, go }: { entry: WorkMenuEntry; go: (path: string) => void } = $props();
   const work = $derived(entry.work as typeof entry.work & MusicWork);
@@ -24,7 +25,7 @@
   const actions = $derived.by(() => {
     const list: SheetChoice[] = [{ value: "play", id: "music-menu-play", label: "Play" }];
     if (work.kind !== "TRACK") list.push({ value: "shuffle", label: "Shuffle" });
-    list.push({ value: "next", label: "Play next" }, { value: "queue", label: "Add to queue" }, { value: "radio", label: "Start radio" });
+    list.push({ value: "next", label: "Play next" }, { value: "queue", label: "Add to queue" }, { value: "radio", label: "Start radio" }, { value: "mix", label: "Add to mix" });
     if (work.kind === "TRACK" && albumOf(work)) list.push({ value: "album", label: "Go to album" });
     if (work.kind !== "ARTIST") list.push({ value: "artist", label: "Go to artist" });
     if (work.kind === "ALBUM") list.push({ value: "title", label: "Go to album" });
@@ -59,6 +60,7 @@
       case "next": act(() => playNext(target)); break;
       case "queue": act(() => addToQueue(target)); break;
       case "radio": act(() => radioFrom(target)); break;
+      case "mix": act(() => { addToMix(target as never); }); break;
       case "album": { const album = albumOf(target); if (album) go(`/works/${album}`); break; }
       case "title": go(`/works/${target.id}`); break;
       case "artist":

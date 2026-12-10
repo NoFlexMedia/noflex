@@ -10,8 +10,10 @@
   import Player from "$components/player/Player.svelte";
   import AudiobookPlayer from "$components/player/AudiobookPlayer.svelte";
   import { audiobook, stop as stopListening } from "$lib/audiobook.svelte.js";
+  import MixBuilder from "$components/music/MixBuilder.svelte";
   import NowPlaying from "$components/music/NowPlaying.svelte";
   import { applySettings as applyMusicSettings, music, next as nextTrack, previous as previousTrack, stopMusic, toggle as toggleMusic } from "$lib/music/engine.svelte.js";
+  import { mix } from "$lib/music/mix.svelte.js";
   import { musicSettings } from "$lib/music/settings.svelte.js";
   import Toaster from "$components/Toaster.svelte";
   import WorkMenu from "$components/WorkMenu.svelte";
@@ -129,6 +131,11 @@
     const stop = followViewer();
     return () => { current = false; stop(); closeNotifications(); stopListening(); stopMusic(); };
   });
+  // A mix being built is the viewer's: the next one starts with none.
+  $effect(() => {
+    const viewer = app.phase === "app" ? app.viewer?.id : undefined;
+    return () => { if (viewer) { mix.open = false; mix.seeds = []; } };
+  });
 
   $effect(() => {
     if (app.phase === "app") return startRemote();
@@ -197,6 +204,8 @@
     <AudiobookPlayer />
   {:else if music.expanded && music.current && app.phase === "app"}
     <NowPlaying onClose={() => { music.expanded = false; }} />
+  {:else if mix.open && app.phase === "app"}
+    <MixBuilder />
   {/if}
   <View width={SCREEN.width} height={SCREEN.height} zIndex={130} color={color.black}
     alpha={player.veiled ? 1 : 0} skipFocus

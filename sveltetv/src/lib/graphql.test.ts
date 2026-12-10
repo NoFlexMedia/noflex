@@ -84,6 +84,7 @@ describe("documents", () => {
       PlayQueue: CachePolicy.NetworkOnly,
       TrackFiles: CachePolicy.NetworkOnly,
       MusicTrackSearch: CachePolicy.NetworkOnly,
+      MusicSeedSearch: CachePolicy.NetworkOnly,
       MusicHome: CachePolicy.CacheAndNetwork,
       // Walks every track: kept for the session.
       MusicRadioChoices: CachePolicy.CacheOrNetwork,

@@ -264,3 +264,17 @@ query MusicTransition($from: ID!, $to: ID!, $maxOverlap: Int!) @cache(policy: Ca
 query TrackLyrics($id: ID!) @cache(policy: CacheOrNetwork) {
   trackLyrics(id: $id) { synced source lines { startMs text } }
 }
+
+# ---- the mix builder --------------------------------------------------------------------
+
+# Seeds by name: artists, albums and tracks.
+query MusicSeedSearch($text: String!) @cache(policy: NetworkOnly) {
+  search(text: $text, mode: LEXICAL, kinds: [ARTIST, ALBUM, TRACK], first: 18) {
+    edges { node { id work { ...MusicTrackRow musicAlbum { artistCredit } } } }
+  }
+}
+
+# A preview nobody played isn't kept.
+mutation DeletePlayQueue($id: ID!) {
+  deletePlayQueue(id: $id) { id }
+}

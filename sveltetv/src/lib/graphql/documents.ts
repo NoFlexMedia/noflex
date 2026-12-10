@@ -117,6 +117,8 @@ import TrackTagsArtifact, { type TrackTags } from '$houdini/artifacts/TrackTags'
 import StartMusicSessionArtifact, { type StartMusicSession } from '$houdini/artifacts/StartMusicSession';
 import MusicTransitionArtifact, { type MusicTransition } from '$houdini/artifacts/MusicTransition';
 import TrackLyricsArtifact, { type TrackLyrics } from '$houdini/artifacts/TrackLyrics';
+import MusicSeedSearchArtifact, { type MusicSeedSearch } from '$houdini/artifacts/MusicSeedSearch';
+import DeletePlayQueueArtifact, { type DeletePlayQueue } from '$houdini/artifacts/DeletePlayQueue';
 export const SERVER_INFO = document<ServerInfo>(ServerInfoArtifact);
 export const LIBRARIES = document<Libraries>(LibrariesArtifact);
 export const BOOTSTRAP = document<Bootstrap>(BootstrapArtifact);
@@ -232,3 +234,5 @@ export const TRACK_TAGS = document<TrackTags>(TrackTagsArtifact);
 export const START_MUSIC_SESSION = document<StartMusicSession>(StartMusicSessionArtifact);
 export const MUSIC_TRANSITION = document<MusicTransition>(MusicTransitionArtifact);
 export const TRACK_LYRICS = document<TrackLyrics>(TrackLyricsArtifact);
+export const MUSIC_SEED_SEARCH = document<MusicSeedSearch>(MusicSeedSearchArtifact);
+export const DELETE_PLAY_QUEUE = document<DeletePlayQueue>(DeletePlayQueueArtifact);

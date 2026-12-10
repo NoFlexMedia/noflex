@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Photos' pinned models and where each stands, as the web's
-// `PhotoModels.svelte`: downloaded the first time Photos needs it, or placed
+// Photos' pinned models, and music's beside them, and where each stands, as
+// the web's `PhotoModels.svelte`: downloaded the first time it's needed, or placed
 // in the plugins' assets folder by hand. A model whose license allows only
 // some uses waits for an administrator to read its terms and accept them.
 
@@ -139,8 +139,9 @@ class _PhotoModelsState extends State<PhotoModels> {
                       Text('Models', style: NfType.label),
                       Text(
                         'What finds people, places and text in everyone’s '
-                        'photos. The server downloads each from its pinned '
-                        'source the first time Photos is used, and checks it '
+                        'photos, and hears what music sounds like. The server '
+                        'downloads each from its pinned source the first time '
+                        'it’s needed, and checks it '
                         'against its hash. One placed in the plugins’ assets '
                         'folder (plugin.assets_dir) is used instead.',
                         style: NfType.small,
@@ -209,7 +210,15 @@ class _PhotoModelsState extends State<PhotoModels> {
               ),
             ],
           ),
-          Text(model.name, style: NfType.mono.copyWith(fontSize: 11.5)),
+          Text(
+            [
+              model.name,
+              if (model.state == GPhotoModelState.READY &&
+                  (model.sizeBytes ?? 0) > 0)
+                size(model.sizeBytes),
+            ].join(' · '),
+            style: NfType.mono.copyWith(fontSize: 11.5),
+          ),
           if (model.state == GPhotoModelState.DOWNLOADING) ...[
             if (total != null && total > 0) ...[
               Meter(
@@ -235,7 +244,12 @@ class _PhotoModelsState extends State<PhotoModels> {
             ),
             action('Try again'),
           ] else if (model.state == GPhotoModelState.NOT_DOWNLOADED)
-            Text('Downloads when Photos first needs it.', style: NfType.caption)
+            Text(
+              model.kinds.contains(GPhotoAnalysisKind.MUSIC)
+                  ? 'Downloads when a music library first needs it.'
+                  : 'Downloads when Photos first needs it.',
+              style: NfType.caption,
+            )
           else if (model.state == GPhotoModelState.DISABLED &&
               !model.downloadable)
             Text(

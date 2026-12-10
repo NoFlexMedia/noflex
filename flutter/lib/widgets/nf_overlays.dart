@@ -248,7 +248,37 @@ Future<T?> pickOption<T>({
   String? subtitle,
   T? selected,
 }) => getIt<NavService>().openSheet<T>(
-  (context) => Column(
+  (context) => NfOptionList<T>(
+    title: title,
+    subtitle: subtitle,
+    options: options,
+    selected: selected,
+    onPick: (value) => Navigator.of(context).pop(value),
+  ),
+);
+
+/// What [pickOption] shows, for a sheet with more to it: [footer] follows the
+/// options.
+class NfOptionList<T> extends StatelessWidget {
+  const NfOptionList({
+    super.key,
+    required this.title,
+    required this.options,
+    required this.onPick,
+    this.subtitle,
+    this.selected,
+    this.footer,
+  });
+
+  final String title;
+  final List<NfOption<T>> options;
+  final ValueChanged<T> onPick;
+  final String? subtitle;
+  final T? selected;
+  final Widget? footer;
+
+  @override
+  Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -263,7 +293,7 @@ Future<T?> pickOption<T>({
               overflow: TextOverflow.ellipsis,
               style: NfType.sectionTitle,
             ),
-            if (subtitle != null) ...[
+            if (subtitle case final subtitle?) ...[
               const SizedBox(height: 2),
               Text(
                 subtitle,
@@ -282,7 +312,7 @@ Future<T?> pickOption<T>({
           children: [
             for (final option in options)
               InkWell(
-                onTap: () => Navigator.of(context).pop(option.value),
+                onTap: () => onPick(option.value),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 22,
@@ -314,9 +344,10 @@ Future<T?> pickOption<T>({
                   ),
                 ),
               ),
+            ?footer,
           ],
         ),
       ),
     ],
-  ),
-);
+  );
+}

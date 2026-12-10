@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Browse: the genres, moods, styles and decades the library's albums carry,
+// Browse: the genres, moods, styles, decades and labels the library's albums carry,
 // each with how many albums, and a value's albums with its radio. A port of
 // the web's browse pages and `lib/ts/music/browse.ts`; the albums come from
 // the same `works` rules the server filters by, so every value listed has
@@ -35,13 +35,13 @@ import '../music_service.dart';
 import 'music_motion.dart';
 import 'music_widgets.dart';
 
-/// What Music can be browsed by, each with the radio that plays it. Labels
-/// have no facet to filter by, so they aren't.
+/// What Music can be browsed by, each with the radio that plays it.
 enum BrowseKey {
   genre('Genres', 'Genre', GWorkFacet.GENRE, GRadioKind.GENRE),
   mood('Moods', 'Mood', GWorkFacet.MOOD, GRadioKind.MOOD),
   style('Styles', 'Style', GWorkFacet.STYLE, GRadioKind.STYLE),
-  decade('Decades', 'Decade', GWorkFacet.YEARS, GRadioKind.DECADE);
+  decade('Decades', 'Decade', GWorkFacet.YEARS, GRadioKind.DECADE),
+  label('Labels', 'Label', GWorkFacet.LABEL, GRadioKind.LABEL);
 
   const BrowseKey(this.title, this.one, this.facet, this.radio);
   final String title;
@@ -172,8 +172,8 @@ class _MusicBrowseViewState extends State<MusicBrowseView> {
       ];
       if (sections.isEmpty) {
         return const MusicEmpty(
-          'Nothing to browse yet. Genres, moods and decades show here once '
-          'albums carry them.',
+          'Nothing to browse yet. Genres, moods, decades and labels show here '
+          'once albums carry them.',
         );
       }
       return Padding(
@@ -235,7 +235,7 @@ const _sorts = {
   GSortOrder.RANDOM: 'Shuffle',
 };
 
-/// One genre's, mood's, style's or decade's albums, with its radio as the
+/// One genre's, mood's, style's, decade's or label's albums, with its radio as the
 /// primary action.
 class MusicBrowsePage extends StatefulWidget {
   const MusicBrowsePage({

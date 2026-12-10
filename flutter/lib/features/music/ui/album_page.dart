@@ -32,6 +32,7 @@ import '../../../widgets/nf_state.dart';
 import '../music_format.dart';
 import '../music_models.dart';
 import '../music_service.dart';
+import 'music_browse.dart';
 import 'music_discovery.dart';
 import 'music_menu.dart';
 import 'music_widgets.dart';
@@ -376,7 +377,22 @@ class _Tracks extends StatelessWidget {
         if (tracks.isEmpty) const MusicEmpty('No tracks on this album yet.'),
         if (label != null || genres.isNotEmpty) ...[
           const SizedBox(height: 18),
-          Text([?label, ...genres].join(' · '), style: NfType.caption),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (label case final label?)
+                InkWell(
+                  onTap: () => openBrowseValue(BrowseKey.label, label),
+                  borderRadius: BorderRadius.circular(NfRadii.xs),
+                  child: Text(label, style: NfType.caption),
+                ),
+              if (genres.isNotEmpty)
+                Text(
+                  [if (label != null) '', ...genres].join(' · '),
+                  style: NfType.caption,
+                ),
+            ],
+          ),
         ],
         SimilarRail(workId: album.work.id, title: 'More like this', inset: 0),
       ],

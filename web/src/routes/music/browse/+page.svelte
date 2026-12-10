@@ -6,7 +6,7 @@
   import State from "$components/State.svelte";
   import Chip from "$components/ui/Chip.svelte";
 
-  /** Browse (DESIGN.md Music): the genres, moods, styles and decades albums carry, each opening its albums. */
+  /** Browse (DESIGN.md Music): the genres, moods, styles, decades and labels albums carry, each opening its albums. */
   let { data: route } = $props();
   let store = $derived(route.choices);
   let facets = $derived($store.data?.workFacets ?? []);
@@ -20,7 +20,7 @@
 {:else if !$store.data}
   <div class="sections" aria-busy="true">{#each Array(3) as _, index (index)}<div class="skeleton-row"><div class="skeleton heading"></div><div class="skeleton chips"></div></div>{/each}</div>
 {:else if !sections.length}
-  <State icon={Compass} title="Nothing to browse yet" message="Genres, moods and decades show here once albums carry them." />
+  <State icon={Compass} title="Nothing to browse yet" message="Genres, moods, decades and labels show here once albums carry them." />
 {:else}
   <div class="sections">
     {#each sections as section (section.key)}

@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { albumsFilter, browseFilter, browseRadio, browseValues } from "../../lib/ts/music/browse.ts";
+import { albumsFilter, browseFilter, browseRadio, browseValues, labelHref } from "../../lib/ts/music/browse.ts";
 import { MUSIC_SLEEP_FADE_MS, musicSleepVolume, SleepTimer } from "../../lib/ts/music/sleep.ts";
 import { draftFromStored, draftInput, ruleSummary } from "../../lib/ts/music/smart.ts";
 
@@ -68,6 +68,9 @@ test("browse values read as the browse pages list them", () => {
   assert.deepEqual(browseFilter("decade", "1990-1999"), { kinds: ["ALBUM"], rules: { rules: [{ facet: "YEARS", values: ["1990-1999"] }] } });
   assert.deepEqual(browseRadio("decade", "1990-1999"), { kind: "DECADE", value: "1990" });
   assert.deepEqual(browseRadio("mood", "calm"), { kind: "MOOD", value: "calm" });
+  assert.deepEqual(browseRadio("label", "Warp Records"), { kind: "LABEL", value: "Warp Records" });
+  assert.deepEqual(browseFilter("label", "Warp Records"), { kinds: ["ALBUM"], rules: { rules: [{ facet: "LABEL", values: ["Warp Records"] }] } });
+  assert.equal(labelHref("Warp / Bleep"), "/music/browse/label/Warp%20%2F%20Bleep", "a label is one path segment");
   assert.deepEqual(albumsFilter("ep,single").rules.rules[0].values, ["ep", "single"]);
   assert.deepEqual(albumsFilter(""), { kinds: ["ALBUM"] });
 });

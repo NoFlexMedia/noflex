@@ -10,7 +10,7 @@
   import MusicGrid from "$components/music/browse/MusicGrid.svelte";
   import SortBar from "$components/music/browse/SortBar.svelte";
 
-  /** One genre's, mood's, style's or decade's albums, and its radio (DESIGN.md Music). */
+  /** One genre's, mood's, style's, decade's or label's albums, and its radio (DESIGN.md Music). */
   let { data: route } = $props();
   const SORTS = [{ value: "TITLE_ASC", label: "Title A–Z" }, { value: "YEAR_DESC", label: "Newest release" }, { value: "YEAR_ASC", label: "Oldest release" }, { value: "DATE_ADDED_DESC", label: "Recently added" }, { value: "RANDOM", label: "Shuffle" }];
 

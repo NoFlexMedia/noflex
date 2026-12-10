@@ -13,7 +13,7 @@
   import { color, PAGE_WIDTH, PAGE_X, SCREEN, type, weight } from "$theme";
 
   /**
-   * One genre's, mood's, style's or decade's albums (DESIGN.md Music, Browse),
+   * One genre's, mood's, style's, decade's or label's albums (DESIGN.md Music, Browse),
    * with its radio first: Music's Browse tab opens one from its values.
    */
   let { params }: RouteProps = $props();
@@ -30,7 +30,7 @@
 
 <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
   {#if !facet}
-    <CatalogState icon="compass" title="Nothing to browse here" detail="Pick a genre, mood, style or decade from Music’s Browse tab." />
+    <CatalogState icon="compass" title="Nothing to browse here" detail="Pick a genre, mood, style, decade or label from Music’s Browse tab." />
   {:else}
     <Column width={PAGE_WIDTH} height={SCREEN.height} gap={0} scroll="none" selected={0}>
       <view width={PAGE_WIDTH} height={262} forwardFocus={0}>

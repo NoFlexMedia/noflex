@@ -292,7 +292,7 @@
             {:else if !facets.data()}
               <CatalogSkeleton columns={5} width={300} height={64} />
             {:else if !browsing.length}
-              <CatalogState icon="compass" title="Nothing to browse by yet" detail="Genres, moods, styles and decades show once albums carry them." />
+              <CatalogState icon="compass" title="Nothing to browse by yet" detail="Genres, moods, styles, decades and labels show once albums carry them." />
             {:else}
               <Column id="music-browse" width={PAGE_WIDTH} height={SCREEN.height - 228} gap={28} scroll="auto">
                 {#each browsing as facet (facet.key)}

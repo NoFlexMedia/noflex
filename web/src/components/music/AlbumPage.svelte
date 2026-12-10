@@ -9,7 +9,7 @@
   import { ambientColor, pickImage } from "$lib/images.js";
   import { formatLabel, sourceFormat } from "$music/delivery";
   import { music, playMusic } from "$lib/music/player.svelte.js";
-  import { albumTypeLabel } from "$music/browse";
+  import { albumTypeLabel, labelHref } from "$music/browse";
   import { ambient } from "$lib/ui.svelte.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
   import State from "$components/State.svelte";
@@ -42,6 +42,7 @@
   let type = $derived(albumTypeLabel(album?.albumType));
   let facts = $derived([work.year, type, tracks.length ? `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}` : null, runtime(total)].filter(Boolean));
   let busy = $derived(music.preparing === work.id);
+  let firstReleased = $derived(album?.originalYear && album.originalYear !== work.year ? `First released ${album.originalYear}` : null);
 
   // The format, as its first track's file has it: `FLAC 24/96`, `MP3 320`.
   let format = $state(null);
@@ -105,8 +106,10 @@
     <State title="No tracks here" message="This album’s files may have moved. A scan finds them again." compact />
   {:else}
     <TrackList {tracks} numbered onplay={(track) => playMusic({ album: work.id }, { startWorkId: track.id })} label="Tracks on {work.title}" />
-    {#if album?.label || (album?.originalYear && album.originalYear !== work.year)}
-      <p class="release">{[album.originalYear && album.originalYear !== work.year ? `First released ${album.originalYear}` : null, album.label, album.catalogNumber].filter(Boolean).join(" · ")}</p>
+    {#if album && (firstReleased || album.label || album.catalogNumber)}
+      <p class="release">
+        {#each [firstReleased, album.label, album.catalogNumber].filter(Boolean) as part, index (index)}{#if index} · {/if}{#if part === album.label}<a href={labelHref(part)}>{part}</a>{:else}{part}{/if}{/each}
+      </p>
     {/if}
   {/if}
 
@@ -125,6 +128,7 @@
   .genres { color: var(--text-3); font-size: 0.88rem; }
   .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
   .release { margin-top: 18px; padding: 0 12px; color: var(--text-3); font-size: 0.84rem; }
+  .release a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
   .more { margin-top: 44px; }
   .about { margin: -8px 0 28px; }
   @media (max-width: 599px) {

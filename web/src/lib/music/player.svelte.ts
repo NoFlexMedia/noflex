@@ -8,7 +8,7 @@
 export type QueueOrigin = "SOURCE" | "ADDED" | "AUTOPLAY" | "DJ";
 export type RepeatMode = "OFF" | "ALL" | "ONE";
 export type GuestDj = "FRIENDLY" | "DEEP_CUTS" | "ECLECTIC" | "TIME_MACHINE";
-export type RadioKind = "LIBRARY" | "ARTIST" | "TRACK" | "ALBUM" | "MOOD" | "STYLE" | "GENRE" | "DECADE" | "TIME_TRAVEL" | "MIX" | "DEEP_CUTS" | "RANDOM_ALBUM";
+export type RadioKind = "LIBRARY" | "ARTIST" | "TRACK" | "ALBUM" | "MOOD" | "STYLE" | "GENRE" | "DECADE" | "LABEL" | "TIME_TRAVEL" | "MIX" | "DEEP_CUTS" | "RANDOM_ALBUM";
 
 export interface RadioInput { kind: RadioKind; seed?: string | null; value?: string | null; seeds?: string[] | null }
 

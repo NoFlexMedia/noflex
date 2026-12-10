@@ -171,14 +171,15 @@ export function treeFromStored(stored: any, operatorsOf: (facet: string) => Oper
   return { match: screaming(String(stored?.mode ?? stored?.match ?? "All")), items: [...rules, ...groups] };
 }
 
-// ---- browsing by genre, mood, style and decade -----------------------------------------------
+// ---- browsing by genre, mood, style, decade and label ----------------------------------------
 
-/** What Music can be browsed by, each with the radio that plays it. Labels have no facet to filter by, so they aren't. */
+/** What Music can be browsed by, each with the radio that plays it. */
 export const BROWSE_FACETS = [
   { key: "genre", facet: "GENRE", title: "Genres", one: "Genre", radio: "GENRE" },
   { key: "mood", facet: "MOOD", title: "Moods", one: "Mood", radio: "MOOD" },
   { key: "style", facet: "STYLE", title: "Styles", one: "Style", radio: "STYLE" },
   { key: "decade", facet: "YEARS", title: "Decades", one: "Decade", radio: "DECADE" },
+  { key: "label", facet: "LABEL", title: "Labels", one: "Label", radio: "LABEL" },
 ] as const;
 export type BrowseKey = (typeof BROWSE_FACETS)[number]["key"];
 export const browseFacet = (key: string) => BROWSE_FACETS.find((each) => each.key === key);
@@ -198,6 +199,9 @@ export function browseValues(facets: readonly FacetValues[], key: BrowseKey): Ch
 export function browseFilter(key: BrowseKey, value: string, kind: "ALBUM" | "TRACK" = "ALBUM") {
   return { kinds: [kind], rules: { rules: [{ facet: browseFacet(key)!.facet, values: [value] }] } };
 }
+
+/** Where a record label's albums are browsed, as the album page links to it. */
+export const labelHref = (label: string): string => `/music/browse/label/${encodeURIComponent(label)}`;
 
 /** The station for one browse value: a decade's radio takes its first year. */
 export function browseRadio(key: BrowseKey, value: string): { kind: string; value: string } {

@@ -40,6 +40,7 @@ import '../music_sleep.dart';
 import '../offline/music_offline.dart';
 import '../waveform.dart';
 import 'lyrics_view.dart';
+import 'music_keys.dart';
 import 'music_menu.dart';
 import 'music_motion.dart';
 import 'music_widgets.dart';
@@ -121,84 +122,87 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: NfColors.bg,
-    body: SignalBuilder(
-      builder: (context) {
-        final music = getIt<MusicService>();
-        final track = music.currentTrack.value;
-        if (track == null) return const SizedBox.shrink();
-        // A track's art is its album's.
-        final cover = getIt<AlbumCovers>().coverOf(track.work);
-        final art = pickImage(cover.images, ArtKind.poster);
-        // Read here, not in the LayoutBuilder below: its builder runs at
-        // layout, outside this builder's tracking.
-        final pane = _pane.value;
-        final side = _side.value;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            AmbientGlow(url: art),
-            // The art's own blurred copy, crossfading to the next album's,
-            // under its tint washing into the dark, which keeps words legible.
-            AnimatedSwitcher(
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : NfMotion.slow,
-              // Both copies fill the window, as the art did on its own.
-              layoutBuilder: (current, previous) => Stack(
-                fit: StackFit.expand,
-                children: [...previous, ?current],
-              ),
-              // Without art there's nothing to blur.
-              child: art == null
-                  ? const SizedBox.shrink()
-                  : Opacity(
-                      key: ValueKey(art),
-                      opacity: 0.45,
-                      child: ImageFiltered(
-                        imageFilter: ui.ImageFilter.blur(
-                          sigmaX: 60,
-                          sigmaY: 60,
+  Widget build(BuildContext context) => MusicKeys(
+    nowPlaying: true,
+    child: Scaffold(
+      backgroundColor: NfColors.bg,
+      body: SignalBuilder(
+        builder: (context) {
+          final music = getIt<MusicService>();
+          final track = music.currentTrack.value;
+          if (track == null) return const SizedBox.shrink();
+          // A track's art is its album's.
+          final cover = getIt<AlbumCovers>().coverOf(track.work);
+          final art = pickImage(cover.images, ArtKind.poster);
+          // Read here, not in the LayoutBuilder below: its builder runs at
+          // layout, outside this builder's tracking.
+          final pane = _pane.value;
+          final side = _side.value;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              AmbientGlow(url: art),
+              // The art's own blurred copy, crossfading to the next album's,
+              // under its tint washing into the dark, which keeps words legible.
+              AnimatedSwitcher(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : NfMotion.slow,
+                // Both copies fill the window, as the art did on its own.
+                layoutBuilder: (current, previous) => Stack(
+                  fit: StackFit.expand,
+                  children: [...previous, ?current],
+                ),
+                // Without art there's nothing to blur.
+                child: art == null
+                    ? const SizedBox.shrink()
+                    : Opacity(
+                        key: ValueKey(art),
+                        opacity: 0.45,
+                        child: ImageFiltered(
+                          imageFilter: ui.ImageFilter.blur(
+                            sigmaX: 60,
+                            sigmaY: 60,
+                          ),
+                          child: Artwork(work: cover, radius: 0),
                         ),
-                        child: Artwork(work: cover, radius: 0),
                       ),
-                    ),
-            ),
-            ArtWash(url: art),
-            SafeArea(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final wide = constraints.maxWidth >= _sideBySide;
-                  final player = _Player(
-                    pane: wide ? null : pane,
-                    onPane: (pane) => _toggle(pane, wide: wide),
-                    wide: wide,
-                    side: side,
-                  );
-                  if (!wide) return player;
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(flex: 5, child: player),
-                      Expanded(
-                        flex: 4,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(0, 56, 24, 24),
-                          child: _SidePane(
-                            pane: side,
-                            onPane: (pane) => _side.value = pane,
+              ),
+              ArtWash(url: art),
+              SafeArea(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final wide = constraints.maxWidth >= _sideBySide;
+                    final player = _Player(
+                      pane: wide ? null : pane,
+                      onPane: (pane) => _toggle(pane, wide: wide),
+                      wide: wide,
+                      side: side,
+                    );
+                    if (!wide) return player;
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(flex: 5, child: player),
+                        Expanded(
+                          flex: 4,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(0, 56, 24, 24),
+                            child: _SidePane(
+                              pane: side,
+                              onPane: (pane) => _side.value = pane,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  );
-                },
+                      ],
+                    );
+                  },
+                ),
               ),
-            ),
-          ],
-        );
-      },
+            ],
+          );
+        },
+      ),
     ),
   );
 }

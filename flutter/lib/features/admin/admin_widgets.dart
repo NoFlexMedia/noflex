@@ -919,7 +919,7 @@ class Poller {
 }
 
 /// A column chart of [points] over time, one series. Hovering or tapping a bar
-/// names it.
+/// names it, counting its plays as [noun]s ("listen" for music).
 class PlayChart extends StatefulWidget {
   const PlayChart({
     super.key,
@@ -927,12 +927,14 @@ class PlayChart extends StatefulWidget {
     required this.bucket,
     required this.showHours,
     this.label,
+    this.noun = 'play',
   });
 
   final List<({DateTime start, int plays, int watchedMs})> points;
   final String bucket;
   final bool showHours;
   final String? label;
+  final String noun;
 
   @override
   State<PlayChart> createState() => _PlayChartState();
@@ -1048,7 +1050,7 @@ class _PlayChartState extends State<PlayChart> {
                 style: nfText(12, weight: 700, color: const Color(0xFF0B0C0F)),
               ),
               Text(
-                '${plural(point.plays, 'play')} · ${watched(point.watchedMs)}',
+                '${plural(point.plays, widget.noun)} · ${watched(point.watchedMs)}',
                 style: style,
               ),
             ],

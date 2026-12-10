@@ -33,6 +33,7 @@ import '../../browse/work_browser.dart';
 import '../music_models.dart';
 import '../music_service.dart';
 import '../offline/music_offline.dart';
+import 'listening_page.dart';
 import 'music_browse.dart';
 import 'music_discovery.dart';
 import 'music_playlists.dart';
@@ -538,6 +539,7 @@ class _MusicScreenState extends State<MusicScreen> {
         SliverToBoxAdapter(child: _ResumeRow(queues: queues)),
       const SliverToBoxAdapter(child: MixesRail()),
       const SliverToBoxAdapter(child: RadioSection()),
+      const SliverToBoxAdapter(child: ListeningLink()),
       if (played.isNotEmpty)
         SliverToBoxAdapter(
           child: MusicRail(

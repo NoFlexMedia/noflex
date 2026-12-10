@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/music_album_fields.graphql'
+#import 'fragments/music_track_fields.graphql'
+query MyListening($period: StatsRange!, $offset: Int) {
+  myListeningStats(period: $period, utcOffsetMinutes: $offset, top: 10) {
+    listens
+    listenedMs
+    days { start listens listenedMs }
+    topArtists { listens work { ...WorkCard } }
+    topAlbums { listens work { ...MusicAlbumFields } }
+    topTracks { listens work { ...MusicTrackFields } }
+    topGenres { listens tag { id slug display } }
+  }
+}

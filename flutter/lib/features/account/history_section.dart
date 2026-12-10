@@ -7,13 +7,17 @@ import 'package:intl/intl.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
+import '../../di.dart';
+import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../models/work.dart';
+import '../../services/session.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/artwork.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/work_card.dart';
+import '../music/ui/listening_page.dart';
 import 'account_controller.dart';
 import 'account_widgets.dart';
 
@@ -102,11 +106,31 @@ class HistorySection extends StatelessWidget {
       }
       final entries = _grouped(rows);
       final hasMore = pager.hasMore.value;
+      final music =
+          (getIt<SessionService>().categories.value[GContentCategory.MUSIC] ??
+              0) >
+          0;
+      final lead = music ? 1 : 0;
       return SliverConstrainedCrossAxis(
         maxExtent: accountMaxWidth,
         sliver: SliverList.builder(
-          itemCount: entries.length + (hasMore ? 1 : 0),
-          itemBuilder: (context, index) {
+          itemCount: lead + entries.length + (hasMore ? 1 : 0),
+          itemBuilder: (context, at) {
+            if (music && at == 0) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: NfButton(
+                    label: 'Your listening in Music',
+                    size: NfButtonSize.small,
+                    icon: const Icon(PhosphorIconsRegular.chartBar),
+                    onPressed: () => unawaited(openListening()),
+                  ),
+                ),
+              );
+            }
+            final index = at - lead;
             if (index == entries.length) {
               // Failing to load more leaves a button, not a loop of retries.
               if (failure == null) {

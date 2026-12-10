@@ -24,8 +24,8 @@ use crate::{
 // that set it, so a plugin's sync reads it as this server's.
 const UPSERT: &str = "INSERT INTO user_data (\
     user_id, target_kind, target_id, played, position_ms, play_count, rating, favorite, \
-    last_played, played_at, book_locator, book_progress, playback_speed\
-) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) \
+    last_played, played_at, book_locator, book_progress, playback_speed, favorited_at\
+) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14) \
 ON CONFLICT(user_id, target_kind, target_id) DO UPDATE SET \
     played_source = CASE WHEN excluded.played IS user_data.played \
         AND excluded.played_at IS user_data.played_at THEN user_data.played_source END, \
@@ -42,10 +42,11 @@ ON CONFLICT(user_id, target_kind, target_id) DO UPDATE SET \
     played_at = excluded.played_at, \
     book_locator = excluded.book_locator, \
     book_progress = excluded.book_progress, \
-    playback_speed = excluded.playback_speed";
+    playback_speed = excluded.playback_speed, \
+    favorited_at = excluded.favorited_at";
 
 const GET: &str = "SELECT played, position_ms, play_count, rating, favorite, last_played, played_at, \
-    book_locator, book_progress, playback_speed FROM user_data WHERE user_id = ?1 AND target_kind = ?2 AND target_id = ?3";
+    book_locator, book_progress, playback_speed, favorited_at FROM user_data WHERE user_id = ?1 AND target_kind = ?2 AND target_id = ?3";
 
 // A track stopped partway isn't something to resume from Home: music picks up
 // from its play queue.
@@ -153,7 +154,7 @@ pub(crate) async fn for_works(
         let sql = format!(
             "WITH requested(id) AS (VALUES {ids}) \
              SELECT played, position_ms, play_count, rating, favorite, last_played, played_at, \
-             book_locator, book_progress, playback_speed, target_id \
+             book_locator, book_progress, playback_speed, favorited_at, target_id \
              FROM requested r CROSS JOIN user_data ud INDEXED BY sqlite_autoindex_user_data_1 \
              ON ud.user_id = ?1 AND ud.target_kind = 'work' AND ud.target_id = r.id"
         );
@@ -165,7 +166,7 @@ pub(crate) async fn for_works(
         );
         let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
         while let Some(row) = rows.next().await.map_err(map_turso)? {
-            let id = row.get_value(10).map_err(map_turso)?;
+            let id = row.get_value(11).map_err(map_turso)?;
             let work = WorkId::from_uuid(blob_to_uuid(col_blob(&id)?)?);
             out.insert(work, row_to_user_data(&row));
         }
@@ -196,6 +197,7 @@ pub(crate) async fn write(
         text_or_null(data.book_locator.as_deref()),
         data.book_progress.map(Value::Real).unwrap_or(Value::Null),
         data.playback_speed.map(Value::Real).unwrap_or(Value::Null),
+        optional_dt(data.favorited_at.filter(|_| data.favorite))?,
     ];
     conn.execute(UPSERT, params).await.map_err(map_turso)?;
     Ok(())
@@ -446,6 +448,7 @@ fn row_to_user_data(row: &turso::Row) -> UserData {
     let book_locator = row.get_value(7).map_err(map_turso).unwrap_or(Value::Null);
     let book_progress = row.get_value(8).map_err(map_turso).unwrap_or(Value::Null);
     let playback_speed = row.get_value(9).map_err(map_turso).unwrap_or(Value::Null);
+    let favorited_at = row.get_value(10).map_err(map_turso).unwrap_or(Value::Null);
     let dt = |value: &Value| match col_text_opt(value).unwrap_or(None) {
         Some(s) => crate::convert::text_to_dt(&s).ok(),
         None => None,
@@ -457,6 +460,7 @@ fn row_to_user_data(row: &turso::Row) -> UserData {
         play_count: col_int(&play_count).unwrap_or(0) as u32,
         rating: col_real_opt(&rating).unwrap_or(None),
         favorite: col_int(&favorite).unwrap_or(0) != 0,
+        favorited_at: dt(&favorited_at),
         last_played: dt(&last_played),
         played_at: dt(&played_at),
         book_locator: col_text_opt(&book_locator).unwrap_or(None),
@@ -575,6 +579,7 @@ pub(crate) async fn play_history(
                     .map_err(|_| backend_msg("negative play count"))?,
                 rating: col_real_opt(&row.get_value(5).map_err(map_turso)?)?,
                 favorite: col_int(&row.get_value(6).map_err(map_turso)?)? != 0,
+                favorited_at: None,
                 last_played: Some(last_played),
                 played_at: col_text_opt(&row.get_value(8).map_err(map_turso)?)?
                     .map(|text| text_to_dt(&text))

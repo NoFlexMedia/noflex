@@ -141,8 +141,11 @@ fn state(data: Option<&noflex_storage::domain::UserData>, work: &Work) -> wit::L
         Some(data) => wit::ListenerState {
             play_count: data.play_count,
             played_at: data.played_at.or(data.last_played).map(millis),
-            // No time is kept for a star, so it reads as the work's arrival.
-            starred_at: data.favorite.then(|| millis(work.added_at)),
+            // An import's star has no time of its own: it reads as the
+            // work's arrival.
+            starred_at: data
+                .favorite
+                .then(|| millis(data.favorited_at.unwrap_or(work.added_at))),
             rating: stars(data.rating),
         },
         None => wit::ListenerState {
@@ -1205,11 +1208,22 @@ impl MusicService for MusicApi {
         let tracks = lists.pop().unwrap_or_default();
         let albums = lists.pop().unwrap_or_default();
         let artists = lists.pop().unwrap_or_default();
-        Ok(wit::Starred {
+        let mut starred = wit::Starred {
             artists: self.hydrate_artists(listener, artists, None).await?,
             albums: self.hydrate_albums(listener, albums).await?,
             tracks: self.hydrate_tracks(listener, tracks).await?,
-        })
+        };
+        // Most recently starred first.
+        starred
+            .artists
+            .sort_by_key(|a| std::cmp::Reverse(a.state.starred_at));
+        starred
+            .albums
+            .sort_by_key(|a| std::cmp::Reverse(a.state.starred_at));
+        starred
+            .tracks
+            .sort_by_key(|t| std::cmp::Reverse(t.state.starred_at));
+        Ok(starred)
     }
 
     async fn similar_tracks(

@@ -352,6 +352,8 @@ CREATE TABLE IF NOT EXISTS user_data (
     play_count   INTEGER NOT NULL DEFAULT 0,
     rating       REAL,
     favorite     INTEGER NOT NULL DEFAULT 0,
+    -- When it was made a favorite here; NULL for an import's.
+    favorited_at TEXT,
     last_played  TEXT,
     -- When it was last played to the end; `last_played` is any activity.
     played_at    TEXT,

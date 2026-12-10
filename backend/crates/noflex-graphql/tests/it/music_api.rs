@@ -46,7 +46,8 @@ fn work(library: LibraryId, kind: WorkKind, title: &str, parent: Option<WorkId>)
         locked_fields: vec![],
         metadata_provider: None,
         scan_key: None,
-        added_at: now,
+        // Added well before anything is starred, so a star's time is its own.
+        added_at: now - time::Duration::days(30),
         updated_at: now,
     }
 }
@@ -178,6 +179,7 @@ async fn an_album_reads_as_its_tracks_in_order_and_ids_keep_their_kind() {
 async fn stars_ratings_and_plays_are_the_listeners_own() {
     let f = fixture().await;
     let track = f.tracks[1];
+    let before = time::OffsetDateTime::now_utc().unix_timestamp() * 1000 - 1000;
     f.api
         .star(&f.listener, vec![track, f.album], true)
         .await
@@ -197,7 +199,21 @@ async fn stars_ratings_and_plays_are_the_listeners_own() {
     assert_eq!(data.play_count, 1);
     let read = f.api.track(&f.listener, track).await.unwrap();
     assert_eq!(read.state.rating, Some(4));
-    assert!(read.state.starred_at.is_some());
+    assert!(
+        read.state.starred_at.is_some_and(|at| at >= before),
+        "starred when it was starred, not when it was added"
+    );
+    // Starring it again keeps when it was first starred.
+    f.api.star(&f.listener, vec![track], true).await.unwrap();
+    assert_eq!(
+        f.api
+            .track(&f.listener, track)
+            .await
+            .unwrap()
+            .state
+            .starred_at,
+        read.state.starred_at
+    );
     let starred = f.api.starred(&f.listener, None).await.unwrap();
     assert_eq!(starred.tracks.len(), 1);
     assert_eq!(starred.albums.len(), 1);

@@ -2711,6 +2711,9 @@ impl Storage for TursoStore {
     ) -> StorageResult<()> {
         transact!(self, Lane::Concurrent, |conn| async {
             let mut data = repo::user_data::get(conn, user, target).await?;
+            if favorite && !data.favorite {
+                data.favorited_at = Some(time::OffsetDateTime::now_utc());
+            }
             data.favorite = favorite;
             repo::user_data::write(conn, user, target, &data).await
         })

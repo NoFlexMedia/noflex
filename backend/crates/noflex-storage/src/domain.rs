@@ -1257,6 +1257,9 @@ pub struct UserData {
     pub play_count: u32,
     pub rating: Option<f32>,
     pub favorite: bool,
+    /// When it was made a favorite here; null when it isn't one, or an
+    /// import made it one.
+    pub favorited_at: Option<OffsetDateTime>,
     /// The latest activity: a play finishing, progress, or a change of mark.
     pub last_played: Option<OffsetDateTime>,
     /// When it was last played to the end, here or as an import says.

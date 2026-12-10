@@ -12936,6 +12936,11 @@ type UserData {
 	rating: Float
 	favorite: Boolean!
 	"""
+	When it was made a favorite here; null when it isn't one, or an
+	import made it one.
+	"""
+	favoritedAt: DateTime
+	"""
 	The latest activity: a play finishing, progress, or a change of mark.
 	"""
 	lastPlayed: DateTime

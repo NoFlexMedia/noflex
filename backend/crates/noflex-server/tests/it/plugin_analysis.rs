@@ -290,14 +290,19 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
     let AnalysisState::Complete(AnalysisValue::Loudness(measured)) = result.state else {
         panic!("unexpected result: {:?}", result.state);
     };
-    // Mono reaches the analyzer as stereo at -3 dB a channel, which keeps a
-    // mono sine's loudness, -9.03 LUFS at -6.02 dBFS, and its peaks 3 dB down.
+    // Mono reaches the analyzer in both channels at full level, as it plays:
+    // a -6.02 dBFS sine peaks there, and is -6.02 LUFS as dual mono, 3 dB over
+    // the -9.03 of one channel.
     assert!(
-        (measured.integrated_lufs + 9.03).abs() < 0.2,
+        (measured.integrated_lufs + 6.02).abs() < 0.2,
         "{} LUFS",
         measured.integrated_lufs
     );
-    assert!((measured.true_peak_dbtp + 9.03).abs() < 0.3, "{measured:?}");
+    assert!((measured.true_peak_dbtp + 6.02).abs() < 0.3, "{measured:?}");
+    assert!(
+        (measured.sample_peak_dbfs + 6.02).abs() < 0.3,
+        "{measured:?}"
+    );
     assert!(measured.lead_silence_ms <= 100, "{measured:?}");
     assert!(
         (1_900..=2_100).contains(&measured.trail_silence_ms),
@@ -431,10 +436,10 @@ async fn the_loudness_sweep_measures_every_track_and_levels_the_album() {
                 .expect("every track measured"),
         ));
     }
-    // -9.03 and -21.07 LUFS: 12 LU apart, so both pass the album's gate,
-    // which sits between them and gives both one gain.
-    assert!((gains[0].0 + 8.97).abs() < 0.2, "{gains:?}");
-    assert!((gains[1].0 - 3.07).abs() < 0.2, "{gains:?}");
+    // -6.02 and -18.06 LUFS as dual mono: 12 LU apart, so both pass the
+    // album's gate, which sits between them and gives both one gain.
+    assert!((gains[0].0 + 11.98).abs() < 0.2, "{gains:?}");
+    assert!((gains[1].0 - 0.06).abs() < 0.2, "{gains:?}");
     assert_eq!(gains[0].1, gains[1].1);
     assert!(gains[0].0 < gains[0].1 && gains[0].1 < gains[1].0);
 }

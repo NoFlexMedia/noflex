@@ -44,7 +44,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     Descriptor,
-    decode::{Decoder, muxer, pcm_args, seek},
+    decode::{Decoder, mono_track, muxer, pcm_args, seek},
 };
 use crate::photos::Lease;
 
@@ -68,6 +68,8 @@ struct Stream {
     revision: MediaRevision,
     track: u32,
     format: AudioFormat,
+    /// The track is mono, as its scan says.
+    mono: bool,
 }
 
 struct Session {
@@ -136,6 +138,7 @@ impl AudioSessions {
             revision: opened.revision,
             track: span.track,
             format,
+            mono: mono_track(media, span.track),
         };
         let current = self.lock().get(&job).cloned();
         let mut session = match current {
@@ -261,7 +264,7 @@ impl AudioSessions {
         let mut command = decoder.command(container);
         seek(&mut command, start_ms);
         let lease = decoder.lend(&mut command, opened, permit).await?;
-        pcm_args(&mut command, stream.track, stream.format);
+        pcm_args(&mut command, stream.track, stream.format, stream.mono);
         command.args(["-f", muxer(stream.format), "pipe:1"]);
         let mut child = command
             .stdin(Stdio::null())

@@ -23,7 +23,9 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
 
 /// What the `bs1770-r128-edges-v1` model measures. The host offers mono or
 /// stereo alone, so anything wider arrives downmixed and is measured as
-/// stereo rather than with BS.1770's surround weights. Floats keep the
+/// stereo rather than with BS.1770's surround weights, and mono arrives in
+/// both channels at full level: its true peak is the file's, and its
+/// loudness dual mono's, as it plays on two speakers. Floats keep the
 /// resampler's overs that 16-bit samples would clip; ten seconds of this is
 /// 3.84 MB, inside a step's 4 MiB.
 const PCM: AudioFormat = AudioFormat {

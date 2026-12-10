@@ -11,6 +11,7 @@ use noflex_plugin_host::{
     },
 };
 use noflex_storage::{domain::MediaFile, plugin_analysis::AnalysisJobId};
+use serde::Deserialize as _;
 use tokio::{
     process::Command,
     sync::{OnceCell, OwnedSemaphorePermit, Semaphore},
@@ -118,7 +119,7 @@ impl Decoder {
                 format,
                 ..
             } => {
-                pcm_args(&mut command, track, format);
+                pcm_args(&mut command, track, format, mono_track(media, track));
                 command.args(["-t", &seconds(u64::from(duration_ms))]);
                 command.args(["-f", muxer(format), "pipe:1"]);
                 Some(format.frame_bytes())
@@ -296,12 +297,26 @@ fn frame_args(command: &mut Command, map: &str, request: ImageRequest) {
     ]);
 }
 
-/// Decode audio track `track` to raw PCM in `format`; the muxer and output follow.
-pub(super) fn pcm_args(command: &mut Command, track: u32, format: AudioFormat) {
+/// Whether audio track `track` of `media` is mono, as its scan probed it.
+pub(super) fn mono_track(media: &MediaFile, track: u32) -> bool {
+    noflex_transcoder::ProbeReport::deserialize(&media.probe.0)
+        .ok()
+        .and_then(|probe| probe.audio.get(track as usize).map(|a| a.channels == 1))
+        .unwrap_or(false)
+}
+
+/// Decode audio track `track` to raw PCM in `format`; the muxer and output
+/// follow. A `mono` track asked for in stereo is both channels at full
+/// level, as a player sends it to two speakers: ffmpeg's own upmix puts it
+/// 3 dB down in each, which read its peaks 3 dB low.
+pub(super) fn pcm_args(command: &mut Command, track: u32, format: AudioFormat, mono: bool) {
     let layout = match format.layout {
         ChannelLayout::Mono => "mono",
         ChannelLayout::Stereo => "stereo",
     };
+    if mono && format.layout == ChannelLayout::Stereo {
+        command.args(["-af", "pan=stereo|c0=c0|c1=c0"]);
+    }
     let encoding = match format.sample {
         SampleFormat::S16Le => "pcm_s16le",
         SampleFormat::F32Le => "pcm_f32le",

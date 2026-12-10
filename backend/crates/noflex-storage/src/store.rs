@@ -2651,6 +2651,27 @@ pub trait Storage: Send + Sync + 'static {
         record: &crate::music_sonic::SonicRecord,
     ) -> StorageResult<bool>;
 
+    /// Up to `limit` tracks, in id order after `after`, that `model` heard
+    /// but whose tags came from captions other than `tagged_with`'s, each
+    /// with its vector. Server-internal and unfiltered.
+    async fn music_sonic_to_retag(
+        &self,
+        model: &str,
+        tagged_with: &str,
+        after: Option<WorkId>,
+        limit: u32,
+    ) -> StorageResult<Vec<crate::music_sonic::SonicRetag>>;
+
+    /// Replace the moods and styles the analysis gave `track` with `tags`,
+    /// recording them as `tagged_with`'s. A tag another source gave it
+    /// stays that source's.
+    async fn retag_music_sonic(
+        &self,
+        track: WorkId,
+        tags: &[crate::music_sonic::SonicTag],
+        tagged_with: &str,
+    ) -> StorageResult<()>;
+
     /// Work out again, under `model`, the albums `tracks` are on and those
     /// albums' artists: an album's vector is the
     /// [mean direction](crate::music_sonic::mean_direction) of its tracks',

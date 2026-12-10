@@ -18,6 +18,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     albums_and_artists_average_their_parts(store, &shelf).await;
     similar_works_leave_out_the_work_and_its_copies(store, &shelf).await;
     nothing_sounds_alike_to_who_cant_see_it(store, &shelf).await;
+    tracks_tagged_under_other_captions_are_tagged_again(store, &shelf).await;
     gone_works_lose_their_vectors(store, &shelf).await;
     // Later checks count every work in the store.
     for work in shelf
@@ -133,6 +134,7 @@ fn heard(shelf: &Shelf, n: usize, vector: Option<Vec<f32>>, tags: Vec<SonicTag>)
         model: MODEL.into(),
         vector,
         tags,
+        tagged_with: "captions-1".into(),
         analysed_at: OffsetDateTime::now_utc(),
     }
 }
@@ -435,4 +437,52 @@ async fn gone_works_lose_their_vectors<S: Storage + ?Sized>(store: &S, shelf: &S
         similar.iter().map(|w| w.id).collect::<Vec<_>>(),
         [shelf.tracks[1]]
     );
+}
+
+/// A change of captions lists every heard track, with its vector, until
+/// it's tagged under the new ones; a track heard as nothing never is.
+async fn tracks_tagged_under_other_captions_are_tagged_again<S: Storage + ?Sized>(
+    store: &S,
+    shelf: &Shelf,
+) {
+    let stale = store
+        .music_sonic_to_retag(MODEL, "captions-2", None, 100)
+        .await
+        .unwrap();
+    assert!(!stale.is_empty());
+    assert!(stale.iter().all(|t| !t.vector.is_empty()));
+    let first = stale[0].work;
+    store
+        .retag_music_sonic(first, &[mood("retagged", 0.9)], "captions-2")
+        .await
+        .unwrap();
+    let left = store
+        .music_sonic_to_retag(MODEL, "captions-2", None, 100)
+        .await
+        .unwrap();
+    assert_eq!(left.len(), stale.len() - 1);
+    assert!(left.iter().all(|t| t.work != first));
+    assert!(
+        store
+            .music_sonic_to_retag(MODEL, "captions-2", Some(first), 100)
+            .await
+            .unwrap()
+            .iter()
+            .all(|t| t.work.into_uuid() > first.into_uuid()),
+        "paged after"
+    );
+    let tags = store
+        .tag_assignments_for_target(noflex_core::TagTarget::Work(first))
+        .await
+        .unwrap();
+    assert!(tags.iter().any(|a| a.tag.slug == "retagged"));
+    assert!(
+        store
+            .music_sonic_to_retag("another-model", "captions-2", None, 100)
+            .await
+            .unwrap()
+            .is_empty(),
+        "only what the current model heard"
+    );
+    let _ = shelf;
 }

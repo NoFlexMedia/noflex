@@ -861,6 +861,7 @@ async fn heard(store: &TursoStore, track: WorkId, vector: [f32; 3]) {
             model: "sound".into(),
             vector: Some(vector.to_vec()),
             tags: vec![],
+            tagged_with: String::new(),
             analysed_at: OffsetDateTime::now_utc(),
         })
         .await

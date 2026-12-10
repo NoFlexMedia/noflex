@@ -51,7 +51,7 @@ use tokio::{
     time::interval_at,
 };
 
-use self::prompts::{BANKS, Prompts, captions};
+use self::prompts::{BANKS, Prompts, captions, version};
 use crate::models::{Feature, ModelStore};
 
 /// The audio tower, as `<pinned dir>/<file>`.
@@ -99,6 +99,8 @@ const DECODE_TIMEOUT: Duration = Duration::from_secs(60);
 const SILENCE_RMS: f64 = 1e-3;
 /// A window shorter than this is no window: half a second.
 const SHORTEST: usize = clap::SAMPLE_RATE as usize / 2;
+/// Tracks retagged at a time, between averaging their albums and artists.
+const RETAG_PAGE: u32 = 200;
 /// Captions embedded per text-tower call, within the host's batch cap.
 const CAPTION_BATCH: usize = 32;
 
@@ -376,10 +378,53 @@ impl MusicSonicWorker {
                 tracing::warn!(%error, "music sonic: averaging albums and artists failed");
             }
         }
+        self.retag(&prompts, model).await;
         if run.is_some()
             && let Err(error) = self.storage.prune_music_sonic().await
         {
             tracing::warn!(%error, "music sonic: pruning vectors failed");
+        }
+    }
+
+    /// Tag again every track heard under other captions or thresholds, from
+    /// the vector kept for it: a dot product per caption, no decoding and no
+    /// model, so a library is retagged in moments. Albums and artists are
+    /// averaged again after each page.
+    async fn retag(&self, prompts: &Prompts, model: &str) {
+        let tagged_with = version(&BANKS);
+        let mut after = None;
+        loop {
+            let page = match self
+                .storage
+                .music_sonic_to_retag(model, &tagged_with, after, RETAG_PAGE)
+                .await
+            {
+                Ok(page) => page,
+                Err(error) => {
+                    tracing::warn!(%error, "music sonic: listing tracks to retag failed");
+                    return;
+                }
+            };
+            let Some(last) = page.last() else {
+                return;
+            };
+            after = Some(last.work);
+            let mut retagged = Vec::with_capacity(page.len());
+            for track in page {
+                match self
+                    .storage
+                    .retag_music_sonic(track.work, &prompts.tags(&track.vector), &tagged_with)
+                    .await
+                {
+                    Ok(()) => retagged.push(track.work),
+                    Err(error) => {
+                        tracing::warn!(work = %track.work, %error, "music sonic: retagging failed");
+                    }
+                }
+            }
+            if let Err(error) = self.storage.roll_up_music_sonic(model, &retagged).await {
+                tracing::warn!(%error, "music sonic: averaging albums and artists failed");
+            }
         }
     }
 
@@ -440,6 +485,7 @@ impl MusicSonicWorker {
                 .as_deref()
                 .map(|vector| prompts.tags(vector))
                 .unwrap_or_default(),
+            tagged_with: version(&BANKS),
             vector,
             analysed_at: OffsetDateTime::now_utc(),
         })

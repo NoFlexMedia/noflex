@@ -297,6 +297,39 @@ async fn a_sweep_hears_each_track_once() {
     // Nothing changed: the next sweep hears nothing and runs nothing.
     worker.sweep().await;
     assert_eq!(runner.0.0.load(Ordering::SeqCst), 1);
+
+    // Tags from older captions are worked out again from the kept vector,
+    // without hearing the track again.
+    let (_, _, vector) = store.sonic_vector(tracks[0]).await.unwrap().unwrap();
+    let file = store.editions_for_work(tracks[0]).await.unwrap()[0].id;
+    let file = store.media_files_for_edition(file).await.unwrap().remove(0);
+    store
+        .record_music_sonic(&noflex_storage::music_sonic::SonicRecord {
+            work: tracks[0],
+            file: file.id,
+            size_bytes: file.size_bytes,
+            mtime: file.mtime,
+            model: model().into(),
+            vector: Some(vector),
+            tags: vec![],
+            tagged_with: "older captions".into(),
+            analysed_at: OffsetDateTime::now_utc(),
+        })
+        .await
+        .unwrap();
+    worker.sweep().await;
+    assert_eq!(runner.0.0.load(Ordering::SeqCst), 1, "not heard again");
+    let retagged = store
+        .tag_assignments_for_target(noflex_core::TagTarget::Work(tracks[0]))
+        .await
+        .unwrap();
+    assert_eq!(
+        retagged
+            .iter()
+            .map(|a| (a.tag.namespace.as_str(), a.tag.slug.as_str()))
+            .collect::<Vec<_>>(),
+        [("mood", "calm")]
+    );
     assert_eq!(
         tasks.snapshot()[0].last_run.clone().map(|run| run.done),
         Some(2),

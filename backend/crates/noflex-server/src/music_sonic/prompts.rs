@@ -127,6 +127,29 @@ pub(crate) fn captions(banks: &[Bank]) -> Vec<String> {
         .collect()
 }
 
+/// What tags `banks` give: a hash of every bank's namespace, template,
+/// threshold and tags, with [`LOGIT_SCALE`] and [`MOST`]. A track tagged
+/// under another is tagged again from its kept vector, so changing a
+/// caption or threshold retags the library without hearing it again.
+pub(crate) fn version(banks: &[Bank]) -> String {
+    use sha2::Digest as _;
+    let mut hash = sha2::Sha256::new();
+    hash.update(format!("{LOGIT_SCALE}|{MOST}"));
+    for bank in banks {
+        hash.update(format!(
+            "|{}|{}|{}",
+            bank.namespace, bank.template, bank.threshold
+        ));
+        for (slug, display, words) in bank.tags {
+            hash.update(format!("|{slug}:{display}:{}", words.join(",")));
+        }
+    }
+    hash.finalize()[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// The text tower's vectors of [`captions`], ready to score tracks against.
 pub(crate) struct Prompts {
     banks: &'static [Bank],
@@ -241,6 +264,19 @@ mod tests {
         // Silence-like: everything alike, nothing heard.
         let flat = vec![1.0 / (width as f32).sqrt(); width];
         assert!(prompts.tags(&flat).is_empty());
+    }
+
+    #[test]
+    fn the_version_follows_what_tags_a_track() {
+        let now = version(&BANKS);
+        assert_eq!(now, version(&BANKS));
+        assert_eq!(now.len(), 16);
+        let stricter = Bank {
+            threshold: 0.6,
+            ..MOODS
+        };
+        assert_ne!(now, version(&[stricter, STYLES]));
+        assert_ne!(now, version(&[MOODS]));
     }
 
     #[test]

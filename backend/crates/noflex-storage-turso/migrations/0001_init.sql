@@ -1228,7 +1228,11 @@ CREATE TABLE IF NOT EXISTS music_sonic (
     mtime       TEXT NOT NULL,
     model       TEXT NOT NULL,
     heard       INTEGER NOT NULL,
-    analysed_at TEXT NOT NULL
+    analysed_at TEXT NOT NULL,
+    -- The version of the mood and style captions and thresholds its tags
+    -- came from; a track tagged under another is tagged again from its
+    -- vector, without hearing it again.
+    tagged_with TEXT
 );
 
 CREATE INDEX IF NOT EXISTS music_sonic_file ON music_sonic(file_id);

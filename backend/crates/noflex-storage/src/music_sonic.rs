@@ -58,7 +58,17 @@ pub struct SonicRecord {
     pub vector: Option<Vec<f32>>,
     /// What it heard, replacing what it heard before.
     pub tags: Vec<SonicTag>,
+    /// The version of the captions and thresholds `tags` came from.
+    pub tagged_with: String,
     pub analysed_at: OffsetDateTime,
+}
+
+/// A track heard by the current model whose tags came from other captions
+/// or thresholds, with the vector to tag it from again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SonicRetag {
+    pub work: WorkId,
+    pub vector: Vec<f32>,
 }
 
 /// The unit-length mean of `vectors`, each made unit length first so none

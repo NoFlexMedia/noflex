@@ -210,11 +210,12 @@ pub(crate) async fn record(
     drop(rows);
     conn.execute(
         "INSERT INTO music_sonic \
-            (work_id, file_id, size_bytes, mtime, model, heard, analysed_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+            (work_id, file_id, size_bytes, mtime, model, heard, analysed_at, tagged_with) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
          ON CONFLICT (work_id) DO UPDATE SET file_id = excluded.file_id, \
             size_bytes = excluded.size_bytes, mtime = excluded.mtime, model = excluded.model, \
-            heard = excluded.heard, analysed_at = excluded.analysed_at",
+            heard = excluded.heard, analysed_at = excluded.analysed_at, \
+            tagged_with = excluded.tagged_with",
         turso::params![
             uuid_to_blob(record.work.into_uuid()),
             file,
@@ -222,7 +223,8 @@ pub(crate) async fn record(
             mtime,
             record.model.as_str(),
             i64::from(record.vector.is_some()),
-            dt_to_text(record.analysed_at)?
+            dt_to_text(record.analysed_at)?,
+            record.tagged_with.as_str()
         ],
     )
     .await
@@ -317,6 +319,61 @@ async fn set_tags(conn: &Connection, work: WorkId, wanted: &[SonicTag]) -> Stora
         .await
         .map_err(map_turso)?;
     }
+    Ok(())
+}
+
+/// Heard tracks whose tags are from other captions, with their vectors.
+pub(crate) async fn to_retag(
+    conn: &Connection,
+    model: &str,
+    tagged_with: &str,
+    after: Option<WorkId>,
+    limit: u32,
+) -> StorageResult<Vec<noflex_storage::music_sonic::SonicRetag>> {
+    // An empty blob sorts before every id.
+    let after = after.map_or_else(Vec::new, |after| uuid_to_blob(after.into_uuid()));
+    let mut rows = conn
+        .query(
+            "SELECT s.work_id, e.vector_blob FROM music_sonic s \
+             JOIN embeddings e ON e.target_kind = ?1 AND e.target_id = s.work_id \
+                AND e.namespace = ?2 \
+             WHERE s.work_id > ?3 AND s.heard = 1 AND s.model = ?2 \
+               AND (s.tagged_with IS NULL OR s.tagged_with != ?4) \
+             ORDER BY s.work_id LIMIT ?5",
+            vec![
+                Value::Text(SONIC_EMBEDDING_TARGET.into()),
+                Value::Text(model.to_string()),
+                Value::Blob(after),
+                Value::Text(tagged_with.to_string()),
+                Value::Integer(limit.into()),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        out.push(noflex_storage::music_sonic::SonicRetag {
+            work: work_id(&row.get_value(0).map_err(map_turso)?)?,
+            vector: decode(col_blob(&row.get_value(1).map_err(map_turso)?)?),
+        });
+    }
+    Ok(out)
+}
+
+/// Replace `track`'s tags from the analysis and record whose they are.
+pub(crate) async fn retag(
+    conn: &Connection,
+    track: WorkId,
+    tags: &[SonicTag],
+    tagged_with: &str,
+) -> StorageResult<()> {
+    set_tags(conn, track, tags).await?;
+    conn.execute(
+        "UPDATE music_sonic SET tagged_with = ?2 WHERE work_id = ?1",
+        vec![blob(track), Value::Text(tagged_with.to_string())],
+    )
+    .await
+    .map_err(map_turso)?;
     Ok(())
 }
 

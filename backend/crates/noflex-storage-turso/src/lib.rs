@@ -3572,6 +3572,29 @@ impl Storage for TursoStore {
         repo::music_sonic::missing(&conn, model, failed_before, after, limit).await
     }
 
+    async fn music_sonic_to_retag(
+        &self,
+        model: &str,
+        tagged_with: &str,
+        after: Option<WorkId>,
+        limit: u32,
+    ) -> StorageResult<Vec<noflex_storage::music_sonic::SonicRetag>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music_sonic::to_retag(&conn, model, tagged_with, after, limit).await
+    }
+
+    async fn retag_music_sonic(
+        &self,
+        track: WorkId,
+        tags: &[noflex_storage::music_sonic::SonicTag],
+        tagged_with: &str,
+    ) -> StorageResult<()> {
+        // Serial, as recording is: it may make a tag another write makes too.
+        transact!(self, Lane::Serial, |conn| {
+            repo::music_sonic::retag(conn, track, tags, tagged_with)
+        })
+    }
+
     async fn music_analysis_counts(
         &self,
     ) -> StorageResult<noflex_storage::music::MusicAnalysisCounts> {

@@ -57,6 +57,10 @@ const MAX_INTRO_OVERLAP_MS: u64 = 4000;
 /// Quieter than this, an envelope value is silence and says nothing of the
 /// track's level.
 const SILENT_LUFS: f32 = -60.0;
+/// How much audio each envelope value measures: EBU R128 short-term
+/// loudness, the window ending at the value's time (or the audio so far,
+/// in a track's first seconds).
+const SHORT_TERM_MS: u64 = 3000;
 
 /// The level most of `values` sit at: their median, silence left out.
 fn body(values: &[f32]) -> Option<f32> {
@@ -111,13 +115,22 @@ fn intro_rise(t: &MusicLoudness, start: u64) -> u64 {
         return 0;
     };
     // Value i is the window ending (i + 1) steps in, so it says what's been
-    // heard by then.
+    // heard by then. A window reaching back past `start` averages in the
+    // leading silence the handover skips, which would make a cold open after
+    // a pause rise as slowly as a soft intro; only the part from `start` on
+    // is heard.
     let first = (start / step) as usize;
     t.intro
         .iter()
         .enumerate()
         .skip(first)
-        .find(|(_, level)| **level >= body - FADE_ONSET_LU)
+        .find(|(i, level)| {
+            let end = (*i as u64 + 1) * step;
+            let window = end.min(SHORT_TERM_MS);
+            let heard = end.saturating_sub(start).clamp(1, window);
+            let level = **level + 10.0 * (window as f32 / heard as f32).log10();
+            level >= body - FADE_ONSET_LU
+        })
         .map_or(0, |(i, _)| ((i as u64 + 1) * step).saturating_sub(start))
 }
 
@@ -282,6 +295,50 @@ mod tests {
         let p = plan(Some(&out), 200_000, Some(&soft), false, 12_000);
         assert_eq!(p.fade_out_start_ms, p.outgoing_end_ms, "no fade");
         assert!((2500..=3000).contains(&p.overlap_ms), "{}", p.overlap_ms);
+    }
+
+    /// 30 s of intro as the meter writes it: `lead_ms` of silence, then a
+    /// cold start at -14 LUFS, each value the mean of the 3 s up to it (of
+    /// what there is, in the first 3 s).
+    fn cold_after(lead_ms: usize) -> Vec<f32> {
+        let power: Vec<f32> = (0..300)
+            .map(|i| {
+                if i < lead_ms / 100 {
+                    0.0
+                } else {
+                    10f32.powf(-1.4)
+                }
+            })
+            .collect();
+        (0..300_usize)
+            .map(|i| {
+                let window = &power[(i + 1).saturating_sub(30)..=i];
+                let mean = window.iter().sum::<f32>() / window.len() as f32;
+                if mean > 0.0 {
+                    10.0 * mean.log10()
+                } else {
+                    -120.0
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_cold_open_after_silence_is_no_soft_intro() {
+        let ends_cold = track(200_000, steady(300), steady(300));
+        let fades = track(200_000, steady(300), fading(8000));
+        for lead in [0, 1000, 2500, 5000] {
+            let mut late = track(180_000, cold_after(lead), steady(300));
+            late.lead_silence_ms = lead as u32;
+            let p = plan(Some(&ends_cold), 200_000, Some(&late), false, 12_000);
+            assert_eq!(p.overlap_ms, 0, "{lead} ms in, it starts under a cold end");
+            let p = plan(Some(&fades), 200_000, Some(&late), false, 12_000);
+            assert_eq!(
+                p.fade_in_ms, p.overlap_ms,
+                "{lead} ms in, it isn't faded in"
+            );
+            assert!(p.overlap_ms > 0);
+        }
     }
 
     #[test]

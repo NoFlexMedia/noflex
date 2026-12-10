@@ -7,6 +7,7 @@ query MusicAlbumPage($id: ID!) {
   work(id: $id) {
     ...MusicAlbumFields
     overview
+    overviewSource { name url license licenseUrl }
     tags(namespaces: ["genre"]) { id display }
     musicAlbum { label }
   }

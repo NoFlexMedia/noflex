@@ -152,7 +152,7 @@ adb exec-out screencap -d <display id> -p > shot.png           # foldables have 
 - Icons are Phosphor (`package:phosphor_icons`), never Material `Icons.*`. Brand marks come from `package:simple_icons` only through `utils/device_icon.dart`, a port of `lib/ts/device.ts`.
 - Draw SVGs with `jovial_svg`, not `flutter_svg`.
 - Fonts are bundled. Set Inter's weight through `nfText`, as `fontWeight` alone doesn't move a variable font.
-- Only provider credits (`features/detail/attributions.dart`) open a browser, as TheTVDB's terms ask; other links are shown to copy.
+- Only provider credits (`features/detail/attributions.dart`) and quoted text's credit (`widgets/source_credit.dart`, whose license asks for the links) open a browser, as TheTVDB's terms ask; other links are shown to copy. Credit quoted text only with `SourceCredit`; `test/source_credit_test.dart` holds that.
 - Wrap user-triggered mutations in `ToastService.attempt`.
 - A title's actions live in `features/detail/work_actions.dart`, shared by its page and its cards' menu (`openWorkMenu`). Add an action there.
 - **A search or free-text field takes `NfField(voice: true)`** (DESIGN.md's Voice input); only `widgets/voice_input.dart` reaches `speech_to_text`, and `test/voice_input_test.dart` fails on a Music or Search field without `voice:`.

@@ -21,6 +21,7 @@ import '../../../models/work.dart';
 import '../../../services/graphql.dart';
 import '../../../theme.dart';
 import '../../../utils/images.dart';
+import '../../../widgets/source_credit.dart';
 import '../../../widgets/ambient_glow.dart';
 import '../../../widgets/nf_button.dart';
 import '../../../widgets/nf_state.dart';
@@ -174,6 +175,15 @@ class _ArtistPageState extends State<ArtistPage> {
                     text: text.trim(),
                     label: 'Biography',
                     centered: true,
+                    source: switch (node.overviewSource) {
+                      final source? => QuotedSource(
+                        name: source.name,
+                        url: source.url,
+                        license: source.license,
+                        licenseUrl: source.licenseUrl,
+                      ),
+                      null => null,
+                    },
                   ),
                 ],
                 if (top.isNotEmpty) ...[

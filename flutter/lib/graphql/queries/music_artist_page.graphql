@@ -5,6 +5,7 @@ query MusicArtistPage($id: ID!) {
   work(id: $id) {
     ...WorkCard
     overview
+    overviewSource { name url license licenseUrl }
     topTracks(first: 20) { ...MusicTrackFields }
     appearsOn(first: 24) { ...MusicAlbumFields }
   }

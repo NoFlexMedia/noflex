@@ -24,6 +24,7 @@ import '../../../services/graphql.dart';
 import '../../../theme.dart';
 import '../../../utils/format.dart';
 import '../../../utils/images.dart';
+import '../../../widgets/source_credit.dart';
 import '../../../widgets/ambient_glow.dart';
 import '../../../widgets/nf_button.dart';
 import '../../../widgets/nf_chip.dart';
@@ -136,6 +137,15 @@ class _AlbumPageState extends State<AlbumPage> {
             label: work?.musicAlbum?.label,
             badge: _badge.value,
             overview: work?.overview,
+            source: switch (work?.overviewSource) {
+              final source? => QuotedSource(
+                name: source.name,
+                url: source.url,
+                license: source.license,
+                licenseUrl: source.licenseUrl,
+              ),
+              null => null,
+            },
           );
         }
         return Stack(
@@ -158,6 +168,7 @@ class _Layout extends StatelessWidget {
     this.label,
     this.badge,
     this.overview,
+    this.source,
   });
 
   final MusicAlbum album;
@@ -166,6 +177,7 @@ class _Layout extends StatelessWidget {
   final String? label;
   final String? badge;
   final String? overview;
+  final QuotedSource? source;
 
   @override
   Widget build(BuildContext context) {
@@ -176,6 +188,7 @@ class _Layout extends StatelessWidget {
       tracks: tracks,
       badge: badge,
       overview: overview,
+      source: source,
     );
     final list = _Tracks(
       album: album,
@@ -218,11 +231,13 @@ class _Head extends StatelessWidget {
     required this.tracks,
     this.badge,
     this.overview,
+    this.source,
   });
   final MusicAlbum album;
   final List<MusicTrack> tracks;
   final String? badge;
   final String? overview;
+  final QuotedSource? source;
 
   @override
   Widget build(BuildContext context) {
@@ -307,7 +322,11 @@ class _Head extends StatelessWidget {
         ),
         if (overview case final text? when text.trim().isNotEmpty) ...[
           const SizedBox(height: 18),
-          MusicAbout(text: text.trim(), label: 'About this album'),
+          MusicAbout(
+            text: text.trim(),
+            label: 'About this album',
+            source: source,
+          ),
         ],
       ],
     );

@@ -16,6 +16,7 @@ import '../../../models/work.dart';
 import '../../../services/nav_service.dart';
 import '../../../services/watch_state.dart';
 import '../../../theme.dart';
+import '../../../widgets/source_credit.dart';
 import '../../../widgets/artwork.dart';
 import '../../../widgets/nf_press.dart';
 import '../album_covers.dart';
@@ -423,8 +424,12 @@ class MusicAbout extends StatefulWidget {
     required this.text,
     required this.label,
     this.centered = false,
+    this.source,
   });
   final String text;
+
+  /// Where the text is quoted from, credited under it.
+  final QuotedSource? source;
 
   /// Under a centred head (an artist's), the column centres with it.
   final bool centered;
@@ -496,6 +501,13 @@ class _MusicAboutState extends State<MusicAbout> {
                             open ? 'Less' : 'More',
                             style: nfText(14, weight: 650),
                           ),
+                        ),
+                      if (widget.source case final source?)
+                        Padding(
+                          padding: EdgeInsets.only(
+                            top: overflows || open ? 2 : 8,
+                          ),
+                          child: SourceCredit(source: source),
                         ),
                     ],
                   );

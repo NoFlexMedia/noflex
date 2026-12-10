@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Albums' covers and titles, for the tracks on screen: tracks carry no art of
+# their own. Light, so a batch of 60 stays inside the query budget.
+query MusicAlbumCovers($ids: [ID!]!) @cache(policy: CacheOrNetwork) {
+  worksById(ids: $ids) { id title images { kind url } }
+}

@@ -1,30 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // A track's cover is its album's: tracks carry no art of their own, so the
-// player, the queue and the lock screen read the albums of what's queued, a
-// batch at a time, and keep them for the session.
+// player, the queue, the lock screen and every card or row drawing a track
+// read the albums of the tracks on screen, a batch at a time, and keep them
+// for the session.
 
-import { CachePolicy, WorksByIdStore } from "$houdini";
+import { CachePolicy, MusicAlbumCoversStore } from "$houdini";
 import { request } from "$lib/graphql.js";
 import { pickImage } from "$lib/images.js";
 
-const albums = $state<Record<string, { cover: string | null; title: string } | null>>({});
+type Album = { cover: string | null; title: string; images: { kind: string; url: string }[] };
+
+const albums = $state<Record<string, Album | null>>({});
 const asked = new Set<string>();
 let batch: string[] = [];
 let timer: ReturnType<typeof setTimeout> | null = null;
 
+/** The most ids `worksById` takes at once. */
+const BATCH = 60;
+
 function flush(): void {
   timer = null;
-  const ids = batch;
+  const pending = batch;
   batch = [];
-  request(new WorksByIdStore(), { ids }, { policy: CachePolicy.CacheOrNetwork }).then((data: any) => {
-    for (const id of ids) albums[id] = null;
-    for (const work of data.worksById ?? []) albums[work.id] = { cover: pickImage(work.images, "poster"), title: work.title };
-  }, () => { for (const id of ids) asked.delete(id); });
+  for (let at = 0; at < pending.length; at += BATCH) {
+    const ids = pending.slice(at, at + BATCH);
+    request(new MusicAlbumCoversStore(), { ids }, { policy: CachePolicy.CacheOrNetwork }).then((data: any) => {
+      for (const id of ids) albums[id] = null;
+      for (const work of data.worksById ?? []) albums[work.id] = { cover: pickImage(work.images, "poster"), title: work.title, images: work.images ?? [] };
+    }, () => { for (const id of ids) asked.delete(id); });
+  }
 }
 
 /** A track's album as read so far: undefined until it's in. */
-function albumOf(work: any): { cover: string | null; title: string } | null | undefined {
+function albumOf(work: any): Album | null | undefined {
   const id = work.parentId as string;
   if (id in albums) return albums[id];
   if (!asked.has(id)) {
@@ -47,4 +56,10 @@ export function coverOf(work: any): string | null {
 export function albumTitle(work: any): string | null {
   if (!work?.parentId || work.kind !== "TRACK") return null;
   return albumOf(work)?.title ?? null;
+}
+
+/** A track's album's images, once read, for art drawn as the album's would be; empty for anything else. */
+export function albumImagesOf(work: any): { kind: string; url: string }[] {
+  if (!work?.parentId || work.kind !== "TRACK" || work.images?.length) return [];
+  return albumOf(work)?.images ?? [];
 }

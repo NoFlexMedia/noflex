@@ -114,6 +114,7 @@ describe("documents", () => {
       MusicSharedPlaylists: CachePolicy.CacheAndNetwork,
       SearchPlaylists: CachePolicy.NetworkOnly,
       PlaylistShareContacts: CachePolicy.NetworkOnly,
+      ShareDirectory: CachePolicy.NetworkOnly,
     });
   });
 });

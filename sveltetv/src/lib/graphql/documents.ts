@@ -102,6 +102,7 @@ import SetTrackHiddenArtifact, { type SetTrackHidden } from '$houdini/artifacts/
 import MusicSharedPlaylistsArtifact, { type MusicSharedPlaylists } from '$houdini/artifacts/MusicSharedPlaylists';
 import SearchPlaylistsArtifact, { type SearchPlaylists } from '$houdini/artifacts/SearchPlaylists';
 import PlaylistShareContactsArtifact, { type PlaylistShareContacts } from '$houdini/artifacts/PlaylistShareContacts';
+import ShareDirectoryArtifact, { type ShareDirectory } from '$houdini/artifacts/ShareDirectory';
 import SharePlaylistArtifact, { type SharePlaylist } from '$houdini/artifacts/SharePlaylist';
 import UnsharePlaylistArtifact, { type UnsharePlaylist } from '$houdini/artifacts/UnsharePlaylist';
 import CopyPlaylistArtifact, { type CopyPlaylist } from '$houdini/artifacts/CopyPlaylist';
@@ -242,6 +243,7 @@ export const SET_TRACK_HIDDEN = document<SetTrackHidden>(SetTrackHiddenArtifact)
 export const MUSIC_SHARED_PLAYLISTS = document<MusicSharedPlaylists>(MusicSharedPlaylistsArtifact);
 export const SEARCH_PLAYLISTS = document<SearchPlaylists>(SearchPlaylistsArtifact);
 export const PLAYLIST_SHARE_CONTACTS = document<PlaylistShareContacts>(PlaylistShareContactsArtifact);
+export const SHARE_DIRECTORY = document<ShareDirectory>(ShareDirectoryArtifact);
 export const SHARE_PLAYLIST = document<SharePlaylist>(SharePlaylistArtifact);
 export const UNSHARE_PLAYLIST = document<UnsharePlaylist>(UnsharePlaylistArtifact);
 export const COPY_PLAYLIST = document<CopyPlaylist>(CopyPlaylistArtifact);

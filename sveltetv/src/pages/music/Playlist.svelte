@@ -4,7 +4,7 @@
   import { CachePolicy } from "houdini/runtime";
   import type { RouteProps } from "svelte-tv-native/primitives/router";
   import { confirm, showActions } from "$lib/actionSheet.svelte.js";
-  import { DELETE_MUSIC_PLAYLIST, MUSIC_PLAYLIST, PLAYLIST_SHARE_CONTACTS, RENAME_MUSIC_PLAYLIST } from "$lib/graphql/documents.js";
+  import { DELETE_MUSIC_PLAYLIST, MUSIC_PLAYLIST, PLAYLIST_SHARE_CONTACTS, RENAME_MUSIC_PLAYLIST, SHARE_DIRECTORY } from "$lib/graphql/documents.js";
   import { request } from "$lib/graphql.svelte.js";
   import { sized } from "$lib/images.js";
   import { mediaUrl } from "$lib/tokens.js";
@@ -209,7 +209,10 @@
   const said = (cause: unknown) => toast(cause instanceof Error ? cause.message : String(cause), "error");
   const ACCESS = [{ value: "listen", label: "Can listen", hint: "Play it and save a copy" }, { value: "edit", label: "Can edit", hint: "Add, remove and reorder its tracks" }];
 
-  /** Who has it and how, then the people the viewer shares with already, then a username typed on the keyboard. */
+  /**
+   * Who has it and how, then the people the viewer shares with already, then someone else: everyone on the
+   * server as a list for a viewer an administrator lets see who's on it, else a username typed on the keyboard.
+   */
   async function share() {
     if (!head) return;
     const current = head;
@@ -221,10 +224,14 @@
       choices: [
         ...current.shares.map((each) => ({ value: `has:${each.person.id}`, label: each.person.name, hint: each.canEdit ? "Can edit" : "Can listen", more: true })),
         ...others.map((person) => ({ value: `add:${person.id}`, label: `Share with ${person.name}`, more: true })),
-        { value: "type", label: "Someone else…", hint: "Type their exact username" },
+        app.viewer?.canBrowsePeople
+          ? { value: "people", label: "Someone else…", hint: "Everyone on this server", more: true }
+          : { value: "type", label: "Someone else…", hint: "Type their exact username" },
       ],
       pick: (value) => setTimeout(() => {
-        if (value === "type") {
+        if (value === "people") {
+          void people(current, "");
+        } else if (value === "type") {
           askText({ title: "Share with", detail: "Their exact username on this server", placeholder: "Username",
             done: (username) => setTimeout(() => chooseAccess(username, (canEdit) => sharePlaylist(current.id, { username }, canEdit))) });
         } else if (value.startsWith("add:")) {
@@ -238,6 +245,30 @@
               const done = next === "stop" ? unsharePlaylist(current.id, has.person.id) : sharePlaylist(current.id, { userId: has.person.id }, next === "edit");
               void done.then(() => { toast(next === "stop" ? `Stopped sharing with ${has.person.name}` : "Shared", "success"); epoch++; }, said);
             } });
+        }
+      }),
+    });
+  }
+  /** Everyone on the server matching `text` it hasn't been shared with, as a list for the remote, a search at its top. */
+  async function people(current: NonNullable<typeof head>, text: string) {
+    let found: { id: string; name: string; username: string }[];
+    try { found = (await request(SHARE_DIRECTORY, { text })).shareDirectory; } catch (cause) { said(cause); return; }
+    const others = found.filter((person) => person.id !== current.owner?.id && !current.shares.some((each) => each.person.id === person.id));
+    showActions({
+      title: text ? `People matching “${text}”` : "Everyone on this server", subtitle: `Share “${current.title}”`,
+      choices: [
+        { value: "search", label: "Search by name…", hint: text ? "Search again" : undefined },
+        // Two people may go by one name; their usernames tell them apart.
+        ...others.map((person) => ({ value: `add:${person.id}`, label: person.name, hint: person.username === person.name ? undefined : person.username, more: true })),
+      ],
+      value: others[0] ? `add:${others[0].id}` : "search",
+      pick: (value) => setTimeout(() => {
+        if (value === "search") {
+          askText({ title: "Find someone", detail: "Part of their name or username", placeholder: "Name", value: text,
+            done: (next) => setTimeout(() => void people(current, next)) });
+        } else {
+          const person = others.find((each) => `add:${each.id}` === value)!;
+          chooseAccess(person.name, (canEdit) => sharePlaylist(current.id, { userId: person.id }, canEdit));
         }
       }),
     });

@@ -3,7 +3,7 @@
 # A track as a row draws it: number, title, performers, length.
 fragment MusicTrackRow on Work {
   ...WorkCard
-  userData { rating }
+  userData { rating hidden }
   musicTrack { artistCredit hasLyrics artists { role artist { id title } } }
 }
 
@@ -31,7 +31,7 @@ fragment PlayQueueFields on PlayQueue {
   version
   length
   updatedAt
-  items(first: 200) { itemId index origin track { ...MusicTrackRow } }
+  items(first: 200) { itemId index origin hidden track { ...MusicTrackRow } }
 }
 
 # What Resume shows of a queue: its name and the track it's on.
@@ -103,6 +103,16 @@ mutation PlayQueuePosition($id: ID!, $item: Int!, $position: Int!) {
 # A queue a page at a time: what a source holds, read whole to keep it (offline.svelte.ts).
 query MusicQueuePage($id: ID!, $offset: Int!, $first: Int!) @cache(policy: NetworkOnly) {
   playQueue(id: $id) { id length items(offset: $offset, first: $first) { itemId track { ...MusicTrackRow } } }
+}
+
+# "Don't play this": hidden from everything picked for the viewer, still listed and playable when picked.
+mutation SetTrackHidden($id: ID!, $hidden: Boolean!) {
+  setTrackHidden(id: $id, hidden: $hidden) { ...UserDataFields }
+}
+
+# The tracks the viewer hid, latest first, for Account → Music.
+query HiddenTracks @cache(policy: NetworkOnly) {
+  hiddenTracks { ...MusicTrackRow }
 }
 
 mutation DeletePlayQueue($id: ID!) {

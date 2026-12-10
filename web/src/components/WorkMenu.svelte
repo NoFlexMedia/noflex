@@ -32,8 +32,10 @@
   import IntersectThree from "phosphor-svelte/lib/IntersectThree";
   import Shuffle from "phosphor-svelte/lib/Shuffle";
   import Disc from "phosphor-svelte/lib/Disc";
+  import Eye from "phosphor-svelte/lib/Eye";
+  import EyeSlash from "phosphor-svelte/lib/EyeSlash";
   import MicrophoneStage from "phosphor-svelte/lib/MicrophoneStage";
-  import { addToQueue, goToAlbum, goToArtist, playNext, radioFrom, shuffle } from "$lib/music/actions.js";
+  import { addToQueue, goToAlbum, goToArtist, playNext, radioFrom, setHidden, shuffle } from "$lib/music/actions.js";
   import { addToMix, mix } from "$lib/music/mix.svelte.js";
   import { isMusic } from "$lib/music/player.svelte.js";
   import { canKeep, keptLine, keptState, removeKept } from "$lib/music/offline/actions.svelte.js";
@@ -262,6 +264,11 @@
       list.push({ icon: Heart, fill: !!work.userData?.favorite, label: work.userData?.favorite ? "Remove from favorites" : "Add to favorites", run: () => offline.setFavorite(work, !work.userData?.favorite) });
       const stars = Math.round((work.userData?.rating ?? 0) / 2);
       list.push({ icon: Star, fill: stars > 0, label: "Rate", detail: stars ? `${stars} ${stars === 1 ? "star" : "stars"}` : null, opens: "rate" });
+      // Don't play this (DESIGN.md Music): what's picked for the listener passes the track by.
+      if (work.kind === "TRACK" && !offline.away) {
+        const hidden = !!work.userData?.hidden;
+        list.push({ icon: hidden ? Eye : EyeSlash, label: hidden ? "Play this again" : "Don’t play this", run: () => setHidden(work, !hidden) });
+      }
       const kept = keptState(work.id);
       const source = offline.sourceFor(work.id);
       if (source) list.push({ icon: XCircle, label: "Remove download", detail: keptLine(kept), run: () => removeKept(source) });

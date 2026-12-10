@@ -51,7 +51,7 @@ export interface QueueBackend {
 export function snapshotOf(queue: any): QueueSnapshot {
   const items: QueueItem[] = [...(queue.items ?? [])]
     .sort((a: any, b: any) => a.index - b.index)
-    .map((item: any) => ({ itemId: item.itemId, index: item.index, origin: item.origin, track: item.track }));
+    .map((item: any) => ({ itemId: item.itemId, index: item.index, origin: item.origin, hidden: !!item.hidden, track: item.track }));
   return {
     info: {
       id: queue.id,
@@ -132,7 +132,7 @@ export class LocalQueue implements QueueBackend {
   #original: QueueItem[] = [];
 
   constructor(title: string, tracks: any[], start = 0) {
-    const items = tracks.map((track, index): QueueItem => ({ itemId: this.#next++, index, origin: "SOURCE", track }));
+    const items = tracks.map((track, index): QueueItem => ({ itemId: this.#next++, index, origin: "SOURCE", hidden: !!track?.userData?.hidden, track }));
     this.#original = items;
     this.#snapshot = {
       info: { id: null, title, source: null, shuffle: false, repeat: "OFF", autoplay: false, radio: false, dj: null, version: 0, length: items.length },
@@ -158,7 +158,7 @@ export class LocalQueue implements QueueBackend {
   /** Put tracks in, after the current one and what was added before them, or at the end. */
   addTracks(tracks: any[], placement: "NEXT" | "LAST"): QueueSnapshot {
     const items = [...this.#snapshot.items];
-    const added = tracks.map((track): QueueItem => ({ itemId: this.#next++, index: 0, origin: "ADDED", track }));
+    const added = tracks.map((track): QueueItem => ({ itemId: this.#next++, index: 0, origin: "ADDED", hidden: !!track?.userData?.hidden, track }));
     let at = items.length;
     if (placement === "NEXT") {
       at = this.#at() + 1;
@@ -173,6 +173,13 @@ export class LocalQueue implements QueueBackend {
     if (!("works" in source)) throw new Error("Only tracks can be added here.");
     const byId = new Map(this.#original.map((item) => [item.track?.id, item.track]));
     return this.addTracks(source.works.map((id) => byId.get(id) ?? { id }), placement);
+  }
+
+  /** Mark a track hidden or not where it's queued, without telling anyone: the engine has already. */
+  markHidden(trackId: string, hidden: boolean): void {
+    const mark = (item: QueueItem): QueueItem => (item.track?.id === trackId ? { ...item, hidden, track: { ...item.track, userData: { ...item.track.userData, hidden } } } : item);
+    this.#original = this.#original.map(mark);
+    this.#snapshot = { ...this.#snapshot, items: this.#snapshot.items.map(mark) };
   }
 
   async remove(itemIds: number[]) { return this.#set(this.#snapshot.items.filter((item) => !itemIds.includes(item.itemId) || item.itemId === this.#snapshot.currentItemId)); }

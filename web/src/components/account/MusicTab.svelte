@@ -2,16 +2,22 @@
 <!-- Settings → Playback → Music (DESIGN.md Music): quality on Wi-Fi and on
      mobile data, downloads (their quality, the playback cache, what they take
      of this browser's storage), sweet fades and their longest overlap, loudness leveling, the
-     equalizer, and autoplay. They're this browser's, for these speakers. A
+     equalizer, and autoplay. They're this browser's, for these speakers, but
+     for the tracks the listener hid, which are theirs everywhere. A
      browser mixes everything at one rate through its own output, so exclusive
      and bit-perfect output and rate matching aren't offered here. -->
 <script>
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
+  import EyeSlash from "phosphor-svelte/lib/EyeSlash";
   import Faders from "phosphor-svelte/lib/Faders";
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import WifiHigh from "phosphor-svelte/lib/WifiHigh";
   import { QUALITIES } from "$music/delivery";
+  import { HiddenTracksStore } from "$houdini";
+  import { failure, fetchQuery } from "$lib/graphql.js";
+  import { setHidden } from "$lib/music/actions.js";
   import { applySettings } from "$lib/music/player.svelte.js";
+  import Cover from "$components/music/browse/Cover.svelte";
   import { CACHE_SIZES, musicSettings, OVERLAP_RANGE } from "$lib/music/settings.svelte.js";
   import { offline } from "$lib/music/offline/offline.svelte.js";
   import { bytes } from "$lib/format.js";
@@ -55,6 +61,17 @@
     } catch { storage = null; }
   }
   $effect(() => { kept; offline.cachedBytes; void measure(); });
+  // ---- hidden tracks: the server's, latest first ---------------------------------------------
+  const hiddenStore = new HiddenTracksStore();
+  $effect(() => { if (!offline.away) fetchQuery(hiddenStore); });
+  let hidden = $derived($hiddenStore.data?.hiddenTracks ?? []);
+  let restoring = $state(new Set());
+  async function playAgain(track) {
+    restoring = new Set([...restoring, track.id]);
+    if (await setHidden(track, false)) await fetchQuery(hiddenStore);
+    restoring = new Set([...restoring].filter((id) => id !== track.id));
+  }
+
   async function removeAll() {
     if (await confirmAction({ title: "Remove every download?", message: "Everything kept on this device goes. It all stays on your server.", confirmLabel: "Remove all", danger: true })) {
       await offline.removeAll();
@@ -119,6 +136,32 @@
 
   <section class="panel">
     <header class="panel-head">
+      <span class="panel-icon"><EyeSlash size={19} /></span>
+      <div><h2>Hidden tracks</h2><p>Tracks you said not to play. Radios, mixes, shuffles and autoplay never pick them, and playing their album or playlist passes over them; they still play when you pick one.</p></div>
+    </header>
+    {#if offline.away}
+      <p class="note">Your server can’t be reached.</p>
+    {:else if failure($hiddenStore) && !hidden.length}
+      <p class="note">{failure($hiddenStore)}</p>
+    {:else if !$hiddenStore.data}
+      <p class="note"><span class="spinner sm"></span></p>
+    {:else if !hidden.length}
+      <p class="note">None. Choose Don’t play this in a track’s menu to hide it.</p>
+    {:else}
+      <ul class="hidden-list" aria-label="Hidden tracks">
+        {#each hidden as track (track.id)}
+          <li>
+            <span class="thumb"><Cover work={track} width={40} round={false} /></span>
+            <span class="what"><strong>{track.title}</strong><small>{track.musicTrack?.artistCredit ?? ""}</small></span>
+            <button class="btn sm" disabled={restoring.has(track.id)} onclick={() => playAgain(track)}>Play this again</button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
+
+  <section class="panel">
+    <header class="panel-head">
       <span class="panel-icon"><Faders size={19} /></span>
       <div><h2>Sound</h2><p>Leveling and the equalizer apply as you change them.</p></div>
     </header>
@@ -144,5 +187,13 @@
   .usage { display: grid; gap: 6px; margin-top: 16px; font-size: 0.88rem; }
   .usage div { display: flex; flex-wrap: wrap; gap: 4px 12px; }
   .usage dt { color: var(--text-3); min-width: 170px; }
+  .hidden-list { display: grid; gap: 2px; }
+  .hidden-list li { display: flex; align-items: center; gap: 12px; padding: 6px 4px; border-radius: var(--r-s); }
+  .hidden-list li:hover { background: var(--surface-2); }
+  .thumb { flex: none; width: 40px; }
+  .thumb :global(.art) { border-radius: var(--r-xs); }
+  .what { display: grid; flex: 1; min-width: 0; }
+  .what strong { font-weight: 550; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .what small { color: var(--text-3); font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 </style>

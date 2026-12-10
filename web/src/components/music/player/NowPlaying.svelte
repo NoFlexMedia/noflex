@@ -11,6 +11,7 @@
   import CaretDown from "phosphor-svelte/lib/CaretDown";
   import DotsThree from "phosphor-svelte/lib/DotsThree";
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
+  import EyeSlash from "phosphor-svelte/lib/EyeSlash";
   import GearSix from "phosphor-svelte/lib/GearSix";
   import Keyboard from "phosphor-svelte/lib/Keyboard";
   import Devices from "phosphor-svelte/lib/Devices";
@@ -34,6 +35,7 @@
   import { player } from "$lib/playback.svelte.js";
   import { motionMs } from "$lib/ui.svelte.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
+  import { setHidden } from "$lib/music/actions.js";
   import { canKeep } from "$lib/music/offline/actions.svelte.js";
   import { stationInput } from "$lib/music/offline/plan.js";
   import { offline, STATION_HOURS } from "$lib/music/offline/offline.svelte.js";
@@ -177,6 +179,10 @@
 
         <div class="tools">
           <Heart work={track} size={20} class="love" />
+          {#if !offline.away}
+            {@const hidden = !!music.current?.hidden}
+            <button class="tool round" class:on={hidden} aria-pressed={hidden} aria-label={hidden ? "Play this again" : "Don’t play this"} title={hidden ? "Play this again" : "Don’t play this"} onclick={() => setHidden(track, !hidden)}><EyeSlash size={18} weight={hidden ? "fill" : "regular"} /></button>
+          {/if}
           {#if hasLyrics}<button class="tool" class:on={panel === "lyrics"} aria-pressed={panel === "lyrics"} onclick={() => togglePanel("lyrics")}><Microphone size={18} />Lyrics</button>{/if}
           <button class="tool" class:on={panel === "queue"} aria-pressed={panel === "queue"} onclick={() => togglePanel("queue")}><Queue size={18} />Queue</button>
           <button class="tool" class:on={panel === "similar"} aria-pressed={panel === "similar"} onclick={() => togglePanel("similar")}><Waveform size={18} />Similar</button>
@@ -262,6 +268,7 @@
   .tool:hover { background: var(--surface-3); color: var(--text); }
   .tool:active { transform: scale(var(--press)); transition-duration: var(--t-press); }
   .tool.on { color: var(--accent); background: var(--accent-soft); }
+  .tool.round { width: 38px; padding: 0; justify-content: center; }
   .volume { display: inline-flex; align-items: center; gap: 2px; }
   .volume input { width: 110px; }
   .output { color: var(--text-2); font-size: 0.8rem; text-align: center; text-wrap: balance; }

@@ -5,10 +5,10 @@
 // rows and Now playing act the same.
 
 import { goto } from "$app/navigation";
-import { CachePolicy, WorkCrumbStore } from "$houdini";
-import { request } from "$lib/graphql.js";
-import { toast } from "$lib/ui.svelte.js";
-import { enqueue, playMusic, startRadio, type MusicSource, type RadioKind } from "$lib/music/player.svelte.js";
+import { CachePolicy, SetTrackHiddenStore, WorkCrumbStore } from "$houdini";
+import { request, writeUserData } from "$lib/graphql.js";
+import { attempt, toast } from "$lib/ui.svelte.js";
+import { enqueue, markHidden, playMusic, startRadio, type MusicSource, type RadioKind } from "$lib/music/player.svelte.js";
 
 /** What a queue made from `work` holds: an album's or artist's tracks, or the track. */
 export function sourceOf(work: { id: string; kind: string }): MusicSource {
@@ -25,6 +25,19 @@ export const shuffle = (work: { id: string; kind: string }): Promise<boolean> =>
 export function radioFrom(work: { id: string; kind: string }): Promise<boolean> {
   const kind: RadioKind = work.kind === "ARTIST" ? "ARTIST" : work.kind === "ALBUM" ? "ALBUM" : "TRACK";
   return startRadio({ kind, seed: work.id }, { key: work.id });
+}
+
+/**
+ * "Don't play this", or "Play this again": nothing picked for the listener
+ * chooses a hidden track, and a play-through passes over it. The queue playing
+ * here marks it at once. Resolves whether it took.
+ */
+export async function setHidden(work: { id: string }, hidden: boolean): Promise<boolean> {
+  const data = await attempt(() => request(new SetTrackHiddenStore(), { id: work.id, hidden }), hidden ? "Hidden from autoplay. It still plays when you pick it." : "It plays again");
+  if (!data) return false;
+  writeUserData(work.id, data.setTrackHidden);
+  markHidden(work.id, hidden);
+  return true;
 }
 
 /** The album a track is on. */

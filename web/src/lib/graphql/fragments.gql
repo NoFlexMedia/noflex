@@ -30,6 +30,7 @@ fragment UserDataFields on UserData {
   playbackSpeed
   bookLocator
   bookProgress
+  hidden
 }
 
 # Written into the cache after a playback-state mutation, which returns

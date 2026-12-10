@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { joins, lateSamples, locate, mimeType, place, rewritten, settle } from "../../lib/ts/music/gapless.ts";
 import { WholeFrames, wholeFrames } from "../../lib/ts/music/fmp4.ts";
 import { equalPower, handover } from "../../lib/ts/music/fades.ts";
-import { following, preceding, sections } from "../../lib/ts/music/order.ts";
+import { following, preceding, sections, startingAt } from "../../lib/ts/music/order.ts";
 import { gainLabel, inAlbumOrder, level, needsLimiter } from "../../lib/ts/music/leveling.ts";
 import { BANDS, bandSetup, FLAT, maxBoostDb, normalize, peakingDb, presetOf, PRESETS, response } from "../../lib/ts/music/eq.ts";
 import { formatLabel, formatsFor, networkOf, outputLine } from "../../lib/ts/music/delivery.ts";
@@ -296,6 +296,22 @@ test("the next and previous items follow repeat", () => {
   assert.equal(preceding(items, 1, "OFF"), null);
   assert.equal(preceding(items, 1, "ALL").itemId, 5);
   assert.equal(preceding(items, 3, "OFF").itemId, 2);
+});
+
+test("moving on passes over hidden tracks, but never the one playing", () => {
+  const hiding = items.map((item) => ({ ...item, hidden: item.itemId === 2 || item.itemId === 5 }));
+  assert.equal(following(hiding, 1, "OFF").itemId, 3, "next skips a hidden track");
+  assert.equal(following(hiding, 4, "OFF"), null, "a hidden last track ends the queue");
+  assert.equal(following(hiding, 4, "ALL").itemId, 1, "and repeat goes round past it");
+  assert.equal(following(hiding, 1, "OFF", 2).itemId, 4, "lining up counts only what will play");
+  assert.equal(following(hiding, 2, "ONE").itemId, 2, "repeating one keeps a hidden track the listener picked");
+  assert.equal(following(hiding, 2, "OFF").itemId, 3, "a hidden track picked in the queue plays, then moves on");
+  assert.equal(preceding(hiding, 3, "OFF").itemId, 1, "previous skips it too");
+  assert.equal(preceding(hiding, 1, "ALL").itemId, 4, "and wraps to the last that will play");
+  assert.equal(following(hiding.map((item) => ({ ...item, hidden: item.itemId !== 1 })), 1, "ALL").itemId, 1, "only the current track left to play");
+  assert.equal(startingAt(hiding, 2).itemId, 3, "a queue started on no track in particular begins after a hidden one");
+  assert.equal(startingAt(hiding, 1).itemId, 1);
+  assert.equal(startingAt(hiding.map((item) => ({ ...item, hidden: true })), 1), null, "nothing to start on");
 });
 
 test("the queue reads as played, playing next, and the rest of the source", () => {

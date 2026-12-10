@@ -25,6 +25,7 @@
   import { saveQueueAsPlaylist } from "$lib/music/playlists.js";
   import { attempt, motionMs, toast } from "$lib/ui.svelte.js";
   import EqGlyph from "$components/music/browse/EqGlyph.svelte";
+  import HiddenMark from "$components/music/browse/HiddenMark.svelte";
   import Art from "./Art.svelte";
 
   /** `portal`: Now playing, so the save dialog shows over it. */
@@ -121,6 +122,7 @@
   <div
     class="row"
     class:played={!upcoming && item.itemId !== current?.itemId}
+    class:hidden-track={!!item.hidden}
     class:lifted={dragging?.id === item.itemId}
     class:target={dragging && dragging.over === item.itemId && dragging.id !== item.itemId}
     data-item={item.itemId}
@@ -139,7 +141,7 @@
       </span>
     </button>
     {#if origin}<Chip label={origin.label} icon={origin.icon} look="outline" class="origin" />{/if}
-    <span class="time tabular">{track?.runtimeMs ? timecode(track.runtimeMs) : ""}</span>
+    <span class="time tabular">{#if item.hidden}<HiddenMark />{/if}{track?.runtimeMs ? timecode(track.runtimeMs) : ""}</span>
     {#if upcoming}
       <button class="icon-btn sm remove" aria-label="Remove {track?.title ?? 'this track'} from the queue" onclick={() => removeItems([item.itemId])}><X size={15} /></button>
       <button class="icon-btn sm grip" aria-label="Move {track?.title ?? 'this track'}; Alt and an arrow key move it too" onpointerdown={(event) => grab(event, item)} onpointermove={drag} onpointerup={drop} onpointercancel={() => (dragging = null)} onkeydown={(event) => nudge(event, item)}><DotsSixVertical size={18} /></button>
@@ -220,7 +222,10 @@
   .what strong { font-size: 0.88rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .what small { color: var(--text-3); font-size: 0.78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row :global(.origin) { flex: none; }
-  .time { flex: none; color: var(--text-3); font-size: 0.8rem; min-width: 3.2em; text-align: right; }
+  .time { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--text-3); font-size: 0.8rem; min-width: 3.2em; }
+  /* Hidden ("Don't play this"), dimmed as the shared track row is: moving on passes over it. */
+  .hidden-track .what strong, .hidden-track .what small { color: var(--text-3); }
+  .hidden-track .thumb { opacity: 0.5; }
   .remove { opacity: 0; }
   .row:hover .remove, .remove:focus-visible { opacity: 1; }
   .grip { cursor: grab; touch-action: none; color: var(--text-3); }

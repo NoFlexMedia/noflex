@@ -7,13 +7,16 @@
   import { openWorkMenu, pointAnchor } from "$lib/workMenu.svelte.js";
   import Cover from "./Cover.svelte";
   import EqGlyph from "./EqGlyph.svelte";
+  import HiddenMark from "./HiddenMark.svelte";
 
   /**
    * Tracks as rows (DESIGN.md Music): number, title, featured artists, length.
    * `onplay(track)` starts playback from a row. `numbered` shows each track's
    * own number and splits discs under "Disc N" when there's more than one (an
    * album); otherwise rows count from 1 and `art` and `artists` add the cover
-   * and the performers (a list of tracks from anywhere).
+   * and the performers (a list of tracks from anywhere). A track the
+   * listener hid is dimmed, with an eye-slash before its length; it still
+   * plays when pressed.
    */
   let { tracks = [], onplay, numbered = false, art = false, artists = !numbered, label = "Tracks" } = $props();
 
@@ -63,7 +66,7 @@
       {@const playing = current === track.id}
       {@const guests = featured(track)}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="row" class:playing class:with-art={art} role="listitem" oncontextmenu={(event) => contextMenu(event, track)} onpointerdown={(event) => pressDown(event, track)} onpointermove={pressMove} onpointerup={pressEnd} onpointercancel={pressEnd}>
+      <div class="row" class:playing class:with-art={art} class:hidden-track={!!track.userData?.hidden} role="listitem" oncontextmenu={(event) => contextMenu(event, track)} onpointerdown={(event) => pressDown(event, track)} onpointermove={pressMove} onpointerup={pressEnd} onpointercancel={pressEnd}>
         <button class="play" aria-label="Play {track.title}" aria-current={playing ? "true" : undefined} onclick={() => play(track)} disabled={music.preparing != null && music.preparing === track.id}>
           <span class="num tabular">
             {#if playing}<EqGlyph playing={music.playing} />{:else if music.preparing === track.id}<span class="spinner sm"></span>{:else}{numbered ? track.indexNumber ?? "–" : index + 1}{/if}
@@ -73,7 +76,7 @@
             <strong>{track.title}</strong>
             {#if guests.length || line(track)}<small>{#if line(track)}{line(track)}{/if}{#if guests.length}{line(track) ? " · " : ""}<span class="feat">feat. {guests.map((artist) => artist.title).join(", ")}</span>{/if}</small>{/if}
           </span>
-          <span class="time tabular">{track.runtimeMs ? timecode(track.runtimeMs) : ""}</span>
+          <span class="time tabular">{#if track.userData?.hidden}<HiddenMark />{/if}{track.runtimeMs ? timecode(track.runtimeMs) : ""}</span>
         </button>
         <button class="icon-btn sm more" aria-label="More for {track.title}" aria-haspopup="menu" onclick={(event) => menu(track, event.currentTarget.closest(".row"), event.currentTarget, false)}><DotsThreeVertical size={18} weight="bold" /></button>
       </div>
@@ -99,7 +102,10 @@
   .what small { color: var(--text-3); font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .feat { color: var(--text-2); }
   .playing .what strong { color: var(--accent); }
-  .time { color: var(--text-3); font-size: 0.84rem; padding-left: 8px; }
+  .time { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 0.84rem; padding-left: 8px; }
+  /* Hidden ("Don't play this"): its words drop to the faintest tone and its art to half. */
+  .hidden-track .what strong, .hidden-track .what small, .hidden-track .feat { color: var(--text-3); }
+  .hidden-track .thumb { opacity: 0.5; }
   .more { flex: none; margin-right: 4px; opacity: 0; transition: opacity var(--t); }
   .row:hover .more, .row:focus-within .more { opacity: 1; }
   @media (hover: none) {

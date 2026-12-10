@@ -22,8 +22,11 @@ export type MusicSource =
   | { adventure: { from: string; to: string; steps?: number } }
   | { sage: string };
 
-/** One track in the queue (`PlayQueueEntry`); `track` is a `MusicTrackRow`, null once it can't be seen. */
-export interface QueueItem { itemId: number; index: number; origin: QueueOrigin; track: any }
+/**
+ * One track in the queue (`PlayQueueEntry`); `track` is a `MusicTrackRow`, null
+ * once it can't be seen. `hidden`: the listener hid it, so moving on passes over it.
+ */
+export interface QueueItem { itemId: number; index: number; origin: QueueOrigin; hidden?: boolean; track: any }
 
 export interface QueueInfo {
   id: string | null;
@@ -85,4 +88,5 @@ export {
   followRemote,
   deviceState,
   loadQueue,
+  markHidden,
 } from "./engine.svelte.js";

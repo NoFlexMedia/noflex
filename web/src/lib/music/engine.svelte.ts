@@ -33,7 +33,7 @@ import { equalPower, handover, type TransitionPlan } from "$music/fades";
 import { APPENDABLE, locate } from "$music/gapless";
 import { gainLabel, inAlbumOrder, level, needsLimiter, type Level } from "$music/leveling";
 import { playableUrl, prefetch, source, type Stream, type TrackFile, type Waveform } from "$lib/music/media.js";
-import { following, preceding, sections } from "$music/order";
+import { following, preceding, sections, startingAt } from "$music/order";
 import { Output, type Chain } from "$music/output";
 import { LocalQueue, ServerQueue, snapshotOf, type QueueBackend, type QueueSnapshot } from "$lib/music/queue.js";
 import { MseRun } from "$music/run";
@@ -647,7 +647,9 @@ export async function playMusic(from: MusicSource, options: StartOptions = {}): 
     const snapshot = snapshotOf(data.createPlayQueue);
     if (!snapshot.items.length) throw new Error("There’s nothing to play here yet.");
     if (connect.target) return await handOver(snapshot, connect.target.device.id);
-    await load(snapshot, new ServerQueue(snapshot), snapshot.currentItemId, 0);
+    const first = chosen(snapshot, options);
+    if (!first) throw new Error("You’ve hidden every track here: pick one to play it anyway.");
+    await load(snapshot, new ServerQueue(snapshot), first.itemId, 0);
     return true;
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
@@ -682,8 +684,35 @@ async function playKept(from: MusicSource, options: StartOptions, asked: boolean
   }
   const queue = new LocalQueue(kept.title, tracks, start);
   if (options.shuffle) await queue.setShuffle(true);
-  await load(queue.snapshot, queue, queue.snapshot.currentItemId, 0);
+  const first = chosen(queue.snapshot, options);
+  if (!first) { toast("You’ve hidden every track here: pick one to play it anyway.", "error"); return true; }
+  await load(queue.snapshot, queue, first.itemId, 0);
   return true;
+}
+
+/**
+ * Where a new queue starts: the track the listener named, hidden or not, or,
+ * when they named none (Play on an album, a shuffle), the first that isn't
+ * hidden from there.
+ */
+function chosen(snapshot: QueueSnapshot, options: StartOptions): QueueItem | null {
+  const named = options.startWorkId != null || options.startIndex != null;
+  const current = snapshot.items.find((item) => item.itemId === snapshot.currentItemId) ?? snapshot.items[0] ?? null;
+  return named ? current : startingAt(snapshot.items, current?.itemId ?? null);
+}
+
+/**
+ * The listener hid a track, or let it play again: the queue here marks it at
+ * once (a server queue's next push says the same), so moving on passes over
+ * it from now on.
+ */
+export function markHidden(trackId: string, hidden: boolean): void {
+  if (!music.items.some((item) => item.track?.id === trackId && !!item.hidden !== hidden)) return;
+  const mark = (item: QueueItem): QueueItem => (item.track?.id === trackId ? { ...item, hidden, track: { ...item.track, userData: { ...item.track.userData, hidden } } } : item);
+  music.items = music.items.map(mark);
+  if (music.current) music.current = music.items.find((item) => item.itemId === music.current!.itemId) ?? music.current;
+  if (backend instanceof LocalQueue) backend.markHidden(trackId, hidden);
+  replan();
 }
 
 /** Play a list of tracks without asking the server for a queue: for tracks the server isn't to be asked about. */

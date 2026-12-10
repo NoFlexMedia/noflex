@@ -4,8 +4,8 @@
 // the listener picks and the music that sounds like them (the server's
 // `RadioKind.MIX`). Picks gather in [mixSeeds], here and from every track,
 // album and artist's menu (Add to mix), so a mix can be built while
-// browsing. The server's mix is made from its seeds alone: a mood, style,
-// genre or decade can't narrow it, so none is offered here.
+// browsing. Keep it to ([mixNarrow]) holds the blend to one mood, genre,
+// style or decade the library's tracks carry, sent as the MIX's `value`.
 
 import 'dart:async';
 
@@ -28,15 +28,27 @@ import '../../../utils/images.dart';
 import '../../../widgets/nf_button.dart';
 import '../../../widgets/nf_chip.dart';
 import '../../../widgets/nf_field.dart';
+import '../../../widgets/nf_overlays.dart';
 import '../../../widgets/nf_state.dart';
 import '../../browse/work_browser.dart';
 import '../music_models.dart';
 import '../music_service.dart';
 import '../offline/music_offline.dart';
+import 'music_discovery.dart';
 import 'music_widgets.dart';
 
 /// What the mix is made from, in the order picked.
 final mixSeeds = signal<List<WorkSummary>>(const []);
+
+/// One mood, genre, style or decade a mix is kept to.
+typedef MixNarrowing = ({String facet, String value, String label});
+
+/// What the mix keeps to; null for anything.
+final mixNarrow = signal<MixNarrowing?>(null);
+
+/// A MIX's `value`: `mood:chill`, `decade:1990`, or none.
+String? mixValue(MixNarrowing? narrow) =>
+    narrow == null ? null : '${narrow.facet}:${narrow.value}';
 
 /// The builder is on screen, so Add to mix needn't open it again.
 final _showing = signal(false);
@@ -45,9 +57,15 @@ final _showing = signal(false);
 /// button's spinner.
 const _mixLabel = 'mix';
 
-/// The station [seeds] blend into.
-GPlayQueueSourceInput mixSource(List<WorkSummary> seeds) =>
-    radioSource(GRadioKind.MIX, seeds: [for (final seed in seeds) seed.id]);
+/// The station [seeds] blend into, kept to [narrow] when there is one.
+GPlayQueueSourceInput mixSource(
+  List<WorkSummary> seeds, {
+  MixNarrowing? narrow,
+}) => radioSource(
+  GRadioKind.MIX,
+  seeds: [for (final seed in seeds) seed.id],
+  value: mixValue(narrow),
+);
 
 /// The mix's name, as the server names it on "playing from": the first
 /// three, and "and more" past them.
@@ -164,12 +182,12 @@ class _MixBuilderPageState extends State<MixBuilderPage> {
   }
 
   Future<void> _play() => getIt<MusicService>().playSource(
-    mixSource(mixSeeds.peek()),
+    mixSource(mixSeeds.peek(), narrow: mixNarrow.peek()),
     label: _mixLabel,
   );
 
   Future<void> _download() => getIt<MusicOffline>().downloadStationPicking(
-    mixSource(mixSeeds.peek()),
+    mixSource(mixSeeds.peek(), narrow: mixNarrow.peek()),
     mixTitle(mixSeeds.peek()),
   );
 
@@ -199,6 +217,8 @@ class _MixBuilderPageState extends State<MixBuilderPage> {
             ),
             const SizedBox(height: 16),
             const _Seeds(),
+            const SizedBox(height: 12),
+            const _KeepTo(),
             const SizedBox(height: 14),
             _Actions(onPlay: _play, onDownload: _download),
             const SizedBox(height: 22),
@@ -350,12 +370,117 @@ class _Actions extends StatelessWidget {
             NfButton(
               label: 'Clear',
               style: NfButtonStyle.ghost,
-              onPressed: () => mixSeeds.value = const [],
+              onPressed: () => batch(() {
+                mixSeeds.value = const [];
+                mixNarrow.value = null;
+              }),
             ),
         ],
       );
     },
   );
+}
+
+/// Keep it to: one mood, genre, style or decade, picked kind first.
+class _KeepTo extends StatelessWidget {
+  const _KeepTo();
+
+  static const _kinds = [
+    (GWorkFacet.MOOD, 'mood', 'Mood'),
+    (GWorkFacet.GENRE, 'genre', 'Genre'),
+    (GWorkFacet.STYLE, 'style', 'Style'),
+    (GWorkFacet.YEARS, 'decade', 'Decade'),
+  ];
+
+  static Future<void> _pick() async {
+    final kind = await pickOption<String>(
+      title: 'Keep the mix to',
+      subtitle: 'One mood, genre, style or decade',
+      selected: mixNarrow.peek()?.facet ?? '',
+      options: [
+        const NfOption('', 'Anything'),
+        for (final (_, key, label) in _kinds) NfOption(key, label),
+      ],
+    );
+    if (kind == null) return;
+    if (kind.isEmpty) {
+      mixNarrow.value = null;
+      return;
+    }
+    final (facet, _, title) = _kinds.firstWhere((each) => each.$2 == kind);
+    final values = await getIt<ToastService>().attempt(
+      () => mixNarrowValues(facet),
+    );
+    if (values == null) return;
+    if (values.isEmpty) {
+      getIt<ToastService>().show(
+        'Nothing in your music is tagged that way yet.',
+      );
+      return;
+    }
+    final value = await pickOption<String>(
+      title: title,
+      selected: mixNarrow.peek()?.value,
+      options: [
+        for (final each in values.take(60)) NfOption(each.value, each.label),
+      ],
+    );
+    if (value == null) return;
+    mixNarrow.value = (
+      facet: kind,
+      value: value,
+      label: values.firstWhere((each) => each.value == value).label,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      final narrow = mixNarrow.value;
+      return Row(
+        children: [
+          Text(
+            'Keep it to',
+            style: nfText(13.5, weight: 600, color: NfColors.text2),
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: narrow == null
+                ? NfChip(
+                    'Anything',
+                    size: NfChipSize.regular,
+                    look: NfChipLook.outline,
+                    icon: PhosphorIconsRegular.funnelSimple,
+                    onTap: () => unawaited(_pick()),
+                  )
+                : NfChip(
+                    narrow.label,
+                    size: NfChipSize.regular,
+                    selected: true,
+                    fullLabel: 'Kept to ${narrow.label}. Change it',
+                    onTap: () => unawaited(_pick()),
+                    onRemove: () => mixNarrow.value = null,
+                  ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// The values [facet] takes in the music's tracks, most common first; a
+/// decade's value is its first year.
+Future<List<({String value, String label})>> mixNarrowValues(
+  GWorkFacet facet,
+) async {
+  final values = await musicFacetValues(facet);
+  if (facet != GWorkFacet.YEARS) return values;
+  final decades = {
+    for (final each in values) ?int.tryParse(each.value.split('-').first),
+  }.toList()..sort((a, b) => b.compareTo(a));
+  return [
+    for (final decade in decades) (value: '$decade', label: '${decade}s'),
+  ];
 }
 
 class _Heading extends StatelessWidget {

@@ -13,7 +13,10 @@ WorkSummary _work(String id, String kind) =>
     WorkSummary(id: id, kind: kind, libraryId: 'l', title: 'Name $id');
 
 void main() {
-  setUp(() => mixSeeds.value = const []);
+  setUp(() {
+    mixSeeds.value = const [];
+    mixNarrow.value = null;
+  });
 
   test('a pick toggles in and out, keeping the order picked', () {
     toggleSeed(_work('a', 'ARTIST'));
@@ -27,8 +30,22 @@ void main() {
     final source = mixSource([_work('a', 'ARTIST'), _work('c', 'TRACK')]);
     expect(source.radio?.kind, GRadioKind.MIX);
     expect(source.radio?.seeds?.toList(), ['a', 'c']);
-    expect(source.radio?.value, isNull, reason: 'a mix takes no filter');
+    expect(source.radio?.value, isNull, reason: 'kept to nothing');
     expect(source.radio?.seed, isNull);
+  });
+
+  test('kept to a mood or decade, it says so as the server reads it', () {
+    final seeds = [_work('a', 'ARTIST')];
+    final mood = mixSource(
+      seeds,
+      narrow: (facet: 'mood', value: 'chill', label: 'Chill'),
+    );
+    expect(mood.radio?.value, 'mood:chill');
+    final decade = mixSource(
+      seeds,
+      narrow: (facet: 'decade', value: '1990', label: '1990s'),
+    );
+    expect(decade.radio?.value, 'decade:1990');
   });
 
   test('it’s named by its first three, and more past them', () {

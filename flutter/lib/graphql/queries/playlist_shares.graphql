@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/playlist_share_fields.graphql'
+# Who the owner's playlist is shared with, and the people to offer beside
+# typing a username: the server never lists its accounts.
+query PlaylistShares($id: ID!) {
+  playlist(id: $id) { id shares { ...PlaylistShareFields } }
+  playlistShareContacts { id name }
+}

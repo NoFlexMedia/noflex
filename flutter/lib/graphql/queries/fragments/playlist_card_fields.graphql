@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A playlist as a card draws it: its cover mosaic and, for one shared with
+# the listener, whose it is.
+fragment PlaylistCardFields on Playlist {
+  id
+  title
+  overview
+  smart
+  coverUrl
+  access
+  owner { id name }
+}

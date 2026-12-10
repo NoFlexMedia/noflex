@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment PlaylistShareFields on PlaylistShare {
+  person { id name }
+  canEdit
+  sharedAt
+}

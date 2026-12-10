@@ -10,6 +10,7 @@ import '../../graphql/queries/fragments/__generated__/music_track_fields.data.gq
 import '../../graphql/queries/fragments/__generated__/play_queue_fields.data.gql.dart';
 import '../../models/work.dart';
 import '../../services/watch_state.dart';
+import '../../utils/images.dart';
 import 'engine/audio_chain.dart';
 
 bool isMusicKind(String kind) =>
@@ -118,6 +119,19 @@ class MusicAlbum {
 
   int? get year => originalYear ?? work.year;
 }
+
+/// A playlist's cover as `MusicArt` draws it: the server's mosaic of its
+/// albums' covers. Null without one, for the playlist placeholder.
+WorkSummary? playlistCover(String id, String title, String? coverUrl) =>
+    coverUrl == null
+    ? null
+    : WorkSummary(
+        id: 'playlist:$id',
+        kind: 'PLAYLIST',
+        libraryId: '',
+        title: title,
+        images: [ArtImage('POSTER', coverUrl)],
+      );
 
 /// One item of a play queue.
 class QueueEntry {

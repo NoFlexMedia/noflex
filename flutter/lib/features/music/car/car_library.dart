@@ -312,22 +312,14 @@ class CarLibrary implements MediaLibrary {
     final data = await _run(
       GMusicPlaylistsReq((b) => b..fetchPolicy = FetchPolicy.NetworkOnly),
     );
-    final firsts = {
-      for (final list in data.playlists.nodes)
-        list.id: switch (list.items.nodes.firstOrNull?.work) {
-          final work? => WorkSummary.fromCard(work),
-          null => null,
-        },
-    };
-    final covers = await _covers(firsts.values.nonNulls);
     return [
       for (final list in data.playlists.nodes)
         carPlayable(
           CarId(CarKind.playlist, [list.id]),
           list.title,
           subtitle: list.smart ? 'Smart playlist' : null,
-          art: switch (firsts[list.id]) {
-            final first? => _art(first, covers),
+          art: switch (playlistCover(list.id, list.title, list.coverUrl)) {
+            final cover? => _art(cover),
             null => null,
           },
         ),

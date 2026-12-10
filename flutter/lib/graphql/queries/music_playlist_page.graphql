@@ -8,6 +8,10 @@ query MusicPlaylistPage($id: ID!, $after: String) {
     overview
     smart
     smartRules
+    version
+    access
+    coverUrl
+    owner { id name }
     items(first: 80, after: $after) {
       nodes { id kind work { ...MusicTrackFields } }
       pageInfo { hasNextPage endCursor }

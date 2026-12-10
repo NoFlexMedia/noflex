@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/playlist_share_fields.graphql'
+mutation SharePlaylist($id: ID!, $username: String, $userId: ID, $canEdit: Boolean!) {
+  sharePlaylist(id: $id, username: $username, userId: $userId, canEdit: $canEdit) {
+    id
+    shares { ...PlaylistShareFields }
+  }
+}

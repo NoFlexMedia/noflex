@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Music's playlists: the tab's grid, a playlist's page (play, keep,
-// rename, delete, reorder, remove), adding to one from the shared menu,
-// and smart playlists, whose tracks are whatever matches their rules.
+// Music's playlists: the tab's grids (the listener's own, then those shared
+// with them), a playlist's page (play, keep, rename, delete, reorder,
+// remove, share, or for one shared with them save a copy), adding to one
+// from the shared menu, and smart playlists, whose tracks are whatever
+// matches their rules.
 
 import 'dart:async';
 
@@ -15,18 +17,24 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../../di.dart';
 import '../../../graphql/__generated__/schema.schema.gql.dart';
 import '../../../graphql/queries/__generated__/add_to_playlist.req.gql.dart';
+import '../../../graphql/queries/__generated__/copy_playlist.req.gql.dart';
 import '../../../graphql/queries/__generated__/create_playlist.req.gql.dart';
 import '../../../graphql/queries/__generated__/delete_playlist.req.gql.dart';
 import '../../../graphql/queries/__generated__/music_playlist_page.req.gql.dart';
 import '../../../graphql/queries/__generated__/music_playlists.req.gql.dart';
 import '../../../graphql/queries/__generated__/playlist_menu.req.gql.dart';
+import '../../../graphql/queries/__generated__/search_playlists.req.gql.dart';
 import '../../../graphql/queries/__generated__/set_playlist_items.req.gql.dart';
+import '../../../graphql/queries/__generated__/shared_playlists.req.gql.dart';
+import '../../../graphql/queries/fragments/__generated__/playlist_card_fields.data.gql.dart';
+import '../../../graphql/queries/__generated__/unshare_playlist.req.gql.dart';
 import '../../../graphql/queries/__generated__/update_playlist.req.gql.dart';
 import '../../../graphql/query.dart';
 import '../../../layout/window.dart';
 import '../../../models/work.dart';
 import '../../../services/graphql.dart';
 import '../../../services/nav_service.dart';
+import '../../../services/session.dart';
 import '../../../services/toast_service.dart';
 import '../../../services/tokens.dart';
 import '../../../theme.dart';
@@ -40,6 +48,7 @@ import '../music_models.dart';
 import '../music_service.dart';
 import '../offline/music_offline.dart';
 import 'music_widgets.dart';
+import 'playlist_share.dart';
 import 'smart_playlist_editor.dart';
 import 'track_row.dart';
 import 'music_motion.dart';
@@ -52,42 +61,140 @@ class MusicPlaylist {
     this.overview,
     this.smart = false,
     this.cover,
+    this.access = GPlaylistAccess.OWNER,
+    this.ownerId,
+    this.ownerName,
   });
+
+  factory MusicPlaylist.of(GPlaylistCardFields list) => MusicPlaylist(
+    id: list.id,
+    title: list.title,
+    overview: list.overview,
+    smart: list.smart,
+    cover: playlistCover(list.id, list.title, list.coverUrl),
+    access: list.access,
+    ownerId: list.owner?.id,
+    ownerName: list.owner?.name,
+  );
 
   final String id;
   final String title;
   final String? overview;
   final bool smart;
+
+  /// Its cover mosaic, as a work [MusicArt] draws; null without one.
   final WorkSummary? cover;
+  final GPlaylistAccess access;
+  final String? ownerId;
+  final String? ownerName;
+
+  /// Someone else's, shared with the listener.
+  bool get sharedWithMe => ownerId != null && ownerId != viewerId();
 }
 
-/// The listener's playlists, a page at a time.
+/// Who's signed in, to tell their playlists from those shared with them.
+String? viewerId() => getIt<SessionService>().viewer.peek()?.id;
+
+/// Whose a playlist is, as its card and page say: "Ana’s".
+String whose(String? name) => name == null ? 'Shared' : '$name’s';
+
+/// The listener's playlists a page at a time, then those shared with them:
+/// the first of those comes with the last of their own, so the section
+/// shows without a scroll asking for more.
 Pager<MusicPlaylist> musicPlaylistPager() => Pager((after) async {
-  final data = await getIt<GraphqlService>().run(
+  final graphql = getIt<GraphqlService>();
+  const sharedMark = 'shared:';
+  Future<(List<MusicPlaylist>, String?)> shared(String? cursor) async {
+    final data = await graphql.run(
+      GSharedPlaylistsReq(
+        (b) => b
+          ..fetchPolicy = FetchPolicy.NetworkOnly
+          ..vars.after = cursor,
+      ),
+    );
+    final info = data.sharedPlaylists.pageInfo;
+    return (
+      [for (final list in data.sharedPlaylists.nodes) MusicPlaylist.of(list)],
+      info.hasNextPage ? '$sharedMark${info.endCursor}' : null,
+    );
+  }
+
+  if (after != null && after.startsWith(sharedMark)) {
+    return shared(after.substring(sharedMark.length));
+  }
+  final data = await graphql.run(
     GMusicPlaylistsReq(
       (b) => b
         ..fetchPolicy = FetchPolicy.NetworkOnly
         ..vars.after = after,
     ),
   );
+  final own = [for (final list in data.playlists.nodes) MusicPlaylist.of(list)];
   final info = data.playlists.pageInfo;
-  return (
-    [
-      for (final list in data.playlists.nodes)
-        MusicPlaylist(
-          id: list.id,
-          title: list.title,
-          overview: list.overview,
-          smart: list.smart,
-          cover: switch (list.items.nodes.firstOrNull?.work) {
-            final work? => WorkSummary.fromCard(work),
-            null => null,
-          },
-        ),
-    ],
-    info.hasNextPage ? info.endCursor : null,
-  );
+  if (info.hasNextPage) return (own, info.endCursor);
+  final (theirs, next) = await shared(null);
+  return ([...own, ...theirs], next);
 });
+
+/// The Playlists tab's grids: the listener's own, then "Shared with you".
+List<Widget> playlistSlivers(
+  BuildContext context,
+  Pager<MusicPlaylist> pager, {
+  required VoidCallback onChanged,
+}) {
+  final items = pager.items.value;
+  final gutter = context.gutter;
+  if (items.isEmpty) {
+    return [
+      SliverToBoxAdapter(
+        child: pager.loading.value
+            ? Padding(
+                padding: EdgeInsets.symmetric(horizontal: gutter, vertical: 8),
+                child: const MusicGridSkeleton(),
+              )
+            : pager.error.value != null
+            ? NfState.error(
+                title: 'Couldn’t load your playlists',
+                message: pager.error.value.toString(),
+                retry: () => unawaited(pager.refresh()),
+              )
+            : const MusicEmpty(
+                'No playlists yet. Make one here, or add tracks to one from '
+                'their menu.',
+              ),
+      ),
+    ];
+  }
+  final own = [
+    for (final list in items)
+      if (!list.sharedWithMe) list,
+  ];
+  final shared = [
+    for (final list in items)
+      if (list.sharedWithMe) list,
+  ];
+  Widget grid(List<MusicPlaylist> lists) => SliverPadding(
+    padding: EdgeInsets.symmetric(horizontal: gutter, vertical: 8),
+    sliver: SliverGrid.builder(
+      gridDelegate: musicGrid(MediaQuery.sizeOf(context).width),
+      itemCount: lists.length,
+      itemBuilder: (context, index) =>
+          MusicPlaylistCard(list: lists[index], onChanged: onChanged),
+    ),
+  );
+  return [
+    if (own.isNotEmpty) grid(own),
+    if (shared.isNotEmpty) ...[
+      SliverPadding(
+        padding: EdgeInsets.symmetric(horizontal: gutter),
+        sliver: const SliverToBoxAdapter(
+          child: MusicSectionHead('Shared with you'),
+        ),
+      ),
+      grid(shared),
+    ],
+  ];
+}
 
 /// The playlists tab's actions above its grid.
 class PlaylistActions extends StatelessWidget {
@@ -142,19 +249,80 @@ class MusicPlaylistCard extends StatelessWidget {
     }());
     return MusicCard(
       work: cover ?? _blank,
-      art: cover == null ? const _EmptyCover() : null,
+      art: cover == null ? const PlaylistPlaceholder() : null,
+      playing: false,
       title: list.title,
-      subtitle: list.smart ? 'Smart playlist' : 'Playlist',
+      subtitle: list.sharedWithMe
+          ? whose(list.ownerName)
+          : list.smart
+          ? 'Smart playlist'
+          : 'Playlist',
       onTap: open,
       onMenu: open,
     );
   }
 }
 
+/// Search's playlists that match [text], the listener's own and those
+/// shared with them; empty for none or a failure, which the rest of the
+/// search shows anyway.
+Future<List<MusicPlaylist>> searchMusicPlaylists(String text) async {
+  try {
+    final data = await getIt<GraphqlService>().run(
+      GSearchPlaylistsReq(
+        (b) => b
+          ..fetchPolicy = FetchPolicy.NetworkOnly
+          ..vars.text = text,
+      ),
+    );
+    return [for (final list in data.searchPlaylists) MusicPlaylist.of(list)];
+  } on Exception {
+    return const [];
+  }
+}
+
+/// Search's group of playlists: a row of their cards.
+class PlaylistSearchStrip extends StatelessWidget {
+  const PlaylistSearchStrip({super.key, required this.lists});
+  final List<MusicPlaylist> lists;
+
+  @override
+  Widget build(BuildContext context) {
+    final gutter = context.gutter;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: gutter),
+            child: const NfSectionHead('Playlists'),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 212,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.symmetric(horizontal: gutter),
+              itemCount: lists.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 14),
+              itemBuilder: (context, index) => SizedBox(
+                width: 150,
+                child: MusicPlaylistCard(list: lists[index]),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 const _blank = WorkSummary(id: '', kind: 'TRACK', libraryId: '', title: '');
 
-class _EmptyCover extends StatelessWidget {
-  const _EmptyCover();
+/// A playlist's cover before any of its albums has one.
+class PlaylistPlaceholder extends StatelessWidget {
+  const PlaylistPlaceholder({super.key});
 
   @override
   Widget build(BuildContext context) => AspectRatio(
@@ -175,8 +343,9 @@ class _EmptyCover extends StatelessWidget {
 
 // ---- adding ----------------------------------------------------------------
 
-/// Asks which playlist [works] go in, or makes a new one for them. Smart
-/// playlists choose their own tracks, so they aren't offered.
+/// Asks which playlist [works] go in, or makes a new one for them: the
+/// listener's own, or one shared with them to edit. Smart playlists choose
+/// their own tracks, so they aren't offered.
 Future<void> addToMusicPlaylist(List<WorkSummary> works) async {
   if (works.isEmpty) return;
   final graphql = getIt<GraphqlService>();
@@ -196,7 +365,11 @@ Future<void> addToMusicPlaylist(List<WorkSummary> works) async {
         'New playlist…',
         leading: Icon(PhosphorIconsRegular.plus, size: 18),
       ),
-      for (final list in data.playlists.nodes) NfOption(list.id, list.title),
+      for (final list in data.playlists.nodes)
+        if (!list.smart) NfOption(list.id, list.title),
+      for (final list in data.sharedPlaylists.nodes)
+        if (!list.smart && list.access == GPlaylistAccess.EDIT)
+          NfOption(list.id, list.title, detail: whose(list.owner?.name)),
     ],
   );
   if (choice == null) return;
@@ -338,10 +511,33 @@ class _PromptSheetState extends State<_PromptSheet> {
   );
 }
 
+/// [entries] with [id] moved to just after [after], or to the top for null.
+/// An entry gone from under it leaves the list as it is; a place gone puts
+/// it at the end.
+List<PlaylistEntry> movedAfter(
+  List<PlaylistEntry> entries,
+  String id,
+  String? after,
+) {
+  final moving = entries.where((entry) => entry.id == id).firstOrNull;
+  if (moving == null) return entries;
+  final rest = [
+    for (final entry in entries)
+      if (entry.id != id) entry,
+  ];
+  final at = after == null
+      ? 0
+      : switch (rest.indexWhere((entry) => entry.id == after)) {
+          -1 => rest.length,
+          final found => found + 1,
+        };
+  return rest..insert(at, moving);
+}
+
 // ---- a playlist's page -----------------------------------------------------------
 
 /// One entry of a playlist: its id names it in a change.
-typedef _Entry = ({String id, GPlayTargetKind kind, MusicTrack? track});
+typedef PlaylistEntry = ({String id, GPlayTargetKind kind, MusicTrack? track});
 
 class MusicPlaylistPage extends StatefulWidget {
   const MusicPlaylistPage({super.key, required this.id, this.seed});
@@ -352,16 +548,23 @@ class MusicPlaylistPage extends StatefulWidget {
   State<MusicPlaylistPage> createState() => _MusicPlaylistPageState();
 }
 
-enum _ListAct { rename, rules, delete }
+enum _ListAct { share, rename, rules, delete, copy, leave }
 
 class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
-  final _entries = signal<List<_Entry>>(const []);
+  final _entries = signal<List<PlaylistEntry>>(const []);
   late final _title = signal(widget.seed?.title ?? '');
   final _overview = signal<String?>(null);
   late final _smart = signal(widget.seed?.smart ?? false);
   final _rules = signal<Object?>(null);
+  late final _access = signal(widget.seed?.access ?? GPlaylistAccess.OWNER);
+  late final _ownerName = signal(widget.seed?.ownerName);
+  late final _cover = signal(widget.seed?.cover);
   final _loading = signal(true);
   final _error = signal<Object?>(null);
+
+  /// The version the entries were read at, sent with a change so one made
+  /// against someone else's newer edit is refused rather than undoing it.
+  int? _version;
   var _changed = false;
 
   @override
@@ -374,7 +577,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
     _loading.value = true;
     _error.value = null;
     try {
-      final entries = <_Entry>[];
+      final entries = <PlaylistEntry>[];
       String? after;
       do {
         final data = await getIt<GraphqlService>().run(
@@ -387,11 +590,17 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
         );
         final list = data.playlist;
         if (list == null) throw const ApiError('That playlist is gone.');
+        _version = list.version;
         batch(() {
           _title.value = list.title;
           _overview.value = list.overview;
           _smart.value = list.smart;
           _rules.value = list.smartRules?.value;
+          _access.value = list.access;
+          _ownerName.value = list.owner?.id == viewerId()
+              ? null
+              : list.owner?.name;
+          _cover.value = playlistCover(list.id, list.title, list.coverUrl);
         });
         for (final node in list.items.nodes) {
           final work = node.work;
@@ -418,57 +627,177 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
     for (final entry in _entries.peek()) ?entry.track,
   ];
 
-  Future<void> _save(List<_Entry> next) async {
-    final before = _entries.peek();
-    _entries.value = next;
-    final ok = await getIt<ToastService>().attempt(
-      () => getIt<GraphqlService>().run(
-        GSetPlaylistItemsReq(
-          (b) => b.vars
-            ..id = widget.id
-            ..items = ListBuilder([
-              for (final entry in next)
-                GPlayTargetInput(
-                  (t) => t
-                    ..kind = entry.kind
-                    ..id = entry.id,
-                ),
-            ]),
-        ),
+  /// Saves [entries] as the playlist's, made on [_version]; the new version.
+  Future<int> _send(List<PlaylistEntry> entries) async {
+    final data = await getIt<GraphqlService>().run(
+      GSetPlaylistItemsReq(
+        (b) => b.vars
+          ..id = widget.id
+          ..version = _version
+          ..items = ListBuilder([
+            for (final entry in entries)
+              GPlayTargetInput(
+                (t) => t
+                  ..kind = entry.kind
+                  ..id = entry.id,
+              ),
+          ]),
       ),
     );
-    if (ok == null) {
+    _changed = true;
+    return _version = data.setPlaylistItems.version;
+  }
+
+  /// Makes one change ([edit] of the entries: a removal or a move) and saves
+  /// it. Refused because someone else changed the playlist since it was
+  /// read, it reads the playlist again and makes the same change on what's
+  /// there now.
+  Future<void> _edit(
+    List<PlaylistEntry> Function(List<PlaylistEntry> entries) edit,
+  ) async {
+    final before = _entries.peek();
+    _entries.value = edit(before);
+    final toasts = getIt<ToastService>();
+    try {
+      await _send(_entries.peek());
+    } on ApiError catch (error) {
+      if (!error.codes.contains('CONFLICT')) {
+        _entries.value = before;
+        toasts.show(error.message, kind: ToastKind.error);
+        return;
+      }
+      await _load();
+      if (!mounted) return;
+      _entries.value = edit(_entries.peek());
+      final saved = await toasts.attempt(() => _send(_entries.peek()));
+      if (saved == null) await _load();
+    } on SessionExpired {
       _entries.value = before;
-    } else {
-      _changed = true;
+    } on Exception catch (error) {
+      _entries.value = before;
+      toasts.show(error.toString(), kind: ToastKind.error);
     }
   }
 
+  void _move(int from, int to) {
+    final entries = _entries.peek();
+    final moving = entries[from].id;
+    final rest = [...entries]..removeAt(from);
+    final at = to.clamp(0, rest.length);
+    // Where it goes is named by the entry it follows, which still means
+    // the same place once someone else's change is read.
+    final after = at == 0 ? null : rest[at - 1].id;
+    unawaited(_edit((list) => movedAfter(list, moving, after)));
+  }
+
+  void _remove(String id) => unawaited(
+    _edit(
+      (list) => [
+        for (final each in list)
+          if (each.id != id) each,
+      ],
+    ),
+  );
+
+  Future<void> _saveCopy() async {
+    final data = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GCopyPlaylistReq((b) => b.vars.id = widget.id),
+      ),
+    );
+    if (data == null) return;
+    final copy = data.copyPlaylist;
+    _changed = true;
+    getIt<ToastService>().show(
+      'Saved a copy to your playlists',
+      kind: ToastKind.success,
+      actionLabel: 'Open',
+      action: () => unawaited(
+        getIt<NavService>().push<bool>(MusicPlaylistPage(id: copy.id)),
+      ),
+    );
+  }
+
+  Future<void> _leave() async {
+    final me = viewerId();
+    if (me == null) return;
+    final sure = await confirmAction(
+      title: 'Remove “${_title.peek()}”?',
+      message:
+          'It’s no longer shared with you. ${whose(_ownerName.peek())} '
+          'playlist stays as it is.',
+      confirmLabel: 'Remove',
+      danger: true,
+    );
+    if (!sure) return;
+    final done = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GUnsharePlaylistReq(
+          (b) => b.vars
+            ..id = widget.id
+            ..userId = me,
+        ),
+      ),
+      success: 'Removed from your playlists',
+    );
+    if (done == null) return;
+    unawaited(getIt<MusicOffline>().removeSource('playlist:${widget.id}'));
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
   Future<void> _menu() async {
+    final owner = _access.peek() == GPlaylistAccess.OWNER;
+    final theirs = _ownerName.peek() != null;
     final choice = await pickOption<_ListAct>(
       title: _title.peek(),
+      subtitle: theirs ? '${whose(_ownerName.peek())} playlist' : null,
       options: [
-        const NfOption(
-          _ListAct.rename,
-          'Rename',
-          leading: Icon(PhosphorIconsRegular.pencilSimple, size: 18),
-        ),
-        if (_smart.peek())
+        if (theirs) ...[
           const NfOption(
-            _ListAct.rules,
-            'Edit rules',
-            leading: Icon(PhosphorIconsRegular.sliders, size: 18),
+            _ListAct.copy,
+            'Save a copy',
+            leading: Icon(PhosphorIconsRegular.copy, size: 18),
           ),
-        const NfOption(
-          _ListAct.delete,
-          'Delete playlist',
-          leading: Icon(PhosphorIconsRegular.trash, size: 18),
-        ),
+          const NfOption(
+            _ListAct.leave,
+            'Remove from my playlists',
+            leading: Icon(PhosphorIconsRegular.signOut, size: 18),
+          ),
+        ],
+        if (owner) ...[
+          const NfOption(
+            _ListAct.share,
+            'Share',
+            leading: Icon(PhosphorIconsRegular.usersThree, size: 18),
+          ),
+          const NfOption(
+            _ListAct.rename,
+            'Rename',
+            leading: Icon(PhosphorIconsRegular.pencilSimple, size: 18),
+          ),
+          if (_smart.peek())
+            const NfOption(
+              _ListAct.rules,
+              'Edit rules',
+              leading: Icon(PhosphorIconsRegular.sliders, size: 18),
+            ),
+          const NfOption(
+            _ListAct.delete,
+            'Delete playlist',
+            leading: Icon(PhosphorIconsRegular.trash, size: 18),
+          ),
+        ],
       ],
     );
     switch (choice) {
       case null:
         return;
+      case _ListAct.share:
+        await openPlaylistShare(widget.id, _title.peek());
+      case _ListAct.copy:
+        await _saveCopy();
+      case _ListAct.leave:
+        await _leave();
       case _ListAct.rename:
         final title = await promptText(
           title: 'Rename playlist',
@@ -559,6 +888,11 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
         }
         final tracks = _tracks;
         final smart = _smart.value;
+        final access = _access.value;
+        // Only the owner edits a smart playlist, through its rules.
+        final editable = !smart && access != GPlaylistAccess.LISTEN;
+        final cover = _cover.value;
+        final ownerName = _ownerName.value;
         return CustomScrollView(
           slivers: [
             SliverPadding(
@@ -567,7 +901,28 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    SizedBox.square(
+                      dimension: 160,
+                      child: cover == null
+                          ? const PlaylistPlaceholder()
+                          : MusicArt(work: cover, radius: NfRadii.m),
+                    ),
+                    const SizedBox(height: 16),
                     Text(_title.value, style: NfType.pageTitle),
+                    if (ownerName != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        switch (access) {
+                          GPlaylistAccess.EDIT =>
+                            '${whose(ownerName)} playlist · you can edit it',
+                          GPlaylistAccess.LISTEN =>
+                            '${whose(ownerName)} playlist, shared with you',
+                          // An administrator's reach over anyone's.
+                          _ => '${whose(ownerName)} playlist',
+                        },
+                        style: nfText(14.5, weight: 550, color: NfColors.text2),
+                      ),
+                    ],
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 6,
@@ -651,6 +1006,26 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                                         ),
                                 ),
                         ),
+                        if (ownerName == null)
+                          NfButton(
+                            label: 'Share',
+                            icon: const Icon(
+                              PhosphorIconsRegular.usersThree,
+                              size: 16,
+                            ),
+                            onPressed: () => unawaited(
+                              openPlaylistShare(widget.id, _title.peek()),
+                            ),
+                          )
+                        else
+                          NfButton(
+                            label: 'Save a copy',
+                            icon: const Icon(
+                              PhosphorIconsRegular.copy,
+                              size: 16,
+                            ),
+                            onPressed: () => unawaited(_saveCopy()),
+                          ),
                       ],
                     ),
                   ],
@@ -673,7 +1048,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                             'menu.',
                 ),
               )
-            else if (smart)
+            else if (!editable)
               SliverPadding(
                 padding: EdgeInsets.symmetric(horizontal: gutter - 4),
                 sliver: SliverList.builder(
@@ -695,12 +1070,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                 padding: EdgeInsets.symmetric(horizontal: gutter - 4),
                 sliver: SliverReorderableList(
                   itemCount: entries.length,
-                  onReorderItem: (from, to) {
-                    final next = [...entries];
-                    final moving = next.removeAt(from);
-                    next.insert(to.clamp(0, next.length), moving);
-                    unawaited(_save(next));
-                  },
+                  onReorderItem: _move,
                   itemBuilder: (context, index) {
                     final entry = entries[index];
                     final track = entry.track;
@@ -717,12 +1087,7 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
                           size: 20,
                         ),
                       ),
-                      onDismissed: (_) => unawaited(
-                        _save([
-                          for (final each in entries)
-                            if (each.id != entry.id) each,
-                        ]),
-                      ),
+                      onDismissed: (_) => _remove(entry.id),
                       child: Row(
                         children: [
                           Expanded(

@@ -338,15 +338,10 @@ class _MusicScreenState extends State<MusicScreen> {
                         onChanged: () => unawaited(_playlists.refresh()),
                       ),
                     ),
-                    ..._gridSlivers(
+                    ...playlistSlivers(
                       context,
                       _playlists,
-                      (list) => MusicPlaylistCard(
-                        list: list,
-                        onChanged: () => unawaited(_playlists.refresh()),
-                      ),
-                      'No playlists yet. Make one here, or add tracks to '
-                      'one from their menu.',
+                      onChanged: () => unawaited(_playlists.refresh()),
                     ),
                   ],
                 },

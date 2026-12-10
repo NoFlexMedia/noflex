@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-mutation SetPlaylistItems($id: ID!, $items: [PlayTargetInput!]!) {
-  setPlaylistItems(id: $id, items: $items) { id }
+# With `version`, refused (code CONFLICT) when someone else's change landed
+# since it was read.
+mutation SetPlaylistItems($id: ID!, $items: [PlayTargetInput!]!, $version: Int) {
+  setPlaylistItems(id: $id, items: $items, version: $version) { id version }
 }

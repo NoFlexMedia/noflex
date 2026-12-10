@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# The playlists a track can go in: the listener's own, and those shared with
+# them to edit.
 query PlaylistMenu {
-  playlists(first: 100) { nodes { id title } }
+  playlists(first: 100) { nodes { id title smart } }
+  sharedPlaylists(first: 100) { nodes { id title smart access owner { name } } }
 }

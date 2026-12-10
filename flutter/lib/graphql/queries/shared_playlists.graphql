@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/playlist_card_fields.graphql'
+# Playlists others have shared with the listener, by title.
+query SharedPlaylists($after: String) {
+  sharedPlaylists(first: 30, after: $after) {
+    nodes { ...PlaylistCardFields }
+    pageInfo { hasNextPage endCursor }
+  }
+}

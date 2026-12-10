@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/playlist_card_fields.graphql'
+# Search's playlists, the listener's own and those shared with them.
+query SearchPlaylists($text: String!) {
+  searchPlaylists(text: $text, first: 12) { ...PlaylistCardFields }
+}

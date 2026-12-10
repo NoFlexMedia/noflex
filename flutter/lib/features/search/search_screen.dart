@@ -39,6 +39,7 @@ import '../../widgets/nf_state.dart';
 import '../../widgets/work_grid.dart';
 import '../discover/discover_widgets.dart';
 import '../discover/requests.dart';
+import '../music/ui/music_playlists.dart';
 import '../photos/intelligence/search_page.dart';
 
 const _modes = [
@@ -84,6 +85,8 @@ class _SearchScreenState extends State<SearchScreen>
   final _meaning = signal<Set<WorkSummary>>(const {});
   final _outside = signal<_Outside?>(null);
   var _outsideTicket = 0;
+  final _playlists = signal<List<MusicPlaylist>>(const []);
+  var _playlistsTicket = 0;
   final _photos = PhotoSearch();
   final _focus = FocusNode();
   late final void Function() _stopScope;
@@ -131,10 +134,26 @@ class _SearchScreenState extends State<SearchScreen>
   }
 
   void _clearLibrary() {
+    _playlistsTicket++;
     batch(() {
       _pager.value = null;
       _meaning.value = const {};
+      _playlists.value = const [];
     });
+  }
+
+  /// Playlists live on the home server, outside any library, so they're
+  /// looked for only while no library or year narrows the search.
+  Future<void> _findPlaylists(String text, _Filters filters) async {
+    final media = filters.media;
+    if (filters.library != null ||
+        filters.year != null ||
+        (media != null && media != _Media.music)) {
+      return;
+    }
+    final ticket = ++_playlistsTicket;
+    final found = await searchMusicPlaylists(text);
+    if (mounted && ticket == _playlistsTicket) _playlists.value = found;
   }
 
   void _invalidate() {
@@ -310,6 +329,7 @@ class _SearchScreenState extends State<SearchScreen>
     });
     _pager.value = pager;
     unawaited(pager.refresh());
+    unawaited(_findPlaylists(text, filters));
   }
 
   Future<void> _pickFilters() async {
@@ -618,7 +638,8 @@ class _SearchScreenState extends State<SearchScreen>
                     pager != null &&
                     _photos.query.value == _text.value.trim();
                 final emptyTitle =
-                    showPhotos && (_photos.hits.value?.isNotEmpty ?? false)
+                    (showPhotos && (_photos.hits.value?.isNotEmpty ?? false)) ||
+                        _playlists.value.isNotEmpty
                     ? 'No titles match'
                     : 'No matches in your library';
                 final emptyMessage = filtered
@@ -641,6 +662,10 @@ class _SearchScreenState extends State<SearchScreen>
                           onAll: () =>
                               getIt<NavService>().searchPhotos.value = true,
                         ),
+                      ),
+                    if (_playlists.value case final lists when lists.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: PlaylistSearchStrip(lists: lists),
                       ),
                     if (pager == null)
                       SliverPadding(

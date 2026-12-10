@@ -128,6 +128,7 @@ pub(crate) async fn albums(
                 label: col_text_opt(&get(5)?)?,
                 catalog_number: col_text_opt(&get(6)?)?,
                 album_type_tagged: col_text_opt(&get(7)?)?.as_deref() == Some("file"),
+                ..Default::default()
             },
         );
     }

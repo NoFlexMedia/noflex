@@ -19,6 +19,7 @@ use crate::{Storage, StorageError};
 
 /// An album's release, as its tracks' tags give it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+#[graphql(complex)]
 pub struct MusicAlbum {
     /// The album artist as credited, like "Simon & Garfunkel"; the album's
     /// parent work is that artist.
@@ -36,6 +37,174 @@ pub struct MusicAlbum {
     pub original_year: Option<i32>,
     pub label: Option<String>,
     pub catalog_number: Option<String>,
+    /// What makes albums editions of one release (an original, its deluxe,
+    /// its remaster): albums sharing any of these are. Opaque; see
+    /// [`edition_keys`]. Read through `Work.musicAlbum`, and empty elsewhere.
+    #[serde(skip)]
+    pub edition_keys: Vec<String>,
+    /// The album's work and its artist's, set with `edition_keys`.
+    #[graphql(skip)]
+    #[serde(skip)]
+    pub work_id: Option<WorkId>,
+    #[graphql(skip)]
+    #[serde(skip)]
+    pub artist_id: Option<WorkId>,
+}
+
+/// The namespace the scanner keeps an album's MusicBrainz release group in,
+/// from its files' tags: the one id every edition of a release shares.
+pub const RELEASE_GROUP: &str = "musicbrainz-release-group";
+
+/// Words that, in a bracketed or dashed suffix, name an edition rather than
+/// a different record: "(Deluxe Edition)", "[Remastered 2011]", "- 2009
+/// Remaster".
+const EDITION_WORDS: &[&str] = &[
+    "deluxe",
+    "remaster",
+    "remastered",
+    "remasters",
+    "edition",
+    "expanded",
+    "anniversary",
+    "bonus",
+    "special",
+    "collector",
+    "collectors",
+    "legacy",
+    "reissue",
+    "version",
+    "mono",
+    "stereo",
+    "explicit",
+    "clean",
+    "limited",
+];
+
+fn names_an_edition(suffix: &str) -> bool {
+    suffix
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| EDITION_WORDS.contains(&word.to_lowercase().as_str()))
+}
+
+/// `title` as every edition of its release reads: lowercase, without the
+/// suffixes that name an edition, so "Rumours (Super Deluxe)" and "Rumours
+/// [2004 Remaster]" are both "rumours". "Live at Leeds" keeps its words: only
+/// a bracketed or dashed suffix naming an edition goes.
+#[must_use]
+pub fn edition_title(title: &str) -> String {
+    let mut rest = title.trim();
+    loop {
+        let stripped = if let Some(close) = rest.chars().last().filter(|c| matches!(c, ')' | ']')) {
+            let open = if close == ')' { '(' } else { '[' };
+            rest.rfind(open)
+                .filter(|&at| at > 0 && names_an_edition(&rest[at..]))
+                .map(|at| &rest[..at])
+        } else {
+            rest.rfind(" - ")
+                .filter(|&at| at > 0 && names_an_edition(&rest[at..]))
+                .map(|at| &rest[..at])
+        };
+        match stripped {
+            Some(shorter) => rest = shorter.trim_end(),
+            None => break,
+        }
+    }
+    rest.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The [`MusicAlbum::edition_keys`] of `album`: its release group where the
+/// tags give one, and its artist with its [`edition_title`].
+#[must_use]
+pub fn edition_keys(album: &crate::Work) -> Vec<String> {
+    let group = album
+        .external_ids
+        .iter()
+        .find(|id| id.namespace == RELEASE_GROUP)
+        .map(|id| format!("group:{}", id.value));
+    let titled = album
+        .parent_id
+        .map(|artist| format!("title:{artist}:{}", edition_title(&album.title)));
+    group.into_iter().chain(titled).collect()
+}
+
+#[async_graphql::ComplexObject]
+impl MusicAlbum {
+    /// The other editions of this album's release the caller can see (an
+    /// original and its deluxe or remaster): albums sharing one of its
+    /// `editionKeys`, by its artist or under its release group, earliest
+    /// first. Empty outside `Work.musicAlbum`.
+    #[graphql(complexity = "10 + 20 * child_complexity")]
+    async fn other_editions(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Vec<crate::Work>> {
+        let Some(id) = self.work_id else {
+            return Ok(Vec::new());
+        };
+        let user = crate::access::request_user(ctx)?;
+        let storage = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        let internal = |e: StorageError| {
+            tracing::error!(album = %id, error = %e, "other editions lookup failed");
+            async_graphql::Error::new("storage error")
+        };
+        let mut candidates = Vec::new();
+        if let Some(artist) = self.artist_id {
+            candidates.extend(
+                storage
+                    .list_works(&crate::query::ListWorksQuery {
+                        access_user_id: Some(user.user_id),
+                        parent: Some(artist),
+                        kinds: vec![noflex_core::WorkKind::Album],
+                        limit: 500,
+                        ..Default::default()
+                    })
+                    .await
+                    .map_err(internal)?
+                    .items,
+            );
+        }
+        for key in &self.edition_keys {
+            let Some(group) = key.strip_prefix("group:") else {
+                continue;
+            };
+            let found: Vec<crate::Work> = storage
+                .works_by_external_id(&noflex_core::ExternalId::new(RELEASE_GROUP, group))
+                .await
+                .map_err(internal)?
+                .into_iter()
+                .filter(|w| w.kind == noflex_core::WorkKind::Album)
+                .collect();
+            let ids: Vec<WorkId> = found.iter().map(|w| w.id).collect();
+            let visible = storage
+                .accessible_work_ids(user.user_id, &ids)
+                .await
+                .map_err(internal)?;
+            candidates.extend(found.into_iter().filter(|w| visible.contains(&w.id)));
+        }
+        let mut seen = std::collections::HashSet::from([id]);
+        let mut editions: Vec<crate::Work> = candidates
+            .into_iter()
+            .filter(|w| {
+                edition_keys(w)
+                    .iter()
+                    .any(|key| self.edition_keys.contains(key))
+                    && seen.insert(w.id)
+            })
+            .collect();
+        editions.sort_by(|a, b| {
+            a.year
+                .unwrap_or(i32::MAX)
+                .cmp(&b.year.unwrap_or(i32::MAX))
+                .then_with(|| a.title.len().cmp(&b.title.len()))
+                .then_with(|| a.title.cmp(&b.title))
+        });
+        Ok(editions)
+    }
 }
 
 /// ReplayGain as a file's tags carry it: gains in dB, peaks as linear
@@ -309,6 +478,29 @@ impl Loader<TrackArtistsKey> for MusicLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edition_suffix_goes_and_a_title_keeps_its_words() {
+        for title in [
+            "Rumours",
+            "Rumours (Super Deluxe)",
+            "Rumours [2004 Remaster]",
+            "Rumours - 2013 Remaster",
+            "RUMOURS  (Deluxe Edition) [Remastered]",
+        ] {
+            assert_eq!(edition_title(title), "rumours", "{title}");
+        }
+        assert_eq!(
+            edition_title("Live at Leeds (Live)"),
+            "live at leeds (live)"
+        );
+        assert_eq!(edition_title("Help!"), "help!");
+        assert_eq!(
+            edition_title("(What's the Story) Morning Glory?"),
+            "(what's the story) morning glory?"
+        );
+        assert_eq!(edition_title("The Special"), "the special", "only a suffix");
+    }
 
     #[test]
     fn release_types_prefer_the_secondary_type() {

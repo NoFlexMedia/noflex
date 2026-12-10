@@ -487,6 +487,7 @@ impl ScanRun<'_> {
                     original_year: tags.original_year,
                     label: tags.label.clone(),
                     catalog_number: tags.catalog_number.clone(),
+                    ..Default::default()
                 },
             ));
             let album_tags = genre_tags(tags, &[]);

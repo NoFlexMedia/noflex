@@ -700,6 +700,72 @@ async fn station_titles(f: &Fixture, radio: Value) -> (String, Vec<String>) {
 }
 
 #[tokio::test]
+async fn an_albums_other_editions_share_its_title_or_release_group() {
+    let f = fixture().await;
+    let album = f.store.get_work(f.album).await.unwrap().unwrap();
+    let artist = album.parent_id;
+    let make = |title: &str, year, group: Option<&str>, parent| {
+        let mut w = work(album.library_id, WorkKind::Album, title, parent);
+        w.year = Some(year);
+        w.external_ids = group
+            .map(|g| noflex_core::ExternalId::new("musicbrainz-release-group", g))
+            .into_iter()
+            .collect();
+        w
+    };
+    let deluxe = make("Album (Deluxe Edition)", 2015, None, artist);
+    let remaster = make("Album - 2011 Remaster", 2011, Some("rg-1"), artist);
+    // Filed under another artist, found by its release group alone.
+    let elsewhere = make("Album: Live in Tokyo", 2012, Some("rg-1"), None);
+    let different = make("Album Two", 2001, None, artist);
+    let mut original = album.clone();
+    original.external_ids = vec![noflex_core::ExternalId::new(
+        "musicbrainz-release-group",
+        "rg-1",
+    )];
+    for w in [&deluxe, &remaster, &elsewhere, &different, &original] {
+        f.store.upsert_work(w).await.unwrap();
+        let id = w.id;
+        atomic(f.store.as_ref(), |tx| {
+            Box::pin(async move { tx.set_music_album(id, &MusicAlbum::default()).await })
+        })
+        .await
+        .unwrap();
+    }
+    let editions = |id: WorkId| {
+        let f = &f;
+        async move {
+            run(
+                f,
+                "query($id: ID!) { work(id: $id) { musicAlbum { otherEditions { title } } } }",
+                json!({ "id": id.to_string() }),
+            )
+            .await["work"]["musicAlbum"]["otherEditions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| w["title"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(
+        editions(f.album).await,
+        [
+            "Album - 2011 Remaster",
+            "Album: Live in Tokyo",
+            "Album (Deluxe Edition)"
+        ],
+        "earliest first"
+    );
+    assert_eq!(
+        editions(deluxe.id).await,
+        ["Album - 2011 Remaster", "Album"],
+        "the title alone ties the deluxe to the rest; a year-less album goes last"
+    );
+    assert!(editions(different.id).await.is_empty());
+}
+
+#[tokio::test]
 async fn a_label_radio_plays_the_labels_albums() {
     let f = fixture().await;
     let (title, tracks) =

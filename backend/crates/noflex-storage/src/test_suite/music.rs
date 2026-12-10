@@ -93,6 +93,7 @@ async fn subtype_rows_round_trip<S: Storage + ?Sized>(store: &S) {
         original_year: Some(1969),
         label: Some("Label".into()),
         catalog_number: Some("CAT-1".into()),
+        ..Default::default()
     };
     let stored_album = album.clone();
     atomic(store, |tx| {

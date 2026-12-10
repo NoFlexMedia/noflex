@@ -4516,6 +4516,19 @@ type MusicAlbum {
 	originalYear: Int
 	label: String
 	catalogNumber: String
+	"""
+	What makes albums editions of one release (an original, its deluxe,
+	its remaster): albums sharing any of these are. Opaque; see
+	[`edition_keys`]. Read through `Work.musicAlbum`, and empty elsewhere.
+	"""
+	editionKeys: [String!]!
+	"""
+	The other editions of this album's release the caller can see (an
+	original and its deluxe or remaster): albums sharing one of its
+	`editionKeys`, by its artist or under its release group, earliest
+	first. Empty outside `Work.musicAlbum`.
+	"""
+	otherEditions: [Work!]!
 }
 
 """

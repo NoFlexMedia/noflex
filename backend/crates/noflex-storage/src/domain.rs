@@ -3390,9 +3390,15 @@ impl Work {
         if self.kind != WorkKind::Album {
             return Ok(None);
         }
-        crate::music::MusicLoader::from_context(ctx)?
+        Ok(crate::music::MusicLoader::from_context(ctx)?
             .load_one(crate::music::MusicAlbumKey(self.id))
-            .await
+            .await?
+            .map(|album| crate::music::MusicAlbum {
+                edition_keys: crate::music::edition_keys(self),
+                work_id: Some(self.id),
+                artist_id: self.parent_id,
+                ..album
+            }))
     }
 
     /// Other artists' albums this artist performs on, newest first. Empty

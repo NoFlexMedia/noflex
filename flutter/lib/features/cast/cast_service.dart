@@ -1222,7 +1222,12 @@ class CastService implements RemoteRoute {
                 {
                   'trackId': i + 1,
                   'type': 'TEXT',
-                  'trackContentId': subtitles[i].url,
+                  // The receiver can't shift cues, so the server does.
+                  'trackContentId': switch (subtitles[i].offsetMs) {
+                    0 => subtitles[i].url,
+                    final shift =>
+                      '${subtitles[i].url}${subtitles[i].url.contains('?') ? '&' : '?'}offsetMs=$shift',
+                  },
                   'trackContentType': 'text/vtt',
                   'subtype': 'SUBTITLES',
                   'name': subtitleLabel(

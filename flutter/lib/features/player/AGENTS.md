@@ -47,4 +47,5 @@
 ## Tracks and picture-in-picture
 
 - In-file audio and subtitle tracks switch in libmpv. Only a transcode needs the server: `audioStream`, or `burnSubtitle` for a track it can't send as text.
+- **A subtitle shift is libmpv's `sub-delay`**, whatever drew the track; only a burned-in one restarts the session. The server keeps the viewer's shifts (`setSubtitleOffset`, to the file's own server), a download keeps its own in the manifest, and a watch room never hears of them.
 - Picture-in-picture is Android's (`services/pip_service.dart`, `MainActivity.kt`) and iOS's (`noflex_video_ios`); both send the same `PipAction`s back through `PipService`.

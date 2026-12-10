@@ -54,6 +54,7 @@ import 'quality.dart';
 import 'seek_run.dart';
 import 'segments.dart';
 import 'stops.dart';
+import 'subtitle_timing.dart';
 
 bool get _isDesktop =>
     Platform.isLinux || Platform.isMacOS || Platform.isWindows;
@@ -332,22 +333,50 @@ class _Flash extends SignalWidget {
   @override
   Widget build(BuildContext context) {
     final icon = player.flash.value;
+    final label = player.flashLabel.value;
     return IgnorePointer(
       child: Center(
         child: AnimatedOpacity(
           opacity: icon == null ? 0 : 1,
           duration: NfMotion.fast,
-          child: Container(
-            width: 72,
-            height: 72,
-            decoration: const BoxDecoration(
-              color: Color(0x8C000000),
-              shape: BoxShape.circle,
-            ),
-            child: icon == null
-                ? null
-                : Icon(icon, size: 30, color: NfColors.text),
-          ),
+          child: label == null
+              ? Container(
+                  width: 72,
+                  height: 72,
+                  decoration: const BoxDecoration(
+                    color: Color(0x8C000000),
+                    shape: BoxShape.circle,
+                  ),
+                  child: icon == null
+                      ? null
+                      : Icon(icon, size: 30, color: NfColors.text),
+                )
+              : Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0x8C000000),
+                    borderRadius: BorderRadius.circular(NfRadii.m),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (icon != null) ...[
+                        Icon(icon, size: 22, color: NfColors.text),
+                        const SizedBox(width: 10),
+                      ],
+                      Text(
+                        label,
+                        style: nfText(
+                          16,
+                          weight: 600,
+                        ).copyWith(fontFeatures: NfType.tabular),
+                      ),
+                    ],
+                  ),
+                ),
         ),
       ),
     );
@@ -1413,30 +1442,204 @@ Future<void> _chooseQuality(
   if (choice != null) await player.setQuality(choice);
 }
 
+/// The file's subtitle tracks, and while one is on, its timing as the last
+/// row, which opens in place.
 Future<void> _chooseSubtitles(
   PlayerController player,
   ActivePlayback current,
 ) async {
   const off = -1;
-  final choice = await pickOption<int>(
-    title: 'Subtitles',
-    selected: player.subtitleIndex.value ?? off,
-    options: [
-      const NfOption(off, 'Off'),
-      for (final track in current.subtitleTracks)
-        NfOption(
-          track.index,
-          track.label,
-          detail: [
-            if (track.forced) 'Forced',
-            if (current.transcoding && track.isImage) 'Burned in',
-          ].join(' · ').ifEmptyNull,
-        ),
-    ],
+  final timing = signal(false);
+  final choice = await getIt<NavService>().openSheet<int>(
+    (context) => AnimatedSize(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : NfMotion.fast,
+      curve: NfMotion.easeOut,
+      alignment: Alignment.topCenter,
+      child: SignalBuilder(
+        builder: (context) {
+          if (timing.value) {
+            return _SubtitleTiming(
+              player: player,
+              onBack: () => timing.value = false,
+            );
+          }
+          final on = player.subtitleIndex.value != null;
+          return NfOptionList<int>(
+            title: 'Subtitles',
+            selected: player.subtitleIndex.value ?? off,
+            onPick: (index) => Navigator.of(context).pop(index),
+            options: [
+              const NfOption(off, 'Off'),
+              for (final track in current.subtitleTracks)
+                NfOption(
+                  track.index,
+                  track.label,
+                  detail: [
+                    if (track.forced) 'Forced',
+                    if (current.transcoding && track.isImage) 'Burned in',
+                  ].join(' · ').ifEmptyNull,
+                ),
+            ],
+            footer: on
+                ? InkWell(
+                    onTap: () => timing.value = true,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 22,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text('Timing', style: NfType.body)),
+                          Text(
+                            subtitleTiming(player.subtitleShift.value),
+                            style: NfType.small,
+                          ),
+                          const SizedBox(width: 6),
+                          const Icon(
+                            PhosphorIconsRegular.caretRight,
+                            size: 16,
+                            color: NfColors.text3,
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : null,
+          );
+        },
+      ),
+    ),
   );
   if (choice != null) {
     await player.chooseSubtitle(choice == off ? null : choice);
   }
+}
+
+/// Earlier and Later move the track showing a step at a time, and on while
+/// held; the shift sits between them.
+class _SubtitleTiming extends StatefulWidget {
+  const _SubtitleTiming({required this.player, required this.onBack});
+
+  final PlayerController player;
+  final VoidCallback onBack;
+
+  @override
+  State<_SubtitleTiming> createState() => _SubtitleTimingState();
+}
+
+class _SubtitleTimingState extends State<_SubtitleTiming> {
+  Timer? _hold;
+
+  @override
+  void dispose() {
+    _hold?.cancel();
+    super.dispose();
+  }
+
+  void _startHold(int steps) {
+    _hold?.cancel();
+    _hold = Timer(const Duration(milliseconds: 400), () {
+      _hold = Timer.periodic(
+        const Duration(milliseconds: 90),
+        (_) => widget.player.nudgeSubtitles(steps),
+      );
+    });
+  }
+
+  void _endHold() {
+    _hold?.cancel();
+    _hold = null;
+  }
+
+  Widget _step(String label, IconData icon, int steps) => Listener(
+    onPointerDown: (_) => _startHold(steps),
+    onPointerUp: (_) => _endHold(),
+    onPointerCancel: (_) => _endHold(),
+    child: NfButton(
+      label: label,
+      icon: Icon(icon, size: 15),
+      onPressed: () => widget.player.nudgeSubtitles(steps),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      final shift = widget.player.subtitleShift.value;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(10, 12, 22, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                NfIconButton(
+                  icon: PhosphorIconsRegular.caretLeft,
+                  label: 'Back to subtitles',
+                  size: 40,
+                  onPressed: widget.onBack,
+                ),
+                const SizedBox(width: 4),
+                Text('Timing', style: NfType.sectionTitle),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Row(
+                children: [
+                  _step('Earlier', PhosphorIconsRegular.minus, -1),
+                  Expanded(
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        subtitleTiming(shift),
+                        textAlign: TextAlign.center,
+                        style: nfText(
+                          20,
+                          weight: 700,
+                        ).copyWith(fontFeatures: NfType.tabular),
+                      ),
+                    ),
+                  ),
+                  _step('Later', PhosphorIconsRegular.plus, 1),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Text(
+                'Later shows the words later. Kept for this track on every '
+                'device.',
+                textAlign: TextAlign.center,
+                style: NfType.caption,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Center(
+              child: NfButton(
+                label: 'Reset',
+                icon: const Icon(
+                  PhosphorIconsRegular.arrowCounterClockwise,
+                  size: 15,
+                ),
+                style: NfButtonStyle.ghost,
+                size: NfButtonSize.small,
+                onPressed: shift == 0
+                    ? null
+                    : () => widget.player.setSubtitleShift(0),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 extension on String {

@@ -7,5 +7,5 @@ fragment DownloadFields on SmartDownload {
   url
   sizeBytes
   optimized
-  subtitles { index language title forced default url }
+  subtitles { index language title forced default url offsetMs }
 }

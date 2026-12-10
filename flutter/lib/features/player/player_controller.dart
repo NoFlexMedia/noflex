@@ -20,6 +20,7 @@ import 'package:http/http.dart' as http;
 import 'package:media_kit/media_kit.dart' hide SubtitleTrack;
 import 'package:media_kit/media_kit.dart' as mk show SubtitleTrack;
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -27,6 +28,7 @@ import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/mark_played.req.gql.dart';
 import '../../graphql/queries/__generated__/report_progress.req.gql.dart';
+import '../../graphql/queries/__generated__/set_subtitle_offset.req.gql.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
 import '../../services/session.dart';
@@ -45,6 +47,7 @@ import 'playback_service.dart';
 import 'player_engine.dart';
 import 'quality.dart';
 import 'seek_run.dart';
+import 'subtitle_timing.dart';
 import 'video_surface.dart';
 import 'watch_room_sync.dart';
 
@@ -60,6 +63,23 @@ const _landingPatience = Duration(seconds: 30);
 
 /// The server holds a segment request for up to 45 s while it encodes it.
 const _segmentPatience = '50';
+
+/// How long a subtitle shift rests before the server hears of it, so a run
+/// of steps is one write (and one restart, where it's burned in).
+const _shiftSettle = Duration(milliseconds: 600);
+
+/// A subtitle shift the server is still to hear of.
+typedef _ShiftSave = ({
+  _Opened opened,
+  String file,
+  int index,
+  int offsetMs,
+  bool burned,
+});
+
+/// Which file [playback] plays, as its subtitle shifts know it.
+String _fileOf(ActivePlayback playback) =>
+    playback.version?.id ?? playback.offline?.mediaId ?? playback.url;
 
 class PlaybackStats {
   const PlaybackStats({
@@ -222,6 +242,7 @@ class PlayerController {
   Timer? _statsTimer;
   Timer? _hwCheck;
   Timer? _qualityTimer;
+  Timer? _shiftTimer;
 
   /// Auto's moves between the original and the ladder, one per file so that
   /// leaving the original holds across the sessions it opens.
@@ -253,6 +274,10 @@ class PlayerController {
   final countdown = signal<int?>(null);
   final flash = signal<IconData?>(null);
 
+  /// Words beside [flash], for feedback an icon can't give. They stay while
+  /// it fades.
+  final flashLabel = signal<String?>(null);
+
   /// The total of a run of skips by the viewer's step, in seconds, while the
   /// scrubber's playhead shows it.
   final seekRun = signal<int?>(null);
@@ -261,6 +286,17 @@ class PlayerController {
   final embeddedSubtitles = signal<List<mk.SubtitleTrack>>(const []);
   final subtitleIndex = signal<int?>(null);
   final burned = signal<int?>(null);
+
+  /// The viewer's shift of each subtitle track of the file playing, by index.
+  final _shifts = signal<Map<int, int>>(const {});
+  String? _shiftsFor;
+  _ShiftSave? _unsavedShift;
+
+  /// How far the subtitle track showing is shifted, later when positive.
+  late final subtitleShift = computed(
+    () => _shifts.value[subtitleIndex.value] ?? 0,
+  );
+
   final audioIndex = signal<int?>(null);
   final infoOpen = signal(false);
   final stats = signal<PlaybackStats?>(null);
@@ -482,6 +518,17 @@ class PlayerController {
       burned.value = next.burnedSubtitle;
       audioIndex.value = next.audioStream;
       variant.value = null;
+      // A restart of the same file keeps what the viewer has moved since.
+      final file = _fileOf(next);
+      if (file != _shiftsFor) {
+        _shiftsFor = file;
+        _shifts.value = {
+          ...next.subtitleOffsets,
+          for (final track
+              in next.session?.subtitles ?? const <DeliveredSubtitle>[])
+            if (track.offsetMs != 0) track.index: track.offsetMs,
+        };
+      }
     });
     final title = next.version?.id ?? next.url;
     if (title != _autoFor) {
@@ -1060,11 +1107,14 @@ class PlayerController {
     }
   }
 
-  void pulse(IconData icon) {
-    flash.value = icon;
+  void pulse(IconData icon, {String? label}) {
+    batch(() {
+      flash.value = icon;
+      flashLabel.value = label;
+    });
     _flashTimer?.cancel();
     _flashTimer = Timer(
-      const Duration(milliseconds: 500),
+      Duration(milliseconds: label == null ? 500 : 1200),
       () => flash.value = null,
     );
   }
@@ -1190,6 +1240,7 @@ class PlayerController {
   Future<void> _applySubtitle(int? index) async {
     final current = _current;
     if (current == null) return;
+    await _setSubDelay(index == null ? 0 : _shifts.peek()[index] ?? 0);
     if (index == null || burned.value == index) {
       await _engine.setSubtitleTrack(mk.SubtitleTrack.no());
       return;
@@ -1300,6 +1351,111 @@ class PlayerController {
     );
     if (!ok) restarting.value = null;
     return ok;
+  }
+
+  // ---- subtitle timing --------------------------------------------------
+
+  /// libmpv shifts every track it draws, embedded, sidecar, downloaded or
+  /// fetched, by `sub-delay`.
+  Future<void> _setSubDelay(int ms) =>
+      _engine.setProperty('sub-delay', '${ms / 1000}');
+
+  /// Moves the subtitle track showing [steps] steps later, or earlier when
+  /// negative.
+  void nudgeSubtitles(int steps) =>
+      setSubtitleShift(subtitleShift.peek() + steps * subtitleStepMs);
+
+  /// Shifts the subtitle track showing by [ms], later when positive. libmpv
+  /// moves its track at once; a burned-in one is redrawn by a new session
+  /// once the viewer stops moving it. The shift is the viewer's own, kept on
+  /// the server for every device and never sent to a watch room.
+  void setSubtitleShift(int ms) {
+    final opened = _opened;
+    final index = subtitleIndex.peek();
+    if (opened == null || index == null) return;
+    final shift = clampSubtitleShift(ms);
+    if (shift == (_shifts.peek()[index] ?? 0)) return;
+    _shifts.value = {..._shifts.peek(), index: shift};
+    final isBurned = burned.peek() == index;
+    if (!isBurned) unawaited(_setSubDelay(shift));
+    final file = _fileOf(opened.playback);
+    final previous = _unsavedShift;
+    if (previous != null &&
+        (previous.index != index || previous.file != file)) {
+      unawaited(_saveShift(previous));
+    }
+    _unsavedShift = (
+      opened: opened,
+      file: file,
+      index: index,
+      offsetMs: shift,
+      burned: isBurned,
+    );
+    _shiftTimer?.cancel();
+    _shiftTimer = Timer(_shiftSettle, _settleShift);
+  }
+
+  void _settleShift() {
+    final pending = _unsavedShift;
+    _unsavedShift = null;
+    if (pending != null) unawaited(_saveShift(pending));
+  }
+
+  /// Tells the server, on the one the file is from, and plays what it kept. A
+  /// download keeps the shift too, and tells the server once it's back.
+  Future<void> _saveShift(_ShiftSave save) async {
+    final opened = save.opened;
+    final playback = opened.playback;
+    if (!_ownsProgress(opened)) return;
+    final mediaId = playback.version?.id ?? playback.offline?.mediaId;
+    var kept = save.offsetMs;
+    var saved = false;
+    if (mediaId != null) {
+      try {
+        if (opened.serverId != null && playback.server == null) {
+          throw const ServerUnreachable();
+        }
+        final data = await _graphql.run(
+          GSetSubtitleOffsetReq(
+            (b) => b
+              ..context = profileRequest(opened.profile)
+              ..vars.media = mediaId
+              ..vars.index = save.index
+              ..vars.offsetMs = save.offsetMs,
+          ),
+          server: playback.server,
+        );
+        kept = data.setSubtitleOffset;
+        saved = true;
+      } on SessionExpired {
+        return;
+      } on Exception catch (error) {
+        // A download's shift waits for the server; see DownloadsService.
+        if (playback.offline == null) {
+          getIt<ToastService>().show('$error', kind: ToastKind.error);
+        }
+      }
+    }
+    if (playback.offline case final item? when _ownsProgress(opened)) {
+      getIt<DownloadsService>().recordSubtitleShift(
+        item,
+        save.index,
+        kept,
+        profile: opened.profile,
+        saved: saved,
+      );
+    }
+    if (_disposed || _shiftsFor != save.file) return;
+    final showing = subtitleIndex.peek() == save.index;
+    if (kept != save.offsetMs && _shifts.peek()[save.index] == save.offsetMs) {
+      _shifts.value = {..._shifts.peek(), save.index: kept};
+      if (showing && burned.peek() != save.index) {
+        unawaited(_setSubDelay(kept));
+      }
+    }
+    if (saved && save.burned && showing && burned.peek() == save.index) {
+      await _replaceStream();
+    }
   }
 
   // ---- quality ----------------------------------------------------------
@@ -1485,6 +1641,15 @@ class PlayerController {
       action = () {
         if (!isGuest.value) skipSegment();
       };
+    } else if (key == LogicalKeyboardKey.keyG ||
+        key == LogicalKeyboardKey.keyH) {
+      if (subtitleIndex.value == null) return KeyEventResult.ignored;
+      nudgeSubtitles(key == LogicalKeyboardKey.keyH ? 1 : -1);
+      pulse(
+        PhosphorIconsRegular.subtitles,
+        label: subtitleTiming(subtitleShift.value),
+      );
+      return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.keyI) {
       action = toggleInfo;
     } else if (key == LogicalKeyboardKey.escape) {
@@ -1507,6 +1672,7 @@ class PlayerController {
   void dispose() {
     _phase = _Phase.disposed;
     _stopWatchingCurrent();
+    _settleShift();
     for (final timer in [
       _idle,
       _heartbeatTimer,
@@ -1517,6 +1683,7 @@ class PlayerController {
       _statsTimer,
       _hwCheck,
       _qualityTimer,
+      _shiftTimer,
     ]) {
       timer?.cancel();
     }

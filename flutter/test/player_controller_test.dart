@@ -12,6 +12,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:noflex/di.dart';
 import 'package:noflex/features/downloads/download_models.dart';
 import 'package:noflex/features/downloads/downloads_service.dart';
+import 'package:noflex/features/player/decoders.dart';
 import 'package:noflex/features/player/playback_service.dart';
 import 'package:noflex/features/player/player_controller.dart';
 import 'package:noflex/features/player/player_engine.dart';
@@ -21,7 +22,10 @@ import 'package:noflex/features/player/segments.dart';
 import 'package:noflex/features/player/video_surface.dart';
 import 'package:noflex/graphql/__generated__/schema.schema.gql.dart';
 import 'package:noflex/graphql/queries/__generated__/mark_played.req.gql.dart';
+import 'package:noflex/graphql/queries/__generated__/set_subtitle_offset.data.gql.dart';
+import 'package:noflex/graphql/queries/__generated__/set_subtitle_offset.req.gql.dart';
 import 'package:noflex/graphql/queries/fragments/__generated__/edition_full.data.gql.dart';
+import 'package:noflex/models/media_probe.dart';
 import 'package:noflex/models/work.dart';
 import 'package:noflex/services/graphql.dart';
 import 'package:noflex/services/session.dart';
@@ -41,6 +45,9 @@ class _Engine implements PlayerEngine {
   final _completed = StreamController<bool>.broadcast(sync: true);
   final _position = StreamController<Duration>.broadcast(sync: true);
   final _duration = StreamController<Duration>.broadcast(sync: true);
+
+  /// mpv's properties as last set.
+  final properties = <String, String>{};
 
   @override
   PlayerState state = const PlayerState();
@@ -141,7 +148,8 @@ class _Engine implements PlayerEngine {
   Future<void> setSubtitleTrack(mk.SubtitleTrack track) async {}
 
   @override
-  Future<void> setProperty(String name, String value) async {}
+  Future<void> setProperty(String name, String value) async =>
+      properties[name] = value;
 
   /// Nothing measured, as before anything has arrived.
   @override
@@ -222,6 +230,11 @@ class _Graphql extends Fake implements GraphqlService {
   }) async {
     sent.add(request);
     await gate?.future;
+    if (request case final GSetSubtitleOffsetReq shift) {
+      return GSetSubtitleOffsetData(
+        (b) => b..setSubtitleOffset = shift.vars.offsetMs,
+      ) as TData;
+    }
     // Offline: reports wait for the server instead.
     throw Exception('unreachable');
   }
@@ -303,6 +316,30 @@ ActivePlayback _linear() => ActivePlayback(
   ),
 );
 
+/// A file with its first subtitle track on: drawn by libmpv, or burned into a
+/// transcode.
+ActivePlayback _subtitled({bool burned = false}) => ActivePlayback(
+  title: 'F',
+  subtitle: '',
+  work: _work,
+  version: const MediaVersion(
+    id: 'm',
+    editionId: 'e',
+    partIndex: 0,
+    sizeBytes: 1,
+    probe: MediaProbe(),
+  ),
+  subtitleIndex: 0,
+  burnedSubtitle: burned ? 0 : null,
+  subtitleTracks: const [SubtitleChoice(index: 0, codec: 'subrip')],
+  subtitleOffsets: const {0: -400},
+  session: SessionInfo(
+    sessionId: 's1',
+    route: burned ? GPlaybackRouteKind.TRANSCODE : GPlaybackRouteKind.DIRECT,
+    url: 'http://server/s1/master.m3u8',
+  ),
+);
+
 final _playlists = MockClient(
   (request) async => http.Response(
     request.url.path.endsWith('master.m3u8')
@@ -317,8 +354,10 @@ void main() {
   late _Service service;
   late _Graphql graphql;
   late _Downloads downloads;
+  late _Session session;
 
   setUp(() {
+    session = _Session();
     engine = _Engine();
     service = _Service();
     graphql = _Graphql();
@@ -327,6 +366,7 @@ void main() {
       ..registerSingleton<PlaybackService>(service)
       ..registerSingleton<GraphqlService>(graphql)
       ..registerSingleton<DownloadsService>(downloads)
+      ..registerSingleton<SessionService>(session)
       ..registerSingleton(WatchStateService());
   });
   tearDown(getIt.reset);
@@ -495,7 +535,6 @@ void main() {
   testWidgets('a recap at 0:00 is skipped once the file can seek', (
     tester,
   ) async {
-    getIt.registerSingleton<SessionService>(_Session());
     final controller = await play(tester, _recapFirst());
     // Opening reported the start before the file loaded: nothing to seek yet.
     expect(engine.seeks, isEmpty);
@@ -519,9 +558,7 @@ void main() {
   testWidgets('a skip pressed before the file loads lands once it does', (
     tester,
   ) async {
-    getIt.registerSingleton<SessionService>(
-      _Session()..playbackPrefs.value = const PlaybackPrefs(),
-    );
+    session.playbackPrefs.value = const PlaybackPrefs();
     final controller = await play(tester, _recapFirst());
     expect(controller.skipNow.value, SkipAction.ask);
     controller.skipSegment();
@@ -529,6 +566,54 @@ void main() {
 
     engine.lasts(40 * _minute);
     expect(engine.seeks, [const Duration(seconds: 30)]);
+    controller.dispose();
+  });
+
+  testWidgets('a subtitle shift moves at once and is kept once it settles', (
+    tester,
+  ) async {
+    final controller = await play(tester, _subtitled());
+    expect(controller.subtitleShift.value, -400);
+
+    for (var i = 0; i < 5; i++) {
+      controller.nudgeSubtitles(1);
+    }
+    expect(engine.properties['sub-delay'], '0.1');
+    expect(controller.subtitleShift.value, 100);
+    await tester.pump(const Duration(milliseconds: 500));
+    controller.nudgeSubtitles(1);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(graphql.sent.whereType<GSetSubtitleOffsetReq>(), isEmpty);
+
+    await tester.pump(const Duration(milliseconds: 100));
+    final saved = graphql.sent.whereType<GSetSubtitleOffsetReq>().single;
+    expect(
+      (saved.vars.media, saved.vars.index, saved.vars.offsetMs),
+      ('m', 0, 200),
+    );
+    expect(engine.properties['sub-delay'], '0.2');
+    controller.dispose();
+  });
+
+  testWidgets('a burned-in track restarts once, after its shift is kept', (
+    tester,
+  ) async {
+    final controller = await play(tester, _subtitled(burned: true));
+    engine
+      ..lasts(100 * _minute)
+      ..reaches(1000);
+
+    controller
+      ..nudgeSubtitles(-1)
+      ..nudgeSubtitles(-1);
+    expect(engine.properties['sub-delay'], isNull);
+    await tester.pump(const Duration(milliseconds: 600));
+
+    expect(
+      graphql.sent.whereType<GSetSubtitleOffsetReq>().single.vars.offsetMs,
+      -600,
+    );
+    expect(service.restarts, [1000]);
     controller.dispose();
   });
 

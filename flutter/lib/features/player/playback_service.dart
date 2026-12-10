@@ -60,15 +60,21 @@ class DeliveredSubtitle {
     this.title,
     this.forced = false,
     this.isDefault = false,
+    this.offsetMs = 0,
   });
 
   /// Position in the file's `subtitleTracks`.
   final int index;
+
+  /// The track as the file has it, unshifted.
   final String url;
   final String? language;
   final String? title;
   final bool forced;
   final bool isDefault;
+
+  /// How far the viewer shifts it, later when positive.
+  final int offsetMs;
 }
 
 class SessionInfo {
@@ -132,6 +138,7 @@ class ActivePlayback {
     this.subtitleIndex,
     this.burnedSubtitle,
     this.subtitleTracks = const [],
+    this.subtitleOffsets = const {},
     this.room,
     this.offline,
     this.quality = QualityChoice.original,
@@ -164,6 +171,10 @@ class ActivePlayback {
   /// The same index, when it's burned into a transcode's picture.
   final int? burnedSubtitle;
   final List<SubtitleChoice> subtitleTracks;
+
+  /// The viewer's shift of each track they've shifted, by index, as the file
+  /// or the download knew it.
+  final Map<int, int> subtitleOffsets;
   final RoomRef? room;
   final OfflineItem? offline;
   final QualityChoice quality;
@@ -214,6 +225,7 @@ class ActivePlayback {
         : (burnedSubtitle ?? this.burnedSubtitle),
     subtitleIndex: clearSubtitle ? null : (subtitleIndex ?? this.subtitleIndex),
     subtitleTracks: subtitleTracks,
+    subtitleOffsets: subtitleOffsets,
     room: room,
     offline: offline,
     quality: quality ?? this.quality,
@@ -559,6 +571,7 @@ class PlaybackService {
             title: track.title,
             forced: track.forced,
             isDefault: track.Gdefault,
+            offsetMs: track.offsetMs,
           ),
       ],
     );
@@ -800,6 +813,10 @@ class PlaybackService {
       subtitleIndex: subtitle,
       burnedSubtitle: burn,
       subtitleTracks: tracks,
+      subtitleOffsets: {
+        for (final shift in chosenFile.subtitleOffsets)
+          shift.index: shift.offsetMs,
+      },
       room: room,
       quality: quality,
       qualities: opened.qualities,
@@ -874,6 +891,10 @@ class PlaybackService {
               external: true,
             ),
         ],
+        subtitleOffsets: {
+          for (final subtitle in item.subtitles)
+            if (subtitle.offsetMs != 0) subtitle.index: subtitle.offsetMs,
+        },
       ),
       profile: profile,
     );

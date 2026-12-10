@@ -39,6 +39,8 @@ class OfflineSubtitle {
     this.title,
     this.forced = false,
     this.isDefault = false,
+    this.offsetMs = 0,
+    this.shiftUnsaved = false,
   });
 
   factory OfflineSubtitle.fromJson(Map<String, dynamic> json) =>
@@ -49,14 +51,37 @@ class OfflineSubtitle {
         title: json['title'] as String?,
         forced: json['forced'] as bool? ?? false,
         isDefault: json['default'] as bool? ?? false,
+        offsetMs: json['offsetMs'] as int? ?? 0,
+        shiftUnsaved: json['shiftUnsaved'] as bool? ?? false,
       );
 
   final int index;
+
+  /// The track as the server sends it, unshifted.
   final String fileName;
   final String? language;
   final String? title;
   final bool forced;
   final bool isDefault;
+
+  /// How far the viewer shifts it, later when positive: as the server had it
+  /// when this was downloaded, or as they've moved it since.
+  final int offsetMs;
+
+  /// [offsetMs] was moved away from the server, which hasn't heard yet.
+  final bool shiftUnsaved;
+
+  OfflineSubtitle withShift(int offsetMs, {required bool unsaved}) =>
+      OfflineSubtitle(
+        index: index,
+        fileName: fileName,
+        language: language,
+        title: title,
+        forced: forced,
+        isDefault: isDefault,
+        offsetMs: offsetMs,
+        shiftUnsaved: unsaved,
+      );
 
   Map<String, dynamic> toJson() => {
     'index': index,
@@ -65,6 +90,8 @@ class OfflineSubtitle {
     'title': title,
     'forced': forced,
     'default': isDefault,
+    'offsetMs': offsetMs,
+    'shiftUnsaved': shiftUnsaved,
   };
 }
 
@@ -284,6 +311,7 @@ class WantedSubtitle {
     this.title,
     this.forced = false,
     this.isDefault = false,
+    this.offsetMs = 0,
   });
 
   final int index;
@@ -292,4 +320,5 @@ class WantedSubtitle {
   final String? title;
   final bool forced;
   final bool isDefault;
+  final int offsetMs;
 }

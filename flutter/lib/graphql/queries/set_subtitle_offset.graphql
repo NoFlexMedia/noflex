@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation SetSubtitleOffset($media: ID!, $index: Int!, $offsetMs: Int!) {
+  setSubtitleOffset(mediaFileId: $media, subtitleIndex: $index, offsetMs: $offsetMs)
+}

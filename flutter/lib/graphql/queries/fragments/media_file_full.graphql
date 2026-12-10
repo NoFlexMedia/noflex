@@ -8,4 +8,5 @@ fragment MediaFileFull on MediaFile {
   container
   probe
   subtitleTracks { language codec default forced external title srtCompatible path streamIndex }
+  subtitleOffsets { index offsetMs }
 }

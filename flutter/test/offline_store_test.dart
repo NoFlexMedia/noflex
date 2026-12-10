@@ -101,6 +101,7 @@ http.Response _deviceDownload(
             'forced': false,
             'default': false,
             'url': '/sub/film',
+            'offsetMs': 0,
           },
         ],
       },

@@ -38,6 +38,7 @@ import '../../graphql/queries/__generated__/register_device.req.gql.dart';
 import '../../graphql/queries/__generated__/remove_device_series_subscription.req.gql.dart';
 import '../../graphql/queries/__generated__/report_progress.req.gql.dart';
 import '../../graphql/queries/__generated__/set_device_series_subscription.req.gql.dart';
+import '../../graphql/queries/__generated__/set_subtitle_offset.req.gql.dart';
 import '../../graphql/queries/__generated__/update_device.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/device_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/download_fields.data.gql.dart';
@@ -403,6 +404,7 @@ OfflineItem itemFor(
         title: subtitle.title,
         forced: subtitle.forced,
         isDefault: subtitle.isDefault,
+        offsetMs: subtitle.offsetMs,
       ),
   ],
 );
@@ -434,6 +436,7 @@ WantedFile wantedFromDownload(
           title: subtitle.title,
           forced: subtitle.forced,
           isDefault: subtitle.Gdefault,
+          offsetMs: subtitle.offsetMs,
         ),
     ],
   );
@@ -2069,10 +2072,40 @@ class DownloadsService {
     _saveDebounce = Timer(const Duration(seconds: 2), _saveNow);
   }
 
+  /// The viewer shifted subtitle [index] of [item] while playing it: the
+  /// download plays it so from now on, and the server hears once it's back
+  /// unless it already has ([saved]).
+  void recordSubtitleShift(
+    OfflineItem item,
+    int index,
+    int offsetMs, {
+    required ActiveProfile profile,
+    required bool saved,
+  }) {
+    if (!_ownsReports(_store, profile)) return;
+    _update(
+      item.taskId,
+      (row) => row.copyWith(
+        subtitles: [
+          for (final subtitle in row.subtitles)
+            subtitle.index == index
+                ? subtitle.withShift(offsetMs, unsaved: !saved)
+                : subtitle,
+        ],
+      ),
+    );
+  }
+
   Future<void> flushReports() async {
     final store = _store;
     final pending = store.reports;
-    if (pending.isEmpty) return;
+    // Only a download that knows its file can say which file was shifted.
+    final shifted = [
+      for (final item in store.items)
+        if (item.mediaId != null && item.subtitles.any((s) => s.shiftUnsaved))
+          item,
+    ];
+    if (pending.isEmpty && shifted.isEmpty) return;
     final profile = _graphql.tokens.profile;
     final origin = profile.origin;
     final userId = profile.userId;
@@ -2130,6 +2163,49 @@ class DownloadsService {
             if (!identical(entry, report)) entry,
         ];
         _saveNow();
+      }
+      for (final item in shifted) {
+        if (!current()) return;
+        final server = _linked(item.serverId);
+        if (item.serverId != null && server == null) continue;
+        final context = profileRequest(profile, isCurrent: current);
+        for (final subtitle in item.subtitles) {
+          if (!subtitle.shiftUnsaved) continue;
+          try {
+            await _graphql.run(
+              GSetSubtitleOffsetReq(
+                (b) => b
+                  ..context = context
+                  ..vars.media = item.mediaId
+                  ..vars.index = subtitle.index
+                  ..vars.offsetMs = subtitle.offsetMs,
+              ),
+              server: server,
+            );
+          } on Exception {
+            continue;
+          }
+          if (!current()) return;
+          // Moved again meanwhile: that shift is still to be told.
+          final now = store.items
+              .where((row) => row.taskId == item.taskId)
+              .firstOrNull
+              ?.subtitles
+              .where((s) => s.index == subtitle.index)
+              .firstOrNull;
+          if (now?.offsetMs != subtitle.offsetMs) continue;
+          _update(
+            item.taskId,
+            (row) => row.copyWith(
+              subtitles: [
+                for (final s in row.subtitles)
+                  s.index == subtitle.index
+                      ? s.withShift(s.offsetMs, unsaved: false)
+                      : s,
+              ],
+            ),
+          );
+        }
       }
     } finally {
       _flushing.remove(owner);

@@ -30,3 +30,10 @@ export function openWorkMenu(request: WorkMenuRequest): void {
 export function pointAnchor(x: number, y: number): { getBoundingClientRect(): DOMRect } {
   return { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) };
 }
+
+/**
+ * The title an administrator is managing from a menu (Edit details…), for the
+ * one `ManageSheet` the layout mounts: music's albums, artists and tracks have
+ * no detail page of their own to hold the sheet.
+ */
+export const managed = $state<{ id: string | null }>({ id: null });

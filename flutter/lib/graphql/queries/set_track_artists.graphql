@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation SetTrackArtists($id: ID!, $artists: [TrackArtistInput!]!) {
+  setTrackArtists(workId: $id, artists: $artists) { id }
+}

@@ -10,9 +10,11 @@
   import Lock from "phosphor-svelte/lib/Lock";
   import LockOpen from "phosphor-svelte/lib/LockOpen";
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
+  import MicrophoneStage from "phosphor-svelte/lib/MicrophoneStage";
   import PencilSimple from "phosphor-svelte/lib/PencilSimple";
   import Plus from "phosphor-svelte/lib/Plus";
   import Trash from "phosphor-svelte/lib/Trash";
+  import VinylRecord from "phosphor-svelte/lib/VinylRecord";
   import X from "phosphor-svelte/lib/X";
   import { goto } from "$app/navigation";
   import { cache, graphql } from "$houdini";
@@ -82,6 +84,25 @@
   `);
   const deleteMedia = graphql(`
     mutation DeleteMediaFile($id: ID!, $files: Boolean!) { deleteMediaFile(id: $id, deleteFile: $files) }
+  `);
+  const musicDetails = graphql(`
+    query MusicEditDetails($id: ID!) @cache(policy: NetworkOnly) {
+      work(id: $id) {
+        id
+        musicAlbum { albumType label catalogNumber artistCredit }
+        musicTrack { artistCredit artists { role artist { id title } } }
+      }
+    }
+  `);
+  const updateMusicAlbum = graphql(`
+    mutation UpdateMusicAlbum($id: ID!, $fields: MusicAlbumFieldsInput!) {
+      updateMusicAlbum(workId: $id, fields: $fields) { ...WorkFull parentId musicAlbum { albumType label catalogNumber artistCredit } }
+    }
+  `);
+  const setTrackArtists = graphql(`
+    mutation SetTrackArtists($id: ID!, $artists: [TrackArtistInput!]!) {
+      setTrackArtists(workId: $id, artists: $artists) { ...WorkFull musicTrack { artistCredit artists { role artist { id title } } } }
+    }
   `);
 
   const FIELDS = [["title", "Title"], ["sortTitle", "Sort title"], ["originalTitle", "Original title"], ["year", "Year"], ["releaseDate", "Release date"], ["communityRating", "Rating"], ["tagline", "Tagline"]];
@@ -171,6 +192,50 @@
     if (!Object.keys(fields).length) return;
     busy = "save";
     await attempt(() => updateWork.mutate({ id: work.id, fields }), "Saved — edited fields are now locked");
+    busy = "";
+  }
+
+  // ---- music: an album's release and a track's performers -------------------------------
+  const RELEASE_TYPES = [["ALBUM", "Album"], ["EP", "EP"], ["SINGLE", "Single"], ["LIVE", "Live"], ["COMPILATION", "Compilation"], ["SOUNDTRACK", "Soundtrack"], ["REMIX", "Remix"], ["OTHER", "Other"]].map(([value, label]) => ({ value, label }));
+  const ROLES = [{ value: "MAIN", label: "Main" }, { value: "FEATURED", label: "Featured" }];
+  let music = $state(null);
+  let release = $state({ albumType: "ALBUM", albumArtist: "", label: "", catalogNumber: "" });
+  let performers = $state([]);
+  $effect(() => {
+    music = null;
+    if (!open || !["ALBUM", "TRACK"].includes(work.kind)) return;
+    const id = workId;
+    request(musicDetails, { id }).then((result) => {
+      if (workId !== id || !result?.work) return;
+      music = result.work;
+      const album = music.musicAlbum;
+      if (album) release = { albumType: album.albumType, albumArtist: album.artistCredit, label: album.label ?? "", catalogNumber: album.catalogNumber ?? "" };
+      performers = (music.musicTrack?.artists ?? []).map((credit) => ({ name: credit.artist.title, role: credit.role }));
+    }, () => {});
+  });
+
+  async function saveRelease(event) {
+    event.preventDefault();
+    const was = music?.musicAlbum;
+    if (!was) return;
+    const fields = {};
+    if (release.albumType !== was.albumType) fields.albumType = release.albumType;
+    if (release.albumArtist.trim() && release.albumArtist.trim() !== was.artistCredit) fields.albumArtist = release.albumArtist.trim();
+    if (release.label.trim() !== (was.label ?? "")) fields.label = release.label.trim();
+    if (release.catalogNumber.trim() !== (was.catalogNumber ?? "")) fields.catalogNumber = release.catalogNumber.trim();
+    if (!Object.keys(fields).length) return;
+    busy = "release";
+    const result = await attempt(() => updateMusicAlbum.mutate({ id: work.id, fields }), "Saved — edited fields are now locked");
+    if (result?.updateMusicAlbum) music = { ...music, musicAlbum: result.updateMusicAlbum.musicAlbum };
+    busy = "";
+  }
+
+  async function savePerformers(event) {
+    event.preventDefault();
+    const artists = performers.filter((each) => each.name.trim()).map((each) => ({ name: each.name.trim(), role: each.role }));
+    if (!artists.length) return toast("A track needs someone performing it");
+    busy = "performers";
+    await attempt(() => setTrackArtists.mutate({ id: work.id, artists }), "Saved — the credits are now locked");
     busy = "";
   }
 
@@ -309,6 +374,51 @@
     {/key}
   </section>
 
+  {#if music?.musicAlbum}
+    <section>
+      <h3><VinylRecord size={16} />Release</h3>
+      <p class="hint">What the files’ tags say of the album. Saving locks what you changed, so rescans leave it alone.</p>
+      <form class="fields" onsubmit={saveRelease}>
+        <div class="field">
+          <span class="label"><span>Release type</span>{@render lockToggle("ALBUM_TYPE", "Release type")}</span>
+          <Select bind:value={release.albumType} items={RELEASE_TYPES} label="Release type" />
+        </div>
+        <div class="field">
+          <span class="label"><label for="edit-album-artist">Album artist</label>{@render lockToggle("ALBUM_ARTIST", "Album artist")}</span>
+          <input id="edit-album-artist" bind:value={release.albumArtist} autocomplete="off" />
+        </div>
+        <div class="field">
+          <span class="label"><label for="edit-label">Label</label>{@render lockToggle("LABEL", "Label")}</span>
+          <input id="edit-label" bind:value={release.label} autocomplete="off" />
+        </div>
+        <div class="field">
+          <span class="label"><label for="edit-catalog">Catalogue number</label>{@render lockToggle("CATALOG_NUMBER", "Catalogue number")}</span>
+          <input id="edit-catalog" bind:value={release.catalogNumber} autocomplete="off" />
+        </div>
+        <div class="form-actions full"><button class="btn primary sm" disabled={busy === "release"}>{#if busy === "release"}<span class="spinner sm"></span>{/if}Save release</button></div>
+      </form>
+    </section>
+  {:else if music?.musicTrack}
+    <section>
+      <h3><MicrophoneStage size={16} />Artists</h3>
+      <p class="hint">Who performs it, in credit order. Saving locks the credits, so rescans leave them alone.</p>
+      <form class="segments" onsubmit={savePerformers}>
+        {#each performers as performer, index}
+          <div class="credit">
+            <input class="input" bind:value={performer.name} aria-label="Artist" autocomplete="off" />
+            <Select bind:value={performer.role} items={ROLES} label="Credited as" />
+            <button type="button" class="btn ghost sm icon" aria-label="Remove {performer.name || 'artist'}" onclick={() => performers.splice(index, 1)}><X size={15} /></button>
+          </div>
+        {/each}
+        <div class="row">
+          <button type="button" class="btn ghost sm" onclick={() => performers.push({ name: "", role: performers.length ? "FEATURED" : "MAIN" })}><Plus size={15} />Add</button>
+          <button class="btn primary sm" disabled={!!busy}>{#if busy === "performers"}<span class="spinner sm"></span>{/if}Save</button>
+          <span class="field">{@render lockToggle("ARTISTS", "Artists")}</span>
+        </div>
+      </form>
+    </section>
+  {/if}
+
   {#if edition && work.kind === "AUDIO_BOOK"}
     <ChapterEditor {edition} {work} />
   {:else if edition && work.kind !== "BOOK"}
@@ -409,6 +519,7 @@
   .segments { display: grid; gap: 8px; }
   .segment { display: grid; grid-template-columns: 130px 1fr 1fr 96px auto; gap: 8px; align-items: center; }
   .segment small { color: var(--text-3); font-size: 0.8rem; }
+  .credit { display: grid; grid-template-columns: 1fr 140px auto; gap: 8px; align-items: center; }
   .segment input { font-variant-numeric: tabular-nums; }
   @media (max-width: 520px) { .identify, .fields { grid-template-columns: 1fr; } .segment { grid-template-columns: 1fr 1fr; } .segment small { display: none; } }
   .fetch { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; padding: 10px 12px; border-radius: var(--r-s); background: var(--surface); font-size: 0.86rem; color: var(--text-2); }

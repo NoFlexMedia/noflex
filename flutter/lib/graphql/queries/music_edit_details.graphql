@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# What the manage sheet's music editor fills its form from.
+query MusicEditDetails($id: ID!) {
+  work(id: $id) {
+    id
+    musicAlbum { albumType label catalogNumber artistCredit }
+    musicTrack { artistCredit artists { role artist { id title } } }
+  }
+}

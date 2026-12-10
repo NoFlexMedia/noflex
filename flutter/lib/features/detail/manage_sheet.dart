@@ -41,6 +41,7 @@ import '../../widgets/provider_logo.dart';
 import '../admin/admin_format.dart';
 import '../books/books.dart';
 import '../books/chapter_editor.dart';
+import 'music_editor.dart';
 import 'work_detail_controller.dart';
 
 typedef _Match = GMetadataSearchData_searchMetadata;
@@ -604,6 +605,12 @@ class _ManageSheetState extends State<_ManageSheet> {
                 onPressed: () => unawaited(_save()),
               ),
             ),
+            if (work != null && const {'ALBUM', 'TRACK'}.contains(work.kind))
+              MusicEditor(
+                workId: work.id,
+                lock: (field, label) => _lock(field, label, locked),
+                onSaved: _controller.query.refetch,
+              ),
             _heading(PhosphorIconsRegular.lock, 'More locks'),
             Text(
               'For what has no field above. Locked fields are never '
@@ -616,7 +623,8 @@ class _ManageSheetState extends State<_ManageSheet> {
               runSpacing: 6,
               children: [
                 for (final field in GWorkField.values.known)
-                  if (!_inlineLocks.contains(field))
+                  if (!_inlineLocks.contains(field) &&
+                      !musicLocks.contains(field))
                     NfChip(
                       titleCase(field.name),
                       selected: locked.contains(field),

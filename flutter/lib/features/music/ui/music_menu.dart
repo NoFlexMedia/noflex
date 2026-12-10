@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // The one menu every track, album and artist opens (a long press, a right
-// click): play it, line it up, go to where it's from, keep it.
+// click): play it, line it up, go to where it's from, keep it, and for an
+// administrator, edit it.
 
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
@@ -14,6 +15,8 @@ import '../../../services/graphql.dart';
 import '../../../services/toast_service.dart';
 import '../../../services/watch_state.dart';
 import '../../../widgets/nf_overlays.dart';
+import '../../detail/manage_sheet.dart';
+import '../../detail/work_actions.dart';
 import '../offline/music_offline.dart';
 import 'mix_builder.dart';
 import 'music_discovery.dart';
@@ -38,6 +41,7 @@ enum _Act {
   favorite,
   playlist,
   hide,
+  manage,
 }
 
 GPlayQueueSourceInput sourceOf(WorkSummary work) => switch (work.kind) {
@@ -151,6 +155,12 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
                 : PhosphorIconsRegular.eyeSlash,
           ),
         ),
+      if (online && canManage(work))
+        NfOption(
+          _Act.manage,
+          'Edit details…',
+          leading: icon(PhosphorIconsRegular.pencilSimple),
+        ),
     ],
   );
   final music = getIt<MusicService>();
@@ -187,6 +197,8 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
       await addToMusicPlaylist([work]);
     case _Act.hide:
       await setTrackHidden(work, !watch.hidden);
+    case _Act.manage:
+      await openManageSheetFor(work.id);
   }
 }
 

@@ -41,6 +41,7 @@
   import { musicKey, shortcutsHelp } from "$lib/shortcuts.svelte.js";
   import Topbar from "$components/Topbar.svelte";
   import WorkMenu from "$components/WorkMenu.svelte";
+  import ManageSheet from "$components/detail/ManageSheet.svelte";
 
   let { children } = $props();
 
@@ -170,6 +171,7 @@
     <MusicBar placement="phone" />
     <CommandPalette bind:open={palette.open} />
     <WorkMenu />
+    <ManageSheet />
     <RequestDialog />
     <ReportDialog />
     {#if player.current}<Player playback={player.current} />{/if}

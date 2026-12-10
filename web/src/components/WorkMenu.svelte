@@ -18,6 +18,7 @@
   import Info from "phosphor-svelte/lib/Info";
   import Link from "phosphor-svelte/lib/Link";
   import ListNumbers from "phosphor-svelte/lib/ListNumbers";
+  import PencilSimple from "phosphor-svelte/lib/PencilSimple";
   import Play from "phosphor-svelte/lib/Play";
   import BookOpen from "phosphor-svelte/lib/BookOpen";
   import Headphones from "phosphor-svelte/lib/Headphones";
@@ -79,7 +80,7 @@
     upNextVerb,
     versionsOf,
   } from "$lib/workActions.svelte.js";
-  import { workMenu } from "$lib/workMenu.svelte.js";
+  import { managed, workMenu } from "$lib/workMenu.svelte.js";
   import NewListDialog from "$components/detail/NewListDialog.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
 
@@ -282,6 +283,7 @@
       if (!offline.away) {
         list.push({ icon: CardsThree, label: "Add to playlist", opens: "playlists" });
         list.push({ icon: Link, label: "Copy link", run: () => copyLink(new URL(work.kind === "TRACK" && work.parentId ? pageOf(work.parentId) : href, location.origin).href) });
+        if (manageable) list.push({ icon: PencilSimple, label: "Edit details…", run: () => (managed.id = work.id) });
       }
       return list;
     }

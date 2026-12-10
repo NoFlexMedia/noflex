@@ -33,7 +33,7 @@
   const data = $derived(userDataOf(work));
   const progress = $derived(!data?.played && data?.positionMs && work.runtimeMs ? Math.max(0, Math.min(1, data.positionMs / work.runtimeMs)) : 0);
   const shown = $derived(latest(work));
-  // The album or artist of what's playing wears the live equalizer (DESIGN.md Music); it holds still under Now playing.
+  // The album or artist of what's playing wears the equalizer bars (DESIGN.md Music).
   const playingHere = $derived.by(() => {
     const track = music.current?.track;
     if (!track) return false;
@@ -119,7 +119,8 @@
   <Artwork {work} {poster} kind={wide ? 'thumb' : 'poster'} width={size.width} height={size.height} rounded={corner} />
   {#if playingHere}
     <View x={size.width - 64} y={12} width={52} height={52} borderRadius={26} color={0x07080bc7} skipFocus>
-      <EqGlyph x={12} y={12} size={28} playing={music.playing && !music.expanded} />
+      <!-- Still bars: moving ones would redraw the whole page each frame while music plays. -->
+      <EqGlyph x={12} y={12} size={28} playing={false} />
     </View>
   {/if}
   {#if data?.played}

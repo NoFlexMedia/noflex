@@ -13,7 +13,9 @@
   import { openNotifications } from "$lib/notifications.svelte.js";
   import { notifications } from "$lib/requests.svelte.js";
   import { app, switchProfile } from "$lib/session.svelte.js";
-  import { music } from "$lib/music/engine.svelte.js";
+  import { coverOf, music } from "$lib/music/engine.svelte.js";
+  import { sized } from "$lib/images.js";
+  import EqGlyph from "./music/EqGlyph.svelte";
   import { color, gradient, motion, NAV_FADE, NAV_OPEN_WIDTH, NAV_WIDTH, radius, SCREEN, toward, type, weight } from "$theme";
 
   interface Entry { href: string; label: string; icon: IconName; action?: () => void; badge?: number }
@@ -40,7 +42,7 @@
   }
   let entries: Entry[] = $derived([
     // Music playing is always a step away, whatever page is open.
-    ...(music.current ? [{ href: "#now-playing", label: "Now playing", icon: "equalizer" as const, action: () => { music.expanded = true; } }] : []),
+    ...(music.current ? [{ href: "#now-playing", label: music.current.track?.title ? `Now playing: ${music.current.track.title}` : "Now playing", icon: "equalizer" as const, action: () => { music.expanded = true; } }] : []),
     ...destinations().filter((destination) => !destination.hidden).map(({ href, label, icon }) => ({ href, label, icon })),
     ...(hidden.length ? [{ href: "#more", label: "More", icon: "list-bullets" as const, action: more }] : []),
     // Ebooks have no reader here, so a library of only them would lead nowhere.
@@ -54,6 +56,8 @@
   const rowHeight = $derived(Math.max(ROW_MIN, Math.min(ROW_MAX, Math.floor((listHeight - (entries.length - 1) * gap) / entries.length))));
   let pathname = $derived(location().pathname);
   const isAt = (href: string) => !!href && (pathname === href || href !== "/" && pathname.startsWith(href + "/"));
+  // The playing track's cover stands in for Now playing's icon, with the equalizer bars over it.
+  const nowCover = $derived(coverOf(music.current?.track));
   const isCurrent = (href: string) => href === "#more" ? hidden.some((destination) => isAt(destination.href)) : isAt(href);
 
   function focusCurrent() {
@@ -80,9 +84,18 @@
           color={focused ? color.text : color.clear} transition={{ color: motion.fast }}
           onFocusChanged={(on) => { if (on) focusedHref = entry.href; else if (focusedHref === entry.href) focusedHref = undefined; }}
           onEnter={() => { if (entry.action) entry.action(); else onPick(entry.href); return true; }}>
-          <View x={18} y={(rowHeight - 36) / 2} width={36} height={36} skipFocus>
-            <Icon name={entry.icon} size={36} color={ink} />
-          </View>
+          {#if entry.href === "#now-playing" && nowCover}
+            <View x={14} y={(rowHeight - 44) / 2} width={44} height={44} borderRadius={radius.xs} color={color.surface2} skipFocus>
+              <view width={44} height={44} borderRadius={radius.xs} src={sized(nowCover, 44, 44)} />
+              <view width={44} height={44} borderRadius={radius.xs} color={0x00000080} />
+              <!-- Still bars: anything moving here would redraw every page each frame for as long as music plays. -->
+              <EqGlyph x={10} y={10} size={24} playing={false} />
+            </View>
+          {:else}
+            <View x={18} y={(rowHeight - 36) / 2} width={36} height={36} skipFocus>
+              <Icon name={entry.icon} size={36} color={ink} />
+            </View>
+          {/if}
           {#if entry.badge}
             <Badge count={entry.badge} x={40} y={(rowHeight - 36) / 2 - 10} />
           {/if}

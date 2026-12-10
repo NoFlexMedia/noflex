@@ -8,9 +8,10 @@
   import { useRouter, type RouteProps } from "svelte-tv-native/primitives/router";
   import { POSTER_FLIGHT, type PosterFlight } from "$lib/posterFlight.svelte.js";
   import Clock from "./Clock.svelte";
+  import MiniPlayer, { MINI_WIDTH } from "./music/MiniPlayer.svelte";
   import Nav from "./Nav.svelte";
   import { BACKDROP_SOURCE, CATALOG_SCENE, type BackdropSource, type CatalogScene } from "./catalogScene.js";
-  import { SCREEN } from "$theme";
+  import { GUTTER, SCREEN } from "$theme";
 
   let { children }: RouteProps = $props();
   const { beforeLeave, location, navigate } = useRouter();
@@ -147,5 +148,7 @@
     {@render children?.()}
   </View>
   <Clock shown={!player.current && !audiobook.current} />
+  <!-- Beside the clock, clear of its longest time; Search's actions reach that far, so it stands aside there. -->
+  <MiniPlayer x={SCREEN.width - GUTTER - 200 - MINI_WIDTH} y={36} shown={!player.current && !audiobook.current && path !== "/search"} />
   <Nav onNode={(node) => { nav = node; }} onPick={pick} />
 </View>

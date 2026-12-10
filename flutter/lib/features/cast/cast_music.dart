@@ -227,8 +227,22 @@ Map<String, Object?> castQueueLoad(
   };
 }
 
+/// What the device is given of [items] from [start]: it, whether hidden or
+/// not, as the listener is playing it, then the tracks after it that moving
+/// on plays ([playsThrough]), [castQueueWindow] in all. A hidden track is
+/// left off, as Next passes over it here.
+List<QueueEntry> castWindow(List<QueueEntry> items, QueueEntry start) {
+  final from = items.indexOf(start);
+  return [
+    if (start.track != null) start,
+    for (final entry in items.skip(from + 1))
+      if (playsThrough(entry)) entry,
+  ].take(castQueueWindow).toList();
+}
+
 /// The queue's items after the device's last ([loaded] holds what it was
 /// given, in order), as the server's window now has them: what to insert.
+/// Hidden tracks stay off the device, as in [castWindow].
 List<QueueEntry> entriesToInsert(List<int> loaded, List<QueueEntry> window) {
   if (loaded.isEmpty) return const [];
   final last = window.indexWhere((entry) => entry.itemId == loaded.last);
@@ -236,7 +250,7 @@ List<QueueEntry> entriesToInsert(List<int> loaded, List<QueueEntry> window) {
   final have = loaded.toSet();
   return [
     for (final entry in window.skip(last + 1))
-      if (entry.track != null && !have.contains(entry.itemId)) entry,
+      if (playsThrough(entry) && !have.contains(entry.itemId)) entry,
   ];
 }
 

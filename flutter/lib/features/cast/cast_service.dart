@@ -1424,11 +1424,7 @@ class CastService implements RemoteRoute {
           queue.current ??
           queue.items.where((e) => e.track != null).firstOrNull;
       if (start == null) return false;
-      final from = queue.items.indexOf(start);
-      final window = [
-        for (final entry in queue.items.skip(from))
-          if (entry.track != null) entry,
-      ].take(castQueueWindow).toList();
+      final window = castWindow(queue.items, start);
       var tracks = <CastTrack>[];
       final music = _MusicCast(queue, [], {});
       for (final entry in window) {

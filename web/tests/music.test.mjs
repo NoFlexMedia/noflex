@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { joins, lateSamples, locate, mimeType, place, rewritten, settle } from "../../lib/ts/music/gapless.ts";
 import { WholeFrames, wholeFrames } from "../../lib/ts/music/fmp4.ts";
 import { equalPower, handover } from "../../lib/ts/music/fades.ts";
-import { following, preceding, sections, startingAt } from "../../lib/ts/music/order.ts";
+import { deviceWindow, following, preceding, sections, startingAt, toInsert } from "../../lib/ts/music/order.ts";
 import { gainLabel, inAlbumOrder, level, needsLimiter } from "../../lib/ts/music/leveling.ts";
 import { BANDS, bandSetup, FLAT, maxBoostDb, normalize, peakingDb, presetOf, PRESETS, response } from "../../lib/ts/music/eq.ts";
 import { formatLabel, formatsFor, networkOf, outputLine } from "../../lib/ts/music/delivery.ts";
@@ -296,6 +296,17 @@ test("the next and previous items follow repeat", () => {
   assert.equal(preceding(items, 1, "OFF"), null);
   assert.equal(preceding(items, 1, "ALL").itemId, 5);
   assert.equal(preceding(items, 3, "OFF").itemId, 2);
+});
+
+test("a Cast device is given only what moving on plays, and the track playing", () => {
+  const queue = [1, 2, 3, 4, 5, 6].map((itemId) => ({ itemId, origin: "SOURCE", hidden: itemId === 2 || itemId === 4, track: itemId === 5 ? null : { id: `t${itemId}` } }));
+  const ids = (list) => list.map((item) => item.itemId);
+  assert.deepEqual(ids(deviceWindow(queue, 1, 10)), [1, 3, 6], "hidden and gone tracks stay off the device");
+  assert.deepEqual(ids(deviceWindow(queue, 2, 2)), [2, 3], "a hidden track the listener is on goes, then the window fills");
+  assert.deepEqual(ids(deviceWindow(queue, null, 10)), [1, 3, 6], "no current item starts at the top");
+  assert.deepEqual(ids(toInsert(queue, [1, 3])), [6], "what the server added later skips hidden tracks too");
+  assert.deepEqual(ids(toInsert(queue, [6])), [], "nothing after the last");
+  assert.deepEqual(ids(toInsert(queue, [9])), [], "a device on an item the queue no longer has gets nothing");
 });
 
 test("moving on passes over hidden tracks, but never the one playing", () => {

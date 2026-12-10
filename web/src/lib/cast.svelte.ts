@@ -25,6 +25,7 @@ import { musicSettings } from "$lib/music/settings.svelte.js";
 import { inAlbumOrder, level } from "$music/leveling";
 import type { Equalizer } from "$music/eq";
 import type { TransitionPlan } from "$music/fades";
+import { deviceWindow, toInsert } from "$music/order";
 
 const SDK = "https://www.gstatic.com/cast/sdk/libs/sender/1.0/cast_framework.js?loadCastFramework=1";
 const DEFAULT_RECEIVER = "CC1AD845";
@@ -76,7 +77,7 @@ const CAST_AUDIO = [
 const CAST_CONTENT: Record<string, string> = { FLAC: "audio/flac", MP3: "audio/mpeg", M4A: "audio/mp4", ADTS: "audio/aac", OGG: "audio/ogg", WAV: "audio/wav" };
 
 /** One queue entry as the music player keeps it (`QueueItem`). */
-interface QueueEntry { itemId: number; track: any }
+interface QueueEntry { itemId: number; origin: string; hidden?: boolean; track: any }
 /** A queue sent to the device: the server's queue stays the truth, and the device's place in it is told back. */
 interface MusicOnCast {
   queueId: string;
@@ -594,8 +595,8 @@ class Cast {
     await this.#finishMusic(false);
     const music: MusicOnCast = { queueId, title: snapshot.info.title, loaded: [], tracks: new Map(), sessions: [], current: null, following: false, started: false };
     try {
-      const from = Math.max(0, snapshot.items.findIndex((entry) => entry.itemId === snapshot.currentItemId));
-      const window = snapshot.items.slice(from).filter((entry) => entry.track).slice(0, MUSIC_WINDOW);
+      // Hidden tracks stay off the device, as moving on passes over them here; one picked in the queue is sent then (SKIP_TO).
+      const window = deviceWindow(snapshot.items, snapshot.currentItemId, MUSIC_WINDOW);
       const items = (await Promise.all(window.map((entry) => this.#castItem(session, entry, snapshot.items, snapshot.info, music)))).filter(Boolean) as any[];
       if (!items.length) throw new Error("Nothing in this queue plays on Cast.");
       await this.#planFades(items, null, music);
@@ -756,10 +757,7 @@ class Cast {
       const data: any = await request(new PlayQueueStore(), { id: music.queueId });
       const fresh: QueueEntry[] = [...(data.playQueue?.items ?? [])].sort((a: any, b: any) => a.index - b.index);
       if (this.#music !== music) return;
-      const last = fresh.findIndex((entry) => entry.itemId === music.loaded.at(-1));
-      if (last < 0) return;
-      const have = new Set(music.loaded);
-      const adding = fresh.slice(last + 1).filter((entry) => entry.track && !have.has(entry.itemId));
+      const adding = toInsert(fresh, music.loaded);
       const ahead = music.loaded.length - Math.max(0, music.loaded.indexOf(music.current ?? music.loaded[0]!));
       const room = MUSIC_WINDOW - ahead + 1;
       if (!adding.length || room <= 0) return;
@@ -775,6 +773,39 @@ class Cast {
       console.warn("Cast: following the queue", cause);
     } finally {
       music.following = false;
+    }
+  }
+
+  /**
+   * A track the device wasn't given, picked in the queue: a hidden one, which
+   * the window leaves out. It goes in after the item playing and plays at once.
+   */
+  async #sendPicked(itemId: number): Promise<void> {
+    const music = this.#music;
+    const session = this.#session();
+    if (!music || !session) return;
+    try {
+      const data: any = await request(new PlayQueueStore(), { id: music.queueId });
+      const fresh: QueueEntry[] = [...(data.playQueue?.items ?? [])].sort((a: any, b: any) => a.index - b.index);
+      const entry = fresh.find((each) => each.itemId === itemId);
+      if (!entry?.track || this.#music !== music) return;
+      const item = await this.#castItem(session, entry, fresh, { shuffle: !!data.playQueue?.shuffle }, music);
+      const media = session.getMediaSession?.();
+      if (!item || this.#music !== music || !media) return;
+      const deviceItems: any[] = media.items ?? [];
+      const at = deviceItems.findIndex((each: any) => each.itemId === media.currentItemId);
+      const before = at >= 0 ? deviceItems[at + 1]?.itemId : undefined;
+      const { chrome } = sdk();
+      const insert = new chrome.cast.media.QueueInsertItemsRequest([item]);
+      if (before != null) insert.insertBefore = before;
+      const place = music.current != null ? music.loaded.indexOf(music.current) + 1 : music.loaded.length;
+      music.loaded.splice(place, 0, itemId);
+      media.queueInsertItems(insert, () => {
+        const sent = (media.items ?? []).find((each: any) => each.media?.customData?.itemId === itemId);
+        if (sent) media.queueJumpToItem(sent.itemId, () => {}, (cause: unknown) => console.warn("Cast: the device didn’t take that", cause));
+      }, (cause: unknown) => console.warn("Cast: the picked track wasn’t taken", cause));
+    } catch (cause) {
+      console.warn("Cast: sending a picked track", cause);
     }
   }
 
@@ -812,6 +843,7 @@ class Cast {
         // The device numbers its items itself; ours rides along in each one's customData.
         const target = (media?.items ?? []).find((each: any) => each.media?.customData?.itemId === item);
         if (target) media.queueJumpToItem(target.itemId, () => {}, failed);
+        else if (item != null) void this.#sendPicked(item);
         break;
       }
       case "SET_VOLUME": if (volume != null) { remote.volumeLevel = volume; controller.setVolumeLevel(); } break;

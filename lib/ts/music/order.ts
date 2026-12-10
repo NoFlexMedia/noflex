@@ -45,6 +45,29 @@ export function startingAt<T extends QueueItem>(items: readonly T[], current: nu
 }
 
 /**
+ * What a device that holds a window of the queue (a Cast device) is given:
+ * `current` (or the first item) whether hidden or not, as the listener is
+ * playing it, then the tracks after it that moving on plays, `size` in all.
+ * Items with no track (gone from the listener's view) never go.
+ */
+export function deviceWindow<T extends QueueItem & { track?: unknown }>(items: readonly T[], current: number | null, size: number): T[] {
+  const from = Math.max(0, items.findIndex((item) => item.itemId === current));
+  return items.slice(from).filter((item, index) => item.track && (index === 0 || !item.hidden)).slice(0, size);
+}
+
+/**
+ * What such a device should be given of `items` (the server's queue as it is
+ * now) after the last of `loaded`, what it holds in order: the tracks after it
+ * that moving on plays. A hidden one goes only when it's picked.
+ */
+export function toInsert<T extends QueueItem & { track?: unknown }>(items: readonly T[], loaded: readonly number[]): T[] {
+  const last = items.findIndex((item) => item.itemId === loaded.at(-1));
+  if (last < 0) return [];
+  const have = new Set(loaded);
+  return items.slice(last + 1).filter((item) => item.track && !item.hidden && !have.has(item.itemId));
+}
+
+/**
  * Where the queue reads as Now playing's sections: what played, what the
  * listener added to play next, and the rest of the source.
  */

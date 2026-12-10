@@ -29,6 +29,7 @@
 - **Items preload 20 s before the one before ends** (`QUEUE_PRELOAD_S`), so tracks run on near gapless. CAF starts an item only once the one before has gone, so a sweet fade never overlaps: the outgoing track fades on the plan and stops at `outgoingEndMs` (a jump, counted as played out), the incoming one starts at `incomingStartMs` and fades in. Fades follow the element's clock (`followFades`), and only a track reached by playing on fades in; a skip starts plainly.
 - An `{type: "equalizer", eq}` message changes the equalizer while music plays; senders send it as the listener changes theirs.
 - Both senders send music this way: the app's `cast_music.dart` and the web's `castQueue` in `cast.svelte.ts`, which has never run on a real device either.
+- **Hidden tracks stay off the device** (`deviceWindow` and `toInsert` in `lib/ts/music/order.ts`, `castWindow` and `entriesToInsert` in the app's `cast_music.dart`): the window holds the current item, hidden or not, and after it only what moving on plays, so the receiver's own next and previous pass over them as the senders' players do. A hidden track picked in the queue is sent then, after the item playing, and jumped to.
 - **The server's play queue stays the truth.** The sender loads a window of it, reports `playQueuePosition` as the device's current item changes, and inserts what the server adds (radio refills, autoplay, the guest DJ) with `QUEUE_INSERT`. The receiver never calls the server's queue API.
 
 ## Senders

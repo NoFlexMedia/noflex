@@ -9,24 +9,26 @@ import 'package:noflex/features/music/music_models.dart';
 import 'package:noflex/graphql/__generated__/schema.schema.gql.dart';
 import 'package:noflex/models/work.dart';
 
-QueueEntry _entry(int itemId, {bool visible = true}) => QueueEntry(
-  itemId: itemId,
-  index: itemId,
-  origin: GQueueOrigin.SOURCE,
-  track: visible
-      ? MusicTrack(
-          work: WorkSummary(
-            id: 't$itemId',
-            kind: 'TRACK',
-            libraryId: 'l',
-            title: 'Song $itemId',
-            indexNumber: itemId,
-            parentIndex: 1,
-          ),
-          artistCredit: 'Aurora Lane',
-        )
-      : null,
-);
+QueueEntry _entry(int itemId, {bool visible = true, bool hidden = false}) =>
+    QueueEntry(
+      itemId: itemId,
+      index: itemId,
+      origin: GQueueOrigin.SOURCE,
+      hidden: hidden,
+      track: visible
+          ? MusicTrack(
+              work: WorkSummary(
+                id: 't$itemId',
+                kind: 'TRACK',
+                libraryId: 'l',
+                title: 'Song $itemId',
+                indexNumber: itemId,
+                parentIndex: 1,
+              ),
+              artistCredit: 'Aurora Lane',
+            )
+          : null,
+    );
 
 CastTrack _cast(int itemId, {double? gainDb}) => CastTrack(
   entry: _entry(itemId),
@@ -134,6 +136,18 @@ void main() {
     expect(entriesToInsert([1, 2, 3, 4, 5, 6], window), isEmpty);
     // The device's last item left the window: nothing is guessed.
     expect(entriesToInsert([9], window), isEmpty);
+  });
+
+  test('hidden tracks stay off the device unless one is playing', () {
+    final items = [
+      for (var i = 1; i <= 6; i++)
+        _entry(i, visible: i != 5, hidden: i == 2 || i == 4),
+    ];
+    List<int> ids(List<QueueEntry> list) => [for (final e in list) e.itemId];
+    expect(ids(castWindow(items, items[0])), [1, 3, 6]);
+    // The listener is on a hidden track: it plays, the rest pass over hidden.
+    expect(ids(castWindow(items, items[1])), [2, 3, 6]);
+    expect(ids(entriesToInsert([1, 3], items)), [6]);
   });
 
   test('the item playing is read from the status’ customData', () {

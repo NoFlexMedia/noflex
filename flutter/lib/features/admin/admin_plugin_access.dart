@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // What a plugin is granted beyond its manifest: whose events it hears, which
-// libraries and Photos it may read, where its provider calls go, and which of
-// its routes and topics are public or durable. Only what the manifest declares
-// is offered, so the sheet shows only the sections `access` carries.
+// libraries and Photos it may read, where its provider calls go, which of its
+// routes and topics are public or durable, and whether its API for other apps
+// is served. Only what the manifest declares is offered, so the sheet shows
+// only the sections `access` carries.
 
 import 'dart:async';
 
@@ -16,6 +17,7 @@ import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/admin.data.gql.dart';
 import '../../graphql/queries/__generated__/set_plugin_analysis_libraries.req.gql.dart';
+import '../../graphql/queries/__generated__/set_plugin_api_mount.req.gql.dart';
 import '../../graphql/queries/__generated__/set_plugin_durable_events.req.gql.dart';
 import '../../graphql/queries/__generated__/set_plugin_event_users.req.gql.dart';
 import '../../graphql/queries/__generated__/set_plugin_media_libraries.req.gql.dart';
@@ -50,6 +52,7 @@ bool offersAccess(GPluginAccessFields access) =>
     access.photoPreviews != null ||
     access.providerRoutes.isNotEmpty ||
     access.publicRoutes.isNotEmpty ||
+    access.apiMount != null ||
     access.durableEvents.isNotEmpty;
 
 /// Whose events on one topic: everyone's, or exactly [users]'.
@@ -81,6 +84,7 @@ class _PluginAccessSheetState extends State<PluginAccessSheet> {
   late final Signal<Set<String>> _owners;
   late final Signal<Map<String, List<String>>> _routes;
   late final Signal<Set<String>> _public;
+  late final Signal<bool> _apiMount;
   late final Signal<Set<String>> _durable;
   final _saving = signal(false);
 
@@ -103,6 +107,7 @@ class _PluginAccessSheetState extends State<PluginAccessSheet> {
       for (final route in access.publicRoutes)
         if (route.granted) route.key,
     });
+    _apiMount = signal(access.apiMount?.granted ?? false);
     _durable = signal({
       for (final topic in access.durableEvents)
         if (topic.granted) topic.topic,
@@ -210,6 +215,19 @@ class _PluginAccessSheetState extends State<PluginAccessSheet> {
             (b) => b.vars
               ..plugin = id
               ..routes.replace(public),
+          ),
+        ),
+      );
+    }
+    if (access.apiMount case final mount?
+        when _apiMount.value != mount.granted) {
+      final granted = _apiMount.value;
+      changes.add(
+        (graphql) => graphql.run(
+          GSetPluginApiMountReq(
+            (b) => b.vars
+              ..plugin = id
+              ..granted = granted,
           ),
         ),
       );
@@ -390,6 +408,19 @@ class _PluginAccessSheetState extends State<PluginAccessSheet> {
                   onChanged: (on) =>
                       _public.value = _toggled(_public.value, route.key, on),
                 ),
+            ],
+          ),
+        if (access.apiMount case final mount?)
+          _Section(
+            heading: 'Apps outside NoFlex',
+            note: 'An API other apps speak, at the server’s own address. People sign those apps in with an API key they make in their account.',
+            children: [
+              AccountToggle(
+                title: 'Serve it',
+                detail: '/${mount.prefix}/',
+                value: _apiMount.value,
+                onChanged: (on) => _apiMount.value = on,
+              ),
             ],
           ),
         if (access.durableEvents.isNotEmpty)

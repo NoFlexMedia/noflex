@@ -6,5 +6,6 @@ fragment PluginAccessFields on PluginAccess {
   analysis { libraries }
   providerRoutes { contract declared required providers candidates }
   publicRoutes { key method path perUser granted }
+  apiMount { prefix granted }
   durableEvents { topic granted }
 }

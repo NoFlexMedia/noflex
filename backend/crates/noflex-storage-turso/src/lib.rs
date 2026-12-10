@@ -3598,6 +3598,14 @@ impl Storage for TursoStore {
         })
     }
 
+    async fn library_contents(
+        &self,
+        libraries: &[LibraryId],
+    ) -> StorageResult<Vec<noflex_storage::music::LibraryContents>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music::library_contents(&conn, libraries).await
+    }
+
     async fn music_analysis_counts(
         &self,
     ) -> StorageResult<noflex_storage::music::MusicAnalysisCounts> {

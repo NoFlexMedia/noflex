@@ -324,6 +324,11 @@ async fn run(
     let play_queue_hub = Arc::new(noflex_graphql::PlayQueueHub::default());
     // One count of wrong credentials for sign-in and API mounts alike.
     let login_throttle = Arc::new(noflex_auth::LoginThrottle::default());
+    let music_api = Arc::new(noflex_graphql::MusicApi::new(
+        storage.clone(),
+        Some(event_bus.clone()),
+        play_queue_hub.clone(),
+    ));
     let plugin_registry = Arc::new(
         PluginRegistry::new_with_config(engine.clone(), plugin_engine_cfg.clone())
             .map_err(|e| anyhow::anyhow!("init plugin registry: {e}"))?
@@ -331,11 +336,7 @@ async fn run(
             .with_storage(storage.clone())
             .with_grants(plugin_grants)
             .with_media_service(plugin_media.clone())
-            .with_music_service(Arc::new(noflex_graphql::MusicApi::new(
-                storage.clone(),
-                Some(event_bus.clone()),
-                play_queue_hub.clone(),
-            )))
+            .with_music_service(music_api.clone())
             .with_analysis(storage.clone(), plugin_media)
             // Administrators' own models, served to plugins under `models/`.
             .with_models_dir(Some(cfg.models_dir()))
@@ -464,6 +465,7 @@ async fn run(
             .with_turns(media_turns.clone()),
     );
     let scan_registry = Arc::new(ScanRegistry::new(scanner.clone()));
+    music_api.with_scans(scan_registry.clone());
     // Auto-scan on filesystem change: one watcher per watch-enabled
     // library, kept in step with library mutations through the schema.
     let library_watchers = Arc::new(noflex_server::library_watchers::LibraryWatchers::new(

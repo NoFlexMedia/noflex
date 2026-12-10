@@ -338,3 +338,12 @@ pub struct MusicAnalysisCounts {
     /// Tracks the sound model has heard, by any model.
     pub sonic_analysed: u64,
 }
+
+/// What a library holds, for an app syncing it: its tracks, and when a work
+/// in it last arrived or changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LibraryContents {
+    pub library: noflex_core::LibraryId,
+    pub tracks: u64,
+    pub changed_at: Option<time::OffsetDateTime>,
+}

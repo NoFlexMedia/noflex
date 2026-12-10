@@ -2641,6 +2641,13 @@ pub trait Storage: Send + Sync + 'static {
     /// of bytes a file no longer has, or one that found nothing, doesn't
     /// count. Server-internal and unfiltered.
     async fn music_analysis_counts(&self) -> StorageResult<crate::music::MusicAnalysisCounts>;
+    /// How many tracks each of `libraries` holds and when a work in it last
+    /// arrived or changed; a library with no works is absent. Unfiltered:
+    /// pass only libraries the caller may see.
+    async fn library_contents(
+        &self,
+        libraries: &[LibraryId],
+    ) -> StorageResult<Vec<crate::music::LibraryContents>>;
 
     /// Record `record` for its track if its file still has the bytes it
     /// records: its vector in place of any other model's, and its tags in

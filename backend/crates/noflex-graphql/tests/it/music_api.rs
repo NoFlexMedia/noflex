@@ -309,3 +309,47 @@ async fn a_saved_queue_is_one_queue_kept_up_to_date() {
     assert_eq!(queue.position_ms, 3_000);
     assert_eq!(queue.changed_by, "phone");
 }
+
+#[tokio::test]
+async fn an_app_sees_when_music_changed_and_only_an_administrator_scans() {
+    let f = fixture().await;
+    let folders = f.api.folders(&f.listener).await.unwrap();
+    assert!(folders[0].changed_at.is_some(), "its works say when");
+    let status = f.api.scan_status(&f.listener).await.unwrap();
+    assert!(!status.scanning);
+    assert_eq!(status.tracks, f.tracks.len() as u64);
+    // The listener here is an administrator, but no scanner was given.
+    assert!(matches!(
+        f.api.start_scan(&f.listener).await,
+        Err(MusicError::Unavailable)
+    ));
+
+    let listener = UserId::new();
+    f.store
+        .upsert_user(&User {
+            id: listener,
+            username: "someone".into(),
+            display_name: None,
+            password_hash: String::new(),
+            is_admin: false,
+            role: UserRole::User,
+            created_at: OffsetDateTime::now_utc(),
+            avatar_updated_at: None,
+            has_pin: false,
+        })
+        .await
+        .unwrap();
+    let someone = Listener {
+        user: listener,
+        plugin: PluginId("protocol".into()),
+    };
+    assert!(matches!(
+        f.api.start_scan(&someone).await,
+        Err(MusicError::Denied)
+    ));
+    assert_eq!(
+        f.api.scan_status(&someone).await.unwrap().tracks,
+        0,
+        "nothing they can see"
+    );
+}

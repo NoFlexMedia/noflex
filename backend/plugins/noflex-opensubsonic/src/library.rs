@@ -5,8 +5,8 @@
 
 use crate::model::{
     AlbumDetail, AlbumInfo, AlbumQuery, Artist, ArtistDetail, ArtistInfo, Folder, Genre, Lyrics,
-    NowPlaying, Playlist, PlaylistChange, PlaylistDetail, SavedQueue, SearchQuery, SearchResult,
-    Starred, Track,
+    NowPlaying, Playlist, PlaylistChange, PlaylistDetail, SavedQueue, ScanStatus, SearchQuery,
+    SearchResult, Starred, Track,
 };
 
 /// `host-music`'s `plugin-error`.
@@ -28,6 +28,9 @@ pub type LibResult<T> = Result<T, LibError>;
 #[allow(async_fn_in_trait)]
 pub trait Library {
     async fn folders(&self) -> LibResult<Vec<Folder>>;
+    async fn scan_status(&self) -> LibResult<ScanStatus>;
+    /// Only an administrator may; anyone else is `CapabilityDenied`.
+    async fn start_scan(&self) -> LibResult<ScanStatus>;
     async fn artists(&self, folder: Option<String>) -> LibResult<Vec<Artist>>;
     async fn get_artist(&self, id: &str) -> LibResult<ArtistDetail>;
     async fn get_album(&self, id: &str) -> LibResult<AlbumDetail>;

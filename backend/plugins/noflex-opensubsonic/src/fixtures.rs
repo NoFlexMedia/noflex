@@ -198,7 +198,22 @@ impl Library for Fake {
         Ok(vec![Folder {
             id: FOLDER.into(),
             name: "Music".into(),
+            changed_at: Some(T0),
         }])
+    }
+    async fn scan_status(&self) -> LibResult<ScanStatus> {
+        self.check()?;
+        Ok(ScanStatus {
+            scanning: false,
+            tracks: tracks().len() as u64,
+        })
+    }
+    async fn start_scan(&self) -> LibResult<ScanStatus> {
+        self.write("start-scan".into())?;
+        Ok(ScanStatus {
+            scanning: true,
+            tracks: tracks().len() as u64,
+        })
     }
     async fn artists(&self, folder: Option<String>) -> LibResult<Vec<Artist>> {
         self.check()?;

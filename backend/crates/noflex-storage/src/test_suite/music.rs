@@ -873,5 +873,16 @@ async fn analysis_counts_follow_what_s_current<S: Storage + ?Sized>(store: &S) {
     assert_eq!(after.waveforms_read, before.waveforms_read + 1);
     assert_eq!(after.loudness_measured, before.loudness_measured);
     assert_eq!(after.sonic_analysed, before.sonic_analysed);
+    let contents = store.library_contents(&[c.library]).await.unwrap();
+    assert_eq!(contents.len(), 1);
+    assert_eq!(contents[0].tracks, 1);
+    assert!(contents[0].changed_at.is_some());
+    assert!(
+        store
+            .library_contents(&[noflex_core::LibraryId::new()])
+            .await
+            .unwrap()
+            .is_empty()
+    );
     store.delete_library(c.library).await.unwrap();
 }

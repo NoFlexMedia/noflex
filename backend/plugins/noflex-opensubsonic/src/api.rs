@@ -9,7 +9,7 @@ use crate::{
     library::{LibError, Library},
     model::{
         Album, AlbumOrder, AlbumQuery, Artist, ArtistRef, Folder, ListenerState, PlaylistChange,
-        SearchQuery, Track, musicbrainz_id,
+        ScanStatus, SearchQuery, Track, musicbrainz_id,
     },
     render::{self, ContentType, Format, Node, Value},
     time::iso8601,
@@ -298,6 +298,43 @@ async fn dispatch<L: Library>(
             Node::new("tokenInfo").attr("username", caller.username.as_str()),
         )),
         "getMusicFolders" => music_folders(library).await,
+        "getUser" => {
+            // A listener may ask after themselves alone; an administrator
+            // may name anyone, but users aren't listed, so only themselves.
+            let asked = params.get("username").unwrap_or(caller.username.as_str());
+            if asked != caller.username {
+                return Err(Fail::new(
+                    if caller.admin { 70 } else { 50 },
+                    if caller.admin {
+                        "User not found"
+                    } else {
+                        "Users may only ask about themselves"
+                    },
+                ));
+            }
+            Ok(Out::Payload(user(library, caller).await?))
+        }
+        "getScanStatus" => Ok(Out::Payload(scan_status(library.scan_status().await?))),
+        "startScan" => {
+            if !caller.admin {
+                return Err(Fail::new(50, "Only an administrator may scan"));
+            }
+            Ok(Out::Payload(scan_status(library.start_scan().await?)))
+        }
+        // NoFlex keeps no bookmarks, shares, podcasts or radio stations
+        // (yet): each is answered as an empty list, which apps show as such.
+        "getBookmarks" => Ok(Out::Payload(
+            Node::new("bookmarks").list("bookmark", vec![]),
+        )),
+        "getShares" => Ok(Out::Payload(Node::new("shares").list("share", vec![]))),
+        "getPodcasts" => Ok(Out::Payload(Node::new("podcasts").list("channel", vec![]))),
+        "getNewestPodcasts" => Ok(Out::Payload(
+            Node::new("newestPodcasts").list("episode", vec![]),
+        )),
+        "getInternetRadioStations" => Ok(Out::Payload(
+            Node::new("internetRadioStations").list("internetRadioStation", vec![]),
+        )),
+        "getAvatar" => Err(Fail::new(70, "Avatar not found")),
         "getIndexes" => indexes(library, params, false).await,
         "getArtists" => indexes(library, params, true).await,
         "getMusicDirectory" => music_directory(library, params).await,
@@ -721,6 +758,37 @@ async fn music_folders<L: Library>(library: &L) -> Answer {
     ))
 }
 
+/// `getUser`: the caller, with what NoFlex lets them do through the API.
+async fn user<L: Library>(library: &L, caller: &Caller) -> Result<Node, Fail> {
+    let folders = library.folders().await?;
+    Ok(Node::new("user")
+        .attr("username", caller.username.as_str())
+        .attr("scrobblingEnabled", true)
+        .attr("adminRole", caller.admin)
+        .attr("settingsRole", false)
+        .attr("downloadRole", true)
+        .attr("uploadRole", false)
+        .attr("playlistRole", true)
+        .attr("coverArtRole", false)
+        .attr("commentRole", false)
+        .attr("podcastRole", false)
+        .attr("streamRole", true)
+        .attr("jukeboxRole", false)
+        .attr("shareRole", false)
+        .attr("videoConversionRole", false)
+        .values(
+            "folder",
+            (1..=folders.len() as u32).map(Value::from).collect(),
+        ))
+}
+
+/// `getScanStatus` and `startScan`'s answer.
+fn scan_status(status: ScanStatus) -> Node {
+    Node::new("scanStatus")
+        .attr("scanning", status.scanning)
+        .attr("count", status.tracks)
+}
+
 /// The letter an artist is indexed under.
 fn index_letter(artist: &Artist) -> String {
     let name = if artist.sort_name.is_empty() {
@@ -736,6 +804,16 @@ fn index_letter(artist: &Artist) -> String {
 
 async fn indexes<L: Library>(library: &L, params: &Params<'_>, id3: bool) -> Answer {
     let folder = folder(library, params).await?;
+    // When anything in the folders asked about last changed: apps resync
+    // their artists only when it moves on.
+    let last_modified = library
+        .folders()
+        .await?
+        .iter()
+        .filter(|f| folder.as_ref().is_none_or(|id| *id == f.id))
+        .filter_map(|f| f.changed_at)
+        .max()
+        .unwrap_or(0);
     let mut artists = library.artists(folder).await?;
     artists.sort_by_cached_key(|a| a.sort_name.to_lowercase());
     let mut index: Vec<(String, Vec<Node>)> = Vec::new();
@@ -764,10 +842,11 @@ async fn indexes<L: Library>(library: &L, params: &Params<'_>, id3: bool) -> Ans
     let node = if id3 {
         Node::new("artists")
             .attr("ignoredArticles", IGNORED_ARTICLES)
+            .attr("lastModified", last_modified)
             .list("index", index)
     } else {
         Node::new("indexes")
-            .attr("lastModified", 0)
+            .attr("lastModified", last_modified)
             .attr("ignoredArticles", IGNORED_ARTICLES)
             .list("shortcut", vec![])
             .list("index", index)
@@ -1929,5 +2008,52 @@ mod tests {
                 size: Some(300),
             }
         );
+    }
+
+    #[test]
+    fn a_user_scans_and_empty_lists_answer_apps_that_ask_on_connect() {
+        let library = Fake::default();
+        let user = fixtures::json(&library, "getUser", &[("username", "listener")]);
+        ok(&user);
+        assert_eq!(user["user"]["username"], "listener");
+        assert_eq!(user["user"]["adminRole"], false);
+        assert_eq!(user["user"]["streamRole"], true);
+        assert_eq!(user["user"]["folder"], json!([1]));
+        let other = fixtures::json(&library, "getUser", &[("username", "someone")]);
+        assert_eq!(error_code(&other), 50);
+
+        let scan = fixtures::json(&library, "getScanStatus", &[]);
+        assert_eq!(scan["scanStatus"], json!({"scanning": false, "count": 2}));
+        let refused = fixtures::json(&library, "startScan", &[]);
+        assert_eq!(error_code(&refused), 50);
+        assert!(writes(&library).is_empty());
+        let admin = Caller {
+            admin: true,
+            ..caller()
+        };
+        let started = text(call_as(&library, Ok(admin), "startScan", &[("f", "json")]));
+        assert!(started.contains("\"scanning\":true"), "{started}");
+        assert_eq!(writes(&library), ["start-scan"]);
+
+        for (method, list) in [
+            ("getBookmarks", "bookmarks"),
+            ("getShares", "shares"),
+            ("getPodcasts", "podcasts"),
+            ("getInternetRadioStations", "internetRadioStations"),
+        ] {
+            let answer = fixtures::json(&library, method, &[]);
+            ok(&answer);
+            assert!(answer.get(list).is_some(), "{method}: {answer}");
+        }
+        assert_eq!(error_code(&fixtures::json(&library, "getAvatar", &[])), 70);
+    }
+
+    #[test]
+    fn indexes_say_when_the_library_last_changed() {
+        let library = Fake::default();
+        let indexes = fixtures::json(&library, "getIndexes", &[]);
+        assert_eq!(indexes["indexes"]["lastModified"], json!(fixtures::T0));
+        let artists = fixtures::json(&library, "getArtists", &[]);
+        assert_eq!(artists["artists"]["lastModified"], json!(fixtures::T0));
     }
 }

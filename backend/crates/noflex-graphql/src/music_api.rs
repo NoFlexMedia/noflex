@@ -57,6 +57,9 @@ pub struct MusicApi {
     /// What each listener's players last said they started, never written
     /// down: it's only "now".
     playing: Mutex<HashMap<UserId, Vec<Playing>>>,
+    /// The scanner, given once it exists, which is after the plugins that
+    /// read through this load.
+    scans: std::sync::OnceLock<Arc<noflex_scanner::ScanRegistry>>,
 }
 
 #[derive(Clone)]
@@ -88,7 +91,30 @@ impl MusicApi {
             events,
             hub,
             playing: Mutex::default(),
+            scans: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Let `scan-status` and `start-scan` see and start scans. A second call
+    /// changes nothing.
+    pub fn with_scans(&self, scans: Arc<noflex_scanner::ScanRegistry>) {
+        let _ = self.scans.set(scans);
+    }
+
+    /// Whether a scan of any of `libraries` is running.
+    async fn scanning(&self, libraries: &[LibraryId]) -> bool {
+        let Some(scans) = self.scans.get() else {
+            return false;
+        };
+        for library in libraries {
+            if matches!(
+                scans.status(*library).await,
+                noflex_scanner::ScanStatus::Running { .. }
+            ) {
+                return true;
+            }
+        }
+        false
     }
 
     fn emit(&self, event: DomainEvent) {
@@ -837,15 +863,71 @@ impl MusicApi {
 #[async_trait]
 impl MusicService for MusicApi {
     async fn folders(&self, listener: &Listener) -> MusicResult<Vec<wit::Folder>> {
-        Ok(self
+        let libraries = self.libraries(listener).await?;
+        let ids: Vec<LibraryId> = libraries.iter().map(|(id, _)| *id).collect();
+        let contents = self
+            .storage
+            .library_contents(&ids)
+            .await
+            .map_err(internal)?;
+        let mut folders = Vec::with_capacity(libraries.len());
+        for (id, name) in libraries {
+            let works = contents
+                .iter()
+                .find(|c| c.library == id)
+                .and_then(|c| c.changed_at);
+            // A scan that removed something changed the library too.
+            let scanned = match self.scans.get() {
+                Some(scans) => scans.status(id).await.finished_at(),
+                None => None,
+            };
+            folders.push(wit::Folder {
+                id: id.to_string(),
+                name,
+                changed_at: works.max(scanned).map(millis),
+            });
+        }
+        Ok(folders)
+    }
+
+    async fn scan_status(&self, listener: &Listener) -> MusicResult<wit::ScanState> {
+        let ids: Vec<LibraryId> = self
             .libraries(listener)
             .await?
             .into_iter()
-            .map(|(id, name)| wit::Folder {
-                id: id.to_string(),
-                name,
-            })
-            .collect())
+            .map(|(id, _)| id)
+            .collect();
+        let tracks = self
+            .storage
+            .library_contents(&ids)
+            .await
+            .map_err(internal)?
+            .iter()
+            .map(|c| c.tracks)
+            .sum();
+        Ok(wit::ScanState {
+            scanning: self.scanning(&ids).await,
+            tracks,
+        })
+    }
+
+    async fn start_scan(&self, listener: &Listener) -> MusicResult<wit::ScanState> {
+        let admin = self
+            .storage
+            .get_user(listener.user)
+            .await
+            .map_err(internal)?
+            .is_some_and(|user| user.is_admin);
+        if !admin {
+            return Err(MusicError::Denied);
+        }
+        let Some(scans) = self.scans.get() else {
+            return Err(MusicError::Unavailable);
+        };
+        for (library, _) in self.libraries(listener).await? {
+            scans.trigger(library).await;
+        }
+        self.scan_status(listener).await
     }
 
     async fn artists(

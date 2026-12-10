@@ -35,6 +35,9 @@ pub enum MusicError {
     /// Logged where it happened; the plugin hears only that it failed.
     #[error("internal error")]
     Internal,
+    /// The listener may not do that: only an administrator may.
+    #[error("only an administrator may do that")]
+    Denied,
 }
 
 pub type MusicResult<T> = Result<T, MusicError>;
@@ -53,6 +56,12 @@ pub struct Listener {
 #[async_trait]
 pub trait MusicService: Send + Sync {
     async fn folders(&self, listener: &Listener) -> MusicResult<Vec<wit::Folder>>;
+    /// Whether a music library `listener` can see is being scanned, and how
+    /// many tracks they can see.
+    async fn scan_status(&self, listener: &Listener) -> MusicResult<wit::ScanState>;
+    /// Scan every music library, for an administrator; anyone else is
+    /// [`MusicError::Denied`].
+    async fn start_scan(&self, listener: &Listener) -> MusicResult<wit::ScanState>;
     async fn artists(
         &self,
         listener: &Listener,
@@ -321,6 +330,9 @@ impl From<MusicError> for PluginError {
             MusicError::BadInput(reason) => PluginError::BadInput(reason),
             MusicError::Unavailable => PluginError::Unavailable("music unavailable".into()),
             MusicError::Internal => PluginError::Internal("internal error".into()),
+            MusicError::Denied => {
+                PluginError::CapabilityDenied("only an administrator may do that".into())
+            }
         }
     }
 }
@@ -390,6 +402,18 @@ impl wit::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
         accessor: &Accessor<PluginCtx, Self>,
     ) -> wasmtime::Result<Result<Vec<wit::Folder>, PluginError>> {
         service!(accessor, "folders", false, |s, l| s.folders(&l))
+    }
+
+    async fn scan_status(
+        accessor: &Accessor<PluginCtx, Self>,
+    ) -> wasmtime::Result<Result<wit::ScanState, PluginError>> {
+        service!(accessor, "scan-status", false, |s, l| s.scan_status(&l))
+    }
+
+    async fn start_scan(
+        accessor: &Accessor<PluginCtx, Self>,
+    ) -> wasmtime::Result<Result<wit::ScanState, PluginError>> {
+        service!(accessor, "start-scan", true, |s, l| s.start_scan(&l))
     }
 
     async fn artists(

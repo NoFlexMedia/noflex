@@ -71,7 +71,8 @@ macro_rules! record {
 }
 
 record!(types::ExternalId => m::ExternalId { namespace, value });
-record!(hm::Folder => m::Folder { id, name });
+record!(hm::Folder => m::Folder { id, name, changed_at });
+record!(hm::ScanState => m::ScanStatus { scanning, tracks });
 record!(hm::ListenerState => m::ListenerState { play_count, played_at, starred_at, rating });
 record!(hm::ArtistRef => m::ArtistRef { id, name });
 record!(hm::Artist => m::Artist { id, name, sort_name, album_count, external_ids, state });
@@ -164,6 +165,12 @@ struct HostMusic;
 impl Library for HostMusic {
     async fn folders(&self) -> LibResult<Vec<m::Folder>> {
         got(hm::folders().await)
+    }
+    async fn scan_status(&self) -> LibResult<m::ScanStatus> {
+        got(hm::scan_status().await)
+    }
+    async fn start_scan(&self) -> LibResult<m::ScanStatus> {
+        got(hm::start_scan().await)
     }
     async fn artists(&self, folder: Option<String>) -> LibResult<Vec<m::Artist>> {
         got(hm::artists(folder).await)

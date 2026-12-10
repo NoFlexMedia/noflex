@@ -31,6 +31,16 @@ pub fn musicbrainz_id(ids: &[ExternalId], preferred: &[&str]) -> Option<String> 
 pub struct Folder {
     pub id: String,
     pub name: String,
+    /// When something in it last changed, in Unix milliseconds.
+    pub changed_at: Option<i64>,
+}
+
+/// Whether the server is scanning the listener's music, and how many
+/// tracks it holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScanStatus {
+    pub scanning: bool,
+    pub tracks: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

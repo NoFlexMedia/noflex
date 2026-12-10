@@ -74,7 +74,14 @@ impl MusicService for Library {
         Ok(vec![wit::Folder {
             id: LibraryId::new().to_string(),
             name: "Music".into(),
+            changed_at: None,
         }])
+    }
+    async fn scan_status(&self, _: &Listener) -> MusicResult<wit::ScanState> {
+        Err(MusicError::Unavailable)
+    }
+    async fn start_scan(&self, _: &Listener) -> MusicResult<wit::ScanState> {
+        Err(MusicError::Denied)
     }
     async fn artists(&self, _: &Listener, _: Option<LibraryId>) -> MusicResult<Vec<wit::Artist>> {
         Err(MusicError::Unavailable)

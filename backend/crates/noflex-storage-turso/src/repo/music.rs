@@ -701,3 +701,41 @@ pub(crate) async fn analysis_counts(
     }
     Ok(counts)
 }
+
+pub(crate) async fn library_contents(
+    conn: &Connection,
+    libraries: &[noflex_core::LibraryId],
+) -> StorageResult<Vec<noflex_storage::music::LibraryContents>> {
+    if libraries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placeholders = (1..=libraries.len())
+        .map(|n| format!("?{n}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut rows = conn
+        .query(
+            &format!(
+                "SELECT library_id, sum(kind = 'track'), max(updated_at) FROM works \
+                 WHERE library_id IN ({placeholders}) GROUP BY library_id"
+            ),
+            libraries
+                .iter()
+                .map(|id| Value::Blob(uuid_to_blob(id.into_uuid())))
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let get = |i| row.get_value(i).map_err(map_turso);
+        out.push(noflex_storage::music::LibraryContents {
+            library: noflex_core::LibraryId::from_uuid(blob_to_uuid(col_blob(&get(0)?)?)?),
+            tracks: u64::try_from(col_int_opt(&get(1)?)?.unwrap_or(0)).unwrap_or(0),
+            changed_at: col_text_opt(&get(2)?)?
+                .map(|t| crate::convert::text_to_dt(&t))
+                .transpose()?,
+        });
+    }
+    Ok(out)
+}

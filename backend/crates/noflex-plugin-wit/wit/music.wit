@@ -18,6 +18,16 @@ interface host-music {
     record folder {
         id: string,
         name: string,
+        /// When something in it last changed: a scan finishing, or a work
+        /// in it added or changed. None for a library nothing's been put in.
+        changed-at: option<timestamp>,
+    }
+
+    /// Whether the server is reading the listener's music libraries now,
+    /// and how many tracks they hold.
+    record scan-state {
+        scanning: bool,
+        tracks: u64,
     }
 
     /// What the listener has done with a work.
@@ -273,6 +283,14 @@ interface host-music {
 
     /// The music libraries the listener can see.
     folders: async func() -> result<list<folder>, plugin-error>;
+
+    /// Whether any music library the listener can see is being scanned.
+    scan-status: async func() -> result<scan-state, plugin-error>;
+
+    /// Scan every music library now, if the listener is an administrator;
+    /// anyone else is `capability-denied`. Returns at once, the scans
+    /// running on.
+    start-scan: async func() -> result<scan-state, plugin-error>;
 
     /// Album artists, by sort name; artists credited only on tracks of
     /// others' albums are left out. At most 50,000.

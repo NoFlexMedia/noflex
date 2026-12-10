@@ -188,6 +188,7 @@ impl metadata::Guest for Fixture {
             keywords: Vec::new(),
             budget_usd: None,
             book: None,
+            overview_source: None,
         })
     }
 

@@ -437,6 +437,7 @@ mod tests {
     fn answer() -> MetadataPayload {
         MetadataPayload {
             album_type: None,
+            overview_source: None,
             external_ids: vec![],
             title: "Way of Kings".into(),
             sort_title: None,

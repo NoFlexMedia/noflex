@@ -4060,6 +4060,24 @@ impl Storage for TursoStore {
         ))
     }
 
+    async fn work_overview_source(
+        &self,
+        work: WorkId,
+    ) -> StorageResult<Option<noflex_core::providers::TextSource>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::work_fills::overview_source(&conn, work).await
+    }
+
+    async fn set_work_overview_source(
+        &self,
+        work: WorkId,
+        source: Option<&noflex_core::providers::TextSource>,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::work_fills::set_overview_source(conn, work, source)
+        })
+    }
+
     async fn queue_work_fill(&self, work: WorkId) -> StorageResult<()> {
         transact!(self, Lane::Concurrent, |conn| repo::work_fills::queue(
             conn, work

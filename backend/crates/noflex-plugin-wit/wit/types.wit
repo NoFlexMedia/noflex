@@ -108,6 +108,22 @@ interface types {
         logo: option<list<u8>>,
     }
 
+    /// Where a piece of text is from, for text whose license asks to be
+    /// credited where it shows: an encyclopedia's article under CC BY-SA,
+    /// a lyrics database's entry. Clients show it under the text, as
+    /// "From <name> · <license>", linking `url`.
+    record text-source {
+        /// Who the text is from, as written ("Wikipedia"). At most 100
+        /// characters.
+        name: string,
+        /// The page it's from; `http` or `https`.
+        url: option<string>,
+        /// The license it's under, as people know it ("CC BY-SA 4.0").
+        license: option<string>,
+        /// Where the license is; `http` or `https`.
+        license-url: option<string>,
+    }
+
     record metadata-image {
         kind: image-kind,
         url: string,
@@ -183,6 +199,9 @@ interface types {
         /// For a music album: its release type. Kept only where the album's
         /// files don't tag one.
         album-type: option<album-type>,
+        /// Where `overview` is from, when it's quoted from elsewhere under
+        /// a license that asks for credit; kept and shown with it.
+        overview-source: option<text-source>,
     }
 
     /// One series a book belongs to.

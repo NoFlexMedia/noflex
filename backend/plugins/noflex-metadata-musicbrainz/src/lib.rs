@@ -207,6 +207,7 @@ mod guest {
             let payload = api::parse_fetch(kind, &body).map_err(metadata::PluginError::Internal)?;
             Ok(metadata::MetadataPayload {
                 album_type: payload.release_type.map(album_type),
+                overview_source: None,
                 external_ids: vec![external_id(payload.external_id_kind, payload.external_id)],
                 title: payload.title,
                 sort_title: payload.sort_title,
@@ -457,6 +458,7 @@ mod guest {
             .collect();
         metadata::MetadataPayload {
             album_type: None,
+            overview_source: None,
             external_ids,
             title: p.title,
             sort_title: None,

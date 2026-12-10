@@ -126,6 +126,53 @@ pub struct MetadataPayload {
     /// For a music album: its release type, kept only where the album's
     /// files don't tag one.
     pub album_type: Option<crate::AlbumType>,
+    /// Where `overview` is quoted from, when its license asks for credit.
+    #[serde(default)]
+    pub overview_source: Option<TextSource>,
+}
+
+/// Where a piece of text is from, for text whose license asks to be
+/// credited where it shows (an encyclopedia article under CC BY-SA, a
+/// lyrics database's entry). Clients show it under the text as "From
+/// `name` · `license`", linking `url`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+pub struct TextSource {
+    /// Who the text is from ("Wikipedia").
+    pub name: String,
+    /// The page it's from.
+    pub url: Option<String>,
+    /// The license it's under ("CC BY-SA 4.0").
+    pub license: Option<String>,
+    /// Where the license is.
+    pub license_url: Option<String>,
+}
+
+impl TextSource {
+    /// `self` with what can't be shown dropped: a name past 100 characters
+    /// is cut, a link that isn't `http` or `https` left out. `None` with no
+    /// name.
+    pub fn sanitized(self) -> Option<Self> {
+        let name: String = self.name.trim().chars().take(100).collect();
+        if name.is_empty() {
+            return None;
+        }
+        let web = |url: Option<String>| {
+            url.map(|u| u.trim().to_string()).filter(|u| {
+                (u.starts_with("https://") || u.starts_with("http://")) && u.len() <= 2_048
+            })
+        };
+        let text = |value: Option<String>| {
+            value
+                .map(|v| v.trim().chars().take(100).collect::<String>())
+                .filter(|v| !v.is_empty())
+        };
+        Some(Self {
+            name,
+            url: web(self.url),
+            license: text(self.license),
+            license_url: web(self.license_url),
+        })
+    }
 }
 
 /// One series a book belongs to.

@@ -12655,6 +12655,31 @@ type TakeoutImportStart {
 }
 
 """
+Where a piece of text is from, for text whose license asks to be
+credited where it shows (an encyclopedia article under CC BY-SA, a
+lyrics database's entry). Clients show it under the text as "From
+`name` · `license`", linking `url`.
+"""
+type TextSource {
+	"""
+	Who the text is from ("Wikipedia").
+	"""
+	name: String!
+	"""
+	The page it's from.
+	"""
+	url: String
+	"""
+	The license it's under ("CC BY-SA 4.0").
+	"""
+	license: String
+	"""
+	Where the license is.
+	"""
+	licenseUrl: String
+}
+
+"""
 The curve mapping HDR down to SDR when a re-encode has to. A matter of taste
 more than correctness, so an administrator picks.
 """
@@ -13469,6 +13494,13 @@ type Work {
 	lockedFields: [WorkField!]!
 	addedAt: DateTime!
 	updatedAt: DateTime!
+	"""
+	Where `overview` is quoted from, when its license asks for credit
+	wherever it shows (an encyclopedia's article under CC BY-SA): show
+	it under the text, linking its page. Null for an overview of the
+	provider's own, or one an administrator wrote.
+	"""
+	overviewSource: TextSource
 	"""
 	Who to credit for what this work shows: the provider of its metadata,
 	then those that filled in what it left empty (fields, tags,

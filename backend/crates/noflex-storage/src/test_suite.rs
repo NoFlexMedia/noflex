@@ -163,6 +163,7 @@ where
     identified_works_missing_image_source_sweep(store).await;
     ratings_derive_the_community_rating(store).await;
     work_fills_are_replaced_whole_and_queued_by_ticket(store).await;
+    an_overview_keeps_where_it_is_from(store).await;
     identified_works_unrated_by_sweep(store).await;
     image_source_order_follows_library_preference(store).await;
     work_card_batches_keep_preferences_and_viewer_state(store).await;
@@ -6747,6 +6748,67 @@ async fn rate<S: Storage + ?Sized>(store: &S, work: &Work) {
 /// A work's fills are replaced as a whole; its place in the fill queue is
 /// finished only by the pass that read its latest ticket, and both go with
 /// the work.
+async fn an_overview_keeps_where_it_is_from<S: Storage + ?Sized>(store: &S) {
+    use noflex_core::providers::TextSource;
+
+    let library = test_library("Overview Source Lib");
+    store.upsert_library(&library).await.expect("library");
+    let work = make_work(library.id, "Sourced", OffsetDateTime::now_utc());
+    store.upsert_work(&work).await.expect("work");
+    assert_eq!(
+        store.work_overview_source(work.id).await.expect("read"),
+        None
+    );
+
+    let source = TextSource {
+        name: "Encyclopedia".into(),
+        url: Some("https://example.org/wiki/Sourced".into()),
+        license: Some("CC BY-SA 4.0".into()),
+        license_url: None,
+    };
+    store
+        .set_work_overview_source(work.id, Some(&source))
+        .await
+        .expect("set");
+    let newer = TextSource {
+        url: Some("https://example.org/wiki/Sourced_(band)".into()),
+        ..source
+    };
+    store
+        .set_work_overview_source(work.id, Some(&newer))
+        .await
+        .expect("replace");
+    assert_eq!(
+        store.work_overview_source(work.id).await.expect("read"),
+        Some(newer.clone())
+    );
+    store
+        .set_work_overview_source(work.id, None)
+        .await
+        .expect("forget");
+    assert_eq!(
+        store.work_overview_source(work.id).await.expect("read"),
+        None
+    );
+    assert!(matches!(
+        store
+            .set_work_overview_source(WorkId::new(), Some(&newer))
+            .await,
+        Err(StorageError::NotFound)
+    ));
+
+    store
+        .set_work_overview_source(work.id, Some(&newer))
+        .await
+        .expect("set again");
+    store.delete_work(work.id).await.expect("delete");
+    assert_eq!(
+        store.work_overview_source(work.id).await.expect("read"),
+        None
+    );
+    store.delete_library(library.id).await.ok();
+}
+
 async fn work_fills_are_replaced_whole_and_queued_by_ticket<S: Storage + ?Sized>(store: &S) {
     use crate::domain::WorkFill;
     let lib = test_library("Fills Lib");

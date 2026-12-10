@@ -173,6 +173,7 @@ impl metadata::Guest for Fixture {
         };
         Ok(metadata::MetadataPayload {
             album_type: None,
+            overview_source: None,
             external_ids: vec![external],
             title,
             sort_title: None,

@@ -217,6 +217,19 @@ async fn a_fill_writes_only_what_the_match_left_empty_and_unlocked() {
 
     let work = h.work().await;
     assert_eq!(work.overview.as_deref(), Some("Filled overview"));
+    assert_eq!(
+        h.storage
+            .work_overview_source(work.id)
+            .await
+            .expect("source"),
+        Some(noflex_core::providers::TextSource {
+            name: "Fill Encyclopedia".into(),
+            url: Some("https://fill.example/wiki/Filled".into()),
+            license: Some("CC BY-SA 4.0".into()),
+            license_url: None,
+        }),
+        "the overview is credited, and only a web link is kept"
+    );
     assert_eq!(work.title, "Matched Title", "the match's own fields stay");
     assert_eq!(work.year, Some(2001));
     assert_eq!(work.release_date, None, "a locked field is never filled");
@@ -330,6 +343,14 @@ async fn a_rerun_replaces_only_the_providers_own_contributions() {
     );
     let work = h.work().await;
     assert_eq!(work.overview, None);
+    assert_eq!(
+        h.storage
+            .work_overview_source(work.id)
+            .await
+            .expect("source"),
+        None,
+        "its credit goes with the overview"
+    );
     assert_eq!(work.original_title.as_deref(), Some("Someone else's"));
     assert_eq!(work.year, Some(2001));
     assert_eq!(

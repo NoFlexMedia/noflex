@@ -578,6 +578,7 @@ mod tests {
     fn empty_payload() -> MetadataPayload {
         MetadataPayload {
             album_type: None,
+            overview_source: None,
             external_ids: vec![],
             title: "Provider Title".into(),
             sort_title: None,
@@ -863,6 +864,7 @@ mod tests {
     fn book_payload() -> MetadataPayload {
         MetadataPayload {
             album_type: None,
+            overview_source: None,
             external_ids: vec![ExternalId::new("asin", "B002UZMLXM")],
             release_date: Some("2009-03-01".into()),
             book: Some(BookDetails {

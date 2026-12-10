@@ -270,6 +270,7 @@ impl MetadataMutation {
         }
         let storage = storage(ctx)?;
         let mut work = load_work(storage, work_id).await?;
+        let overview_edited = fields.overview.is_some();
         let mut edited = Vec::new();
         if let Some(title) = fields.title {
             work.title = title;
@@ -309,6 +310,13 @@ impl MetadataMutation {
         work.metadata_status = MetadataStatus::UserEdited;
         work.updated_at = OffsetDateTime::now_utc();
         storage.upsert_work(&work).await.map_err(gql_err)?;
+        // An administrator's own words are nobody else's to credit.
+        if overview_edited {
+            storage
+                .set_work_overview_source(work.id, None)
+                .await
+                .map_err(gql_err)?;
+        }
         // Vectors are computed from these fields. The next sweep redoes them, and
         // search carries on without one in the meantime.
         if let Err(error) = storage.delete_work_embeddings(work.id).await {

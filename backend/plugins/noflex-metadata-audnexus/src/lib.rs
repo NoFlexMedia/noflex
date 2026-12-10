@@ -219,6 +219,7 @@ mod guest {
         }
         metadata::MetadataPayload {
             album_type: None,
+            overview_source: None,
             external_ids,
             title: payload.title,
             sort_title: None,

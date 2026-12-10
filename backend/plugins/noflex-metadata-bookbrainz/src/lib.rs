@@ -207,6 +207,7 @@ mod guest {
         let edition = p.edition;
         metadata::MetadataPayload {
             album_type: None,
+            overview_source: None,
             external_ids: p.ids.into_iter().map(|(ns, v)| wit_id(ns, v)).collect(),
             title: p.title,
             sort_title: None,

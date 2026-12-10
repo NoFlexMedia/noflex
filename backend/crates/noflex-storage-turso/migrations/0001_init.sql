@@ -513,6 +513,18 @@ CREATE TABLE IF NOT EXISTS work_fills (
     PRIMARY KEY (work_id, field)
 );
 
+-- Where a work's overview is quoted from, when its license asks for credit
+-- (`noflex_core::providers::TextSource`): written with the overview by
+-- whichever provider wrote it, and gone when an overview without one
+-- replaces it.
+CREATE TABLE IF NOT EXISTS work_overview_sources (
+    work_id     BLOB PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    url         TEXT,
+    license     TEXT,
+    license_url TEXT
+);
+
 -- Works matched or refreshed since the providers that fill in what a match
 -- left empty were last asked, oldest first. `ticket` changes each time a
 -- work is queued again, so finishing an older pass leaves the new one queued.

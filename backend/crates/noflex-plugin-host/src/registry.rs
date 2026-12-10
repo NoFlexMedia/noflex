@@ -1967,6 +1967,15 @@ pub fn metadata_payload_from_wit(
         budget_usd: payload.budget_usd,
         book: payload.book.map(from_wit_book),
         album_type: payload.album_type.map(from_wit_album_type),
+        overview_source: payload.overview_source.and_then(|source| {
+            noflex_core::providers::TextSource {
+                name: source.name,
+                url: source.url,
+                license: source.license,
+                license_url: source.license_url,
+            }
+            .sanitized()
+        }),
     }
 }
 

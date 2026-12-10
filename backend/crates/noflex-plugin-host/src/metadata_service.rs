@@ -496,6 +496,14 @@ impl MetadataService {
         self.fetch_photos_later(provider, people);
         work.updated_at = OffsetDateTime::now_utc();
         self.storage.upsert_work(&work).await?;
+        if report.changed.contains(&WorkField::Overview)
+            && let Err(error) = self
+                .storage
+                .set_work_overview_source(work.id, payload.overview_source.as_ref())
+                .await
+        {
+            tracing::warn!(work = %work.id, plugin = %provider.0, %error, "metadata: overview's source not stored");
+        }
         let mut edition = None;
         if matches!(work.kind, WorkKind::Book | WorkKind::AudioBook) {
             match self.apply_book_edition(&work, payload).await {

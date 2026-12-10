@@ -2978,6 +2978,20 @@ pub trait Storage: Send + Sync + 'static {
         work: WorkId,
         fills: &[crate::domain::WorkFill],
     ) -> StorageResult<()>;
+    /// Where `work`'s overview is quoted from, when the provider that wrote
+    /// it said ([`noflex_core::providers::TextSource`]).
+    async fn work_overview_source(
+        &self,
+        work: WorkId,
+    ) -> StorageResult<Option<noflex_core::providers::TextSource>>;
+    /// Records where `work`'s overview is from, or forgets it with `None`.
+    /// Whoever writes an overview writes its source with it. A missing work
+    /// is [`StorageError::NotFound`].
+    async fn set_work_overview_source(
+        &self,
+        work: WorkId,
+        source: Option<&noflex_core::providers::TextSource>,
+    ) -> StorageResult<()>;
     /// Queues `work` for providers to fill in, with a new ticket if it's
     /// queued already. A missing work is [`StorageError::NotFound`].
     async fn queue_work_fill(&self, work: WorkId) -> StorageResult<()>;

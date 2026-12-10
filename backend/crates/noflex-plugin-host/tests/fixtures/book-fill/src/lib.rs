@@ -5,7 +5,8 @@
 // catalogue. It never matches by search, and answers only:
 //
 // - `isbn:9780000000002` (or its own `examplebook:work-1`): "Filled
-//   overview", year 1999, first published 1999-05-01, genre "Filled genre",
+//   overview" credited to "Fill Encyclopedia" (with a license link no client
+//   may follow), year 1999, first published 1999-05-01, genre "Filled genre",
 //   series "Example Saga" #2, author "Filler Author", the ids
 //   `examplebook:work-1` and `exampleother:linked`, rated 4/5 as
 //   `examplebook`, and an edition published by "Fill Press", 321 pages, in
@@ -29,7 +30,8 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
 
 use exports::noflex::plugin::{background, metadata};
 use noflex::plugin::types::{
-    BookDetails, BookSeries, ChapterMark, ExternalId, MetadataPerson, PluginError, Rating, WorkKind,
+    BookDetails, BookSeries, ChapterMark, ExternalId, MetadataPerson, PluginError, Rating,
+    TextSource, WorkKind,
 };
 
 struct Fixture;
@@ -73,6 +75,12 @@ impl metadata::Guest for Fixture {
         }
         Ok(metadata::MetadataPayload {
             album_type: None,
+            overview_source: Some(TextSource {
+                name: "Fill Encyclopedia".into(),
+                url: Some("https://fill.example/wiki/Filled".into()),
+                license: Some("CC BY-SA 4.0".into()),
+                license_url: Some("javascript:alert(1)".into()),
+            }),
             external_ids: vec![
                 id("examplebook", "work-1"),
                 id("exampleother", "linked"),

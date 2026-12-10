@@ -3252,6 +3252,25 @@ async fn load_visible_work(
 
 #[async_graphql::ComplexObject]
 impl Work {
+    /// Where `overview` is quoted from, when its license asks for credit
+    /// wherever it shows (an encyclopedia's article under CC BY-SA): show
+    /// it under the text, linking its page. Null for an overview of the
+    /// provider's own, or one an administrator wrote.
+    #[graphql(complexity = 2)]
+    async fn overview_source(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<noflex_core::providers::TextSource>> {
+        crate::access::request_user(ctx)?;
+        if self.overview.is_none() {
+            return Ok(None);
+        }
+        complex_storage(ctx)?
+            .work_overview_source(self.id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))
+    }
+
     /// Who to credit for what this work shows: the provider of its metadata,
     /// then those that filled in what it left empty (fields, tags,
     /// chapters), then the providers of any artwork in use from elsewhere,

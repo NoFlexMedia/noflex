@@ -26,7 +26,7 @@ pub use external_auth::{ExternalAuthProvider, VerifiedIdentity};
 pub use image::{ImageCandidate, ImageProvider};
 pub use metadata::{
     BookDetails, BookSeries, ChapterMark, MetadataMatch, MetadataPayload, MetadataPerson,
-    MetadataProvider, PersonDetails, SearchQuery,
+    MetadataProvider, PersonDetails, SearchQuery, TextSource,
 };
 pub use ratings::{Rating, RatingsProvider, is_source_slug, rating_display, rating_source_info};
 pub use resolver::{ItemResolver, ResolvedItem};

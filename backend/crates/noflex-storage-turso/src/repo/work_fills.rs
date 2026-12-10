@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use noflex_core::WorkId;
+use noflex_core::{WorkId, providers::TextSource};
 use noflex_storage::{
     domain::{QueuedFill, WorkFill},
     error::{StorageError, StorageResult},
@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 use turso::{Connection, Value};
 
 use crate::{
-    convert::{blob_to_uuid, col_blob, col_int, col_text, uuid_to_blob},
+    convert::{blob_to_uuid, col_blob, col_int, col_text, col_text_opt, uuid_to_blob},
     error::map_turso,
 };
 
@@ -125,4 +125,66 @@ pub(crate) async fn finish(conn: &Connection, fill: QueuedFill) -> StorageResult
         .await
         .map_err(map_turso)?;
     Ok(removed > 0)
+}
+/// Where `work`'s overview is quoted from, if it says.
+pub(crate) async fn overview_source(
+    conn: &Connection,
+    work: WorkId,
+) -> StorageResult<Option<TextSource>> {
+    let mut rows = conn
+        .query(
+            "SELECT name, url, license, license_url FROM work_overview_sources WHERE work_id = ?1",
+            [Value::Blob(uuid_to_blob(work.into_uuid()))],
+        )
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(None);
+    };
+    let text = |i| -> StorageResult<Option<String>> {
+        col_text_opt(&row.get_value(i).map_err(map_turso)?)
+    };
+    Ok(Some(TextSource {
+        name: text(0)?.unwrap_or_default(),
+        url: text(1)?,
+        license: text(2)?,
+        license_url: text(3)?,
+    }))
+}
+
+/// Records where `work`'s overview is from, or forgets it with `None`. A
+/// missing work is [`StorageError::NotFound`].
+pub(crate) async fn set_overview_source(
+    conn: &Connection,
+    work: WorkId,
+    source: Option<&TextSource>,
+) -> StorageResult<()> {
+    let id = uuid_to_blob(work.into_uuid());
+    let Some(source) = source else {
+        conn.execute(
+            "DELETE FROM work_overview_sources WHERE work_id = ?1",
+            [Value::Blob(id)],
+        )
+        .await
+        .map_err(map_turso)?;
+        return Ok(());
+    };
+    require_work(conn, &id).await?;
+    let text = |v: &Option<String>| v.clone().map(Value::Text).unwrap_or(Value::Null);
+    conn.execute(
+        "INSERT INTO work_overview_sources (work_id, name, url, license, license_url) \
+         VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(work_id) DO UPDATE SET \
+         name = excluded.name, url = excluded.url, license = excluded.license, \
+         license_url = excluded.license_url",
+        vec![
+            Value::Blob(id),
+            Value::Text(source.name.clone()),
+            text(&source.url),
+            text(&source.license),
+            text(&source.license_url),
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
 }

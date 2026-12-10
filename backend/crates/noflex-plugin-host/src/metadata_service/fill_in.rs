@@ -230,6 +230,10 @@ impl MetadataService {
             .collect();
 
         let (filled, mut changed) = fill::fill_work(&mut work, payload, name, &fills);
+        let overview_was_ours = fills
+            .iter()
+            .any(|f| f.field == "overview" && f.provider == name);
+        let overview_is_ours = filled.iter().any(|field| field == "overview");
         let mut contributed = !filled.is_empty();
         kept.extend(filled.into_iter().map(|field| WorkFill {
             field,
@@ -242,6 +246,13 @@ impl MetadataService {
         if changed || ids_changed {
             work.updated_at = OffsetDateTime::now_utc();
             self.storage.upsert_work(&work).await?;
+        }
+        // The overview's credit goes and comes with it.
+        if overview_is_ours || overview_was_ours {
+            let source = payload
+                .filter(|_| overview_is_ours)
+                .and_then(|p| p.overview_source.as_ref());
+            self.storage.set_work_overview_source(id, source).await?;
         }
 
         let assignments = self

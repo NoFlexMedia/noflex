@@ -6,6 +6,8 @@
 // roots live in an IndexedStack so they keep their state; pages push onto one
 // content navigator beside the navigation, never over it.
 
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -219,12 +221,14 @@ class _ShellContentState extends State<ShellContent> {
           },
           child: HeroControllerScope(
             controller: _heroes,
-            child: Navigator(
-              key: contentNavigatorKey,
-              observers: [nav.placeObserver],
-              onGenerateRoute: (settings) => MaterialPageRoute<void>(
-                settings: settings,
-                builder: (_) => widget.tabRoot,
+            child: _KeyboardOverContent(
+              child: Navigator(
+                key: contentNavigatorKey,
+                observers: [nav.placeObserver],
+                onGenerateRoute: (settings) => MaterialPageRoute<void>(
+                  settings: settings,
+                  builder: (_) => widget.tabRoot,
+                ),
               ),
             ),
           ),
@@ -232,6 +236,32 @@ class _ShellContentState extends State<ShellContent> {
       ),
     );
   }
+}
+
+/// Tells the content's pages only of the keyboard above the content. The
+/// content runs from the window's top (the shell has no app bar) down to
+/// the bars docked under it, and the keyboard rises over those bars first:
+/// a page resizing for the whole of it would stop the bars' height short.
+class _KeyboardOverContent extends StatelessWidget {
+  const _KeyboardOverContent({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final media = MediaQuery.of(context);
+      final under = math.max(0.0, media.size.height - constraints.maxHeight);
+      return MediaQuery(
+        data: media.copyWith(
+          viewInsets: media.viewInsets.copyWith(
+            bottom: math.max(0.0, media.viewInsets.bottom - under),
+          ),
+        ),
+        child: child,
+      );
+    },
+  );
 }
 
 class _TabStack extends SignalWidget {

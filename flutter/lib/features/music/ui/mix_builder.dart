@@ -176,10 +176,6 @@ class _MixBuilderPageState extends State<MixBuilderPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: const NfPageBar(title: 'Mix builder'),
-    // The shell's bars already sit under this page, and the keyboard covers
-    // them; resizing for the keyboard too would hide the results beneath
-    // the search, so the list scrolls clear of it instead.
-    resizeToAvoidBottomInset: false,
     body: SignalBuilder(
       builder: (context) {
         final gutter = context.gutter;
@@ -194,12 +190,7 @@ class _MixBuilderPageState extends State<MixBuilderPage> {
         }
         final found = _found.value;
         return ListView(
-          padding: EdgeInsets.fromLTRB(
-            gutter,
-            8,
-            gutter,
-            120 + MediaQuery.viewInsetsOf(context).bottom,
-          ),
+          padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 120),
           children: [
             Text(
               'Pick artists, albums and tracks to blend. The mix plays them '

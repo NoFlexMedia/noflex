@@ -135,6 +135,7 @@ fragment UserFields on User {
   hasPin
   createdAt
   libraryAccess
+  canBrowsePeople
 }
 
 fragment WatchRoomFields on WatchRoom {

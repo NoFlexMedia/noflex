@@ -57,8 +57,8 @@
     }
   `);
   const updateUser = graphql(`
-    mutation UpdateUser($id: ID!, $role: UserRole, $libraries: [ID!]) {
-      updateUser(id: $id, role: $role, libraryIds: $libraries) { ...UserFields }
+    mutation UpdateUser($id: ID!, $role: UserRole, $libraries: [ID!], $canBrowsePeople: Boolean) {
+      updateUser(id: $id, role: $role, libraryIds: $libraries, canBrowsePeople: $canBrowsePeople) { ...UserFields }
     }
   `);
   const revokeUserSessions = graphql(`
@@ -104,14 +104,15 @@
   }
 
   // ---- Access ----
-  let access = $state({ open: false, user: null, role: "USER", libraries: [] });
-  function openAccess(user) { access = { open: true, user, role: user.role, libraries: [...user.libraryAccess] }; }
+  let access = $state({ open: false, user: null, role: "USER", libraries: [], browses: false });
+  // An administrator always can, so what's stored for one shows only as their role changes.
+  function openAccess(user) { access = { open: true, user, role: user.role, libraries: [...user.libraryAccess], browses: user.role !== "ADMIN" && user.canBrowsePeople }; }
   function toggleLibrary(id) { access.libraries = access.libraries.includes(id) ? access.libraries.filter((item) => item !== id) : [...access.libraries, id]; }
 
   async function saveAccess(event) {
     event.preventDefault();
     saving = true;
-    const result = await attempt(() => updateUser.mutate({ id: access.user.id, role: access.role, libraries: access.libraries }), `Access updated for ${access.user.name}`);
+    const result = await attempt(() => updateUser.mutate({ id: access.user.id, role: access.role, libraries: access.libraries, canBrowsePeople: access.role === "ADMIN" ? null : access.browses }), `Access updated for ${access.user.name}`);
     saving = false;
     if (result) access.open = false;
   }
@@ -212,7 +213,7 @@
   {/snippet}
 </Dialog>
 
-<Dialog bind:open={access.open} title="Access for {access.user?.name ?? ''}" description="Choose a role and which libraries they can browse." variant="sheet" width={480}>
+<Dialog bind:open={access.open} title="Access for {access.user?.name ?? ''}" description="Choose a role, which libraries they can browse, and whether they see who’s here when sharing." variant="sheet" width={480}>
   <form id="access-form" class="stack" onsubmit={saveAccess}>
     <label class="field">Role<Select bind:value={access.role} items={ROLES} label="Role" /></label>
     <fieldset class="libs">
@@ -229,6 +230,11 @@
           <button type="button" class="btn ghost sm" onclick={() => (access.libraries = [])}>None</button>
         </div>
       {/if}
+    </fieldset>
+    <fieldset class="libs">
+      <legend>Sharing</legend>
+      <label class="check"><input type="checkbox" checked={access.role === "ADMIN" || access.browses} disabled={access.role === "ADMIN"} onchange={(event) => (access.browses = event.currentTarget.checked)} />Can see other people’s names when sharing</label>
+      <p class="hint">{access.role === "ADMIN" ? "Administrators always can." : "Lists everyone on this server to pick from when they share a playlist. Otherwise they type an exact username."}</p>
     </fieldset>
   </form>
   {#snippet footer()}

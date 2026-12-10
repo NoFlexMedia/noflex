@@ -486,6 +486,51 @@ async fn a_queue_plays_an_album_and_takes_changes_from_any_device() {
 }
 
 #[tokio::test]
+async fn a_queue_saves_as_a_playlist_in_the_order_it_plays() {
+    let f = fixture().await;
+    let queue = run(
+        &f,
+        "mutation($album: ID!, $hit: ID!) {
+            createPlayQueue(source: { works: [$album, $hit] }) { id }
+        }",
+        json!({ "album": f.album.to_string(), "hit": f.hit.to_string() }),
+    )
+    .await["createPlayQueue"]["id"]
+        .clone();
+    let saved = run(
+        &f,
+        "mutation($id: ID!) { savePlayQueueAsPlaylist(id: $id, title: \"Kept\") {
+            title items(first: 10) { nodes { work { title } } }
+        } }",
+        json!({ "id": queue }),
+    )
+    .await["savePlayQueueAsPlaylist"]
+        .clone();
+    assert_eq!(
+        saved,
+        json!({ "title": "Kept", "items": { "nodes": [
+            { "work": { "title": "Opener" } },
+            { "work": { "title": "Hit" } },
+            { "work": { "title": "Closer" } },
+        ] } }),
+        "in play order, each once"
+    );
+
+    let stranger = UserId::new();
+    assert!(
+        fails(
+            &f,
+            stranger,
+            "mutation($id: ID!) { savePlayQueueAsPlaylist(id: $id, title: \"Mine\") { id } }",
+            json!({ "id": queue }),
+        )
+        .await
+        .contains("not found"),
+        "another listener's queue isn't theirs to save"
+    );
+}
+
+#[tokio::test]
 async fn a_smart_playlist_holds_the_tracks_its_rules_match() {
     let f = fixture().await;
     let created = run(

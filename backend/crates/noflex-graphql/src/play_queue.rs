@@ -784,6 +784,64 @@ impl PlayQueueMutation {
         .await
     }
 
+    /// A new playlist of the caller's queue `id`, named `title`: its tracks
+    /// in the order they play, each once (where it first comes), leaving out
+    /// any the caller can no longer see. A radio's is what it has queued so
+    /// far.
+    async fn save_play_queue_as_playlist(
+        &self,
+        ctx: &Context<'_>,
+        id: PlayQueueId,
+        title: String,
+    ) -> async_graphql::Result<noflex_storage::domain::Playlist> {
+        let user = access::request_user(ctx)?;
+        let storage = storage(ctx)?;
+        if title.trim().is_empty() {
+            return Err(async_graphql::Error::new("title is required"));
+        }
+        if storage
+            .play_queue(id, user.user_id)
+            .await
+            .map_err(internal)?
+            .is_none()
+        {
+            return Err(async_graphql::Error::new("play queue not found"));
+        }
+        let items = storage
+            .play_queue_items(id, 0, MAX_QUEUE_ITEMS as u32)
+            .await
+            .map_err(internal)?;
+        let tracks: Vec<WorkId> = items.iter().map(|item| item.track).collect();
+        let visible: HashSet<WorkId> = storage
+            .accessible_work_ids(user.user_id, &tracks)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .collect();
+        let targets: Vec<PlayTarget> = tracks
+            .into_iter()
+            .filter(|track| visible.contains(track))
+            .map(PlayTarget::Work)
+            .collect();
+        let now = OffsetDateTime::now_utc();
+        let playlist = noflex_storage::domain::Playlist {
+            id: PlaylistId::new(),
+            owner_id: user.user_id,
+            title,
+            overview: None,
+            created_at: now,
+            updated_at: now,
+            smart: None,
+        };
+        storage.create_playlist(&playlist).await.map_err(internal)?;
+        if let Err(e) = storage.set_playlist_items(playlist.id, &targets).await {
+            // Half a playlist is worse than none.
+            let _ = storage.delete_playlist(playlist.id).await;
+            return Err(internal(e));
+        }
+        Ok(playlist)
+    }
+
     /// Delete one of the caller's queues, returning it; null when there was
     /// none.
     async fn delete_play_queue(

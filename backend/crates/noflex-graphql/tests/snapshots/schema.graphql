@@ -6027,6 +6027,13 @@ type Mutation {
 	"""
 	playQueueSetAutoplay(id: ID!, autoplay: Boolean!, version: Int): PlayQueue!
 	"""
+	A new playlist of the caller's queue `id`, named `title`: its tracks
+	in the order they play, each once (where it first comes), leaving out
+	any the caller can no longer see. A radio's is what it has queued so
+	far.
+	"""
+	savePlayQueueAsPlaylist(id: ID!, title: String!): Playlist!
+	"""
 	Delete one of the caller's queues, returning it; null when there was
 	none.
 	"""

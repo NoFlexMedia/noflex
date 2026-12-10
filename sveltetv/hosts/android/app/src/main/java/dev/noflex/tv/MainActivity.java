@@ -386,6 +386,12 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> player.setAudioTrack(track));
         }
 
+        /** Answers at once, so it reads only what the player keeps for any thread. */
+        @JavascriptInterface
+        public boolean playerSetDialogueBoost(boolean on) {
+            return player.setDialogueBoost(on);
+        }
+
         @JavascriptInterface
         public void playerDestroy(int id) {
             runOnUiThread(() -> player.destroy(id));

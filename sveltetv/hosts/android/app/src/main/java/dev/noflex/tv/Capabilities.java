@@ -7,6 +7,7 @@
 package dev.noflex.tv;
 
 import android.app.Activity;
+import android.content.Context;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecInfo.CodecCapabilities;
 import android.media.MediaCodecInfo.CodecProfileLevel;
@@ -276,14 +277,23 @@ final class Capabilities {
     /** What reaches the TV or a receiver over HDMI as it is, for it to decode. */
     private static JSONObject passthrough(Activity activity) throws JSONException {
         AudioCapabilities capabilities = AudioCapabilities.getCapabilities(activity);
+        return new JSONObject()
+                .put("codecs", passedThrough(capabilities))
+                .put("atmos", capabilities.supportsEncoding(C.ENCODING_E_AC3_JOC))
+                .put("maxChannels", capabilities.getMaxChannelCount());
+    }
+
+    /** Whether any sound reaches the TV or a receiver encoded, where nothing here can shape it. */
+    static boolean passesThrough(Context context) {
+        return passedThrough(AudioCapabilities.getCapabilities(context)).length() > 0;
+    }
+
+    private static JSONArray passedThrough(AudioCapabilities capabilities) {
         JSONArray codecs = new JSONArray();
         if (capabilities.supportsEncoding(C.ENCODING_AC3)) codecs.put("AC3");
         if (capabilities.supportsEncoding(C.ENCODING_E_AC3) || capabilities.supportsEncoding(C.ENCODING_E_AC3_JOC)) codecs.put("EAC3");
         if (capabilities.supportsEncoding(C.ENCODING_DOLBY_TRUEHD)) codecs.put("TRUEHD");
         if (capabilities.supportsEncoding(C.ENCODING_DTS) || capabilities.supportsEncoding(C.ENCODING_DTS_HD)) codecs.put("DTS");
-        return new JSONObject()
-                .put("codecs", codecs)
-                .put("atmos", capabilities.supportsEncoding(C.ENCODING_E_AC3_JOC))
-                .put("maxChannels", capabilities.getMaxChannelCount());
+        return codecs;
     }
 }

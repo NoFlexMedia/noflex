@@ -29,6 +29,7 @@ import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
@@ -37,6 +38,7 @@ import androidx.media3.common.TrackGroup;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DecoderCounters;
@@ -44,6 +46,9 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import androidx.media3.exoplayer.audio.ForwardingAudioSink;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.MediaLoadData;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -100,6 +105,10 @@ final class NativePlayer {
     private Format videoFormat;
     private final List<TrackGroup> audioGroups = new ArrayList<>();
     private final List<Integer> audioIndices = new ArrayList<>();
+    // Read from the page's bridge thread, by setDialogueBoost.
+    private volatile DialogueBoostProcessor shaper;
+    /** This player's sink may pass encoded sound through, which nothing here can shape. */
+    private volatile boolean bitstreams;
 
     NativePlayer(Context context, SurfaceView surface, Page page) {
         this.context = context;
@@ -126,7 +135,10 @@ final class NativePlayer {
         DefaultTrackSelector selector = new DefaultTrackSelector(context);
         // Subtitles are the page's, drawn on its canvas.
         selector.setParameters(selector.buildUponParameters().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true));
-        player = new ExoPlayer.Builder(context, new DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+        boolean boost = source.optBoolean("dialogueBoost");
+        shaper = new DialogueBoostProcessor(boost);
+        bitstreams = !boost && Capabilities.passesThrough(context);
+        player = new ExoPlayer.Builder(context, new Renderers(context, shaper, boost).setEnableDecoderFallback(true))
                 .setBandwidthMeter(meter)
                 .setTrackSelector(selector)
                 .setAudioAttributes(new AudioAttributes.Builder()
@@ -193,6 +205,15 @@ final class NativePlayer {
                 .build());
     }
 
+    /**
+     * Shape the sound for dialogue boost or stop, from any thread. False where this
+     * player can't switch as it plays: the page then opens it again with the change.
+     */
+    boolean setDialogueBoost(boolean on) {
+        DialogueBoostProcessor current = shaper;
+        return current != null && !(on && bitstreams) && current.setEnabled(on);
+    }
+
     /** The activity left the screen: a film shouldn't play on behind the launcher. */
     void stopped() {
         if (player != null) player.pause();
@@ -208,6 +229,7 @@ final class NativePlayer {
         if (player == null) return;
         player.release();
         player = null;
+        shaper = null;
         audioGroups.clear();
         audioIndices.clear();
         surface.setVisibility(View.GONE);
@@ -411,6 +433,44 @@ final class NativePlayer {
             Log.i(TAG, "audio decoder " + name);
         }
     };
+
+    /**
+     * Puts dialogue boost ahead of the sink's own processors. With it on, the sink
+     * takes only PCM, so a Dolby or DTS stream is decoded here rather than passed
+     * through to the TV or receiver, where it couldn't be shaped; the page leaves
+     * what only passes through to the server (`androidCapabilities`).
+     */
+    private static final class Renderers extends DefaultRenderersFactory {
+        private final DialogueBoostProcessor shaper;
+        private final boolean boost;
+
+        Renderers(Context context, DialogueBoostProcessor shaper, boolean boost) {
+            super(context);
+            this.shaper = shaper;
+            this.boost = boost;
+        }
+
+        @Override
+        protected AudioSink buildAudioSink(Context context, boolean enableFloatOutput, boolean enableAudioOutputPlaybackParameters) {
+            AudioSink sink = new DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
+                    .setAudioProcessors(new AudioProcessor[] {shaper})
+                    .build();
+            if (!boost) return sink;
+            return new ForwardingAudioSink(sink) {
+                @Override
+                public boolean supportsFormat(Format format) {
+                    return MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && super.supportsFormat(format);
+                }
+
+                @Override
+                public int getFormatSupport(Format format) {
+                    return MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) ? super.getFormatSupport(format) : SINK_FORMAT_UNSUPPORTED;
+                }
+            };
+        }
+    }
 
     /**
      * Retries what the server hasn't written yet. It answers 404 until an encode has

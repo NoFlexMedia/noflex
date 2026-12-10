@@ -49,6 +49,8 @@ pub enum RadioKind {
     Genre,
     /// Tracks from the decade starting in year `value`, like `1990`.
     Decade,
+    /// Tracks from albums on the `value` record label, ignoring case.
+    Label,
     /// A walk through music history from year `value` (or the oldest),
     /// a few tracks per year.
     TimeTravel,
@@ -443,6 +445,10 @@ pub(crate) async fn title(
             };
             format!("{name} radio")
         }
+        // A label is named as its albums' tags write it, which the value is.
+        RadioKind::Label => {
+            format!("{value} radio")
+        }
         RadioKind::Decade => format!("{value}s radio"),
         RadioKind::TimeTravel => "Time travel".to_string(),
         RadioKind::DeepCuts => "Deep cuts".to_string(),
@@ -525,6 +531,16 @@ pub(crate) async fn next(
                 storage,
                 user,
                 Some(rule(WorkFacet::Genre, value)),
+                SortOrder::Random,
+            )
+            .await?;
+            weighed(storage, user, tracks, 1.0).await?
+        }
+        RadioKind::Label => {
+            let tracks = tracks_matching(
+                storage,
+                user,
+                Some(rule(WorkFacet::Label, value)),
                 SortOrder::Random,
             )
             .await?;

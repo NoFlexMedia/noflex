@@ -149,6 +149,7 @@ async fn fixture() -> Fixture {
     let info = MusicAlbum {
         artist_credit: "Band".into(),
         album_type: AlbumType::Ep,
+        label: Some("Warp Records".into()),
         ..Default::default()
     };
     let album_id = album.id;
@@ -696,6 +697,17 @@ async fn station_titles(f: &Fixture, radio: Value) -> (String, Vec<String>) {
     titles.sort();
     titles.dedup();
     (made["title"].as_str().unwrap().to_string(), titles)
+}
+
+#[tokio::test]
+async fn a_label_radio_plays_the_labels_albums() {
+    let f = fixture().await;
+    let (title, tracks) =
+        station_titles(&f, json!({ "kind": "LABEL", "value": "Warp Records" })).await;
+    assert_eq!(title, "Warp Records radio");
+    assert_eq!(tracks, ["Closer", "Hit", "Opener"]);
+    let (_, none) = station_titles(&f, json!({ "kind": "LABEL", "value": "Ninja Tune" })).await;
+    assert!(none.is_empty(), "{none:?}");
 }
 
 #[tokio::test]

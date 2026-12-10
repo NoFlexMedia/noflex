@@ -10702,6 +10702,10 @@ enum RadioKind {
 	"""
 	DECADE
 	"""
+	Tracks from albums on the `value` record label, ignoring case.
+	"""
+	LABEL
+	"""
 	A walk through music history from year `value` (or the oldest),
 	a few tracks per year.
 	"""
@@ -13887,6 +13891,11 @@ enum WorkFacet {
 	`live`, `soundtrack`, `remix`, `other`), for the album and its tracks.
 	"""
 	ALBUM_TYPE
+	"""
+	An album's record label as its tags or an edit give it, ignoring case,
+	for the album and its tracks.
+	"""
+	LABEL
 	"""
 	`lossy`, `lossless`, or `hires` (lossless past 48 kHz or 16 bits).
 	"""

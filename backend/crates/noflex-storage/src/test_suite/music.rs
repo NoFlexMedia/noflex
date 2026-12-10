@@ -411,6 +411,7 @@ async fn music_facets_filter_tracks<S: Storage + ?Sized>(store: &S) {
     let featured = guest(store, c.track, "Featured Singer").await;
     let album = MusicAlbum {
         album_type: AlbumType::Live,
+        label: Some("Warp Records".into()),
         ..Default::default()
     };
     let credits = vec![
@@ -471,6 +472,7 @@ async fn music_facets_filter_tracks<S: Storage + ?Sized>(store: &S) {
     for (facet, hit, miss) in [
         (WorkFacet::Artist, "featured singer", "nobody"),
         (WorkFacet::AlbumType, "live", "single"),
+        (WorkFacet::Label, "warp records", "ninja tune"),
         (WorkFacet::AudioQuality, "hires", "lossy"),
         (WorkFacet::MinPlays, "1", "2"),
         (WorkFacet::PlayedWithinDays, "1", "-1"),
@@ -479,6 +481,31 @@ async fn music_facets_filter_tracks<S: Storage + ?Sized>(store: &S) {
         assert_eq!(found.len(), 1, "{facet:?} {hit}");
         let none = store.list_works(&tracks(facet, miss)).await.unwrap().items;
         assert!(none.is_empty(), "{facet:?} {miss}");
+    }
+    // A label lists as the tags write it, with its albums and tracks counted.
+    for kind in [WorkKind::Album, WorkKind::Track] {
+        let facets = store
+            .work_facets(&crate::query::WorkFacetsQuery {
+                library: Some(library),
+                category: Some(crate::domain::ContentCategory::Music),
+                kinds: vec![kind],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let labels = facets
+            .iter()
+            .find(|f| f.facet == WorkFacet::Label)
+            .map(|f| f.values.clone())
+            .unwrap_or_default();
+        assert_eq!(
+            labels
+                .iter()
+                .map(|v| (v.value.as_str(), v.work_count))
+                .collect::<Vec<_>>(),
+            [("Warp Records", 1)],
+            "{kind:?}"
+        );
     }
     store.delete_library(c.library).await.unwrap();
     store.delete_user(viewer.id).await.unwrap();

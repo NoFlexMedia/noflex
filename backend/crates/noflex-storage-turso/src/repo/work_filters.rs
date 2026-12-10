@@ -275,6 +275,19 @@ impl Compiler<'_> {
             );
             return Ok(Some(self.scan(&sql, text_values(values)).await?));
         }
+        if facet == WorkFacet::Label {
+            let labels = values
+                .iter()
+                .map(|label| label.trim().to_lowercase())
+                .collect::<Vec<_>>();
+            let sql = format!(
+                "SELECT m.work_id, t.id FROM music_albums m \
+                 LEFT JOIN works t ON t.parent_id = m.work_id \
+                 WHERE LOWER(m.label) IN ({})",
+                placeholders(1, labels.len())
+            );
+            return Ok(Some(self.scan(&sql, text_values(&labels)).await?));
+        }
         if facet == WorkFacet::Favorite {
             let viewer = self.viewer()?;
             return Ok(Some(
@@ -666,6 +679,15 @@ pub(crate) async fn facets(
         JOIN collections c ON c.id = ci.collection_id";
     push(
         WorkFacet::Collection,
+        counted_values(conn, sql, &in_scope).await?,
+    );
+
+    // A label counts for its albums and, where tracks were asked for, theirs.
+    let sql = "SELECT label, label, work_id FROM music_albums WHERE TRIM(COALESCE(label, '')) <> '' \
+        UNION ALL SELECT m.label, m.label, t.id FROM music_albums m \
+        JOIN works t ON t.parent_id = m.work_id WHERE TRIM(COALESCE(m.label, '')) <> ''";
+    push(
+        WorkFacet::Label,
         counted_values(conn, sql, &in_scope).await?,
     );
 

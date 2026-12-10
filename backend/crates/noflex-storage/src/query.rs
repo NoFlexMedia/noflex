@@ -252,6 +252,9 @@ pub enum WorkFacet {
     /// An album's release type (`album`, `ep`, `single`, `compilation`,
     /// `live`, `soundtrack`, `remix`, `other`), for the album and its tracks.
     AlbumType,
+    /// An album's record label as its tags or an edit give it, ignoring case,
+    /// for the album and its tracks.
+    Label,
     /// `lossy`, `lossless`, or `hires` (lossless past 48 kHz or 16 bits).
     AudioQuality,
     /// Played at least this many times by the query's viewer.

@@ -81,15 +81,32 @@ fn no_directory() -> async_graphql::Error {
 
 /// Whether `user` may see who else is on the server when sharing, read from
 /// their row rather than trusted from the token.
-pub(crate) async fn browses_people(
-    storage: &Arc<dyn Storage>,
-    user: UserId,
-) -> async_graphql::Result<bool> {
+async fn browses_people(storage: &Arc<dyn Storage>, user: UserId) -> async_graphql::Result<bool> {
     Ok(storage
         .get_user(user)
         .await
         .map_err(gql_err)?
         .is_some_and(|user| user.may_browse_people()))
+}
+
+/// The user `id` names, for `caller` to share with when they picked them
+/// from `shareDirectory`: only for a caller who may read it. Someone else,
+/// and an id nobody has, are both "enter their username", so ids can't be
+/// fished for either.
+pub(crate) async fn listed_person(
+    storage: &Arc<dyn Storage>,
+    caller: UserId,
+    id: UserId,
+) -> async_graphql::Result<User> {
+    let enter_username = || async_graphql::Error::new("enter their username");
+    if !browses_people(storage, caller).await? {
+        return Err(enter_username());
+    }
+    storage
+        .get_user(id)
+        .await
+        .map_err(gql_err)?
+        .ok_or_else(enter_username)
 }
 
 /// How well `user` answers `text` (already lowercased): 0 where a name or the

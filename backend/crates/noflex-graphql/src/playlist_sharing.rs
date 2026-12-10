@@ -123,16 +123,13 @@ impl PlaylistSharingMutation {
                         .map_err(gql_err)?
                         .iter()
                         .any(|share| share.user_id == user_id);
-                if !known {
-                    // An unknown id reads as one the caller can't name, so ids
-                    // can't be fished for either.
-                    let listed = crate::users::browses_people(storage, caller.user_id).await?
-                        && storage.get_user(user_id).await.map_err(gql_err)?.is_some();
-                    if !listed {
-                        return Err(async_graphql::Error::new("enter their username"));
-                    }
+                if known {
+                    user_id
+                } else {
+                    crate::users::listed_person(storage, caller.user_id, user_id)
+                        .await?
+                        .id
                 }
-                user_id
             }
             _ => {
                 return Err(async_graphql::Error::new(

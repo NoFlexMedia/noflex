@@ -443,6 +443,58 @@ async fn album_members_see_it_and_contribute_by_role() {
 }
 
 #[tokio::test]
+async fn an_owner_adds_someone_from_the_directory_only_when_allowed() {
+    let w = world().await;
+    let made = run(
+        &w.schema,
+        &w.owner,
+        r#"mutation { createPhotoAlbum(input: { title: "Trip" }) { id } }"#,
+    )
+    .await
+    .expect("album");
+    let album = made["createPhotoAlbum"]["id"].as_str().unwrap().to_string();
+    let add = |id: String| {
+        format!(
+            r#"mutation {{ addPhotoAlbumMember(id: "{album}", userId: "{id}", role: VIEWER) {{ name }} }}"#
+        )
+    };
+
+    // Without the directory, an id is no way in, real or not.
+    let refused = run(&w.schema, &w.owner, add(w.friend.id.to_string())).await;
+    assert_eq!(refused.unwrap_err(), "enter their username");
+
+    w.store
+        .set_user_browses_people(w.owner.id, true)
+        .await
+        .expect("grant");
+    let unknown = run(
+        &w.schema,
+        &w.owner,
+        add(noflex_core::UserId::new().to_string()),
+    )
+    .await;
+    assert_eq!(unknown.unwrap_err(), "enter their username");
+    let added = run(&w.schema, &w.owner, add(w.friend.id.to_string()))
+        .await
+        .expect("member");
+    assert_eq!(added["addPhotoAlbumMember"], json!({ "name": "friend" }));
+
+    let both = run(
+        &w.schema,
+        &w.owner,
+        format!(
+            r#"mutation {{ addPhotoAlbumMember(id: "{album}", username: "boss", userId: "{}", role: VIEWER) {{ name }} }}"#,
+            w.admin.id
+        ),
+    )
+    .await;
+    assert_eq!(
+        both.unwrap_err(),
+        "name one person: a username or someone from the list"
+    );
+}
+
+#[tokio::test]
 async fn a_partner_sees_the_library_from_the_date_and_merges_it() {
     let w = world().await;
     let old = land(

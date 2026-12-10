@@ -5956,10 +5956,11 @@ type Mutation {
 	"""
 	removeFromPhotoAlbum(id: ID!, workIds: [ID!]!): PhotoAlbum!
 	"""
-	Share an album with someone on this server, by their username. Owner
-	only. They see it at once, in Sharing.
+	Share an album with someone on this server: by their exact
+	`username`, or by `userId` when the owner may browse
+	`shareDirectory`. Owner only. They see it at once, in Sharing.
 	"""
-	addPhotoAlbumMember(id: ID!, username: String!, role: AlbumRole!): AlbumMember!
+	addPhotoAlbumMember(id: ID!, username: String, userId: ID, role: AlbumRole!): AlbumMember!
 	"""
 	Change what a member may do. Owner only.
 	"""

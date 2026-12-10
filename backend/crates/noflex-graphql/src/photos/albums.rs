@@ -2,10 +2,10 @@
 
 //! Albums, and sharing them with other users on the server.
 //!
-//! A user is invited by their exact username: albums don't take people from
-//! `shareDirectory`, the list an administrator may let someone see. Looking
-//! up a name that isn't there counts against the caller like a failed
-//! sign-in, so names can't be fished for.
+//! A user is invited by their exact username, or, by an owner an
+//! administrator lets see who's on the server, picked from `shareDirectory`.
+//! Looking up a name that isn't there counts against the caller like a
+//! failed sign-in, so names can't be fished for.
 
 use std::sync::Arc;
 
@@ -322,19 +322,29 @@ impl PhotoAlbumsMutation {
             .ok_or_else(not_found)
     }
 
-    /// Share an album with someone on this server, by their username. Owner
-    /// only. They see it at once, in Sharing.
+    /// Share an album with someone on this server: by their exact
+    /// `username`, or by `userId` when the owner may browse
+    /// `shareDirectory`. Owner only. They see it at once, in Sharing.
     async fn add_photo_album_member(
         &self,
         ctx: &Context<'_>,
         id: AlbumId,
-        username: String,
+        username: Option<String>,
+        user_id: Option<UserId>,
         role: AlbumRole,
     ) -> async_graphql::Result<AlbumMember> {
         let user = access::user(ctx)?;
         let storage = storage(ctx)?;
         let album = owned_album(storage, id, user).await?;
-        let person = person_named(ctx, storage, user, &username).await?;
+        let person = match (username, user_id) {
+            (Some(username), None) => person_named(ctx, storage, user, &username).await?,
+            (None, Some(user_id)) => crate::users::listed_person(storage, user, user_id).await?,
+            _ => {
+                return Err(async_graphql::Error::new(
+                    "name one person: a username or someone from the list",
+                ));
+            }
+        };
         if person.id == user {
             return Err(async_graphql::Error::new("it's your album already"));
         }

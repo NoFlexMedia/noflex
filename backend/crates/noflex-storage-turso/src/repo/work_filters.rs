@@ -634,6 +634,45 @@ async fn counted_values(
         .collect())
 }
 
+/// `values` with those that differ only in case as one, under the most
+/// common spelling (a mixed-case one on a tie, as a sleeve writes it): a
+/// filter on any of them matches them all. Each work carries one, so the
+/// counts add up.
+fn one_per_spelling(values: Vec<WorkFacetValue>) -> Vec<WorkFacetValue> {
+    let rank = |value: &WorkFacetValue| {
+        let mixed =
+            value.value != value.value.to_lowercase() && value.value != value.value.to_uppercase();
+        (
+            value.work_count,
+            mixed,
+            std::cmp::Reverse(value.value.clone()),
+        )
+    };
+    let mut merged: HashMap<String, (WorkFacetValue, u32)> = HashMap::new();
+    for value in values {
+        match merged.entry(value.value.to_lowercase()) {
+            std::collections::hash_map::Entry::Occupied(mut kept) => {
+                let (best, total) = kept.get_mut();
+                *total += value.work_count;
+                if rank(&value) > rank(best) {
+                    *best = value;
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                let count = value.work_count;
+                slot.insert((value, count));
+            }
+        }
+    }
+    merged
+        .into_values()
+        .map(|(best, total)| WorkFacetValue {
+            work_count: total,
+            ..best
+        })
+        .collect()
+}
+
 /// See [`noflex_storage::Storage::work_facets`].
 pub(crate) async fn facets(
     conn: &Connection,
@@ -682,13 +721,14 @@ pub(crate) async fn facets(
         counted_values(conn, sql, &in_scope).await?,
     );
 
-    // A label counts for its albums and, where tracks were asked for, theirs.
+    // A label counts for its albums and, where tracks were asked for, theirs,
+    // under one spelling.
     let sql = "SELECT label, label, work_id FROM music_albums WHERE TRIM(COALESCE(label, '')) <> '' \
         UNION ALL SELECT m.label, m.label, t.id FROM music_albums m \
         JOIN works t ON t.parent_id = m.work_id WHERE TRIM(COALESCE(m.label, '')) <> ''";
     push(
         WorkFacet::Label,
-        counted_values(conn, sql, &in_scope).await?,
+        one_per_spelling(counted_values(conn, sql, &in_scope).await?),
     );
 
     let mut rows = conn

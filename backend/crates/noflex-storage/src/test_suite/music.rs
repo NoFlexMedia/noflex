@@ -483,7 +483,31 @@ async fn music_facets_filter_tracks<S: Storage + ?Sized>(store: &S) {
         let none = store.list_works(&tracks(facet, miss)).await.unwrap().items;
         assert!(none.is_empty(), "{facet:?} {miss}");
     }
-    // A label lists as the tags write it, with its albums and tracks counted.
+    // A label lists as the tags write it most, its albums and tracks counted
+    // whatever the case.
+    let mut other = make_work_of_kind(
+        library,
+        WorkKind::Album,
+        "Other",
+        time::OffsetDateTime::now_utc(),
+    );
+    other.parent_id = Some(c.artist);
+    store.upsert_work(&other).await.unwrap();
+    let other_id = other.id;
+    atomic(store, |tx| {
+        Box::pin(async move {
+            tx.set_music_album(
+                other_id,
+                &MusicAlbum {
+                    label: Some("WARP RECORDS".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+        })
+    })
+    .await
+    .unwrap();
     for kind in [WorkKind::Album, WorkKind::Track] {
         let facets = store
             .work_facets(&crate::query::WorkFacetsQuery {
@@ -504,7 +528,7 @@ async fn music_facets_filter_tracks<S: Storage + ?Sized>(store: &S) {
                 .iter()
                 .map(|v| (v.value.as_str(), v.work_count))
                 .collect::<Vec<_>>(),
-            [("Warp Records", 1)],
+            [("Warp Records", if kind == WorkKind::Album { 2 } else { 1 })],
             "{kind:?}"
         );
     }

@@ -8,6 +8,7 @@
   import TitleWorkMenu from "$components/TitleWorkMenu.svelte";
   import MusicWorkMenu from "$components/music/MusicWorkMenu.svelte";
   import { isMusic } from "$lib/music/types.js";
+  import { music } from "$lib/music/engine.svelte.js";
 
   let { navigate }: { navigate: Router["navigate"] } = $props();
   const location = useLocation();
@@ -32,7 +33,10 @@
     await tick();
     // The router saves the focused card; the scene restores it after layout.
     await new Promise<void>((resolve) => afterLayout(resolve));
-    if (mounted && location().key === key && !openedWorkMenu()) navigate(path);
+    if (!mounted || location().key !== key || openedWorkMenu()) return;
+    navigate(path);
+    // Go to album or artist from Now playing's menu shows that page: Now playing gives way to it.
+    music.expanded = false;
   }
 </script>
 

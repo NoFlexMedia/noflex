@@ -201,6 +201,16 @@
     } });
   }
 
+  /**
+   * Back closes the pane. Focus inside it would go with it and leave the remote
+   * with nothing to move, so it goes first to the button that opened the pane.
+   */
+  function closePane() {
+    const opener = pane === "lyrics" ? "music-lyrics" : "music-queue";
+    controls?.children.filter(isElementNode).find((child) => child.id === opener)?.setFocus();
+    pane = null;
+  }
+
   // The heart: favorite the playing track from here, as the menu does; filling it pops.
   const loved = $derived(!!userDataOf(track as never)?.favorite);
   let hearts = $state(0);
@@ -226,7 +236,7 @@
 </script>
 
 <FocusScope bind:ref={root} width={SCREEN.width} height={SCREEN.height} zIndex={115}
-  onDismiss={() => { if (pane) { pane = null; return; } onClose(); }}
+  onDismiss={() => { if (pane) { closePane(); return; } onClose(); }}
   onCaptureKey={() => wake()}
   onKeyPress={mediaKey}
   initialFocus={() => controls?.children.filter(isElementNode).find((child) => child.id === "music-play") ?? controls}>

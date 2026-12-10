@@ -8,6 +8,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
+import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../services/toast_service.dart';
@@ -28,6 +29,13 @@ import 'tv_setup.dart';
 /// Other clients may send a blank device name rather than none.
 String? _deviceName(AccountSession session) =>
     (session.device?.isEmpty ?? true) ? null : session.device;
+
+/// What a new key opens, worded as the web's. A music key opens only music
+/// apps' APIs (Subsonic), never GraphQL.
+const _keyScopes = [
+  (GApiKeyScope.FULL, 'Full access', 'Scripts and trusted apps'),
+  (GApiKeyScope.MUSIC, 'Music apps only', 'Subsonic apps'),
+];
 
 const _prepareQualities = [
   (null, 'Best it can play'),
@@ -187,6 +195,7 @@ class _ApiKeysPanel extends StatefulWidget {
 class _ApiKeysPanelState extends State<_ApiKeysPanel> {
   final _name = TextEditingController();
   final _hasName = signal(false);
+  final _scope = signal(GApiKeyScope.FULL);
   final _busy = signal(false);
 
   @override
@@ -199,7 +208,7 @@ class _ApiKeysPanelState extends State<_ApiKeysPanel> {
     final name = _name.text.trim();
     if (name.isEmpty || _busy.value) return;
     _busy.value = true;
-    final key = await widget.controller.createApiKey(name);
+    final key = await widget.controller.createApiKey(name, _scope.value);
     if (!mounted) return;
     _busy.value = false;
     if (key == null) return;
@@ -222,6 +231,18 @@ class _ApiKeysPanelState extends State<_ApiKeysPanel> {
     getIt<ToastService>().show('API key copied', kind: ToastKind.success);
   }
 
+  Future<void> _chooseScope() async {
+    final chosen = await pickOption<GApiKeyScope>(
+      title: 'What the key opens',
+      selected: _scope.value,
+      options: [
+        for (final (scope, label, detail) in _keyScopes)
+          NfOption(scope, label, detail: detail),
+      ],
+    );
+    if (chosen != null) _scope.value = chosen;
+  }
+
   Future<void> _revoke(AccountApiKey key) async {
     final confirmed = await confirmAction(
       title: 'Revoke “${key.name}”?',
@@ -241,6 +262,9 @@ class _ApiKeysPanelState extends State<_ApiKeysPanel> {
       builder: (context) {
         final keys = widget.controller.apiKeys.value;
         final revoked = widget.controller.revokedApiKeys.value;
+        final scopeLabel = _keyScopes
+            .firstWhere((option) => option.$1 == _scope.value)
+            .$2;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -257,7 +281,12 @@ class _ApiKeysPanelState extends State<_ApiKeysPanel> {
             for (final key in keys)
               AccountRow(
                 title: key.name,
-                detail: 'Created ${formatDate(key.createdAt)}',
+                detail: [
+                  if (key.scope == GApiKeyScope.MUSIC) 'Music apps',
+                  'Created ${formatDate(key.createdAt)}',
+                  if (key.lastUsedAt case final used?)
+                    'last used ${formatDate(used)}',
+                ].join(' · '),
                 trailing: NfButton(
                   label: 'Revoke',
                   semanticLabel: 'Revoke ${key.name}',
@@ -289,6 +318,25 @@ class _ApiKeysPanelState extends State<_ApiKeysPanel> {
                   onPressed: _hasName.value ? () => unawaited(_create()) : null,
                 ),
               ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('Opens', style: NfType.small),
+                  NfButton(
+                    label: scopeLabel,
+                    semanticLabel: 'What the key opens: $scopeLabel',
+                    style: NfButtonStyle.ghost,
+                    size: NfButtonSize.small,
+                    icon: const Icon(PhosphorIconsRegular.caretDown),
+                    onPressed: () => unawaited(_chooseScope()),
+                  ),
+                ],
+              ),
             ),
           ],
         );

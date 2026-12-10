@@ -760,9 +760,15 @@ class AccountController {
   }
 
   /// The key itself, which the server keeps only a hash of.
-  Future<String?> createApiKey(String name) async {
+  Future<String?> createApiKey(String name, GApiKeyScope scope) async {
     final data = await _toasts.attempt(
-      () => _graphql.run(GCreateApiKeyReq((b) => b.vars.name = name)),
+      () => _graphql.run(
+        GCreateApiKeyReq(
+          (b) => b.vars
+            ..name = name
+            ..scope = scope,
+        ),
+      ),
     );
     if (data == null) return null;
     query.refetch();

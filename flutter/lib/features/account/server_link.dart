@@ -12,6 +12,7 @@ import 'package:ferry/ferry.dart';
 import 'package:gql_http_link/gql_http_link.dart';
 
 import '../../di.dart';
+import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/add_linked_server.req.gql.dart';
 import '../../graphql/queries/__generated__/create_api_key.req.gql.dart';
 import '../../graphql/queries/__generated__/link_login.req.gql.dart';
@@ -90,7 +91,12 @@ Future<String?> linkServer({
     }
     final created = await _askServer(
       origin,
-      GCreateApiKeyReq((b) => b.vars.name = 'NoFlex link from $home'),
+      // A link speaks only GraphQL, which a music-only key never opens.
+      GCreateApiKeyReq(
+        (b) => b.vars
+          ..name = 'NoFlex link from $home'
+          ..scope = GApiKeyScope.FULL,
+      ),
       token: token,
     );
     final name = info.name != _defaultServerName

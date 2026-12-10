@@ -50,6 +50,11 @@ const GROWTH_POLL: Duration = Duration::from_millis(25);
 const CHUNK: usize = 64 * 1024;
 /// How much of a failed ffmpeg's stderr is logged.
 const STDERR_TAIL: usize = 2048;
+/// How much past a range's start a file being written must hold before that
+/// range is answered, unless the range asks for less: about a second and a
+/// half of FLAC, many of a lossy encode, so a seek isn't answered a few
+/// bytes at a time.
+const PARTIAL_RUN: u64 = 256 * 1024;
 
 /// How much of a file ffmpeg has written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,10 +274,13 @@ impl AudioCache {
     /// Serve cached file `name` with `range`. A whole file is served as any
     /// other, with ranges. One still being written is followed as it grows
     /// for a request of all of it from the start (no range, or `bytes=0-`),
-    /// so playback starts on its first bytes; any other range waits until
-    /// it's whole, which a track is in a second or two, rather than restart
-    /// anything. An M4A is only ever served whole, as its index moves to
-    /// its front at the end.
+    /// so playback starts on its first bytes. A range starting further in
+    /// (a seek, a resume) is answered as soon as the file holds it: what's
+    /// written from its start, as `206` with `Content-Range: bytes a-b/*`,
+    /// the length still unknown, and a player asks again from where that
+    /// ends ([`partial`]). A suffix or multi-part range waits until it's
+    /// whole, as does any range of an M4A, whose index moves to its front
+    /// at the end.
     pub async fn serve(self: &Arc<Self>, name: &str, range: Option<&str>) -> Response {
         let Some(container) = container_of(name) else {
             return StatusCode::NOT_FOUND.into_response();
@@ -288,6 +296,33 @@ impl AudioCache {
                 Found::Missing => return StatusCode::NOT_FOUND.into_response(),
                 Found::Growing { part, mut written } => {
                     let from_start = range.is_none_or(|range| range.trim() == "bytes=0-");
+                    if !from_start
+                        && container.streams_while_written()
+                        && let Some((first, last)) = range.and_then(single_range)
+                    {
+                        // Enough of it to answer, or the end.
+                        let want = last.map_or(first + PARTIAL_RUN, |last| {
+                            (last + 1).min(first + PARTIAL_RUN)
+                        });
+                        let state = written
+                            .wait_for(|w| !matches!(w, Written::Growing(at) if *at < want))
+                            .await
+                            .map(|w| *w);
+                        let Ok(Written::Growing(at)) = state else {
+                            // Whole (served as such next time round) or failed.
+                            continue;
+                        };
+                        let end = last.map_or(at, |last| at.min(last + 1));
+                        match tokio::fs::File::open(&part).await {
+                            Ok(file) => return partial(file, first, end, container).await,
+                            Err(_) => {
+                                let _ = written
+                                    .wait_for(|w| !matches!(w, Written::Growing(_)))
+                                    .await;
+                                continue;
+                            }
+                        }
+                    }
                     if !(from_start && container.streams_while_written()) {
                         match written
                             .wait_for(|w| !matches!(w, Written::Growing(_)))
@@ -474,6 +509,61 @@ fn follow(
     (StatusCode::OK, headers, Body::from_stream(body)).into_response()
 }
 
+/// A single `bytes=first-` or `bytes=first-last` range, as
+/// `(first, Some(last))` with `last` inclusive. `None` for a suffix range,
+/// several ranges, or anything else, which only a whole file can answer.
+fn single_range(range: &str) -> Option<(u64, Option<u64>)> {
+    let spec = range.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') {
+        return None;
+    }
+    let (first, last) = spec.split_once('-')?;
+    let first: u64 = first.trim().parse().ok()?;
+    let last = match last.trim() {
+        "" => None,
+        last => Some(last.parse::<u64>().ok().filter(|l| *l >= first)?),
+    };
+    Some((first, last))
+}
+
+/// Bytes `first..end` of a file still being written, which it already
+/// holds: `206` with an unknown complete length (`bytes first-last/*`),
+/// as RFC 9110 allows for a representation that's still growing. Browsers'
+/// media loaders and ffmpeg's http reader ask again from `end` for more.
+async fn partial(
+    mut file: tokio::fs::File,
+    first: u64,
+    end: u64,
+    container: AudioContainer,
+) -> Response {
+    use tokio::io::AsyncSeekExt as _;
+
+    if end <= first || file.seek(std::io::SeekFrom::Start(first)).await.is_err() {
+        return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+    }
+    let length = end - first;
+    let body = tokio_util::io::ReaderStream::with_capacity(
+        tokio::io::AsyncReadExt::take(file, length),
+        CHUNK,
+    );
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(container.mime_type()),
+    );
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+    if let Ok(value) = HeaderValue::from_str(&format!("bytes {first}-{}/*", end - 1)) {
+        headers.insert(header::CONTENT_RANGE, value);
+    }
+    (
+        StatusCode::PARTIAL_CONTENT,
+        headers,
+        Body::from_stream(body),
+    )
+        .into_response()
+}
+
 /// Mark `path` just used, which is what eviction goes by.
 fn touch(path: &Path) {
     let touched = std::fs::OpenOptions::new()
@@ -568,6 +658,88 @@ mod tests {
             .unwrap();
         writer.await.unwrap();
         assert_eq!(&body[..], b"first second third");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_single_range_from_a_known_start_is_answered_while_written() {
+        assert_eq!(single_range("bytes=100-"), Some((100, None)));
+        assert_eq!(single_range("bytes=100-199"), Some((100, Some(199))));
+        assert_eq!(single_range("bytes=-500"), None);
+        assert_eq!(single_range("bytes=0-1,5-9"), None);
+        assert_eq!(single_range("bytes=9-1"), None);
+        assert_eq!(single_range("items=1-2"), None);
+    }
+
+    #[tokio::test]
+    async fn a_seek_into_a_file_being_written_is_answered_once_it_s_there() {
+        let dir = std::env::temp_dir().join(format!("noflex-audio-seek-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Not `new`, whose sweep of half-written files would take this one.
+        let cache = Arc::new(AudioCache {
+            dir: dir.clone(),
+            max_bytes: u64::MAX,
+            ffmpeg: PathBuf::from("ffmpeg"),
+            encodes: Arc::new(Semaphore::new(1)),
+            variants: Mutex::new(HashMap::new()),
+        });
+        let name = format!("{}-0a1b2c3d.ogg", MediaFileId::new());
+        let part = cache.part_path(&name);
+        std::fs::write(&part, vec![b'a'; 100]).unwrap();
+        let (progress, written) = watch::channel(Written::Growing(100));
+        lock(&cache.variants).insert(
+            name.clone(),
+            Variant {
+                args: Vec::new(),
+                writing: Some(written),
+                failed: false,
+            },
+        );
+        // Asked for from byte 150, which ffmpeg hasn't written yet.
+        let seek = tokio::spawn({
+            let (cache, name) = (cache.clone(), name.clone());
+            async move { cache.serve(&name, Some("bytes=150-")).await }
+        });
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&part)
+            .unwrap();
+        let mut grow = |by: usize| {
+            std::io::Write::write_all(&mut file, &vec![b'b'; by]).unwrap();
+            progress.send_replace(Written::Growing(file.metadata().unwrap().len()));
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!seek.is_finished(), "nothing to answer with yet");
+        grow(200);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            !seek.is_finished(),
+            "a few bytes past it aren't worth a response"
+        );
+        let run = PARTIAL_RUN as usize;
+        grow(run - 150);
+        let response = tokio::time::timeout(Duration::from_secs(5), seek)
+            .await
+            .expect("answered before the file is whole")
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            response.headers()[header::CONTENT_RANGE],
+            format!("bytes 150-{}/*", 150 + run - 1).as_str(),
+            "what's written, the length unknown"
+        );
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(body.len() == run && body.iter().all(|b| *b == b'b'));
+
+        // A bounded range already written is answered exactly.
+        let response = cache.serve(&name, Some("bytes=90-109")).await;
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 90-109/*");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], [&[b'a'; 10][..], &[b'b'; 10]].concat());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -7,8 +7,8 @@
 //
 // A preview is the station itself: its queue is made and its first tracks
 // listed, and Play picks that same queue up, so what was previewed is what
-// plays. A preview left unplayed is deleted. MIX ignores `RadioInput.value`,
-// so there's no mood or genre to narrow a mix by.
+// plays. A preview left unplayed is deleted. MIX takes `RadioInput.value` as
+// `mood:…`, `style:…`, `genre:…` or `decade:YYYY` to narrow a mix by.
 
 import { CREATE_PLAY_QUEUE, DELETE_PLAY_QUEUE } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.svelte.js";

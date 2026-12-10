@@ -10448,6 +10448,15 @@ enum RadioKind {
 	`genre:rock` or `decade:1990`.
 	"""
 	MIX
+	"""
+	The less-heard tracks of the artists the listener plays and loves:
+	never an artist's most played, the rarer the likelier.
+	"""
+	DEEP_CUTS
+	"""
+	Whole albums picked at random, each in disc order, back to back.
+	"""
+	RANDOM_ALBUM
 }
 
 """

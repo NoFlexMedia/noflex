@@ -677,6 +677,50 @@ async fn a_mix_keeps_to_the_genre_it_is_narrowed_to() {
 }
 
 #[tokio::test]
+async fn deep_cuts_dig_past_an_artist_s_most_played() {
+    let f = fixture().await;
+    listen(&f, f.hit).await;
+    let (title, cuts) = station_titles(&f, json!({ "kind": "DEEP_CUTS" })).await;
+    assert_eq!(title, "Deep cuts");
+    // Band is who they play; Hit is Band's most played, and Guest Spot isn't Band's.
+    assert_eq!(cuts, ["Closer", "Opener"]);
+}
+
+#[tokio::test]
+async fn random_albums_play_whole_one_after_another() {
+    let f = fixture().await;
+    let queue = run(
+        &f,
+        r#"mutation { createPlayQueue(source: { radio: { kind: RANDOM_ALBUM } }) { id title } }"#,
+        json!({}),
+    )
+    .await["createPlayQueue"]
+        .clone();
+    assert_eq!(queue["title"], json!("Random albums"));
+    let refilled = run(
+        &f,
+        "mutation($id: ID!) { playQueuePosition(id: $id, itemId: 0, positionMs: 0) {
+            items(offset: 0) { track { title } }
+        } }",
+        json!({ "id": queue["id"] }),
+    )
+    .await["playQueuePosition"]["items"]
+        .clone();
+    let titles: Vec<&str> = refilled
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["track"]["title"].as_str().unwrap())
+        .collect();
+    let album = ["Opener", "Hit", "Closer"];
+    assert!(
+        titles == [&album[..], &["Guest Spot"]].concat()
+            || titles == [&["Guest Spot"], &album[..]].concat(),
+        "each album whole, in order, and neither twice: {titles:?}"
+    );
+}
+
+#[tokio::test]
 async fn mixes_follow_what_the_listener_plays_and_a_guest_dj_chimes_in() {
     use noflex_storage::domain::PlaySession;
 

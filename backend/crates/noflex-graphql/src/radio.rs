@@ -57,6 +57,11 @@ pub enum RadioKind {
     /// mood, style, genre or decade, written `mood:chill`, `style:shoegaze`,
     /// `genre:rock` or `decade:1990`.
     Mix,
+    /// The less-heard tracks of the artists the listener plays and loves:
+    /// never an artist's most played, the rarer the likelier.
+    DeepCuts,
+    /// Whole albums picked at random, each in disc order, back to back.
+    RandomAlbum,
 }
 
 /// A station to play.
@@ -423,6 +428,8 @@ pub(crate) async fn title(
         RadioKind::Mood | RadioKind::Style | RadioKind::Genre => format!("{value} radio"),
         RadioKind::Decade => format!("{value}s radio"),
         RadioKind::TimeTravel => "Time travel".to_string(),
+        RadioKind::DeepCuts => "Deep cuts".to_string(),
+        RadioKind::RandomAlbum => "Random albums".to_string(),
         RadioKind::Mix => {
             let seeds = radio.seeds.clone().unwrap_or_default();
             let names: Vec<String> = storage
@@ -513,6 +520,10 @@ pub(crate) async fn next(
         RadioKind::Album => {
             return album_radio(storage, user, station, exclude, dice).await;
         }
+        RadioKind::RandomAlbum => {
+            return random_album(storage, user, exclude).await;
+        }
+        RadioKind::DeepCuts => deep_cuts(storage, user).await?,
         RadioKind::Mix => {
             let seeds = radio.seeds.clone().unwrap_or_default();
             let mut candidates = similar_tracks(storage, user, &seeds).await?;
@@ -689,6 +700,155 @@ async fn time_travel(
     station.progress.year = year;
     out.truncate(n);
     Ok(out)
+}
+
+/// How far back a listener's plays say whose music they love.
+const DEEP_CUTS_LOOKBACK: time::Duration = time::Duration::days(365);
+/// At most how many of an artist's most played tracks deep cuts pass over:
+/// a third of what they have, up to this.
+const SKIPPED_TOP_TRACKS: usize = 5;
+/// How many of the listener's artists deep cuts digs into.
+const DEEP_CUT_ARTISTS: usize = 20;
+
+/// The listener's artists, by how much they play and love them, and each
+/// one's tracks less their most played, weighed the rarer the likelier.
+/// With no artist to go by, the library's least-heard tracks.
+async fn deep_cuts(
+    storage: &dyn Storage,
+    user: RequestUser,
+) -> async_graphql::Result<Vec<Candidate>> {
+    let now = time::OffsetDateTime::now_utc();
+    let heard = storage
+        .listened_tracks(user.user_id, now - DEEP_CUTS_LOOKBACK, now, 500)
+        .await
+        .map_err(internal)?;
+    let heard_ids: Vec<WorkId> = heard.iter().map(|l| l.track).collect();
+    let credits = storage.track_artists(&heard_ids).await.map_err(internal)?;
+    let mut love: HashMap<WorkId, f64> = HashMap::new();
+    for listened in &heard {
+        if let Some(main) = credits.get(&listened.track).and_then(|c| c.first()) {
+            *love.entry(main.artist).or_default() += f64::from(listened.plays);
+        }
+    }
+    let favourites = storage
+        .list_works(&ListWorksQuery {
+            access_user_id: Some(user.user_id),
+            kinds: vec![WorkKind::Artist, WorkKind::Album, WorkKind::Track],
+            favorite_for: Some(user.user_id),
+            recursive: true,
+            limit: 200,
+            ..Default::default()
+        })
+        .await
+        .map_err(internal)?
+        .items;
+    for work in favourites {
+        let artist = match work.kind {
+            WorkKind::Artist => Some(work.id),
+            WorkKind::Album => work.parent_id,
+            _ => storage
+                .track_artists(&[work.id])
+                .await
+                .map_err(internal)?
+                .get(&work.id)
+                .and_then(|c| c.first())
+                .map(|c| c.artist),
+        };
+        if let Some(artist) = artist {
+            *love.entry(artist).or_default() += 5.0;
+        }
+    }
+    let mut artists: Vec<(WorkId, f64)> = love.into_iter().collect();
+    artists.sort_by(|a, b| {
+        b.1.total_cmp(&a.1)
+            .then_with(|| a.0.into_uuid().cmp(&b.0.into_uuid()))
+    });
+    artists.truncate(DEEP_CUT_ARTISTS);
+    if artists.is_empty() {
+        let tracks = tracks_matching(storage, user, None, SortOrder::Random).await?;
+        return rarest_first(storage, user, tracks, 1.0).await;
+    }
+    let mut candidates = Vec::new();
+    for (artist, loved) in artists {
+        // Most played first: the head is what everyone already knows.
+        let tracks = storage
+            .artist_top_tracks(artist, user.user_id, 500)
+            .await
+            .map_err(internal)?;
+        let skipped = tracks.len().div_ceil(3).min(SKIPPED_TOP_TRACKS);
+        let tracks: Vec<Work> = tracks.into_iter().skip(skipped).collect();
+        candidates.extend(rarest_first(storage, user, tracks, loved.ln_1p()).await?);
+    }
+    Ok(candidates)
+}
+
+/// `tracks` weighed by how rarely anyone, the listener most of all, has
+/// played them, times `base`.
+async fn rarest_first(
+    storage: &dyn Storage,
+    user: RequestUser,
+    tracks: Vec<Work>,
+    base: f64,
+) -> async_graphql::Result<Vec<Candidate>> {
+    let ids: Vec<WorkId> = tracks.iter().map(|t| t.id).collect();
+    let plays = storage.play_counts(&ids).await.map_err(internal)?;
+    let mine = storage
+        .work_user_data(user.user_id, &ids)
+        .await
+        .map_err(internal)?;
+    let credits = storage.track_artists(&ids).await.map_err(internal)?;
+    Ok(tracks
+        .into_iter()
+        .map(|track| {
+            let everyone = plays.get(&track.id).copied().unwrap_or(0) as f64;
+            let own = mine.get(&track.id).map_or(0.0, |d| d.play_count as f64);
+            let artist = credits
+                .get(&track.id)
+                .and_then(|c| c.first())
+                .map(|c| c.artist)
+                .or(track.parent_id);
+            Candidate {
+                artist,
+                weight: base / ((1.0 + everyone) * (1.0 + own).powi(2)),
+                track,
+            }
+        })
+        .collect())
+}
+
+/// How many albums a random album's roll is drawn from.
+const RANDOM_ALBUMS: u32 = 20;
+
+/// One album at random, whole and in disc order, that hasn't played in this
+/// queue yet.
+async fn random_album(
+    storage: &dyn Storage,
+    user: RequestUser,
+    exclude: &HashSet<WorkId>,
+) -> async_graphql::Result<Vec<WorkId>> {
+    let albums = storage
+        .list_works(&ListWorksQuery {
+            access_user_id: Some(user.user_id),
+            kinds: vec![WorkKind::Album],
+            recursive: true,
+            sort: SortOrder::Random,
+            limit: RANDOM_ALBUMS,
+            ..Default::default()
+        })
+        .await
+        .map_err(internal)?
+        .items;
+    for album in albums {
+        let ids: Vec<WorkId> = album_tracks(storage, user, album.id)
+            .await?
+            .iter()
+            .map(|t| t.id)
+            .collect();
+        if !ids.is_empty() && !ids.iter().any(|id| exclude.contains(id)) {
+            return Ok(ids);
+        }
+    }
+    Ok(Vec::new())
 }
 
 /// One album like the seed's, whole, in disc order.

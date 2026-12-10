@@ -137,6 +137,7 @@ Where the platform recognises speech, every free-text field the viewer might rat
 | --- | --- |
 | Web | `components/ui/VoiceButton.svelte` over `lib/speech.svelte.ts`, in a `.with-voice` field; `tests/voice.test.mjs` fails on dictation anywhere else, or a field in Music or search without it |
 | App | `VoiceInputButton` in `widgets/voice_input.dart`, through `NfField(voice: true)`; `test/voice_input_test.dart` holds Music's and Search's fields to it |
+| TV | `components/keyboard/VoiceButton.svelte` over `lib/speech.svelte.ts`: a round, focusable microphone beside the field (and in every `KeyboardSheet`). Back drops a phrase wherever focus is, and the remote's search or microphone key dictates into the field being typed in. Android only: webOS and Samsung offer a web app no recogniser to start; `keyboard/voice.test.ts` fails on dictation anywhere else, or a free-text field without it |
 
 ## Moments
 

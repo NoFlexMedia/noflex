@@ -7,6 +7,7 @@
 
 package dev.noflex.tv;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
@@ -56,7 +57,13 @@ public class MainActivity extends Activity {
     private boolean resumed;
     private boolean videoShown;
     private FrameLayout root;
+    private Dictation dictation;
+    // The prompt of a dictation waiting on the microphone permission.
+    private String dictationPrompt;
+    // The page has a text field in front, so the remote's search and voice keys dictate into it.
+    private volatile boolean voiceKeys;
     private static final int LISTEN = 1;
+    private static final int MICROPHONE = 2;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -135,6 +142,7 @@ public class MainActivity extends Activity {
             }
         });
         music = new MusicPlayer(this, json -> webView.evaluateJavascript("window.noflexMusic&&window.noflexMusic(" + json + ")", null));
+        dictation = new Dictation(this, this::dictated);
         setContentView(root);
         webView.requestFocus();
         // Predictive back: from targetSdk 36 the key never reaches dispatchKeyEvent, and the
@@ -188,6 +196,9 @@ public class MainActivity extends Activity {
             // Fire TV's menu key and a remote's info key open a card's menu.
             case KeyEvent.KEYCODE_MENU: return "ContextMenu";
             case KeyEvent.KEYCODE_INFO: return "Info";
+            // A remote's search or microphone key, while a text field is in front (see voiceKeys).
+            case KeyEvent.KEYCODE_SEARCH:
+            case KeyEvent.KEYCODE_VOICE_ASSIST: return "BrowserSearch";
             default: return null;
         }
     }
@@ -200,6 +211,8 @@ public class MainActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         String key = pageKey(event.getKeyCode());
         if (key == null) return super.dispatchKeyEvent(event);
+        // Elsewhere the system keeps them: Google TV's search key opens its own search.
+        if (key.equals("BrowserSearch") && !voiceKeys) return super.dispatchKeyEvent(event);
         // The callback in onCreate has this one.
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return true;
         sendKey(event.getAction() == KeyEvent.ACTION_DOWN ? "keydown" : "keyup", key);
@@ -225,17 +238,54 @@ public class MainActivity extends Activity {
         return hasTvVoiceSearch ? intent.setPackage(TV_VOICE_SEARCH) : intent;
     }
 
+    /**
+     * Dictate in the app, streaming words and level, when the box has a recognizer the
+     * app may run and the viewer lets it hear the microphone. Otherwise the system's
+     * voice screen, which needs no permission, answers with the whole phrase at once.
+     */
+    private void dictate(String prompt) {
+        if (!dictation.available()) {
+            dictateOverlay(prompt);
+        } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            dictation.start(prompt);
+        } else {
+            dictationPrompt = prompt;
+            requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MICROPHONE);
+        }
+    }
+
+    private void dictateOverlay(String prompt) {
+        try {
+            startActivityForResult(listenIntent(prompt), LISTEN);
+        } catch (ActivityNotFoundException | SecurityException none) {
+            dictated("{\"type\":\"end\",\"error\":\"This TV has no voice input.\"}");
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode != MICROPHONE || dictationPrompt == null) return;
+        String prompt = dictationPrompt;
+        dictationPrompt = null;
+        // Refused, the system's voice screen still listens, through its own microphone.
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) dictation.start(prompt);
+        else dictateOverlay(prompt);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != LISTEN) return;
         ArrayList<String> results = resultCode == RESULT_OK && data != null
                 ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
-        heard(results == null || results.isEmpty() ? null : results.get(0));
+        String text = results == null || results.isEmpty() ? null : results.get(0);
+        if (text != null && !text.isEmpty()) dictated("{\"type\":\"text\",\"final\":true,\"text\":" + JSONObject.quote(text) + "}");
+        dictated("{\"type\":\"end\",\"error\":null}");
     }
 
-    private void heard(String text) {
-        webView.evaluateJavascript("window.noflexHeard&&window.noflexHeard(" + (text == null ? "null" : JSONObject.quote(text)) + ")", null);
+    private void dictated(String json) {
+        webView.evaluateJavascript("window.noflexDictation&&window.noflexDictation(" + json + ")", null);
     }
 
     @Override
@@ -258,12 +308,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        dictation.cancel();
         player.stopped();
     }
 
     @Override
     protected void onDestroy() {
         setUp.stop();
+        dictation.destroy();
         player.close();
         music.close();
         super.onDestroy();
@@ -325,20 +377,38 @@ public class MainActivity extends Activity {
 
         /** Whether the box has voice input: Google TV and Android TV do, Fire TV doesn't. */
         @JavascriptInterface
-        public boolean canListen() {
-            return listenIntent("").resolveActivity(getPackageManager()) != null;
+        public boolean canDictate() {
+            return dictation.available() || listenIntent("").resolveActivity(getPackageManager()) != null;
         }
 
-        /** The system's voice input, answered through `window.noflexHeard`, with null if it can't start. */
+        /** Whether words arrive as they're heard, rather than as one phrase from the system's voice screen. */
         @JavascriptInterface
-        public void listen(String prompt) {
-            runOnUiThread(() -> {
-                try {
-                    startActivityForResult(listenIntent(prompt), LISTEN);
-                } catch (ActivityNotFoundException | SecurityException none) {
-                    heard(null);
-                }
-            });
+        public boolean dictatesLive() {
+            return dictation.available();
+        }
+
+        /** Listen for one phrase, answered through `window.noflexDictation`; see Dictation. */
+        @JavascriptInterface
+        public void dictate(String prompt) {
+            runOnUiThread(() -> MainActivity.this.dictate(prompt));
+        }
+
+        /** Stop listening, keeping what was heard. */
+        @JavascriptInterface
+        public void dictateStop() {
+            runOnUiThread(dictation::stop);
+        }
+
+        /** Stop listening and drop it. */
+        @JavascriptInterface
+        public void dictateCancel() {
+            runOnUiThread(dictation::cancel);
+        }
+
+        /** Whether the remote's search and voice keys come to the page, for a text field in front. */
+        @JavascriptInterface
+        public void takeVoiceKeys(boolean take) {
+            voiceKeys = take;
         }
 
         /** What this box decodes and shows, for src/lib/player/android.ts; null if it couldn't say. */

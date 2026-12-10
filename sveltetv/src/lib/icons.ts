@@ -54,6 +54,7 @@ import hourglass from "@phosphor-icons/core/assets/regular/hourglass.svg?vector"
 import house from "@phosphor-icons/core/assets/regular/house.svg?vector";
 import image from "@phosphor-icons/core/assets/regular/image.svg?vector";
 import infinity from "@phosphor-icons/core/assets/regular/infinity.svg?vector";
+import intersectThree from "@phosphor-icons/core/assets/regular/intersect-three.svg?vector";
 import info from "@phosphor-icons/core/assets/regular/info.svg?vector";
 import laptop from "@phosphor-icons/core/assets/regular/laptop.svg?vector";
 import linuxLogoFill from "@phosphor-icons/core/assets/fill/linux-logo-fill.svg?vector";
@@ -114,6 +115,7 @@ import skipForward from "@phosphor-icons/core/assets/fill/skip-forward-fill.svg?
 import slidersHorizontal from "@phosphor-icons/core/assets/regular/sliders-horizontal.svg?vector";
 import sparkle from "@phosphor-icons/core/assets/regular/sparkle.svg?vector";
 import stack from "@phosphor-icons/core/assets/regular/stack.svg?vector";
+import stopFill from "@phosphor-icons/core/assets/fill/stop-fill.svg?vector";
 import star from "@phosphor-icons/core/assets/fill/star-fill.svg?vector";
 import subtitles from "@phosphor-icons/core/assets/regular/subtitles.svg?vector";
 import subtitlesFill from "@phosphor-icons/core/assets/fill/subtitles-fill.svg?vector";
@@ -193,6 +195,7 @@ export const ICON_VECTORS = {
   image,
   infinity,
   info,
+  "intersect-three": intersectThree,
   laptop,
   "linux-logo-fill": linuxLogoFill,
   "list-bullets": listBullets,
@@ -253,6 +256,7 @@ export const ICON_VECTORS = {
   sparkle,
   stack,
   star,
+  "stop-fill": stopFill,
   subtitles,
   "subtitles-fill": subtitlesFill,
   tag,

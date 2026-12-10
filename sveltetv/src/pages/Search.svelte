@@ -6,15 +6,15 @@
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
   import { DISCOVER, DISCOVER_SEARCH, SEARCH } from "$lib/graphql/documents.js";
   import { cacheEpoch, request } from "$lib/graphql.svelte.js";
-  import { host } from "$lib/host.js";
+  import { canDictate } from "$lib/speech.svelte.js";
   import { discovery } from "$lib/requests.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import type { DiscoverItem, Work } from "$lib/types.js";
-  import { toast } from "$lib/ui.svelte.js";
   import Button from "$components/Button.svelte";
   import DiscoverRail from "$components/discover/DiscoverRail.svelte";
   import Keyboard, { KEYBOARD_WIDTH } from "$components/keyboard/Keyboard.svelte";
   import TextField from "$components/keyboard/TextField.svelte";
+  import VoiceButton, { VOICE_SIZE } from "$components/keyboard/VoiceButton.svelte";
   import Sheet, { type SheetChoice } from "$components/Sheet.svelte";
   import WorkGrid from "$components/WorkGrid.svelte";
   import WorkRail from "$components/WorkRail.svelte";
@@ -24,9 +24,9 @@
   const navigate = useNavigate();
   const DEBOUNCE_MS = 300;
   const FIELD_HEIGHT = 88;
-  const MIC = 76;
+  const MIC = VOICE_SIZE;
   const MIC_GAP = 16;
-  const CAN_LISTEN = !!host.listen;
+  const CAN_LISTEN = canDictate();
   const FIELD_WIDTH = KEYBOARD_WIDTH - (CAN_LISTEN ? MIC + MIC_GAP : 0);
   const RESULTS_X = KEYBOARD_WIDTH + 48;
   const RESULTS_WIDTH = PAGE_WIDTH - RESULTS_X;
@@ -124,16 +124,7 @@
     replaceQuery(query);
   }
 
-  async function listen() {
-    const epoch = cacheEpoch();
-    const current = () => !destroyed && isAlive() && epoch === cacheEpoch();
-    try {
-      const words = await host.listen?.("Search NoFlex");
-      if (words && current()) setText(words);
-    } catch (cause) {
-      if (current()) toast(cause instanceof Error ? cause.message : String(cause), "error");
-    }
-  }
+  let hearing = $state(false);
 
   let previousInput: string | undefined;
   $effect(() => {
@@ -346,11 +337,12 @@
     </Column>
   </View>
   <TextField y={56} width={FIELD_WIDTH} height={FIELD_HEIGHT} icon="magnifying-glass" fontSize={type.lead}
-    value={text} {caret} placeholder="Search titles, people, moods" active={!browsing} />
+    value={text} {caret} placeholder={hearing ? "Listening…" : "Search titles, people, moods"} active={!browsing} />
   {#if CAN_LISTEN}
     <View id="search-mic" x={KEYBOARD_WIDTH - MIC} y={62} width={MIC} height={MIC} forwardFocus={0}
       ref={(node) => { mic = node; }} onRight={() => focus(filterControl)} onDown={focusKeyboard}>
-      <Button width={MIC} height={MIC} icon="microphone" label="Voice search" iconOnly onPress={() => void listen()} />
+      <VoiceButton id="search-voice" value={text} prompt="Search NoFlex" active={!browsing && isAlive()}
+        onText={(next) => { if (!destroyed && isAlive()) setText(next); }} onListening={(on) => { hearing = on; }} />
     </View>
   {/if}
   <!-- Each button sizes to its label, so their padding stays even. -->

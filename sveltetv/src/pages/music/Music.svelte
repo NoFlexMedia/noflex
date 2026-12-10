@@ -13,7 +13,6 @@
   import { showActions } from "$lib/actionSheet.svelte.js";
   import { MUSIC_ALBUMS, MUSIC_ALBUMS_BY_ID, MUSIC_ARTISTS, MUSIC_HOME, MUSIC_PLAYLISTS, MUSIC_RADIO_CHOICES, MUSIC_TRACK_SEARCH, MUSIC_TRACKS, MY_PLAY_QUEUES } from "$lib/graphql/documents.js";
   import { createQuery, request } from "$lib/graphql.svelte.js";
-  import { host } from "$lib/host.js";
   import { pickImage } from "$lib/images.js";
   import { loadQueue, music, playMusic, startRadio } from "$lib/music/engine.svelte.js";
   import type { RadioKind } from "$lib/music/types.js";
@@ -137,14 +136,13 @@
     setTimeout(() => showActions({ title, choices: list, pick: then }));
 
   /** Text typed on the remote: the sheet that takes it, and what's done with it. */
-  let typing = $state.raw<{ title: string; detail: string; placeholder: string; done: (text: string) => void } | null>(null);
+  let typing = $state.raw<{ title: string; detail: string; placeholder: string; done: (text: string) => void; listenFirst?: boolean; acts?: boolean } | null>(null);
 
   function sage() {
     const ask = (text: string) => { if (text.trim()) void playMusic({ sage: text.trim() }, { key: "sage" }); };
-    const type = () => { typing = { title: "Sonic Sage", detail: "Describe what you’d like to hear: a mood, a moment, a sound.", placeholder: "Rainy Sunday morning, warm and slow", done: ask }; };
-    if (!host.listen) { type(); return; }
-    showActions({ title: "Sonic Sage", subtitle: "Describe what you’d like to hear", choices: [{ value: "voice", label: "Say it", hint: "With the remote’s microphone" }, { value: "type", label: "Type it" }],
-      pick: (value) => { if (value === "type") type(); else void host.listen!("What would you like to hear?").then((heard) => { if (heard) ask(heard); }); } });
+    // Where the TV hears speech, it listens as the sheet opens and plays what's said; typing stays a key away.
+    typing = { title: "Sonic Sage", detail: "Describe what you’d like to hear: a mood, a moment, a sound.", placeholder: "Rainy Sunday morning, warm and slow",
+      done: ask, listenFirst: true, acts: true };
   }
 
   /** Sonic Adventure: a walk from one track to another through what sounds between them. */
@@ -269,7 +267,7 @@
 {/if}
 {#if typing}
   {@const ask = typing}
-  <KeyboardSheet title={ask.title} detail={ask.detail} placeholder={ask.placeholder} max={200}
+  <KeyboardSheet title={ask.title} detail={ask.detail} placeholder={ask.placeholder} max={200} listenFirst={ask.listenFirst} acts={ask.acts}
     onDone={(text) => {
       // Read before the sheet goes: `ask` follows `typing`, which is about to be null.
       const done = ask.done;

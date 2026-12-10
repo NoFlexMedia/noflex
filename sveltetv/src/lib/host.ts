@@ -23,6 +23,26 @@ export interface SetUpRequest {
   from?: string;
 }
 
+/** What dictation hears: the voice's level (0–1), the words so far, and that it stopped. */
+export type DictationEvent =
+  | { type: "ready" }
+  | { type: "level"; level: number }
+  | { type: "text"; text: string; final: boolean }
+  | { type: "end"; error: string | null };
+
+/** One phrase at a time, from the platform's speech recognizer. See `$lib/speech.svelte.ts`. */
+export interface HostDictation {
+  /** Whether words and level arrive as they're heard, rather than one phrase at the end. */
+  live: boolean;
+  start(prompt: string, listener: (event: DictationEvent) => void): void;
+  /** Stop listening; what was heard so far still arrives as final. */
+  stop(): void;
+  /** Stop and drop it. */
+  cancel(): void;
+  /** While true, the remote's search or microphone key reaches the page as `BrowserSearch`. */
+  takeVoiceKeys?(take: boolean): void;
+}
+
 /** Null once the TV is signed in, or a sentence for the phone saying why not. */
 export type SetUpHandler = (request: SetUpRequest) => Promise<string | null>;
 
@@ -45,11 +65,8 @@ export interface Host {
    * there's a handler; null stops. Hosts that can't take a connection have none.
    */
   awaitSetUp?(handler: SetUpHandler | null): void;
-  /**
-   * Hear what the viewer says, through the system's own voice input: the words, or null
-   * when they said nothing or backed out. Hosts that can't listen have none.
-   */
-  listen?(prompt: string): Promise<string | null>;
+  /** Dictation into text fields. Hosts that can't recognise speech have none. */
+  dictation?: HostDictation;
   /** Whether the system's clock reads 12-hour (true) or 24-hour (false); undefined leaves it to the locale. */
   hour12?(): boolean | undefined;
 }
@@ -100,21 +117,21 @@ function awaitSetUpAndroid(handler: SetUpHandler | null): void {
   native.awaitSetUp(handler ? host.clientName : null);
 }
 
-// One listen at a time: the system's voice input covers the app until it answers,
-// through `noflexHeard`. See hosts/android/AGENTS.md.
-let heard: ((text: string | null) => void) | undefined;
-function hear(text: string | null): void {
-  const waiting = heard;
-  heard = undefined;
-  waiting?.(text?.trim() || null);
-}
-function listenAndroid(prompt: string): Promise<string | null> {
-  hear(null);
-  (globalThis as any).noflexHeard = hear;
-  return new Promise((resolve) => {
-    heard = resolve;
-    declaredGlobal("NoFlexHost").listen(prompt);
-  });
+// The host's recognizer (Dictation.java), or the system's voice screen over the app,
+// answers through `noflexDictation`. See hosts/android/AGENTS.md.
+function androidDictation(): HostDictation | undefined {
+  const native = declaredGlobal("NoFlexHost");
+  if (typeof native?.canDictate !== "function" || !native.canDictate()) return undefined;
+  return {
+    live: !!native.dictatesLive?.(),
+    start(prompt, listener) {
+      (globalThis as any).noflexDictation = listener;
+      native.dictate(prompt);
+    },
+    stop: () => native.dictateStop(),
+    cancel: () => native.dictateCancel(),
+    takeVoiceKeys: (take) => native.takeVoiceKeys(take),
+  };
 }
 
 export const host: Host = {
@@ -133,8 +150,7 @@ export const host: Host = {
   exit: exitTarget(),
   keepAwake: __TARGET__ === "android" ? (on) => declaredGlobal("NoFlexHost")?.keepAwake(on) : undefined,
   awaitSetUp: __TARGET__ === "android" ? awaitSetUpAndroid : undefined,
-  // An APK from before the host could listen, or a box with no voice input, can't.
-  listen: __TARGET__ === "android" && declaredGlobal("NoFlexHost")?.canListen?.() ? listenAndroid : undefined,
+  dictation: __TARGET__ === "android" ? androidDictation() : undefined,
   // An APK from before the host could say leaves it to the locale.
   hour12: __TARGET__ === "android" ? () => {
     const native = declaredGlobal("NoFlexHost");

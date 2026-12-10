@@ -5,15 +5,23 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="true" />
 
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
     <!-- How the app tells Google TV from Android TV for the viewer's device list, and
-         whether the box has voice input for Search. -->
+         whether the box has voice input for dictation: a recognizer the app can run,
+         or the system's voice screen. -->
     <queries>
         <package android:name="com.google.android.apps.tv.launcherx" />
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Dictation in the app (Dictation.java); refused, the system's voice screen listens instead. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- usesCleartextTraffic: a home server is usually plain HTTP on the LAN.
          enableOnBackInvokedCallback: Back reaches MainActivity's OnBackInvokedCallback on

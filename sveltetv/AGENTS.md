@@ -34,5 +34,6 @@
 - The queue is reordered by the remote: a row's menu → Move lifts it, Up and Down carry it, OK puts it down (`playQueueMove`), Back puts it back.
 - As a Connect receiver the TV takes `LOAD_QUEUE`, `NEXT`, `PREVIOUS`, `SKIP_TO` and `SET_VOLUME` (`remote.ts`), and its reports carry `queueId`, `queueItemId` and `volume` while music plays.
 - Settings → Music is per viewer on this TV (`settings.svelte.ts`, in the host's storage). The equalizer shows only on Android, where the host's processor plays it.
-- Sonic Sage takes typed text (`KeyboardSheet`) or, where the host can listen, the remote's microphone.
+- **Dictation is `VoiceButton` over `$lib/speech.svelte.ts`**, never `host.dictation` directly ([DESIGN.md](../DESIGN.md#voice-input)); `src/components/keyboard/voice.test.ts` fails on a free-text field without it. Only Android has a recognizer: webOS has no speech API for web apps, and Samsung's voice search (`webapis.voiceinteraction`'s `onsearch`) reaches only apps Samsung registers, so neither shows a microphone.
+- Sonic Sage's sheet starts listening as it opens and plays the finished phrase (`KeyboardSheet`'s `listenFirst` and `acts`); typing stays a key away.
 - A dev build exposes the engine as `window.__music` and the focused node's path as `window.__focus()`, for driving it headlessly; builds leave both out.

@@ -600,6 +600,82 @@ async fn a_radio_and_autoplay_keep_the_music_going() {
     }
 }
 
+/// The titles of a fresh queue playing `radio`, sorted.
+async fn station_titles(f: &Fixture, radio: Value) -> (String, Vec<String>) {
+    let made = run(
+        f,
+        "mutation($radio: RadioInput!) { createPlayQueue(source: { radio: $radio }) {
+            title items(offset: 0) { track { title } }
+        } }",
+        json!({ "radio": radio }),
+    )
+    .await["createPlayQueue"]
+        .clone();
+    let mut titles: Vec<String> = made["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["track"]["title"].as_str().unwrap().to_string())
+        .collect();
+    titles.sort();
+    titles.dedup();
+    (made["title"].as_str().unwrap().to_string(), titles)
+}
+
+#[tokio::test]
+async fn a_mix_keeps_to_the_genre_it_is_narrowed_to() {
+    let f = fixture().await;
+    let seeds = json!([f.album.to_string()]);
+    let (_, whole) = station_titles(&f, json!({ "kind": "MIX", "seeds": seeds })).await;
+    assert!(whole.contains(&"Guest Spot".to_string()), "{whole:?}");
+
+    let (title, rock) = station_titles(
+        &f,
+        json!({ "kind": "MIX", "seeds": seeds, "value": "genre:rock" }),
+    )
+    .await;
+    assert_eq!(title, "Album · rock");
+    assert_eq!(rock, ["Closer", "Hit", "Opener"]);
+
+    // Nothing near the seeds is jazz: what is fills in.
+    let guest_spot = f
+        .store
+        .list_works(&noflex_storage::query::ListWorksQuery {
+            kinds: vec![WorkKind::Track],
+            recursive: true,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|w| w.title == "Guest Spot")
+        .unwrap()
+        .id;
+    f.store
+        .replace_provider_tags(
+            noflex_core::TagTarget::Work(guest_spot),
+            "provider:file",
+            &[noflex_storage::domain::ProviderTag {
+                namespace: "genre".into(),
+                slug: "jazz".into(),
+                display: "Jazz".into(),
+                metadata: json!({}),
+                assignment: json!({}),
+            }],
+            |_, _| None,
+        )
+        .await
+        .unwrap();
+    let (_, jazz) = station_titles(
+        &f,
+        json!({ "kind": "MIX", "seeds": [f.hit.to_string()], "value": "genre:jazz" }),
+    )
+    .await;
+    assert_eq!(jazz, ["Guest Spot"]);
+}
+
 #[tokio::test]
 async fn mixes_follow_what_the_listener_plays_and_a_guest_dj_chimes_in() {
     use noflex_storage::domain::PlaySession;

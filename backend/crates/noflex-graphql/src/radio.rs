@@ -53,7 +53,9 @@ pub enum RadioKind {
     /// a few tracks per year.
     TimeTravel,
     /// A blend of `seeds` (artists, albums or tracks) and what's like them:
-    /// the mix builder's station.
+    /// the mix builder's station. `value`, when set, keeps the blend to one
+    /// mood, style, genre or decade, written `mood:chill`, `style:shoegaze`,
+    /// `genre:rock` or `decade:1990`.
     Mix,
 }
 
@@ -430,10 +432,16 @@ pub(crate) async fn title(
                 .into_iter()
                 .map(|w| w.title)
                 .collect();
-            match names.len() {
+            let title = match names.len() {
                 0 => "Mix".to_string(),
                 n if seeds.len() > n => format!("{} and more", names.join(", ")),
                 _ => names.join(", "),
+            };
+            match value.split_once(':') {
+                Some((_, narrowed)) if radio.value.as_deref().and_then(blend_filter).is_some() => {
+                    format!("{title} · {narrowed}")
+                }
+                _ => title,
             }
         }
     })
@@ -515,16 +523,15 @@ pub(crate) async fn next(
                         .artist_top_tracks(work.id, user.user_id, 50)
                         .await
                         .map_err(internal)?,
-                    WorkKind::Album => tracks_matching(storage, user, None, SortOrder::Random)
-                        .await?
-                        .into_iter()
-                        .filter(|t| t.parent_id == Some(work.id))
-                        .collect(),
+                    WorkKind::Album => album_tracks(storage, user, work.id).await?,
                     _ => vec![work],
                 };
                 candidates.extend(weighed(storage, user, own, 2.0).await?);
             }
-            candidates
+            match radio.value.as_deref().and_then(blend_filter) {
+                Some(filter) => narrowed(storage, user, candidates, filter, n, exclude).await?,
+                None => candidates,
+            }
         }
         RadioKind::Artist | RadioKind::Track => {
             let Some(seed) = radio.seed else {
@@ -544,6 +551,96 @@ pub(crate) async fn next(
         }
     };
     Ok(pick(candidates, n, exclude, recent_artists, dice))
+}
+
+/// The rule a mix's `value` narrows it by: `mood:…`, `style:…`, `genre:…`
+/// or `decade:YYYY`. `None` for anything else, which leaves the blend whole.
+fn blend_filter(value: &str) -> Option<WorkRules> {
+    let (facet, slug) = value.split_once(':')?;
+    let slug = slug.trim();
+    if slug.is_empty() {
+        return None;
+    }
+    Some(match facet.trim() {
+        "mood" => rule(WorkFacet::Mood, slug),
+        "style" => rule(WorkFacet::Style, slug),
+        "genre" => rule(WorkFacet::Genre, slug),
+        "decade" => {
+            let start = slug.parse::<i32>().ok()? / 10 * 10;
+            rule(WorkFacet::Years, &format!("{start}-{}", start + 9))
+        }
+        _ => return None,
+    })
+}
+
+/// `candidates` kept to those `filter` matches. When too few are left for a
+/// batch, tracks matching it that aren't near the blend fill in, weighed
+/// low, so a narrow mix plays on rather than running dry.
+async fn narrowed(
+    storage: &dyn Storage,
+    user: RequestUser,
+    mut candidates: Vec<Candidate>,
+    filter: WorkRules,
+    n: usize,
+    exclude: &HashSet<WorkId>,
+) -> async_graphql::Result<Vec<Candidate>> {
+    let ids: Vec<WorkId> = candidates
+        .iter()
+        .map(|c| c.track.id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let matching: HashSet<WorkId> = storage
+        .list_works(&ListWorksQuery {
+            access_user_id: Some(user.user_id),
+            kinds: vec![WorkKind::Track],
+            rules: Some(filter.clone()),
+            viewer: Some(user.user_id),
+            within: Some(ids.clone()),
+            recursive: true,
+            limit: ids.len().max(1) as u32,
+            ..Default::default()
+        })
+        .await
+        .map_err(internal)?
+        .items
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    candidates.retain(|c| matching.contains(&c.track.id));
+    let fresh = candidates
+        .iter()
+        .filter(|c| !exclude.contains(&c.track.id))
+        .count();
+    if fresh < n {
+        let rest = tracks_matching(storage, user, Some(filter), SortOrder::Random).await?;
+        let rest: Vec<Work> = rest
+            .into_iter()
+            .filter(|t| !matching.contains(&t.id))
+            .collect();
+        candidates.extend(weighed(storage, user, rest, 0.2).await?);
+    }
+    Ok(candidates)
+}
+
+/// An album's tracks the caller can see, in disc order.
+async fn album_tracks(
+    storage: &dyn Storage,
+    user: RequestUser,
+    album: WorkId,
+) -> async_graphql::Result<Vec<Work>> {
+    Ok(storage
+        .list_works(&ListWorksQuery {
+            access_user_id: Some(user.user_id),
+            parent: Some(album),
+            kinds: vec![WorkKind::Track],
+            sort: SortOrder::IndexAsc,
+            limit: 200,
+            ..Default::default()
+        })
+        .await
+        .map_err(internal)?
+        .items)
 }
 
 /// A few tracks per year, oldest first, from where the station is up to.
@@ -624,18 +721,7 @@ async fn album_radio(
         if roll > 0.0 {
             continue;
         }
-        let tracks = storage
-            .list_works(&ListWorksQuery {
-                access_user_id: Some(user.user_id),
-                parent: Some(album),
-                kinds: vec![WorkKind::Track],
-                sort: SortOrder::IndexAsc,
-                limit: 200,
-                ..Default::default()
-            })
-            .await
-            .map_err(internal)?
-            .items;
+        let tracks = album_tracks(storage, user, album).await?;
         let ids: Vec<WorkId> = tracks
             .iter()
             .map(|t| t.id)

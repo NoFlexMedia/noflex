@@ -10443,7 +10443,9 @@ enum RadioKind {
 	TIME_TRAVEL
 	"""
 	A blend of `seeds` (artists, albums or tracks) and what's like them:
-	the mix builder's station.
+	the mix builder's station. `value`, when set, keeps the blend to one
+	mood, style, genre or decade, written `mood:chill`, `style:shoegaze`,
+	`genre:rock` or `decade:1990`.
 	"""
 	MIX
 }

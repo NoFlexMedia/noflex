@@ -38,8 +38,8 @@ query MusicArtists($sort: SortOrder, $after: String) @cache(policy: CacheAndNetw
   }
 }
 
-query MusicAlbums($sort: SortOrder, $after: String) @cache(policy: CacheAndNetwork) {
-  works(category: MUSIC, filter: { kinds: [ALBUM] }, sort: $sort, first: 48, after: $after) {
+query MusicAlbums($sort: SortOrder, $filter: WorkFilterInput, $after: String) @cache(policy: CacheAndNetwork) {
+  works(category: MUSIC, filter: $filter, sort: $sort, first: 48, after: $after) {
     nodes { ...MusicAlbumCard }
     pageInfo { hasNextPage endCursor }
   }
@@ -109,14 +109,59 @@ query MusicPlaylists @cache(policy: CacheAndNetwork) {
 query MusicPlaylist($id: ID!, $after: String) @cache(policy: CacheAndNetwork) {
   playlist(id: $id) {
     id
+    ownerId
     title
     overview
     smart
+    smartRules
     items(first: 100, after: $after) {
       nodes { id kind work { ...MusicTrackRow } }
       pageInfo { hasNextPage endCursor }
     }
   }
+}
+
+mutation CreateMusicPlaylist($title: String!, $overview: String) {
+  createPlaylist(title: $title, overview: $overview) { id title }
+}
+
+mutation CreateSmartPlaylist($title: String!, $rules: WorkRuleGroupInput!, $sort: SortOrder, $limit: Int) {
+  createSmartPlaylist(title: $title, rules: $rules, sort: $sort, limit: $limit) { id title }
+}
+
+mutation UpdateSmartPlaylist($id: ID!, $rules: WorkRuleGroupInput, $sort: SortOrder, $limit: Int, $clearLimit: Boolean!) {
+  updateSmartPlaylist(id: $id, rules: $rules, sort: $sort, limit: $limit, clearLimit: $clearLimit) { id smartRules }
+}
+
+mutation RenameMusicPlaylist($id: ID!, $title: String) {
+  updatePlaylist(id: $id, title: $title) { id title }
+}
+
+mutation DeleteMusicPlaylist($id: ID!) {
+  deletePlaylist(id: $id) { id }
+}
+
+mutation SetPlaylistItems($id: ID!, $items: [PlayTargetInput!]!) {
+  setPlaylistItems(id: $id, items: $items) { id updatedAt }
+}
+
+mutation AddPlaylistItems($id: ID!, $items: [PlayTargetInput!]!) {
+  addPlaylistItems(id: $id, items: $items) { id updatedAt }
+}
+
+# Tracks that sound like one, for "Similar tracks".
+query MusicSimilarTracks($id: ID!) @cache(policy: CacheOrNetwork) {
+  work(id: $id) { id similar(first: 24) { ...MusicTrackRow } }
+}
+
+# What Music can be browsed by: the genres, moods, styles and decades albums carry.
+query MusicBrowseFacets @cache(policy: CacheOrNetwork) {
+  workFacets(category: MUSIC, kinds: [ALBUM]) { facet values { value label workCount } }
+}
+
+# The smart playlist editor's values: what tracks carry.
+query MusicTrackFacets @cache(policy: CacheOrNetwork) {
+  workFacets(category: MUSIC, kinds: [TRACK]) { facet values { value label workCount } }
 }
 
 # Tracks for the Sonic Adventure's two ends.
@@ -211,6 +256,21 @@ mutation PlayQueueSetDj($id: ID!, $dj: GuestDj) {
 # Moving within an item doesn't change the queue, so only where it is comes back.
 mutation PlayQueuePosition($id: ID!, $item: Int!, $position: Int!) {
   playQueuePosition(id: $id, itemId: $item, positionMs: $position) { id currentItemId currentIndex positionMs version }
+}
+
+# A queue's tracks a page at a time, read whole to save it as a playlist.
+query MusicQueuePage($id: ID!, $offset: Int!, $first: Int!) @cache(policy: NetworkOnly) {
+  playQueue(id: $id) { id length items(offset: $offset, first: $first) { itemId track { id } } }
+}
+
+# ---- Connect: sending the queue elsewhere ----------------------------------------------
+
+query MusicConnectDevices @cache(policy: NetworkOnly) {
+  connectDevices { online device { id name client } }
+}
+
+mutation CastQueueToDevice($device: ID!, $queue: ID!, $position: Int) {
+  castQueueToDevice(deviceId: $device, queueId: $queue, positionMs: $position) { online device { id name } }
 }
 
 # ---- playing a track --------------------------------------------------------------------

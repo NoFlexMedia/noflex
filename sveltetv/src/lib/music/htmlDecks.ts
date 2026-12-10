@@ -15,7 +15,7 @@ import { APPENDABLE, locate } from "$music/gapless";
 import { Output, type Chain } from "$music/output";
 import { MseRun } from "$music/run";
 import { mediaSourceClass } from "$music/support";
-import type { DeckEvent, Decks, DeckTrack, Delivery } from "./decks.js";
+import type { DeckEvent, Decks, DeckTrack, Delivery, NowPlaying } from "./decks.js";
 
 interface Deck {
   chain: Chain;
@@ -49,6 +49,8 @@ export class HtmlDecks implements Decks {
   #finishing: ReturnType<typeof setTimeout> | null = null;
   #generation = 0;
   readonly #mse = !!mediaSourceClass();
+  #sessionClaimed = false;
+  #sessionShown = "";
 
   get outputRate(): number | null { return this.#output?.sampleRate ?? null; }
 
@@ -295,6 +297,48 @@ export class HtmlDecks implements Decks {
 
   setVolume(volume: number): void { this.#output?.setVolume(volume); }
   setEqualizer(eq: Equalizer): void { this.#output?.setEqualizer(eq); }
+  spectrum(): AnalyserNode | null { return this.#output?.spectrum() ?? null; }
+  releaseSpectrum(): void { this.#output?.releaseSpectrum(); }
+
+  /**
+   * The Media Session, where the engine has one (webOS's and Tizen's are
+   * Chromium): what the system shows of the music, and its controls sent back
+   * as commands. The remote's media keys reach the page as keys either way.
+   */
+  nowPlaying(state: NowPlaying | null): void {
+    const session = typeof navigator === "undefined" ? undefined : navigator.mediaSession;
+    if (!session) return;
+    if (!this.#sessionClaimed) {
+      this.#sessionClaimed = true;
+      const send = (action: Extract<DeckEvent, { type: "command" }>["action"], positionMs?: number) => this.#listener({ type: "command", action, positionMs });
+      const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
+        ["play", () => send("play")],
+        ["pause", () => send("pause")],
+        ["stop", () => send("stop")],
+        ["nexttrack", () => send("next")],
+        ["previoustrack", () => send("previous")],
+        ["seekto", (details) => send("seek", (details.seekTime ?? 0) * 1000)],
+      ];
+      for (const [action, handler] of handlers) {
+        try { session.setActionHandler(action, handler); } catch { /* not offered here */ }
+      }
+    }
+    try {
+      if (!state) {
+        session.metadata = null;
+        session.playbackState = "none";
+        return;
+      }
+      const shown = [state.title, state.artist, state.album, state.art].join("|");
+      if (shown !== this.#sessionShown && typeof MediaMetadata !== "undefined") {
+        this.#sessionShown = shown;
+        session.metadata = new MediaMetadata({ title: state.title, artist: state.artist, album: state.album, artwork: state.art ? [{ src: state.art, sizes: "512x512" }] : [] });
+      }
+      session.playbackState = state.playing ? "playing" : "paused";
+      const duration = state.durationMs / 1000;
+      if (duration > 0) session.setPositionState?.({ duration, position: Math.min(duration, Math.max(0, state.positionMs / 1000)), playbackRate: 1 });
+    } catch { /* an older engine's stricter checks */ }
+  }
 
   setLevel(_key: number, gainDb: number, limiter: boolean): void {
     if (!this.#output || !this.#decks) return;

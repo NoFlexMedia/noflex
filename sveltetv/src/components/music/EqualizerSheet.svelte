@@ -6,12 +6,14 @@
   import { musicSettings } from "$lib/music/settings.svelte.js";
   import Button from "$components/Button.svelte";
   import Sheet from "$components/Sheet.svelte";
+  import Spectrum from "./Spectrum.svelte";
   import { color, motion, radius, richMotion, SHEET_PAD, SHEET_WIDTH, type, weight } from "$theme";
 
   /**
    * The equalizer (DESIGN.md Music): ten sliders with the preamp beside them,
    * and the curve they make drawn behind. Left and Right pick a slider, Up
-   * and Down move it a decibel, and the curve bends as it goes.
+   * and Down move it a decibel, and the curve bends as it goes. Behind the
+   * curve, the spectrum of what's playing moves where it can be measured.
    */
   let { onDismiss }: { onDismiss: () => void } = $props();
   const eq = $derived(musicSettings.current.equalizer);
@@ -70,6 +72,9 @@
         </View>
       {/each}
     </Row>
+    <view width={WIDTH} height={HEIGHT} zIndex={0} skipFocus>
+      <Spectrum width={WIDTH} height={HEIGHT} tint={0xffffff14} />
+    </view>
     <!-- The curve the sliders make, behind them. -->
     <view width={WIDTH} height={HEIGHT} zIndex={1} skipFocus>
       {#each curve as db, index (index)}

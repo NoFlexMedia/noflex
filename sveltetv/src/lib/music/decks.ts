@@ -84,5 +84,8 @@ export interface Decks {
   stop(): void;
   /** What the system's now-playing shows; null clears it. */
   nowPlaying?(state: NowPlaying | null): void;
+  /** What's heard, for drawing its spectrum, where it's cheap to measure; release each with `releaseSpectrum`. */
+  spectrum?(): AnalyserNode | null;
+  releaseSpectrum?(): void;
   on(listener: (event: DeckEvent) => void): void;
 }

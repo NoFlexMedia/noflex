@@ -286,10 +286,8 @@
               onPress={() => choose("Loudness leveling", LEVELING, musicSettings.current.leveling, (value) => music({ leveling: value as MusicSettings["leveling"] }))} />
             <SettingsRow width={PANEL_WIDTH} label="Autoplay" detail="Keep going with similar music when a queue runs out" checked={musicSettings.current.autoplay}
               onPress={() => music({ autoplay: !musicSettings.current.autoplay })} />
-            {#if __TARGET__ === "android"}
-              <SettingsRow width={PANEL_WIDTH} label="Equalizer" detail="Ten bands and a preamp, for this room’s speakers" value={musicSettings.current.equalizer.enabled ? "On" : "Off"}
-                more onPress={() => { equalizing = true; }} />
-            {/if}
+            <SettingsRow width={PANEL_WIDTH} label="Equalizer" detail="Ten bands and a preamp, for this room’s speakers" value={musicSettings.current.equalizer.enabled ? "On" : "Off"}
+              more onPress={() => { equalizing = true; }} />
           {:else if section === "navigation"}
             {@render note("Your order follows you to every device. Hidden destinations stay under More.")}
             {#each destinations() as item (item.id)}

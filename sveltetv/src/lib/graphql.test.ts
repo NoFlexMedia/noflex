@@ -86,9 +86,15 @@ describe("documents", () => {
       TrackWaveform: CachePolicy.NetworkOnly,
       MusicTrackSearch: CachePolicy.NetworkOnly,
       MusicSeedSearch: CachePolicy.NetworkOnly,
+      // Saving a queue reads all of it as it is; devices come and go.
+      MusicQueuePage: CachePolicy.NetworkOnly,
+      MusicConnectDevices: CachePolicy.NetworkOnly,
       MusicHome: CachePolicy.CacheAndNetwork,
       // Walks every track: kept for the session.
       MusicRadioChoices: CachePolicy.CacheOrNetwork,
+      MusicBrowseFacets: CachePolicy.CacheOrNetwork,
+      MusicTrackFacets: CachePolicy.CacheOrNetwork,
+      MusicSimilarTracks: CachePolicy.CacheOrNetwork,
       MusicArtists: CachePolicy.CacheAndNetwork,
       MusicAlbums: CachePolicy.CacheAndNetwork,
       MusicTracks: CachePolicy.CacheAndNetwork,

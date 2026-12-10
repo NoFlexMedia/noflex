@@ -17,10 +17,11 @@ import { maxBoostDb } from "$music/eq";
 import type { TransitionPlan } from "$music/fades";
 import { gainLabel, inAlbumOrder, level, needsLimiter, type Level } from "$music/leveling";
 import { following, preceding } from "$music/order";
+import { SleepTimer, type MusicSleep, type MusicSleepChoice } from "$music/sleep";
 import { closePlayer } from "$lib/playback.svelte.js";
 import { stop as stopAudiobook } from "$lib/audiobook.svelte.js";
 import {
-  CREATE_PLAY_QUEUE, MUSIC_ALBUMS_BY_ID, MUSIC_TRANSITION, PLAY_QUEUE, REPORT_PROGRESS, START_MUSIC_SESSION, STOP_PLAYBACK,
+  CAST_QUEUE_TO_DEVICE, CREATE_PLAY_QUEUE, MUSIC_ALBUMS_BY_ID, MUSIC_TRANSITION, PLAY_QUEUE, PLAY_QUEUE_POSITION, REPORT_PROGRESS, START_MUSIC_SESSION, STOP_PLAYBACK,
   TRACK_EDITIONS, TRACK_FILES, TRACK_TAGS, TRACK_WAVEFORM,
 } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.svelte.js";
@@ -61,6 +62,8 @@ class MusicState {
   albums = $state.raw<Record<string, string>>({});
   /** The playing track's waveform, for the seek bar; null until it's read, or where there's none. */
   waveform = $state.raw<Waveform | null>(null);
+  /** The sleep timer running, if one is. */
+  sleep = $state.raw<MusicSleep | null>(null);
 }
 
 /** A track's amplitude along its length (`MusicWaveform`): 200 bins of peak and RMS, 0 to 255. */
@@ -222,7 +225,7 @@ function describe(): void {
   music.output = outputLine(delivered, {
     sweetFade: music.fading,
     levelDb: found?.by ? gainLabel(found.gainDb) : null,
-    equalizer: musicSettings.current.equalizer.enabled && __TARGET__ === "android",
+    equalizer: musicSettings.current.equalizer.enabled,
   });
 }
 
@@ -232,7 +235,7 @@ export function applySettings(): void {
   music.volume = settings.volume;
   if (!decks) return;
   decks.setEqualizer(settings.equalizer);
-  decks.setVolume(settings.volume);
+  decks.setVolume(settings.volume * sleepGain);
   const current = music.current && lined.get(music.current.itemId);
   current?.then((done) => {
     const track = deckTrack(done);
@@ -683,12 +686,32 @@ export function setVolume(volume: number): void {
   const value = Math.min(1, Math.max(0, volume));
   music.volume = value;
   musicSettings.update({ volume: value });
-  decks?.setVolume(value);
+  decks?.setVolume(value * sleepGain);
 }
+
+// ---- the sleep timer -------------------------------------------------------------------
+
+/** What the sleep timer's fade leaves of the listener's volume, 0 to 1. */
+let sleepGain = 1;
+const sleepTimer = new SleepTimer({
+  playing: () => music.playing,
+  track: () => (music.current ? { itemId: music.current.itemId, leftMs: Math.max(0, music.durationMs - music.positionMs) } : null),
+  fade: (gain) => {
+    if (gain === sleepGain) return;
+    sleepGain = gain;
+    decks?.setVolume(music.volume * gain);
+  },
+  expire: () => { pause(); toast("Sleep timer paused the music"); },
+  changed: (sleep) => { music.sleep = sleep; },
+});
+
+/** Start a sleep timer (some minutes, or the end of this track), or stop it with null. */
+export function setSleep(choice: MusicSleepChoice | null): void { sleepTimer.set(choice); }
 
 /** End the music: its place is saved, nothing stays loaded, and the queue stays on the server to resume. */
 export function stopMusic(): void {
   if (!music.current && !music.queue) return;
+  sleepTimer.set(null);
   if (music.current) {
     reportTrack(music.current, "STOPPED", music.positionMs);
     backend?.position(music.current.itemId, music.positionMs);
@@ -732,6 +755,30 @@ export function deviceState(): { workId: string; state: "PLAYING" | "PAUSED" | "
     queueItemId: current.itemId,
     volume: music.volume,
   };
+}
+
+// ---- Connect: sending the queue elsewhere -------------------------------------------
+
+/**
+ * Hand this queue to `device`, which plays it from where it is here; the TV
+ * then stops, its place saved. The TV has no remote's controls of its own to
+ * steer the device with, so it lets go rather than follow.
+ */
+export async function sendQueueTo(device: string): Promise<boolean> {
+  const info = music.queue;
+  const current = music.current;
+  if (!info?.id || !current) return false;
+  const positionMs = Math.round(music.positionMs);
+  try {
+    // The device starts from the queue's current item, so the server has to know it first.
+    await request(PLAY_QUEUE_POSITION, { id: info.id, item: current.itemId, position: positionMs });
+    await request(CAST_QUEUE_TO_DEVICE, { device, queue: info.id, position: positionMs });
+  } catch (cause) {
+    toast(cause instanceof Error ? cause.message : String(cause), "error");
+    return false;
+  }
+  stopMusic();
+  return true;
 }
 
 // ---- the server's copy of the place ----------------------------------------------------
@@ -795,7 +842,11 @@ function updateNowPlaying(): void {
   });
 }
 
+/** The spectrum of what plays here, for drawing behind the equalizer; null where it can't be measured cheaply. Each one wants a `releaseSpectrum()`. */
+export function spectrum(): AnalyserNode | null { return decks?.spectrum?.() ?? null; }
+export function releaseSpectrum(): void { decks?.releaseSpectrum?.(); }
+
 // The engine, for driving and measuring it headlessly from a dev build; builds leave it out.
 if (__DEV__ && typeof window !== "undefined") {
-  Object.assign(window, { __music: { music, decks: () => decks, playMusic, playWork, startRadio, loadQueue, seek, next, previous, pause, resume, playItem, setVolume, moveItem, removeItems, stopMusic } });
+  Object.assign(window, { __music: { music, decks: () => decks, playMusic, playWork, startRadio, loadQueue, seek, next, previous, pause, resume, playItem, setVolume, moveItem, removeItems, stopMusic, setSleep, sleep: () => sleepTimer.leftMs() } });
 }

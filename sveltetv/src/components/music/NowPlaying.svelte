@@ -26,11 +26,12 @@
   import Icon from "$components/Icon.svelte";
   import ScriptText from "$components/ScriptText.svelte";
   import TransportButton, { TRANSPORT_HEIGHT } from "$components/player/TransportButton.svelte";
-  import { color, duration, ease, GUTTER, radius, richMotion, SCREEN, type, weight } from "$theme";
+  import { color, duration, ease, radius, richMotion, SCREEN, type, weight } from "$theme";
   import LyricsPane from "./LyricsPane.svelte";
   import Crossfade from "./Crossfade.svelte";
   import QueuePane from "./QueuePane.svelte";
   import WaveformBar, { WAVE_HEIGHT } from "./WaveformBar.svelte";
+  import { nowPlayingLayout } from "./nowPlayingLayout";
 
   /**
    * Now playing, ten feet away (DESIGN.md Music): the art large over its
@@ -55,19 +56,6 @@
   let paneNode: import("svelte-tv-native").ElementNode | undefined;
   let seekBar: import("svelte-tv-native").ElementNode | undefined;
 
-  // Pane closed: the art and words side by side. Open: art and words to the left, the pane to the right.
-  const wide = $derived(!pane);
-  const ART = $derived(wide ? 640 : 440);
-  const ART_X = GUTTER + 96;
-  const ART_Y = $derived(wide ? 150 : 110);
-  const INFO_X = $derived(wide ? ART_X + 640 + 96 : ART_X);
-  const INFO_Y = $derived(wide ? 150 : ART_Y + 440 + 40);
-  const INFO_WIDTH = $derived(wide ? SCREEN.width - INFO_X - GUTTER - 40 : 820);
-  const PANE_X = ART_X + 820 + 96;
-  const PANE_WIDTH = SCREEN.width - PANE_X - GUTTER;
-  const BAR_Y = $derived(wide ? 600 : INFO_Y + 190);
-  const ROW_Y = $derived(wide ? 760 : INFO_Y + 360);
-
   const djLabel = $derived(GUEST_DJS.find((dj) => dj.value === music.queue?.dj)?.label);
 
   // Lyrics are asked for whatever the track says (DESIGN.md Music): the first ask
@@ -90,6 +78,23 @@
     return () => { stale = true; };
   });
   const hasLyrics = $derived(!!track?.musicTrack?.hasLyrics || !!lyrics?.lines.length);
+
+  // Pane closed: the art and words side by side. Open: art and words to the left, the pane to the right,
+  // the left as wide as the transport row, so the pane never covers its last buttons.
+  const wide = $derived(!pane);
+  const showsLyrics = $derived(hasLyrics || pane === "lyrics");
+  // The row below: play, and shuffle, previous, next, repeat, (lyrics,) queue, autoplay, DJ, heart, sleep, more.
+  const layout = $derived(nowPlayingLayout(!wide, { primary: 1, small: showsLyrics ? 12 : 11 }));
+  const ART = $derived(layout.art);
+  const ART_X = $derived(layout.artX);
+  const ART_Y = $derived(layout.artY);
+  const INFO_X = $derived(layout.infoX);
+  const INFO_Y = $derived(layout.infoY);
+  const INFO_WIDTH = $derived(layout.infoWidth);
+  const PANE_X = $derived(layout.paneX);
+  const PANE_WIDTH = $derived(layout.paneWidth);
+  const BAR_Y = $derived(layout.barY);
+  const ROW_Y = $derived(layout.rowY);
 
   // ---- idle: controls fade, then the screen drifts and dims ------------------------
   const CONTROLS_IDLE_MS = 8_000;
@@ -268,14 +273,14 @@
     transition={richMotion() ? fade : undefined} forwardFocus={0}
     onUp={() => { if (!seekBar) return false; seekBar.setFocus(); return true; }}
     onRight={() => { if (!pane || !paneNode) return false; paneNode.setFocus(); return true; }}>
-    <Row ref={(node) => { controls = node; }} x={6} width={INFO_WIDTH} height={TRANSPORT_HEIGHT} gap={wide ? 16 : 8} scroll="none" selected={2}>
+    <Row ref={(node) => { controls = node; }} x={6} width={INFO_WIDTH} height={TRANSPORT_HEIGHT} gap={layout.rowGap} scroll="none" selected={2}>
       <TransportButton id="music-shuffle" icon="shuffle" label="Shuffle" on={!!music.queue?.shuffle} onPress={() => setShuffle(!music.queue?.shuffle)} />
       <TransportButton id="music-previous" icon="skip-back" label="Previous" nudge={-1} onPress={previous} />
       <TransportButton id="music-play" icon={music.playing ? "pause" : "play"} label={music.playing ? "Pause" : "Play"} primary
         busy={music.waiting && !music.playing} onPress={toggle} />
       <TransportButton id="music-next" icon="skip-forward" label="Next" nudge={1} onPress={next} />
       <TransportButton id="music-repeat" icon={repeatIcon} label={repeatLabel} on={music.queue?.repeat !== "OFF"} onPress={cycleRepeat} />
-      {#if hasLyrics || pane === "lyrics"}
+      {#if showsLyrics}
         <TransportButton id="music-lyrics" icon="microphone-stage" label="Lyrics" open={pane === "lyrics"} on={pane === "lyrics"}
           onPress={() => { pane = pane === "lyrics" ? null : "lyrics"; }} />
       {/if}

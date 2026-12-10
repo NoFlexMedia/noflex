@@ -1,10 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script module>
-  /** The play button's circle; the rest are smaller and centred on the same line. */
-  export const TRANSPORT_HEIGHT = 84;
-  const SMALL = 72;
-  /** A transport button's width in the row. */
-  export const transportWidth = (/** @type {boolean} */ primary) => primary ? TRANSPORT_HEIGHT : SMALL;
+  export { TRANSPORT_HEIGHT, transportWidth } from "./transport";
 </script>
 
 <script>
@@ -13,6 +9,7 @@
   import Icon from "$components/Icon.svelte";
   import Spinner from "$components/Spinner.svelte";
   import { color, duration, ease, motion, richMotion, type, weight } from "$theme";
+  import { TRANSPORT_HEIGHT, transportWidth } from "./transport";
 
   /**
    * `open`: its menu is showing, and holds the button lit while focus is in it.

@@ -3,7 +3,8 @@
 // The queue: what played above a quiet divider, the track playing, then
 // what's next: the listener's own additions under "Playing next", the rest
 // under "From …". Rows drag to reorder and swipe away; Clear empties a
-// section.
+// section, the source's to its end past what's loaded. Save as playlist
+// keeps the whole queue.
 
 import 'dart:async';
 
@@ -14,11 +15,15 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../../di.dart';
 import '../../../graphql/__generated__/schema.schema.gql.dart';
 import '../../../theme.dart';
+import '../../../services/nav_service.dart';
+import '../../../services/toast_service.dart';
 import '../../../utils/format.dart';
+import '../../../widgets/nf_button.dart';
 import '../../../widgets/nf_chip.dart';
 import '../music_models.dart';
 import '../music_service.dart';
 import 'music_menu.dart';
+import 'music_playlists.dart';
 import 'music_widgets.dart';
 
 /// Where an item moved from [from] to [to] of [section] goes: after the item
@@ -47,6 +52,13 @@ class QueueView extends StatelessWidget {
       final rest = sections.fromSource;
       return CustomScrollView(
         slivers: [
+          if (queue.length > 0)
+            const SliverToBoxAdapter(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: _SaveQueue(),
+              ),
+            ),
           if (sections.played.isNotEmpty) ...[
             SliverList.builder(
               itemCount: sections.played.length,
@@ -76,9 +88,8 @@ class QueueView extends StatelessWidget {
             SliverToBoxAdapter(
               child: _Heading(
                 'From ${queue.title}',
-                onClear: () => unawaited(
-                  music.removeAll([for (final e in rest) e.itemId]),
-                ),
+                onClear: () =>
+                    unawaited(getIt<ToastService>().attempt(music.clearSource)),
               ),
             ),
             _Section(
@@ -309,4 +320,47 @@ class _Row extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Keeps the whole queue, in order, as a new playlist named after its
+/// source unless the listener names it otherwise.
+class _SaveQueue extends StatelessWidget {
+  const _SaveQueue();
+
+  Future<void> _save() async {
+    final music = getIt<MusicService>();
+    final title = await promptText(
+      title: 'Save as playlist',
+      label: 'Name',
+      hint: 'Everything in the queue, in this order',
+      action: 'Save',
+      initial: music.queue.peek()?.title ?? '',
+    );
+    if (title == null) return;
+    final id = await getIt<ToastService>().attempt(
+      () => music.saveQueueAsPlaylist(title),
+    );
+    if (id == null) return;
+    getIt<ToastService>().show(
+      'Saved as “$title”',
+      kind: ToastKind.success,
+      actionLabel: 'View',
+      action: () {
+        rootNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+        unawaited(getIt<NavService>().push<void>(MusicPlaylistPage(id: id)));
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 4, right: 4),
+    child: NfButton(
+      label: 'Save as playlist',
+      size: NfButtonSize.small,
+      style: NfButtonStyle.ghost,
+      icon: const Icon(PhosphorIconsRegular.floppyDisk, size: 15),
+      onPressed: () => unawaited(_save()),
+    ),
+  );
 }

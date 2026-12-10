@@ -18,6 +18,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/create_play_queue.req.gql.dart';
+import '../../graphql/queries/__generated__/create_playlist.req.gql.dart';
 import '../../graphql/queries/__generated__/music_transition.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue_add.req.gql.dart';
@@ -31,6 +32,7 @@ import '../../graphql/queries/__generated__/play_queue_set_repeat.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue_set_shuffle.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/report_progress.req.gql.dart';
+import '../../graphql/queries/__generated__/set_playlist_items.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/play_queue_entry_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/play_queue_fields.data.gql.dart';
 import '../../graphql/query.dart';
@@ -1123,6 +1125,82 @@ class MusicService implements MediaSessionSource {
   }
 
   /// Brings a guest DJ in to slip picks between tracks, or sends them off.
+  /// Drops what's left of the source after the current track, keeping what
+  /// the listener put on next. Past what's loaded only clearing reaches the
+  /// end, so a long queue is cleared and what was next put back.
+  Future<void> clearSource() async {
+    final state = queue.peek();
+    if (state == null) return;
+    final sections = queueSections(
+      state.withCurrent(currentItemId.peek() ?? -1),
+    );
+    final next = sections.playingNext;
+    final rest = sections.fromSource;
+    if (next.isEmpty) return clearUpcoming();
+    if (state.local || state.length <= state.items.length) {
+      return removeAll([for (final entry in rest) entry.itemId]);
+    }
+    await clearUpcoming();
+    final works = [for (final entry in next) ?entry.track?.id];
+    if (works.isNotEmpty) await add(worksSource(works), next: true);
+  }
+
+  /// Keeps the whole queue, in order, as a new playlist named [title], and
+  /// returns its id. A playlist holds a track once; a queue may play one
+  /// twice.
+  Future<String> saveQueueAsPlaylist(String title) async {
+    final state = queue.peek();
+    if (state == null) throw const ApiError('Nothing is playing.');
+    final tracks = <String>{
+      for (final entry in await _allItems(state)) ?entry.track?.id,
+    };
+    if (tracks.isEmpty) throw const ApiError('The queue is empty.');
+    final made = await _graphql.run(
+      GCreatePlaylistReq((b) => b.vars.title = title),
+    );
+    final id = made.createPlaylist.id;
+    await _graphql.run(
+      GSetPlaylistItemsReq(
+        (b) => b.vars
+          ..id = id
+          ..items = ListBuilder([
+            for (final track in tracks)
+              GPlayTargetInput(
+                (t) => t
+                  ..kind = GPlayTargetKind.WORK
+                  ..id = track,
+              ),
+          ]),
+      ),
+    );
+    return id;
+  }
+
+  /// Every item of [state], read past what's loaded when it's longer.
+  Future<List<QueueEntry>> _allItems(PlayQueueState state) async {
+    if (state.local || state.length <= state.items.length) return state.items;
+    const page = 200;
+    final all = <QueueEntry>[];
+    for (var offset = 0; offset < state.length; offset += page) {
+      final data = await _graphql.run(
+        GPlayQueueReq(
+          (b) => b
+            // Never the request the live queue holds, which Ferry would
+            // take as the same one.
+            ..fetchPolicy = FetchPolicy.NoCache
+            ..vars.id = state.id
+            ..vars.offset = offset
+            ..vars.first = page,
+        ),
+      );
+      final items = data.playQueue?.items;
+      if (items == null) break;
+      all.addAll(queueStateOf(data.playQueue!, items).items);
+      if (items.length < page) break;
+    }
+    return all;
+  }
+
   Future<void> setDj(GGuestDj? dj) async {
     final state = queue.peek();
     if (state == null || state.local) return;

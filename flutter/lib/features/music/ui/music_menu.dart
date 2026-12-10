@@ -13,6 +13,7 @@ import '../../../services/watch_state.dart';
 import '../../../widgets/nf_overlays.dart';
 import '../offline/music_offline.dart';
 import 'mix_builder.dart';
+import 'music_discovery.dart';
 import 'music_playlists.dart';
 import '../music_models.dart';
 import '../music_service.dart';
@@ -25,6 +26,7 @@ enum _Act {
   queue,
   radio,
   mix,
+  adventure,
   album,
   artist,
   download,
@@ -87,6 +89,12 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
           'Add to mix',
           leading: icon(PhosphorIconsRegular.circlesThreePlus),
         ),
+      if (online && isTrack)
+        NfOption(
+          _Act.adventure,
+          'Sonic Adventure from here',
+          leading: icon(PhosphorIconsRegular.path),
+        ),
       if (isTrack && work.parentId != null)
         NfOption(
           _Act.album,
@@ -111,12 +119,11 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
           isArtist ? 'Download discography' : 'Download',
           leading: icon(PhosphorIconsRegular.downloadSimple),
         ),
-      if (!isArtist)
-        NfOption(
-          _Act.rate,
-          watch.rating == null ? 'Rate' : 'Rated ${stars(watch.rating!)}',
-          leading: icon(PhosphorIconsRegular.star),
-        ),
+      NfOption(
+        _Act.rate,
+        watch.rating == null ? 'Rate' : 'Rated ${stars(watch.rating!)}',
+        leading: icon(PhosphorIconsRegular.star),
+      ),
       NfOption(
         _Act.favorite,
         watch.favorite ? 'Remove from favorites' : 'Add to favorites',
@@ -148,6 +155,8 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
       await music.startRadio(work);
     case _Act.mix:
       addToMix(work);
+    case _Act.adventure:
+      await openSonicAdventure(from: track ?? MusicTrack(work: work));
     case _Act.download:
       await offline.keepWork(work, track: track);
     case _Act.undownload:
@@ -184,7 +193,12 @@ Future<void> rateWork(WorkSummary work) async {
     ],
   );
   if (choice == null) return;
-  final rating = choice == 0 ? null : choice * 2.0;
+  await setStars(work, choice);
+}
+
+/// Rates [work] [count] stars out of five, or clears its rating with 0.
+Future<void> setStars(WorkSummary work, int count) async {
+  final rating = count == 0 ? null : count * 2.0;
   final service = getIt<WatchStateService>();
   service.set(work.id, service.of(work).copyWith(rating: () => rating));
   await getIt<MusicOffline>().rate(work, rating);

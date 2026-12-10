@@ -37,6 +37,10 @@ query PlaylistMenu {
   playlists(first: 100) @list(name: "PlaylistMenu") {
     edges { node { id title } }
   }
+  # Those shared to edit take additions too.
+  sharedPlaylists(first: 100) {
+    edges { node { id title access owner { id name } } }
+  }
 }
 
 query CollectionMenu($library: ID!) {

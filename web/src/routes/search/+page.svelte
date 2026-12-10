@@ -16,7 +16,7 @@
   import { tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { ToggleGroup } from "bits-ui";
-  import { CachePolicy, DiscoverSearchStore, DiscoverStore, SearchStore } from "$houdini";
+  import { CachePolicy, DiscoverSearchStore, DiscoverStore, SearchPlaylistsStore, SearchStore } from "$houdini";
   import { inview } from "$lib/actions/index.js";
   import { mergeSearchHits } from "$lib/merge.js";
   import { connectedServers, serverRequest, servers, tagged } from "$lib/servers.svelte.js";
@@ -30,6 +30,7 @@
   import State from "$components/State.svelte";
   import WorkCard from "$components/WorkCard.svelte";
   import FaceCover from "$components/photos/FaceCover.svelte";
+  import PlaylistCard from "$components/music/browse/PlaylistCard.svelte";
   import DiscoverCard from "$components/discover/DiscoverCard.svelte";
   import Badge from "$components/ui/Badge.svelte";
   import Chip from "$components/ui/Chip.svelte";
@@ -191,6 +192,23 @@
     await goto(photosHref);
     pushState("", { photo: hit.asset.workId });
   }
+
+  // The viewer's playlists and those shared with them, in a group of their own.
+  let playlistsWanted = $derived(!servers.active && !library && year == null && !kinds.length && app.categories.some((row) => row.category === "MUSIC"));
+  let playlistHits = $state.raw({ query: "", list: [] });
+  $effect(() => {
+    const next = query;
+    if (!playlistsWanted || next.length < 2) return;
+    let stale = false;
+    const timer = setTimeout(() => {
+      request(new SearchPlaylistsStore(), { text: next }).then(
+        (data) => { if (!stale) playlistHits = { query: next, list: data.searchPlaylists }; },
+        () => { if (!stale) playlistHits = { query: next, list: [] }; },
+      );
+    }, 220);
+    return () => { stale = true; clearTimeout(timer); };
+  });
+  let playlistsShown = $derived(playlistsWanted && query.length >= 2 && playlistHits.query === query && playlistHits.list.length > 0);
 
   const phone = new MediaQuery("max-width: 759px");
   let filterOpen = $state(false);
@@ -426,6 +444,13 @@
       </section>
     {/if}
 
+    {#if playlistsShown}
+      <section class="playlists fade-up" aria-labelledby="playlists-heading">
+        <header><h2 id="playlists-heading">Playlists</h2></header>
+        <div class="playlist-row">{#each playlistHits.list as playlist (playlist.id)}<PlaylistCard {playlist} />{/each}</div>
+      </section>
+    {/if}
+
     {#if query.length < 2}
       <section class="prompt fade-up">
         <span class="glyph"><MagnifyingGlass size={26} /></span>
@@ -441,7 +466,7 @@
       {#if !sources.length}
         <State icon={FunnelSimple} title="This library isn’t available" message="Choose another library in Filters, or search all libraries." />
       {:else}
-        <State icon={MagnifyingGlass} title={photosShown ? "No titles match" : "No matches in your library"} message={filterCount ? "Try different words or loosen your filters." : "Try fewer words or describe what you remember."} />
+        <State icon={MagnifyingGlass} title={photosShown || playlistsShown ? "No titles match" : "No matches in your library"} message={filterCount ? "Try different words or loosen your filters." : "Try fewer words or describe what you remember."} />
       {/if}
     {/if}
     {#if results.length}
@@ -469,6 +494,9 @@
   .outside-head h1:focus { outline: none; }
   .outside-head p { overflow-wrap: anywhere; }
   .photos { margin-bottom: 36px; }
+  .playlists { margin-bottom: 36px; }
+  .playlists h2 { font-size: 1.1rem; margin-bottom: 12px; }
+  .playlist-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(120px, 13vw, 160px), 1fr)); gap: 16px 12px; }
   .photos header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
   .photos h2 { font-size: 1.1rem; }
   .all { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: 0.88rem; font-weight: 600; }

@@ -19,6 +19,9 @@
   let playlists = $derived($store.data?.playlists.edges.map((edge) => edge.node) ?? []);
   let smart = $derived(playlists.filter((playlist) => playlist.smart));
   let chosen = $derived(playlists.filter((playlist) => !playlist.smart));
+  // Others' playlists shared with the viewer, after their own, each card saying whose.
+  let sharedStore = $derived(route.shared);
+  let shared = $derived($sharedStore.data?.sharedPlaylists.edges.map((edge) => edge.node) ?? []);
 
   let smartOpen = $state(false);
   let newOpen = $state(false);
@@ -45,15 +48,16 @@
   <div class="music-grid stagger">{#each list as playlist, index (playlist.id)}<div style:--i={index % 24}><PlaylistCard {playlist} /></div>{/each}</div>
 {/snippet}
 
-{#if failure($store) && !playlists.length}
+{#if failure($store) && !playlists.length && !shared.length}
   <State kind="error" title="Playlists didn’t load" message={failure($store)} action={() => refetch(store)} />
 {:else if $store.fetching && !$store.data}
   <div class="music-grid" aria-busy="true"><SquareSkeleton count={8} /></div>
-{:else if !playlists.length}
+{:else if !playlists.length && !shared.length}
   <State icon={Playlist} title="No playlists yet" message="Make a smart playlist from rules, like everything ambient you’ve played lately, or a playlist you fill from any track’s menu." />
 {:else}
   {#if smart.length}<section><h2>Smart playlists</h2>{@render grid(smart)}</section>{/if}
   {#if chosen.length}<section><h2>Playlists</h2>{@render grid(chosen)}</section>{/if}
+  {#if shared.length}<section><h2>Shared with you</h2>{@render grid(shared)}</section>{/if}
 {/if}
 
 <SmartPlaylistEditor bind:open={smartOpen} />

@@ -37,6 +37,7 @@
   import MicrophoneStage from "phosphor-svelte/lib/MicrophoneStage";
   import { addToQueue, goToAlbum, goToArtist, playNext, radioFrom, setHidden, shuffle } from "$lib/music/actions.js";
   import { addToMix, mix } from "$lib/music/mix.svelte.js";
+  import { whose } from "$lib/music/playlists.js";
   import { isMusic } from "$lib/music/player.svelte.js";
   import { canKeep, keptLine, keptState, removeKept } from "$lib/music/offline/actions.svelte.js";
   import { offline } from "$lib/music/offline/offline.svelte.js";
@@ -216,11 +217,15 @@
       return list;
     }
     if (page === "playlists") {
-      const items = $playlists.data?.playlists.edges.map((edge) => edge.node) ?? [];
+      // The viewer's own, then those shared with them to edit, saying whose.
+      const items = [
+        ...($playlists.data?.playlists.edges.map((edge) => edge.node) ?? []),
+        ...($playlists.data?.sharedPlaylists.edges.map((edge) => edge.node).filter((playlist) => playlist.access === "EDIT") ?? []),
+      ];
       return [
         { back: true, label: "Add to playlist" },
         { sep: true },
-        ...(items.length ? items.map((playlist) => ({ label: playlist.title, run: () => addToPlaylist(work.id, playlist) })) : [{ note: $playlists.fetching ? "Loading…" : "No playlists yet" }]),
+        ...(items.length ? items.map((playlist) => ({ label: playlist.title, detail: playlist.owner && playlist.access === "EDIT" ? whose(playlist) : null, run: () => addToPlaylist(work.id, playlist) })) : [{ note: $playlists.fetching ? "Loading…" : "No playlists yet" }]),
         { sep: true },
         { icon: Plus, label: "New playlist…", run: () => newListFor("playlist") },
       ];

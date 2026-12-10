@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The genres, moods, styles and decades albums carry, with how many albums
+# each, for Browse.
+query MusicBrowseChoices {
+  workFacets(category: MUSIC, kinds: [ALBUM]) { facet values { value label workCount } }
+}

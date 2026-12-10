@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Music, the destination: Home (resume, recently played and added), Artists,
-// Albums, Tracks and Playlists, each a tab of one page.
+// Albums, Tracks, Browse and Playlists, each a tab of one page. Artists,
+// Albums and Tracks order and filter alike; Albums also by release type.
 
 import 'dart:async';
 
+import 'package:built_collection/built_collection.dart';
 import 'package:ferry/ferry.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
@@ -31,6 +33,7 @@ import '../../browse/work_browser.dart';
 import '../music_models.dart';
 import '../music_service.dart';
 import '../offline/music_offline.dart';
+import 'music_browse.dart';
 import 'music_discovery.dart';
 import 'music_playlists.dart';
 import 'offline_music.dart';
@@ -38,15 +41,62 @@ import 'music_widgets.dart';
 import 'music_motion.dart';
 import 'track_row.dart';
 
-enum MusicTab { home, artists, albums, tracks, playlists }
+enum MusicTab { home, artists, albums, tracks, browse, playlists }
 
 const _tabLabels = {
   MusicTab.home: 'Home',
   MusicTab.artists: 'Artists',
   MusicTab.albums: 'Albums',
   MusicTab.tracks: 'Tracks',
+  MusicTab.browse: 'Browse',
   MusicTab.playlists: 'Playlists',
 };
+
+/// The Albums tab's release types, as `ALBUM_TYPE` slugs; empty for all.
+const _releaseTypes = [
+  (label: 'All types', types: <String>[]),
+  (label: 'Albums', types: ['album']),
+  (label: 'EPs and singles', types: ['ep', 'single']),
+  (label: 'Live', types: ['live']),
+  (label: 'Compilations', types: ['compilation']),
+];
+
+/// What the Artists, Albums and Tracks tabs show: all, or only what the
+/// listener has hearted, or only what they've never played.
+enum _Only { all, favorites, unplayed }
+
+const _onlyLabels = {
+  _Only.all: 'All',
+  _Only.favorites: 'Favorites',
+  _Only.unplayed: 'Not played yet',
+};
+
+/// The `works` rules for a tab's filters; null for none.
+GWorkRuleGroupInput? _rulesFor(_Only only, {List<String> types = const []}) {
+  final rules = [
+    if (types.isNotEmpty)
+      GWorkRuleInput(
+        (r) => r
+          ..facet = GWorkFacet.ALBUM_TYPE
+          ..Gvalues = ListBuilder(types),
+      ),
+    if (only == _Only.favorites)
+      GWorkRuleInput(
+        (r) => r
+          ..facet = GWorkFacet.FAVORITE
+          ..Gvalues = ListBuilder(['yes']),
+      ),
+    if (only == _Only.unplayed)
+      GWorkRuleInput(
+        (r) => r
+          ..facet = GWorkFacet.WATCH_STATE
+          ..Gvalues = ListBuilder(['unwatched']),
+      ),
+  ];
+  return rules.isEmpty
+      ? null
+      : GWorkRuleGroupInput((b) => b..rules = ListBuilder(rules));
+}
 
 const _sorts = {
   GSortOrder.TITLE_ASC: 'Title',
@@ -68,6 +118,8 @@ class MusicScreen extends StatefulWidget {
 
 class _MusicScreenState extends State<MusicScreen> {
   final _sort = signal(GSortOrder.TITLE_ASC);
+  final _only = signal(_Only.all);
+  final _releaseType = signal(0);
 
   /// Showing only what's downloaded.
   final _downloaded = signal(false);
@@ -81,7 +133,8 @@ class _MusicScreenState extends State<MusicScreen> {
         (b) => b
           ..fetchPolicy = FetchPolicy.NetworkOnly
           ..vars.after = after
-          ..vars.sort = _sort.peek(),
+          ..vars.sort = _sort.peek()
+          ..vars.rules = _rulesFor(_only.peek())?.toBuilder(),
       ),
     );
     final info = data.works.pageInfo;
@@ -96,7 +149,11 @@ class _MusicScreenState extends State<MusicScreen> {
         (b) => b
           ..fetchPolicy = FetchPolicy.NetworkOnly
           ..vars.after = after
-          ..vars.sort = _sort.peek(),
+          ..vars.sort = _sort.peek()
+          ..vars.rules = _rulesFor(
+            _only.peek(),
+            types: _releaseTypes[_releaseType.peek()].types,
+          )?.toBuilder(),
       ),
     );
     final info = data.works.pageInfo;
@@ -111,7 +168,8 @@ class _MusicScreenState extends State<MusicScreen> {
         (b) => b
           ..fetchPolicy = FetchPolicy.NetworkOnly
           ..vars.after = after
-          ..vars.sort = _sort.peek(),
+          ..vars.sort = _sort.peek()
+          ..vars.rules = _rulesFor(_only.peek())?.toBuilder(),
       ),
     );
     final info = data.works.pageInfo;
@@ -127,6 +185,7 @@ class _MusicScreenState extends State<MusicScreen> {
     MusicTab.artists => _artists,
     MusicTab.albums => _albums,
     MusicTab.tracks => _tracks,
+    MusicTab.browse => null,
     MusicTab.playlists => _playlists,
   };
 
@@ -160,11 +219,46 @@ class _MusicScreenState extends State<MusicScreen> {
     );
     if (choice == null || choice == _sort.value) return;
     _sort.value = choice;
-    for (final pager in [_artists, _albums, _tracks]) {
-      if (pager.items.peek().isNotEmpty) unawaited(pager.refresh());
+    _reload([_artists, _albums, _tracks]);
+  }
+
+  /// Reads [pagers] again under the order and filters now: the one showing
+  /// at once, the rest only if they've been read.
+  void _reload(List<Pager<Object>> pagers) {
+    final showing = _pagerOf(_lastTab.peek());
+    for (final pager in pagers) {
+      if (identical(pager, showing) || pager.items.peek().isNotEmpty) {
+        unawaited(pager.refresh());
+      }
     }
-    final pager = _pagerOf(_lastTab.peek());
-    if (pager != null) unawaited(pager.refresh());
+  }
+
+  Future<void> _chooseOnly() async {
+    final choice = await pickOption(
+      title: 'Show',
+      selected: _only.value,
+      options: [
+        for (final entry in _onlyLabels.entries)
+          NfOption(entry.key, entry.value),
+      ],
+    );
+    if (choice == null || choice == _only.value) return;
+    _only.value = choice;
+    _reload([_artists, _albums, _tracks]);
+  }
+
+  Future<void> _chooseReleaseType() async {
+    final choice = await pickOption(
+      title: 'Release type',
+      selected: _releaseType.value,
+      options: [
+        for (final (index, type) in _releaseTypes.indexed)
+          NfOption(index, type.label),
+      ],
+    );
+    if (choice == null || choice == _releaseType.value) return;
+    _releaseType.value = choice;
+    _reload([_albums]);
   }
 
   Future<void> _refresh() async {
@@ -221,15 +315,22 @@ class _MusicScreenState extends State<MusicScreen> {
                     context,
                     _artists,
                     (artist) => ArtistCard(artist: artist),
-                    'No artists yet.',
+                    _only.value != _Only.all
+                        ? 'No artists like that.'
+                        : 'No artists yet.',
                   ),
                   MusicTab.albums => _gridSlivers(
                     context,
                     _albums,
                     (album) => AlbumCard(album: album),
-                    'No albums yet.',
+                    _only.value != _Only.all || _releaseType.value != 0
+                        ? 'No albums like that.'
+                        : 'No albums yet.',
                   ),
                   MusicTab.tracks => _trackSlivers(context),
+                  MusicTab.browse => const [
+                    SliverToBoxAdapter(child: MusicBrowseView()),
+                  ],
                   MusicTab.playlists => [
                     SliverToBoxAdapter(
                       child: PlaylistActions(
@@ -296,6 +397,24 @@ class _MusicScreenState extends State<MusicScreen> {
               onTap: _chooseSort,
               size: NfChipSize.regular,
             ),
+            const SizedBox(width: 8),
+            NfChip(
+              _onlyLabels[_only.value]!,
+              icon: PhosphorIconsRegular.funnelSimple,
+              selected: _only.value != _Only.all,
+              onTap: _chooseOnly,
+              size: NfChipSize.regular,
+            ),
+            if (tab == MusicTab.albums) ...[
+              const SizedBox(width: 8),
+              NfChip(
+                _releaseTypes[_releaseType.value].label,
+                icon: PhosphorIconsRegular.vinylRecord,
+                selected: _releaseType.value != 0,
+                onTap: _chooseReleaseType,
+                size: NfChipSize.regular,
+              ),
+            ],
           ],
         ],
       ),
@@ -352,7 +471,7 @@ class _MusicScreenState extends State<MusicScreen> {
         context,
         _tracks,
         (_) => const SizedBox(),
-        'No tracks yet.',
+        _only.value != _Only.all ? 'No tracks like that.' : 'No tracks yet.',
       );
     }
     final gutter = context.gutter;

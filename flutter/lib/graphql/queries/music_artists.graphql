@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #import 'fragments/work_card.graphql'
 # Album artists only: performers credited only on others' tracks stay out.
-query MusicArtists($after: String, $sort: SortOrder = TITLE_ASC) {
-  works(category: MUSIC, filter: { kinds: [ARTIST], hasChildren: true }, sort: $sort, first: 60, after: $after) {
+query MusicArtists($after: String, $sort: SortOrder = TITLE_ASC, $rules: WorkRuleGroupInput) {
+  works(category: MUSIC, filter: { kinds: [ARTIST], hasChildren: true, rules: $rules }, sort: $sort, first: 60, after: $after) {
     nodes { ...WorkCard }
     pageInfo { hasNextPage endCursor }
   }

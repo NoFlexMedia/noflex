@@ -94,20 +94,22 @@ function videoSupport(codec: VideoCodec, facts: AndroidFacts): VideoCodecSupport
   };
 }
 
-function audioSupport(facts: AndroidFacts): AudioCodecSupport[] {
+function audioSupport(facts: AndroidFacts, shapingDialogue: boolean): AudioCodecSupport[] {
   const codecs = new Map<AudioCodec, number>();
   for (const decoder of facts.audio) codecs.set(decoder.codec, Math.max(codecs.get(decoder.codec) ?? 0, decoder.maxChannels));
   // Passed through, the TV or receiver decodes it: as many channels as the output carries,
-  // and E-AC-3's Atmos objects ride along.
-  for (const codec of facts.passthrough.codecs) codecs.set(codec, Math.max(codecs.get(codec) ?? 0, facts.passthrough.maxChannels, 2));
+  // and E-AC-3's Atmos objects ride along. Sound shaped for dialogue boost is decoded here,
+  // so what only passes through is the server's to convert.
+  for (const codec of shapingDialogue ? [] : facts.passthrough.codecs) codecs.set(codec, Math.max(codecs.get(codec) ?? 0, facts.passthrough.maxChannels, 2));
   return [...codecs].map(([codec, maxChannels]) => ({ codec, maxChannels: Math.max(2, maxChannels) }));
 }
 
-export function androidCapabilities(facts: AndroidFacts): ClientCapabilities {
+/** `shapingDialogue`: while the player shapes the sound for dialogue boost, which nothing passed through can be. */
+export function androidCapabilities(facts: AndroidFacts, shapingDialogue = false): ClientCapabilities {
   const videoCodecs = (["H264", "H265", "AV1", "VP9", "VP8"] as VideoCodec[])
     .map((codec) => videoSupport(codec, facts))
     .filter((support): support is VideoCodecSupport => !!support);
-  const audioCodecs = audioSupport(facts);
+  const audioCodecs = audioSupport(facts, shapingDialogue);
   const video = (allowed: VideoCodec[]) => videoCodecs.map((support) => support.codec).filter((codec) => allowed.includes(codec));
   const audio = (allowed: AudioCodec[]) => audioCodecs.map((support) => support.codec).filter((codec) => allowed.includes(codec));
   const has = (codec: AudioCodec) => audioCodecs.some((support) => support.codec === codec);
@@ -134,14 +136,14 @@ export function androidCapabilities(facts: AndroidFacts): ClientCapabilities {
   };
 }
 
-let cached: Promise<ClientCapabilities> | null = null;
+let cached: Promise<AndroidFacts> | null = null;
 
-/** This box's capabilities, asked of the host once. */
-export function nativeCapabilities(): Promise<ClientCapabilities> {
+/** This box's capabilities, its facts asked of the host once. */
+export function nativeCapabilities(shapingDialogue = false): Promise<ClientCapabilities> {
   cached ??= Promise.resolve().then(() => {
     const facts = (globalThis as any).NoFlexHost.capabilities();
     if (!facts) throw new Error("The TV couldn’t list its decoders.");
-    return androidCapabilities(JSON.parse(facts) as AndroidFacts);
+    return JSON.parse(facts) as AndroidFacts;
   }).catch((cause) => { cached = null; throw cause; });
-  return cached;
+  return cached.then((facts) => androidCapabilities(facts, shapingDialogue));
 }

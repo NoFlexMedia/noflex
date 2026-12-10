@@ -31,8 +31,11 @@ export interface Host {
   clientName: string;
   deviceName(): string;
   storage: HostStorage;
-  capabilities(): Promise<ClientCapabilities>;
+  /** What this TV plays; `shapingDialogue`, while its player shapes the sound for dialogue boost. */
+  capabilities(shapingDialogue?: boolean): Promise<ClientCapabilities>;
   createPlayer(): Promise<VideoPlayer>;
+  /** The player shapes the sound for dialogue boost itself; elsewhere the server filters the stream. */
+  shapesDialogue: boolean;
   /** Leave the app. Hosts where the system does that on an unhandled Back have none. */
   exit?(): void;
   /** Hold off the screensaver during playback, where the system won't do it for a <video> or layer. */
@@ -119,11 +122,14 @@ export const host: Host = {
   deviceName: targetDeviceName,
   storage: webStorage,
   capabilities: exoPlayer
-    ? () => import("$lib/player/android.js").then(({ nativeCapabilities }) => nativeCapabilities())
+    ? (shapingDialogue) => import("$lib/player/android.js").then(({ nativeCapabilities }) => nativeCapabilities(shapingDialogue))
     : () => import("$lib/player/capabilities.js").then(({ clientCapabilities }) => clientCapabilities()),
   createPlayer: exoPlayer
     ? () => import("$lib/player/exoplayer.js").then(({ ExoVideoPlayer }) => new ExoVideoPlayer())
     : () => import("$lib/player/html.js").then(({ HtmlVideoPlayer }) => new HtmlVideoPlayer()),
+  // A TV browser's hardware video pipeline bypasses Web Audio, so only ExoPlayer can.
+  // An APK from before it could has the server do it.
+  shapesDialogue: exoPlayer && !!declaredGlobal("NoFlexHost")?.playerSetDialogueBoost,
   exit: exitTarget(),
   keepAwake: __TARGET__ === "android" ? (on) => declaredGlobal("NoFlexHost")?.keepAwake(on) : undefined,
   awaitSetUp: __TARGET__ === "android" ? awaitSetUpAndroid : undefined,

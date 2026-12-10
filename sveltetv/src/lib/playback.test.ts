@@ -47,6 +47,7 @@ const movieStream = (id: string): StartPlayback$unmasked["startPlaybackSession"]
 const data = (body: unknown) => new Response(JSON.stringify({ data: body }), { headers: { "Content-Type": "application/json" } });
 
 let heard: string[];
+let sent: Record<string, Record<string, unknown>>;
 let answers: Record<string, (authorization: string) => Response | Promise<Response>>;
 
 function hold(operation: string) {
@@ -64,16 +65,19 @@ beforeEach(() => {
     storage: { get: (key) => stored.get(key) ?? null, set: (key, value) => { stored.set(key, value); }, remove: (key) => { stored.delete(key); } },
     deviceName: () => "TV",
     capabilities: async () => ({ directPlay: [], hls: [], videoCodecs: [], audioCodecs: [], subtitleCodecs: [], maxHeight: null, maxBitrateBps: null }),
+    shapesDialogue: false,
   });
   restore();
   useServer("http://tv.test:28793");
   adoptSession(credentials("kit"), kit);
   adoptSession(credentials("vera"), vera);
   app.phase = "app";
+  app.playbackPrefs = DEFAULT_PLAYBACK_PREFERENCES;
   closePlayer();
   resetCache();
   vi.mocked(toast).mockClear();
   heard = [];
+  sent = {};
   answers = {
     WorkDetail: () => data(detail),
     MediaFiles: () => data(media),
@@ -88,8 +92,9 @@ beforeEach(() => {
     RegisterDevice: () => data({ registerDevice: { __typename: "Device", id: "tv" } }),
   };
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-    const { operationName } = JSON.parse(init.body as string);
+    const { operationName, variables } = JSON.parse(init.body as string);
     heard.push(operationName);
+    sent[operationName] = variables;
     return answers[operationName]!((init.headers as Record<string, string>).Authorization ?? "");
   });
 });
@@ -180,3 +185,19 @@ describe("playback ownership", () => {
   });
 });
 
+describe("dialogue boost", () => {
+  it("has the server filter the sound only where the player can't shape it", async () => {
+    app.playbackPrefs = { ...DEFAULT_PLAYBACK_PREFERENCES, dialogueBoost: true };
+    expect(await playWork(work)).toBe(true);
+    expect(sent.StartPlayback?.dialogueBoost).toBe(true);
+    expect(player.current?.dialogueBoost).toBe(true);
+
+    // ExoPlayer shapes it, so nothing may be passed through undecoded.
+    const asked: (boolean | undefined)[] = [];
+    configureHost({ shapesDialogue: true, capabilities: async (shaping) => { asked.push(shaping); return { directPlay: [], hls: [], videoCodecs: [], audioCodecs: [], subtitleCodecs: [], maxHeight: null, maxBitrateBps: null }; } });
+    expect(await restartSession(null, 100)).toBe(true);
+    expect(sent.StartPlayback?.dialogueBoost).toBe(false);
+    expect(asked).toEqual([true]);
+    expect(player.current?.dialogueBoost).toBe(true);
+  });
+});

@@ -98,7 +98,7 @@ async function load(next: Part, offsetMs: number, viaSession = false): Promise<v
   let base = next.offsetMs;
   if (viaSession || !url) {
     const capabilities = await host.capabilities();
-    const data = await request(START_PLAYBACK, { media: next.id, capabilities, start: Math.round(offsetMs), adaptive: false }, { isCurrent: isViewer });
+    const data = await request(START_PLAYBACK, { media: next.id, capabilities, start: Math.round(offsetMs), adaptive: false, dialogueBoost: false }, { isCurrent: isViewer });
     if (asked !== generation) { void request(STOP_PLAYBACK, { session: data.startPlaybackSession.sessionId }).catch(() => {}); return; }
     session = data.startPlaybackSession.sessionId;
     url = playbackUrl(data.startPlaybackSession.url);

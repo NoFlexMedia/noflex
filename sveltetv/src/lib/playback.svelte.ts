@@ -35,6 +35,11 @@ export interface Playback extends PlaybackSession {
   quality?: QualityChoice;
   /** Auto moved this title off the original because it struggled. */
   leftOriginal?: boolean;
+  /**
+   * Dialogue boost was on when this session opened: the server filters its sound,
+   * or the host's player shapes it (`Host.shapesDialogue`).
+   */
+  dialogueBoost?: boolean;
 }
 
 let generation = 0;
@@ -80,7 +85,7 @@ export const isContainer = (work: Pick<Work, "kind"> | null | undefined) => ["SE
 export const isPlayable = (work: Pick<Work, "kind"> | null | undefined) => !!work && !isContainer(work) && work.kind !== "PHOTO";
 export const isAudioOnly = (work: Pick<Work, "kind"> | null | undefined) => ["TRACK", "AUDIO_BOOK"].indexOf(work?.kind ?? "") >= 0;
 
-function absolute(session: PlaybackSession): PlaybackSession {
+function absolute<Session extends PlaybackSession>(session: Session): Session {
   return { ...session, url: playbackUrl(session.url), subtitles: session.subtitles?.map((track) => ({ ...track, url: playbackUrl(track.url) })) };
 }
 
@@ -88,8 +93,8 @@ function absolute(session: PlaybackSession): PlaybackSession {
  * What this TV can play, less HDR when it's been turned off here. The viewer's
  * quality ceiling is the server's to hold.
  */
-export async function playableHere(): Promise<ClientCapabilities> {
-  const capabilities = await host.capabilities();
+export async function playableHere(shapingDialogue = false): Promise<ClientCapabilities> {
+  const capabilities = await host.capabilities(shapingDialogue);
   return settings.allowHdr ? capabilities : { ...capabilities, videoCodecs: capabilities.videoCodecs.map((codec) => ({ ...codec, videoRanges: [] })) };
 }
 
@@ -97,11 +102,16 @@ export async function playableHere(): Promise<ClientCapabilities> {
  * Open a session. A linear transcode (copied video) starts at `startPositionMs`, which
  * comes back as its offset; a video encode covers the whole title and comes back at 0.
  */
-async function startSession(mediaFileId: string, subtitle: number | null, startPositionMs: number, audioStream: number | null, quality: QualityRequest, isCurrent: () => boolean): Promise<PlaybackSession> {
-  const allowed = await playableHere();
+async function startSession(mediaFileId: string, subtitle: number | null, startPositionMs: number, audioStream: number | null, quality: QualityRequest, isCurrent: () => boolean): Promise<PlaybackSession & { dialogueBoost: boolean }> {
+  // Dialogue boost is shaped here where the player can, and filtered by the server where it can't.
+  const dialogueBoost = !!app.playbackPrefs.dialogueBoost;
+  const allowed = await playableHere(dialogueBoost && host.shapesDialogue);
   const capabilities = quality.maxBitrateBps ? { ...allowed, maxBitrateBps: quality.maxBitrateBps } : allowed;
-  const data = await request(START_PLAYBACK, { media: mediaFileId, capabilities, subtitle, start: Math.max(0, Math.round(startPositionMs)), audio: audioStream, adaptive: quality.adaptive }, { isCurrent });
-  return data.startPlaybackSession;
+  const data = await request(START_PLAYBACK, {
+    media: mediaFileId, capabilities, subtitle, start: Math.max(0, Math.round(startPositionMs)), audio: audioStream, adaptive: quality.adaptive,
+    dialogueBoost: dialogueBoost && !host.shapesDialogue,
+  }, { isCurrent });
+  return { ...data.startPlaybackSession, dialogueBoost };
 }
 
 /** For deferred cleanup, pass the owner captured when playback opened. */
@@ -176,8 +186,8 @@ export interface SessionChange { audioStream?: number | null; quality?: QualityC
 
 /**
  * Replace the current session with one starting at `positionMs`: to burn in a subtitle,
- * change the audio of a transcode, seek a linear one far from its offset, or play at
- * another quality.
+ * change the audio of a transcode, seek a linear one far from its offset, play at
+ * another quality, or follow dialogue boost where the player can't switch it as it plays.
  */
 export async function restartSession(subtitle: number | null, positionMs: number, change: SessionChange = {}): Promise<boolean> {
   const current = player.current;

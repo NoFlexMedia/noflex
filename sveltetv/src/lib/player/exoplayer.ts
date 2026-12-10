@@ -94,6 +94,7 @@ export class ExoVideoPlayer implements VideoPlayer {
   paused(): boolean { return this.state.paused; }
   setAudioTrack(id: number): void { native().playerSetAudioTrack(id); }
   setRate(rate: number): void { native().playerSetRate(rate); }
+  setDialogueBoost(on: boolean): boolean { return native().playerSetDialogueBoost(on) === true; }
   stats(): PlayerStats {
     const { width, height, droppedFrames, totalFrames, bandwidthBps, streamBitrateBps, codec, decoder } = this.state;
     return { width, height, droppedFrames, totalFrames, bandwidthBps, streamBitrateBps, codec, decoder };

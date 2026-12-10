@@ -61,4 +61,12 @@ describe("androidCapabilities", () => {
     expect(capabilities.hls.flatMap((profile) => profile.audioCodecs)).not.toContain("TRUEHD");
     expect(capabilities.directPlay.map((profile) => profile.container)).not.toContain("mkv");
   });
+
+  it("leaves what only passes through to the server while shaping dialogue", () => {
+    const shaping = androidCapabilities(tv, true);
+    expect(shaping.audioCodecs.map((support) => support.codec)).toEqual(["AAC", "EAC3", "OPUS"]);
+    // E-AC-3 still plays here, as decoded sound, at what the decoder takes.
+    expect(shaping.audioCodecs).toContainEqual({ codec: "EAC3", maxChannels: 8 });
+    expect(shaping.directPlay.find((profile) => profile.container === "mp4")?.audioCodecs).not.toContain("TRUEHD");
+  });
 });

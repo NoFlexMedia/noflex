@@ -21,7 +21,7 @@
   import type { AudioTrack, PlayerEvent, VideoPlayer } from "$lib/player/types.js";
   import { cueAt, parseVtt, type Cue } from "$lib/player/vtt.js";
   import { clearTransport, reportNow, setTransport, type Transport } from "$lib/remote.js";
-  import { app, sessionOwner } from "$lib/session.svelte.js";
+  import { app, savePlaybackPrefs, sessionOwner } from "$lib/session.svelte.js";
   import { CAPTION_BACKGROUNDS, CAPTION_SIZES, changeSetting, settings, SKIP_STEPS } from "$lib/settings.svelte.js";
   import type { Work } from "$lib/types.js";
   import { poll, toast } from "$lib/ui.svelte.js";
@@ -52,6 +52,8 @@
   // A run of timing steps is saved once it settles, and a burned track is drawn
   // shifted only by a session started after that.
   const SHIFT_SAVE_MS = 600;
+  /** The audio menu's switch, beside the tracks' ids. */
+  const BOOST = "dialogue-boost";
   /** The most the playback route's chip may take, from the right edge. */
   const ROUTE_ROOM = 600;
   const BAR_WIDTH = SCREEN.width - GUTTER * 2;
@@ -89,6 +91,8 @@
     reports: ReturnType<typeof progressQueue>;
     finished?: Promise<void>;
     ended?: boolean;
+    /** Its sound is shaped or filtered for dialogue boost. */
+    boost: boolean;
   }
 
   let root = $state.raw<ElementNode>();
@@ -211,6 +215,7 @@
   }));
   const subtitleUrl = $derived(playback?.burnedSubtitle == null ? playback?.subtitles?.find((item) => item.index === subtitleIndex)?.url : undefined);
   const subtitleShift = $derived(subtitleIndex == null ? 0 : shifts[subtitleIndex] ?? 0);
+  const boost = $derived(!!app.playbackPrefs.dialogueBoost);
 
   function showChrome() {
     chrome = true;
@@ -339,6 +344,7 @@
       offset: source.route === "TRANSCODE" ? (source.startPositionMs ?? 0) / 1000 : 0,
       position: (source.resumeMs ?? 0) / 1000,
       reports: progressQueue(isViewer),
+      boost: !!source.dialogueBoost,
     };
     stream = active;
     position = active.position;
@@ -362,6 +368,7 @@
       return engine.load({
         url: source.url, hls: source.route !== "DIRECT", audioStream: source.audioStream,
         startSeconds: Math.max(0, active.position - active.offset), bandwidthBps: measured.bandwidthBps,
+        dialogueBoost: active.boost,
       });
     }).catch(() => {
       if (!disposed) { error = "This device has no way to play this stream."; waiting = false; restarting = null; }
@@ -542,6 +549,29 @@
     }
     if (restart && !destroyed && playback?.mediaFileId === unsaved.file && playback.burnedSubtitle === unsaved.index) void changeStream(unsaved.index, positionMs());
   }
+
+  /** Dialogue boost is the viewer's, on every device: one preference, here as in their settings. */
+  function toggleBoost() {
+    const before = app.playbackPrefs;
+    app.playbackPrefs = { ...before, dialogueBoost: !before.dialogueBoost };
+    savePlaybackPrefs({ dialogueBoost: !before.dialogueBoost }).catch((cause) => {
+      app.playbackPrefs = before;
+      toast(cause instanceof Error ? cause.message : String(cause), "error");
+    });
+  }
+
+  // A player that shapes the sound switches as it plays where it can; anywhere
+  // else, as when the server filters it, a new session starts where this one is.
+  $effect(() => {
+    const wanted = boost;
+    const source = playback;
+    untrack(() => {
+      const active = stream;
+      if (!source || !active || active.source !== source || active.boost === wanted) return;
+      if (host.shapesDialogue && active.engine?.setDialogueBoost?.(wanted)) active.boost = wanted;
+      else void changeStream(source.burnedSubtitle ?? null, positionMs());
+    });
+  });
 
   $effect(() => {
     showBuffer = false;
@@ -769,7 +799,7 @@
   const options = $derived([
     "settings",
     ...(playback?.subtitleTracks?.length ? ["subtitle"] : []),
-    ...(audioOptions.length > 1 ? ["audio"] : []),
+    "audio",
     ...(stops.length ? ["chapters"] : []),
   ]);
   const transportSpacer = $derived.by(() => {
@@ -802,7 +832,14 @@
     ...(subtitleIndex != null ? [{ value: "timing", label: "Timing", icon: "timer", hint: subtitleTiming(subtitleShift), more: true, on: false }] : []),
   ]);
   const menus = $derived({
-    audio: { title: "Audio", choices: audioOptions, value: String(tracks.length > 1 ? audioTrack : playback?.audioStream ?? 0) },
+    audio: {
+      title: "Audio",
+      choices: [
+        ...(audioOptions.length > 1 ? audioOptions : []),
+        { value: BOOST, label: "Dialogue boost", icon: "user-sound", hint: "Clearer speech", on: boost },
+      ],
+      value: String(tracks.length > 1 ? audioTrack : playback?.audioStream ?? 0),
+    },
     subtitle: { title: "Subtitles", choices: subtitleOptions, value: subtitleRow ?? subtitleValue },
     timing: { title: "Timing", choices: [], value: "" },
     settings: { title: "Settings", choices: settingsOptions, value: settingsRow },
@@ -862,7 +899,8 @@
   function pickOption(value: string) {
     switch (menu) {
       case "audio":
-        if (tracks.length > 1) stream?.engine?.setAudioTrack(Number(value));
+        if (value === BOOST) toggleBoost();
+        else if (tracks.length > 1) stream?.engine?.setAudioTrack(Number(value));
         else void changeStream(playback?.burnedSubtitle ?? null, positionMs(), { audioStream: Number(value) });
         break;
       case "subtitle": {
@@ -969,9 +1007,7 @@
                 <TransportButton icon="stack" label={realChapters.length ? "Chapters" : "Scenes"} on={chaptersOpen}
                   onPress={() => { chaptersOpen = true; showChrome(); }} />
               {/if}
-              {#if audioOptions.length > 1}
-                <TransportButton icon="translate" label="Audio" open={menu === "audio"} onPress={() => openMenu("audio")} />
-              {/if}
+              <TransportButton icon={audioOptions.length > 1 ? "translate" : "user-sound"} label="Audio" on={boost} open={menu === "audio"} onPress={() => openMenu("audio")} />
               {#if playback?.subtitleTracks?.length}
                 <TransportButton icon={subtitleIndex != null ? "subtitles-fill" : "subtitles"} label="Subtitles" on={subtitleIndex != null} open={menu === "subtitle" || menu === "timing"} onPress={() => openMenu("subtitle")} />
               {/if}

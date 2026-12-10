@@ -219,6 +219,7 @@ fragment PlaybackPreferencesFields on PlaybackPreferences {
   subtitles
   subtitleLanguages
   audiobookSpeed
+  dialogueBoost
   skip {
     recap
     intro

@@ -17,6 +17,8 @@ export interface VideoSource {
   startSeconds?: number;
   /** What the last stream measured, for an engine choosing a ladder's first step. */
   bandwidthBps?: number | null;
+  /** Shape the sound for dialogue boost, in an engine that does (`Host.shapesDialogue`). */
+  dialogueBoost?: boolean;
 }
 
 export interface AudioTrack { id: number; label: string }
@@ -63,6 +65,11 @@ export interface VideoPlayer {
   paused(): boolean;
   setAudioTrack(id: number): void;
   setRate(rate: number): void;
+  /**
+   * Start or stop shaping the sound for dialogue boost as it plays, in an engine
+   * that shapes it. False where it can't switch without loading again.
+   */
+  setDialogueBoost?(on: boolean): boolean;
   stats(): PlayerStats;
   on(listener: (event: PlayerEvent) => void): void;
   destroy(): void;

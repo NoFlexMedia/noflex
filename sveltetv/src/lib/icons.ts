@@ -115,6 +115,7 @@ import trayArrowDown from "@phosphor-icons/core/assets/regular/tray-arrow-down.s
 import user from "@phosphor-icons/core/assets/regular/user.svg?vector";
 import userCircle from "@phosphor-icons/core/assets/regular/user-circle.svg?vector";
 import userMinus from "@phosphor-icons/core/assets/regular/user-minus.svg?vector";
+import userSound from "@phosphor-icons/core/assets/regular/user-sound.svg?vector";
 import userSwitch from "@phosphor-icons/core/assets/regular/user-switch.svg?vector";
 import users from "@phosphor-icons/core/assets/regular/users.svg?vector";
 import warningCircle from "@phosphor-icons/core/assets/regular/warning-circle.svg?vector";
@@ -238,6 +239,7 @@ export const ICON_VECTORS = {
   user,
   "user-circle": userCircle,
   "user-minus": userMinus,
+  "user-sound": userSound,
   "user-switch": userSwitch,
   users,
   "warning-circle": warningCircle,

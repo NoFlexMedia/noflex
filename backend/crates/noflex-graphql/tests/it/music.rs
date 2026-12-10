@@ -1128,6 +1128,71 @@ async fn every_listen_to_the_end_counts_as_a_play() {
     );
 }
 
+#[tokio::test]
+async fn listening_stats_are_the_listener_s_own() {
+    let f = fixture().await;
+    listen(&f, f.opener).await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    listen(&f, f.opener).await;
+    listen(&f, f.hit).await;
+    const STATS: &str = "{ myListeningStats(period: LAST_7_DAYS, top: 5) {
+        listens listenedMs
+        topTracks { work { title } listens }
+        topArtists { work { title } listens }
+        topAlbums { work { title } listens }
+        topGenres { tag { slug } listens }
+        days { listens }
+    } }";
+    let stats = run(&f, STATS, json!({})).await["myListeningStats"].clone();
+    assert_eq!(stats["listens"], json!(3));
+    assert!(stats["listenedMs"].as_i64().unwrap() >= 3 * 195_000);
+    assert_eq!(
+        stats["topTracks"],
+        json!([
+            { "work": { "title": "Opener" }, "listens": 2 },
+            { "work": { "title": "Hit" }, "listens": 1 },
+        ])
+    );
+    assert_eq!(
+        stats["topArtists"],
+        json!([{ "work": { "title": "Band" }, "listens": 3 }])
+    );
+    assert_eq!(
+        stats["topAlbums"],
+        json!([{ "work": { "title": "Album" }, "listens": 3 }])
+    );
+    assert_eq!(
+        stats["topGenres"],
+        json!([{ "tag": { "slug": "rock" }, "listens": 3 }])
+    );
+    let days = stats["days"].as_array().unwrap();
+    assert_eq!(days.len(), 7, "today and the six days before");
+    assert_eq!(days[6]["listens"], json!(3));
+
+    // Someone else's listening is theirs.
+    let other = UserId::new();
+    f.store
+        .upsert_user(&User {
+            id: other,
+            username: "other".into(),
+            display_name: None,
+            password_hash: String::new(),
+            is_admin: false,
+            role: UserRole::User,
+            created_at: OffsetDateTime::now_utc(),
+            avatar_updated_at: None,
+            has_pin: false,
+        })
+        .await
+        .unwrap();
+    let theirs = f.schema.execute(request(&f, other, STATS, json!({}))).await;
+    assert!(theirs.errors.is_empty(), "{:?}", theirs.errors);
+    assert_eq!(
+        theirs.data.into_json().unwrap()["myListeningStats"]["listens"],
+        json!(0)
+    );
+}
+
 /// Remembers which files `MediaFile.waveform` asked to have read.
 #[derive(Default)]
 struct Asked(std::sync::Mutex<Vec<MediaFileId>>);

@@ -248,6 +248,37 @@ pub struct Listened {
     pub listened_ms: i64,
 }
 
+/// One listen to a track's end, as the listen log keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MusicListen {
+    pub track: WorkId,
+    pub listened_at: time::OffsetDateTime,
+    /// How long it was heard for.
+    pub listened_ms: i64,
+}
+
+/// How often something was listened to in a window, and for how long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListenCount<K> {
+    pub key: K,
+    pub listens: u32,
+    pub listened_ms: i64,
+}
+
+/// What a listener heard most in a window, most listens first (then
+/// longest), from the listen log.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListeningTops {
+    pub tracks: Vec<ListenCount<WorkId>>,
+    /// By the track's album.
+    pub albums: Vec<ListenCount<WorkId>>,
+    /// By the track's first credited performer.
+    pub artists: Vec<ListenCount<WorkId>>,
+    /// By the `genre` tags on the track or its album; a listen counts once
+    /// for each genre either carries.
+    pub genres: Vec<ListenCount<noflex_core::TagId>>,
+}
+
 /// A track's subtype row.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct MusicTrackKey(pub(crate) WorkId);

@@ -309,6 +309,16 @@ pub enum DomainEvent {
         plugin: String,
         works: Vec<WorkId>,
     },
+    /// `user` listened to `track` to its end: one row of their listen log,
+    /// with when it was heard and for how long, as a scrobbler would send
+    /// it. Not yet a plugin topic, so only host consumers see it.
+    TrackListened {
+        user: UserId,
+        track: WorkId,
+        title: String,
+        listened_at: time::OffsetDateTime,
+        listened_ms: u64,
+    },
     /// A viewer's request moved: made, decided, edited, or on its way
     /// through acquisition. Once per transition, never per progress report.
     RequestChanged(Box<RequestChange>),
@@ -347,6 +357,7 @@ impl DomainEvent {
             DomainEvent::PluginTagsSet { .. } => "plugin-tags-set",
             DomainEvent::PluginCollectionSynced { .. } => "plugin-collection-synced",
             DomainEvent::UserStateImported { .. } => "user-state-imported",
+            DomainEvent::TrackListened { .. } => "track-listened",
             DomainEvent::RequestChanged(_) => "request-changed",
             DomainEvent::ReportChanged(_) => "report-changed",
             DomainEvent::Custom(_) => "custom",

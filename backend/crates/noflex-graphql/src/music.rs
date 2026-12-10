@@ -239,6 +239,21 @@ pub(crate) struct MusicQuery;
 
 #[Object]
 impl MusicQuery {
+    /// The caller's own listening over `period`, from their listen log:
+    /// time listened, their top artists, albums, tracks and genres (`top`
+    /// of each, default 10, at most 50) and a per-day series.
+    /// `utcOffsetMinutes` sets where their days start and aligns the window
+    /// to them, as `playHistoryChart` does.
+    async fn my_listening_stats(
+        &self,
+        ctx: &Context<'_>,
+        period: crate::stats::StatsRange,
+        utc_offset_minutes: Option<i32>,
+        top: Option<u32>,
+    ) -> async_graphql::Result<crate::listening::ListeningStats> {
+        crate::listening::my_listening_stats(ctx, period, utc_offset_minutes, top).await
+    }
+
     /// How the track in file `from` should hand over to the one in file `to`
     /// (sweet fades): gapless for the next track on an album, planned from
     /// both tracks' measured loudness otherwise, overlapping at most

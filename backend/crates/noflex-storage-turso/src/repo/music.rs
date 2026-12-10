@@ -441,3 +441,187 @@ pub(crate) async fn listened(
     }
     Ok(out)
 }
+
+/// Log `user`'s listen of `target` when it's a track (or an edition of
+/// one); anything else that plays to its end isn't music's to keep.
+pub(crate) async fn log_listen(
+    conn: &Connection,
+    user: UserId,
+    target: noflex_core::PlayTarget,
+    at: time::OffsetDateTime,
+    listened_ms: i64,
+) -> StorageResult<()> {
+    let (sql, id) = match target {
+        noflex_core::PlayTarget::Work(work) => (
+            "SELECT id FROM works WHERE id = ?1 AND kind = 'track'",
+            work.into_uuid(),
+        ),
+        noflex_core::PlayTarget::Edition(edition) => (
+            "SELECT w.id FROM editions e JOIN works w ON w.id = e.work_id \
+             WHERE e.id = ?1 AND w.kind = 'track'",
+            edition.into_uuid(),
+        ),
+    };
+    let mut rows = conn
+        .query(sql, vec![Value::Blob(uuid_to_blob(id))])
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(());
+    };
+    let track = row.get_value(0).map_err(map_turso)?;
+    drop(rows);
+    conn.execute(
+        "INSERT INTO music_listens (id, user_id, track_id, listened_at, listened_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        vec![
+            Value::Blob(uuid_to_blob(uuid::Uuid::now_v7())),
+            Value::Blob(uuid_to_blob(user.into_uuid())),
+            track,
+            Value::Text(crate::convert::dt_to_text(at)?),
+            Value::Integer(listened_ms.max(0)),
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
+/// The window's bounds as `music_listens` filters, from `?2` on.
+fn window_params(
+    user: UserId,
+    from: Option<time::OffsetDateTime>,
+    to: time::OffsetDateTime,
+) -> StorageResult<Vec<Value>> {
+    Ok(vec![
+        Value::Blob(uuid_to_blob(user.into_uuid())),
+        Value::Text(match from {
+            Some(from) => crate::convert::dt_to_text(from)?,
+            None => String::new(),
+        }),
+        Value::Text(crate::convert::dt_to_text(to)?),
+    ])
+}
+
+/// `music_listens` in a window: `l` for `user` from `?2` until before `?3`.
+const IN_WINDOW: &str = "l.user_id = ?1 AND l.listened_at >= ?2 AND l.listened_at < ?3";
+
+pub(crate) async fn listens(
+    conn: &Connection,
+    user: UserId,
+    from: Option<time::OffsetDateTime>,
+    to: time::OffsetDateTime,
+) -> StorageResult<Vec<noflex_storage::music::MusicListen>> {
+    let mut rows = conn
+        .query(
+            &format!(
+                "SELECT l.track_id, l.listened_at, l.listened_ms FROM music_listens l \
+                 WHERE {IN_WINDOW} ORDER BY l.listened_at"
+            ),
+            window_params(user, from, to)?,
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let get = |i| row.get_value(i).map_err(map_turso);
+        out.push(noflex_storage::music::MusicListen {
+            track: work_id(&get(0)?)?,
+            listened_at: crate::convert::text_to_dt(col_text(&get(1)?)?)?,
+            listened_ms: col_int(&get(2)?)?,
+        });
+    }
+    Ok(out)
+}
+
+/// Each `key` the grouped `sql` reads (key, listens, listened ms), in order.
+async fn counted<K>(
+    conn: &Connection,
+    sql: &str,
+    params: Vec<Value>,
+    key: impl Fn(&Value) -> StorageResult<K>,
+) -> StorageResult<Vec<noflex_storage::music::ListenCount<K>>> {
+    let mut rows = conn.query(sql, params).await.map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let get = |i| row.get_value(i).map_err(map_turso);
+        out.push(noflex_storage::music::ListenCount {
+            key: key(&get(0)?)?,
+            listens: u32::try_from(col_int(&get(1)?)?).unwrap_or(u32::MAX),
+            listened_ms: col_int_opt(&get(2)?)?.unwrap_or(0),
+        });
+    }
+    Ok(out)
+}
+
+pub(crate) async fn listening_tops(
+    conn: &Connection,
+    user: UserId,
+    from: Option<time::OffsetDateTime>,
+    to: time::OffsetDateTime,
+    top: u32,
+) -> StorageResult<noflex_storage::music::ListeningTops> {
+    let params = || -> StorageResult<Vec<Value>> {
+        let mut params = window_params(user, from, to)?;
+        params.push(Value::Integer(top.into()));
+        Ok(params)
+    };
+    const ORDER: &str = "ORDER BY 2 DESC, 3 DESC, 1 LIMIT ?4";
+    let tracks = counted(
+        conn,
+        &format!(
+            "SELECT l.track_id, count(*), sum(l.listened_ms) FROM music_listens l \
+             WHERE {IN_WINDOW} GROUP BY l.track_id {ORDER}"
+        ),
+        params()?,
+        work_id,
+    )
+    .await?;
+    let albums = counted(
+        conn,
+        &format!(
+            "SELECT w.parent_id, count(*), sum(l.listened_ms) FROM music_listens l \
+             JOIN works w ON w.id = l.track_id \
+             WHERE {IN_WINDOW} AND w.parent_id IS NOT NULL GROUP BY w.parent_id {ORDER}"
+        ),
+        params()?,
+        work_id,
+    )
+    .await?;
+    let artists = counted(
+        conn,
+        &format!(
+            "SELECT a.artist_id, count(*), sum(l.listened_ms) FROM music_listens l \
+             JOIN music_track_artists a ON a.track_id = l.track_id \
+               AND a.position = (SELECT min(position) FROM music_track_artists \
+                                 WHERE track_id = l.track_id) \
+             WHERE {IN_WINDOW} GROUP BY a.artist_id {ORDER}"
+        ),
+        params()?,
+        work_id,
+    )
+    .await?;
+    // A genre on both the track and its album still counts the listen once.
+    let genres = counted(
+        conn,
+        &format!(
+            "SELECT g.tag_id, count(*), sum(g.ms) FROM ( \
+                SELECT DISTINCT l.id AS lid, ta.tag_id AS tag_id, l.listened_ms AS ms \
+                FROM music_listens l JOIN works w ON w.id = l.track_id \
+                JOIN tag_assignments ta ON ta.target_kind = 'work' \
+                  AND ta.target_id IN (l.track_id, w.parent_id) \
+                JOIN tags t ON t.id = ta.tag_id AND t.namespace = 'genre' \
+                WHERE {IN_WINDOW}) g \
+             GROUP BY g.tag_id {ORDER}"
+        ),
+        params()?,
+        |v| Ok(noflex_core::TagId::from_uuid(blob_to_uuid(col_blob(v)?)?)),
+    )
+    .await?;
+    Ok(noflex_storage::music::ListeningTops {
+        tracks,
+        albums,
+        artists,
+        genres,
+    })
+}

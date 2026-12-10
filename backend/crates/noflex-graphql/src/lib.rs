@@ -70,6 +70,7 @@ mod error;
 mod external_auth;
 mod filesystem;
 mod inference;
+mod listening;
 mod live;
 mod local_urls;
 mod mixes;

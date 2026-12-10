@@ -2628,7 +2628,13 @@ impl Storage for TursoStore {
             repo::user_data::set_subtitle_offset(conn, user, media, track_key, offset_ms)
         })
     }
-    async fn record_listen(&self, user: UserId, target: PlayTarget) -> StorageResult<()> {
+    async fn record_listen(
+        &self,
+        user: UserId,
+        target: PlayTarget,
+        at: time::OffsetDateTime,
+        listened_ms: i64,
+    ) -> StorageResult<()> {
         transact!(self, Lane::Concurrent, |conn| async {
             let mut data = repo::user_data::get(conn, user, target).await?;
             let now = time::OffsetDateTime::now_utc();
@@ -2637,8 +2643,28 @@ impl Storage for TursoStore {
             data.position_ms = None;
             data.last_played = Some(now);
             data.played_at = Some(now);
-            repo::user_data::write(conn, user, target, &data).await
+            repo::user_data::write(conn, user, target, &data).await?;
+            repo::music::log_listen(conn, user, target, at, listened_ms).await
         })
+    }
+    async fn music_listens(
+        &self,
+        user: UserId,
+        from: Option<time::OffsetDateTime>,
+        to: time::OffsetDateTime,
+    ) -> StorageResult<Vec<noflex_storage::music::MusicListen>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music::listens(&conn, user, from, to).await
+    }
+    async fn listening_tops(
+        &self,
+        user: UserId,
+        from: Option<time::OffsetDateTime>,
+        to: time::OffsetDateTime,
+        top: u32,
+    ) -> StorageResult<noflex_storage::music::ListeningTops> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music::listening_tops(&conn, user, from, to, top).await
     }
     async fn mark_played(
         &self,

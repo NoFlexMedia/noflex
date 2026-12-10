@@ -3640,6 +3640,66 @@ type LinkedServer {
 	createdAt: DateTime!
 }
 
+"""
+A genre a listener heard in the window, and how much: a listen counts
+once for each genre its track or album carries.
+"""
+type ListenedGenre {
+	listens: Int!
+	listenedMs: Int!
+	"""
+	The `genre` tag; null once it's gone.
+	"""
+	tag: Tag
+}
+
+"""
+A work a listener heard in the window, and how much.
+"""
+type ListenedWork {
+	work: Work!
+	listens: Int!
+	listenedMs: Int!
+}
+
+"""
+One day of listening, in the asked offset.
+"""
+type ListeningDay {
+	"""
+	The day's start, in the asked offset.
+	"""
+	start: DateTime!
+	listens: Int!
+	listenedMs: Int!
+}
+
+"""
+What a listener heard in a window: how much, what most, and day by day.
+"""
+type ListeningStats {
+	"""
+	Tracks heard to their end.
+	"""
+	listens: Int!
+	"""
+	How long they listened in all.
+	"""
+	listenedMs: Int!
+	"""
+	By each track's first credited performer, most listens first.
+	"""
+	topArtists: [ListenedWork!]!
+	topAlbums: [ListenedWork!]!
+	topTracks: [ListenedWork!]!
+	topGenres: [ListenedGenre!]!
+	"""
+	Every day of the window in order, empty ones included; all time
+	starts at the first listen's day.
+	"""
+	days: [ListeningDay!]!
+}
+
 type LoadAverage {
 	one: Float!
 	five: Float!
@@ -10303,6 +10363,14 @@ type Query {
 	`photoAnalysisModels` subscribes to. Administrator only.
 	"""
 	photoAnalysisModels: [PhotoAnalysisModel!]!
+	"""
+	The caller's own listening over `period`, from their listen log:
+	time listened, their top artists, albums, tracks and genres (`top`
+	of each, default 10, at most 50) and a per-day series.
+	`utcOffsetMinutes` sets where their days start and aligns the window
+	to them, as `playHistoryChart` does.
+	"""
+	myListeningStats(period: StatsRange!, utcOffsetMinutes: Int, top: Int): ListeningStats!
 	"""
 	How the track in file `from` should hand over to the one in file `to`
 	(sweet fades): gapless for the next track on an album, planned from

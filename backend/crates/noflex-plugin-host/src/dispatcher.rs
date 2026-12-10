@@ -452,7 +452,8 @@ fn to_envelope(id: uuid::Uuid, event: DomainEvent, version: u32) -> Option<wit::
         }),
         DomainEvent::PluginTagsSet { .. }
         | DomainEvent::PluginCollectionSynced { .. }
-        | DomainEvent::UserStateImported { .. } => return None,
+        | DomainEvent::UserStateImported { .. }
+        | DomainEvent::TrackListened { .. } => return None,
     };
     Some(wit::EventEnvelope {
         version,

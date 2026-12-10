@@ -176,7 +176,7 @@ impl StatsRange {
     }
 
     /// First instant of the window, `None` for all time.
-    fn start(self, now: OffsetDateTime) -> Option<OffsetDateTime> {
+    pub(crate) fn start(self, now: OffsetDateTime) -> Option<OffsetDateTime> {
         let bucket = self.bucket();
         self.buckets()
             .map(|n| bucket.step(bucket.floor(now), -(n - 1)))
@@ -221,7 +221,7 @@ fn add_months(at: OffsetDateTime, n: i64) -> OffsetDateTime {
         .unwrap_or(at)
 }
 
-fn offset_from_minutes(minutes: Option<i32>) -> async_graphql::Result<UtcOffset> {
+pub(crate) fn offset_from_minutes(minutes: Option<i32>) -> async_graphql::Result<UtcOffset> {
     let minutes = minutes.unwrap_or(0);
     // `time` takes offsets within ±26 hours; ±18 is what clocks use.
     let out_of_range = || async_graphql::Error::new("utcOffsetMinutes must be within ±18 hours");

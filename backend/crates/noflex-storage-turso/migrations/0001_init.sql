@@ -195,6 +195,18 @@ CREATE TABLE IF NOT EXISTS music_track_artists (
 
 CREATE INDEX IF NOT EXISTS music_track_artists_artist ON music_track_artists(artist_id);
 
+-- Every listen to a track's end (`record_listen`), one row each: a
+-- listener's history and stats, where `user_data` keeps only the last.
+CREATE TABLE IF NOT EXISTS music_listens (
+    id          BLOB PRIMARY KEY,
+    user_id     BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    track_id    BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    listened_at TEXT NOT NULL,
+    listened_ms INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS music_listens_user_time ON music_listens(user_id, listened_at);
+
 -- A listener's play queue (`noflex_storage::play_queue`): the tracks a
 -- player works through, kept so another device can pick it up or steer it.
 CREATE TABLE IF NOT EXISTS play_queues (

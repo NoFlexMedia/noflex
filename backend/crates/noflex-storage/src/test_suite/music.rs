@@ -21,6 +21,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     music_facets_count_the_kinds_asked_for(store).await;
     played_music_stays_off_watch_again(store).await;
     leaving_kinds_out_of_a_listing(store).await;
+    listening_tops_rank_what_was_heard_most(store).await;
 }
 
 struct Catalog {
@@ -488,11 +489,46 @@ async fn every_listen_counts<S: Storage + ?Sized>(store: &S) {
         .record_playback_progress(listener.id, target, 60_000)
         .await
         .unwrap();
-    for _ in 0..3 {
-        store.record_listen(listener.id, target).await.unwrap();
+    let now = time::OffsetDateTime::now_utc();
+    let day = time::Duration::days(1);
+    for (ago, ms) in [(3, 180_000), (1, 200_000), (0, 190_000)] {
+        store
+            .record_listen(listener.id, target, now - day * ago, ms)
+            .await
+            .unwrap();
     }
     let data = store.user_data(listener.id, target).await.unwrap();
     assert_eq!(data.play_count, 3);
+    // Each listen is logged, and a window keeps to its own.
+    let logged = store
+        .music_listens(listener.id, Some(now - day * 2), now + day)
+        .await
+        .unwrap();
+    assert_eq!(
+        logged.iter().map(|l| l.listened_ms).collect::<Vec<_>>(),
+        [200_000, 190_000]
+    );
+    assert_eq!(
+        store
+            .music_listens(listener.id, None, now + day)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+    // An album's listen isn't a track's: it's counted, never logged.
+    store
+        .record_listen(listener.id, noflex_core::PlayTarget::Work(c.album), now, 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .music_listens(listener.id, None, now + day)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
     assert!(data.played);
     assert_eq!(data.position_ms, None, "a song starts over");
     // Marking played still counts the first play once only.
@@ -609,7 +645,12 @@ async fn played_music_stays_off_watch_again<S: Storage + ?Sized>(store: &S) {
     let listener = super::make_user("watch-again-listener", false);
     store.upsert_user(&listener).await.unwrap();
     store
-        .record_listen(listener.id, noflex_core::PlayTarget::Work(c.track))
+        .record_listen(
+            listener.id,
+            noflex_core::PlayTarget::Work(c.track),
+            time::OffsetDateTime::now_utc(),
+            200_000,
+        )
         .await
         .unwrap();
     let home = store
@@ -660,4 +701,96 @@ async fn leaving_kinds_out_of_a_listing<S: Storage + ?Sized>(store: &S) {
         "only the works named, less the kinds left out"
     );
     store.delete_library(c.library).await.unwrap();
+}
+
+/// A listener's tops count their own listens in the window, a genre once
+/// per listen whether the track or its album carries it.
+async fn listening_tops_rank_what_was_heard_most<S: Storage + ?Sized>(store: &S) {
+    let c = catalog(store, "music-tops").await;
+    let library = store.get_work(c.album).await.unwrap().unwrap().library_id;
+    let now = time::OffsetDateTime::now_utc();
+    let mut other = make_work_of_kind(library, WorkKind::Track, "Other", now);
+    other.parent_id = Some(c.album);
+    store.upsert_work(&other).await.unwrap();
+    set_track(
+        store,
+        MusicTrack {
+            work_id: c.track,
+            artist_credit: "Artist".into(),
+            ..Default::default()
+        },
+        vec![TrackArtist {
+            artist: c.artist,
+            role: CreditRole::Main,
+        }],
+    )
+    .await;
+    let genre = |slug: &str| crate::domain::ProviderTag {
+        namespace: "genre".into(),
+        slug: slug.into(),
+        display: slug.into(),
+        metadata: serde_json::json!({}),
+        assignment: serde_json::json!({}),
+    };
+    for (work, tags) in [
+        (c.track, vec![genre("rock")]),
+        (c.album, vec![genre("rock"), genre("pop")]),
+    ] {
+        store
+            .replace_provider_tags(
+                noflex_core::TagTarget::Work(work),
+                "provider:file",
+                &tags,
+                |_, _| None,
+            )
+            .await
+            .unwrap();
+    }
+    let listener = super::make_user("tops-listener", false);
+    let stranger = super::make_user("tops-stranger", false);
+    store.upsert_user(&listener).await.unwrap();
+    store.upsert_user(&stranger).await.unwrap();
+    let listen =
+        |user, track, ms| store.record_listen(user, noflex_core::PlayTarget::Work(track), now, ms);
+    for _ in 0..3 {
+        listen(listener.id, c.track, 100).await.unwrap();
+    }
+    listen(listener.id, other.id, 50).await.unwrap();
+    for _ in 0..5 {
+        listen(stranger.id, other.id, 10).await.unwrap();
+    }
+    let tops = store
+        .listening_tops(listener.id, None, now + time::Duration::seconds(1), 10)
+        .await
+        .unwrap();
+    let keys = |counts: &[crate::music::ListenCount<WorkId>]| {
+        counts
+            .iter()
+            .map(|c| (c.key, c.listens, c.listened_ms))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&tops.tracks), [(c.track, 3, 300), (other.id, 1, 50)]);
+    assert_eq!(keys(&tops.albums), [(c.album, 4, 350)]);
+    assert_eq!(
+        keys(&tops.artists),
+        [(c.artist, 3, 300)],
+        "credited tracks only"
+    );
+    let rock = store
+        .tag_by_slug("genre", "rock")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let pop = store.tag_by_slug("genre", "pop").await.unwrap().unwrap().id;
+    assert_eq!(
+        tops.genres
+            .iter()
+            .map(|g| (g.key, g.listens))
+            .collect::<Vec<_>>(),
+        [(rock, 4), (pop, 4)]
+    );
+    store.delete_library(c.library).await.unwrap();
+    store.delete_user(listener.id).await.unwrap();
+    store.delete_user(stranger.id).await.unwrap();
 }

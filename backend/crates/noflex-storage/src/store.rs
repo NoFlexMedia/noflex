@@ -1941,8 +1941,33 @@ pub trait Storage: Send + Sync + 'static {
     /// Count one more listen of `target` to its end: played, its play
     /// count up by one, and no place to resume, as a song is started over.
     /// Unlike [`Storage::mark_played`], every call counts, so a track's
-    /// plays tally how often it was heard.
-    async fn record_listen(&self, user: UserId, target: PlayTarget) -> StorageResult<()>;
+    /// plays tally how often it was heard. A track's listen (a work, or an
+    /// edition of one) is also logged as heard at `at` for `listened_ms`,
+    /// in the same write; [`Storage::music_listens`] reads the log.
+    async fn record_listen(
+        &self,
+        user: UserId,
+        target: PlayTarget,
+        at: OffsetDateTime,
+        listened_ms: i64,
+    ) -> StorageResult<()>;
+    /// `user`'s logged listens from `from` (or their first) until before
+    /// `to`, oldest first. Only tracks still in the library count.
+    async fn music_listens(
+        &self,
+        user: UserId,
+        from: Option<OffsetDateTime>,
+        to: OffsetDateTime,
+    ) -> StorageResult<Vec<crate::music::MusicListen>>;
+    /// The `top` tracks, albums, artists and genres `user` listened to most
+    /// from `from` (or their first listen) until before `to`, by the log.
+    async fn listening_tops(
+        &self,
+        user: UserId,
+        from: Option<OffsetDateTime>,
+        to: OffsetDateTime,
+        top: u32,
+    ) -> StorageResult<crate::music::ListeningTops>;
     /// Where the reader left an ebook (`locator`, opaque) and how far through
     /// it that is (`progress`, 0 to 1), stamping `last_played` as progress on
     /// anything that plays does.

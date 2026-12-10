@@ -152,16 +152,32 @@ pub(crate) async fn resolve_event_work(
 }
 
 /// Mark `target` played and tell everyone who cares: the activity log and
-/// the domain-event subscribers (scrobblers, webhooks).
+/// the domain-event subscribers (scrobblers, webhooks). `listened_ms` makes
+/// it a track's listen, counted every time and logged as heard for that long.
 async fn complete_play(
     ctx: &Context<'_>,
     storage: &Arc<dyn Storage>,
     user: UserId,
     target: PlayTarget,
-    listen: bool,
+    listened_ms: Option<i64>,
 ) -> async_graphql::Result<()> {
-    if listen {
-        storage.record_listen(user, target).await.map_err(gql_err)?;
+    if let Some(listened_ms) = listened_ms {
+        let at = OffsetDateTime::now_utc();
+        storage
+            .record_listen(user, target, at, listened_ms)
+            .await
+            .map_err(gql_err)?;
+        if let Some(bus) = event_bus(ctx)
+            && let Some((track, title)) = resolve_event_work(storage, target).await
+        {
+            bus.emit(DomainEvent::TrackListened {
+                user,
+                track,
+                title,
+                listened_at: at,
+                listened_ms: u64::try_from(listened_ms).unwrap_or(0),
+            });
+        }
     } else {
         storage
             .mark_played(user, target, true)
@@ -341,10 +357,10 @@ async fn record_progress(
                 .is_some_and(|w| w.kind == WorkKind::Track),
             PlayTarget::Edition(_) => false,
         };
-        if !data.played {
-            complete_play(ctx, storage, user, target, track).await?;
-        } else if track && heard_again(storage, user, target, data.played_at).await? {
-            complete_play(ctx, storage, user, target, true).await?;
+        // Heard to where it counts as finished: how long the listen was.
+        let listen = track.then_some(position_ms.max(0));
+        if !data.played || (track && heard_again(storage, user, target, data.played_at).await?) {
+            complete_play(ctx, storage, user, target, listen).await?;
         }
     }
     // Play history is analytics: a failure there must not lose the
@@ -457,7 +473,7 @@ impl PlaybackMutation {
                 .map_err(gql_err)?
                 .played
         {
-            complete_play(ctx, storage, user, target, false).await?;
+            complete_play(ctx, storage, user, target, None).await?;
         }
         storage.user_data(user, target).await.map_err(gql_err)
     }
@@ -535,14 +551,14 @@ impl PlaybackMutation {
             PlayTarget::Edition(_) => Vec::new(),
         };
         if episodes.is_empty() {
-            complete_play(ctx, storage, user, target, false).await?;
+            complete_play(ctx, storage, user, target, None).await?;
         } else {
             // Each episode finishes as if watched, so scrobblers hear about
             // episodes rather than a season; ones already watched keep their date.
             for episode in episodes {
                 let episode = PlayTarget::Work(episode);
                 if !is_played(storage, user, episode).await? {
-                    complete_play(ctx, storage, user, episode, false).await?;
+                    complete_play(ctx, storage, user, episode, None).await?;
                 }
             }
             storage

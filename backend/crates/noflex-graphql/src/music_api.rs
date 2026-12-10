@@ -1466,8 +1466,12 @@ impl MusicService for MusicApi {
         let work = self.visible(listener, id, WorkKind::Track).await?;
         if submission {
             let target = PlayTarget::Work(id);
+            let heard_at = at.unwrap_or_else(OffsetDateTime::now_utc);
+            // A submission says only that it was heard: the whole track.
+            let (_, runtime) = self.file_of(id).await?;
+            let listened_ms = runtime.unwrap_or(0);
             self.storage
-                .record_listen(listener.user, target)
+                .record_listen(listener.user, target, heard_at, listened_ms)
                 .await
                 .map_err(internal)?;
             crate::playback::log_play_activity(
@@ -1478,6 +1482,13 @@ impl MusicService for MusicApi {
             )
             .await
             .map_err(gql)?;
+            self.emit(DomainEvent::TrackListened {
+                user: listener.user,
+                track: id,
+                title: work.title.clone(),
+                listened_at: heard_at,
+                listened_ms: u64::try_from(listened_ms).unwrap_or(0),
+            });
             self.emit(DomainEvent::WorkPlayed {
                 user: listener.user,
                 work: id,

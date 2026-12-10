@@ -312,7 +312,9 @@ CREATE TABLE IF NOT EXISTS users (
     pin_hash      TEXT,
     is_admin      INTEGER NOT NULL,
     role          TEXT NOT NULL DEFAULT 'user',
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    -- An administrator let them see who else is on the server when sharing.
+    browses_people INTEGER NOT NULL DEFAULT 0
 );
 
 -- Apart from `users`, which every request reads and has no use for the bytes.

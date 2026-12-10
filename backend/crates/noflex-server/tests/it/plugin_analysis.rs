@@ -262,6 +262,7 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
             created_at: OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         })
         .await
         .unwrap();
@@ -446,6 +447,7 @@ async fn the_loudness_sweep_measures_every_track_and_levels_the_album() {
             created_at: OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         })
         .await
         .unwrap();

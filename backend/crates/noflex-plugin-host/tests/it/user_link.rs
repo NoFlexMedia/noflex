@@ -139,6 +139,7 @@ async fn read_for_user_paths() {
             created_at: time::OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         })
         .await
         .expect("seed user");
@@ -158,6 +159,7 @@ async fn read_for_user_paths() {
             created_at: time::OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         })
         .await
         .expect("seed foreign user");
@@ -231,6 +233,7 @@ async fn seeded_store(dir: &std::path::Path, users: &[UserId]) -> Arc<dyn Storag
                 created_at: time::OffsetDateTime::now_utc(),
                 avatar_updated_at: None,
                 has_pin: false,
+                browses_people: false,
             })
             .await
             .expect("seed user");

@@ -56,6 +56,7 @@ async fn users_make_rotate_and_revoke_their_own_webhook_urls() {
         created_at: time::OffsetDateTime::now_utc(),
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     };
     store.upsert_user(&user).await.expect("user");
     let storage: Arc<dyn Storage> = store.clone();

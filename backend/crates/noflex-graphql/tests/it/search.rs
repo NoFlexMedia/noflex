@@ -77,6 +77,7 @@ async fn seeded_with(plugins: Option<Arc<PluginRegistry>>) -> Seeded {
         created_at: OffsetDateTime::now_utc(),
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     };
     store.upsert_user(&user).await.expect("user");
 
@@ -294,6 +295,7 @@ async fn forbidden_search_hydration_stays_hidden() {
         created_at: OffsetDateTime::now_utc(),
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     };
     store.upsert_user(&user).await.expect("user");
     let allowed = Library {

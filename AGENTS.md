@@ -56,7 +56,7 @@ Each project directory has an `AGENTS.md` for its stack, commands, and conventio
 - The data model has three levels: a _Work_ has one or more _Editions_ (Theatrical, Director's Cut), each with one or more _MediaFiles_ (versions: multi-disc parts, HDR and SDR encodes). Never conflate these levels.
 - The **GraphQL API** is canonical. New features land there first; clients consume nothing else.
 - **Tags are the one taxonomy.** Genres, moods, studios, people, ratings, quality badges, edition labels, and user tags share one `tags` table split by `namespace`. Add a namespace, never a taxonomy table.
-- **A profile is a user.** Nothing sits beneath an account. A shared device keeps a session for each person who has signed in on it and asks who's watching; the server never lists its accounts. A PIN unlocks a session the device already holds and never signs anyone in.
+- **A profile is a user.** Nothing sits beneath an account. A shared device keeps a session for each person who has signed in on it and asks who's watching. The server lists its accounts only to administrators and to users an administrator allows, and only for sharing (`shareDirectory`). A PIN unlocks a session the device already holds and never signs anyone in.
 - **Self-hosted.** No cloud services in core paths; optional plugins may reach the internet.
 - **Complete hardware and codec support.** Aim for full hardware acceleration on the server and every client. Prioritize open codecs like AV1: treat them as first-class, never as a fallback.
 

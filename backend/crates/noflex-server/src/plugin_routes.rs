@@ -425,6 +425,7 @@ mod tests {
             created_at: OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         };
         storage.upsert_user(&user).await.unwrap();
         (storage, user)

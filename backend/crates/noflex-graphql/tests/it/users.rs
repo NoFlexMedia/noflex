@@ -695,6 +695,7 @@ async fn an_account_without_a_password_confirms_with_its_username() {
         created_at: time::OffsetDateTime::now_utc(),
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     };
     store.upsert_user(&user).await.unwrap();
     let carol = Principal {
@@ -842,4 +843,170 @@ async fn admin_can_reset_user_password_and_revokes_sessions() {
     assert!(!bad.errors.is_empty());
     let (new_token, _) = login(&schema, "alice", "new-password-123").await;
     assert!(!new_token.is_empty());
+}
+
+/// `shareDirectory`'s names, in order.
+fn directory_names(response: async_graphql::Response) -> Vec<String> {
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    response.data.into_json().unwrap()["shareDirectory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|person| person["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn only_those_an_administrator_allows_see_who_to_share_with() {
+    let (schema, jwt, _store) = authed_schema().await;
+    let admin = setup_admin(&schema, &jwt).await;
+    create_user(&schema, admin, "bob", "pw1", "USER").await;
+    create_user(&schema, admin, "carol", "pw1", "USER").await;
+    create_user(&schema, admin, "dave", "pw1", "GUEST").await;
+    let bob = principal_from_token(&jwt, &login(&schema, "bob", "pw1").await.0);
+    let carol = principal_from_token(&jwt, &login(&schema, "carol", "pw1").await.0);
+    let directory = r#"{ shareDirectory { id name username avatarUrl } }"#;
+
+    // Off by default: Bob neither has it nor sees anyone.
+    let viewer = run_as(&schema, bob, "{ viewer { canBrowsePeople } }").await;
+    assert_eq!(
+        viewer.data.into_json().unwrap()["viewer"]["canBrowsePeople"],
+        false
+    );
+    let refused = run_as(&schema, bob, directory).await;
+    assert_eq!(code(&refused).as_deref(), Some("FORBIDDEN"));
+    assert_eq!(refused.data, async_graphql::Value::Null);
+
+    // He can't grant it to himself.
+    let own = run_as(
+        &schema,
+        bob,
+        &format!(
+            r#"mutation {{ updateUser(id: "{}", canBrowsePeople: true) {{ id }} }}"#,
+            bob.user_id
+        ),
+    )
+    .await;
+    assert!(
+        own.errors
+            .iter()
+            .any(|e| e.message == "administrator required")
+    );
+
+    // An administrator always sees everyone else, never themselves.
+    assert_eq!(
+        directory_names(run_as(&schema, admin, directory).await),
+        ["bob", "carol", "dave"]
+    );
+
+    // Granted, Bob sees everyone but himself, matched by name as he types.
+    let granted = run_as(
+        &schema,
+        admin,
+        &format!(
+            r#"mutation {{ updateUser(id: "{}", canBrowsePeople: true) {{ canBrowsePeople }} }}"#,
+            bob.user_id
+        ),
+    )
+    .await;
+    assert!(granted.errors.is_empty(), "{:?}", granted.errors);
+    assert_eq!(
+        granted.data.into_json().unwrap()["updateUser"]["canBrowsePeople"],
+        true
+    );
+    assert_eq!(
+        directory_names(run_as(&schema, bob, directory).await),
+        ["admin", "carol", "dave"]
+    );
+    assert_eq!(
+        directory_names(run_as(&schema, bob, r#"{ shareDirectory(text: " A ") { name } }"#).await),
+        ["admin", "carol", "dave"],
+        "those starting with it, then those holding it"
+    );
+    assert_eq!(
+        directory_names(
+            run_as(
+                &schema,
+                bob,
+                r#"{ shareDirectory(text: "car", first: 5) { name } }"#
+            )
+            .await
+        ),
+        ["carol"]
+    );
+    assert_eq!(
+        directory_names(run_as(&schema, bob, r#"{ shareDirectory(first: 1) { name } }"#).await),
+        ["admin"]
+    );
+    // Carol, never allowed, still can't.
+    assert_eq!(
+        code(&run_as(&schema, carol, directory).await).as_deref(),
+        Some("FORBIDDEN")
+    );
+
+    // A person listed carries who they are and nothing more of their account.
+    let fields = run_as(
+        &schema,
+        bob,
+        r#"{ __type(name: "SharePerson") { fields { name } } }"#,
+    )
+    .await
+    .data
+    .into_json()
+    .unwrap();
+    let mut fields: Vec<&str> = fields["__type"]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field["name"].as_str().unwrap())
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(fields, ["avatarUrl", "id", "name", "username"]);
+
+    // Bob can share with someone he found there; Carol only by username.
+    let playlist = |who: Principal| {
+        let schema = schema.clone();
+        async move {
+            run_as(
+                &schema,
+                who,
+                r#"mutation { createPlaylist(title: "Mix") { id } }"#,
+            )
+            .await
+            .data
+            .into_json()
+            .unwrap()["createPlaylist"]["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+    };
+    let share = |id: &str, with: UserId| {
+        format!(
+            r#"mutation {{ sharePlaylist(id: "{id}", userId: "{with}", canEdit: false) {{ shares {{ person {{ name }} }} }} }}"#
+        )
+    };
+    let his = playlist(bob).await;
+    let shared = run_as(&schema, bob, &share(&his, carol.user_id)).await;
+    assert!(shared.errors.is_empty(), "{:?}", shared.errors);
+    let hers = playlist(carol).await;
+    let refused = run_as(&schema, carol, &share(&hers, admin.user_id)).await;
+    assert_eq!(refused.errors[0].message, "enter their username");
+    let unknown = run_as(&schema, bob, &share(&his, UserId::new())).await;
+    assert_eq!(unknown.errors[0].message, "enter their username");
+
+    // Revoked, it's gone again.
+    run_as(
+        &schema,
+        admin,
+        &format!(
+            r#"mutation {{ updateUser(id: "{}", canBrowsePeople: false) {{ id }} }}"#,
+            bob.user_id
+        ),
+    )
+    .await;
+    assert_eq!(
+        code(&run_as(&schema, bob, directory).await).as_deref(),
+        Some("FORBIDDEN")
+    );
 }

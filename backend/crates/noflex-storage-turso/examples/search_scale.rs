@@ -180,6 +180,7 @@ async fn create_viewers(
                 created_at: OffsetDateTime::UNIX_EPOCH,
                 avatar_updated_at: None,
                 has_pin: false,
+                browses_people: false,
             })
             .await?;
         store.grant_library_access(id, libraries[i % 2]).await?;

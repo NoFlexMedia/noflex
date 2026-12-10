@@ -26,7 +26,7 @@ const UPSERT: &str = "INSERT INTO users (id, username, display_name, password_ha
         role = excluded.role";
 
 const SELECT: &str = "SELECT u.id, u.username, u.display_name, u.password_hash, u.is_admin, \
-    u.role, u.created_at, a.updated_at, u.pin_hash IS NOT NULL \
+    u.role, u.created_at, a.updated_at, u.pin_hash IS NOT NULL, u.browses_people \
     FROM users u LEFT JOIN user_avatars a ON a.user_id = u.id";
 
 const DELETE: &str = "DELETE FROM users WHERE id = ?1";
@@ -206,6 +206,23 @@ pub(crate) async fn set_pin(
     Ok(())
 }
 
+pub(crate) async fn set_browses_people(
+    conn: &Connection,
+    user: UserId,
+    allowed: bool,
+) -> StorageResult<()> {
+    conn.execute(
+        "UPDATE users SET browses_people = ?1 WHERE id = ?2",
+        vec![
+            Value::Integer(allowed as i64),
+            Value::Blob(uuid_to_blob(user.into_uuid())),
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
 pub(crate) async fn pin_hash(conn: &Connection, user: UserId) -> StorageResult<Option<String>> {
     let mut rows = conn
         .query(
@@ -230,6 +247,7 @@ fn row_to_user(row: &turso::Row) -> StorageResult<User> {
     let created_at = row.get_value(6).map_err(map_turso)?;
     let avatar_updated_at = row.get_value(7).map_err(map_turso)?;
     let has_pin = row.get_value(8).map_err(map_turso)?;
+    let browses_people = row.get_value(9).map_err(map_turso)?;
     let is_admin = col_int(&is_admin)? != 0;
     let role = col_text(&role)?;
     let role =
@@ -246,6 +264,7 @@ fn row_to_user(row: &turso::Row) -> StorageResult<User> {
             .map(|at| text_to_dt(&at))
             .transpose()?,
         has_pin: col_int(&has_pin)? != 0,
+        browses_people: col_int(&browses_people)? != 0,
     })
 }
 

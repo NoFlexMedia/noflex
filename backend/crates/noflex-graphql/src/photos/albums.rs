@@ -2,8 +2,8 @@
 
 //! Albums, and sharing them with other users on the server.
 //!
-//! A user is invited by their exact username, never picked from a list: the
-//! server never lists its accounts to anyone but an administrator. Looking
+//! A user is invited by their exact username: albums don't take people from
+//! `shareDirectory`, the list an administrator may let someone see. Looking
 //! up a name that isn't there counts against the caller like a failed
 //! sign-in, so names can't be fished for.
 

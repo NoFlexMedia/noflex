@@ -202,6 +202,7 @@ where
     session_rotate_refresh_token(store).await;
     session_retired_refresh_tokens_die_with_session(store).await;
     session_lock_and_pin(store).await;
+    browsing_people_is_granted_apart(store).await;
     api_key_lifecycle(store).await;
     user_delete_cascades_api_keys(store).await;
     device_code_lifecycle(store).await;
@@ -1941,6 +1942,7 @@ fn make_user(name: &str, is_admin: bool) -> User {
         created_at: now,
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     }
 }
 
@@ -2768,6 +2770,40 @@ async fn provider_attribution_lifecycle<S: Storage + ?Sized>(store: &S) {
             .expect("logo"),
         None
     );
+}
+
+/// Seeing who's on the server is off for a new user, and lives apart from the
+/// user row: saving a copy read before it was granted keeps it.
+async fn browsing_people_is_granted_apart<S: Storage + ?Sized>(store: &S) {
+    let user = make_user("browsing-people-user", false);
+    store.upsert_user(&user).await.expect("upsert user");
+    let read = || async { store.get_user(user.id).await.expect("get").expect("user") };
+    assert!(!read().await.browses_people, "off by default");
+
+    store
+        .set_user_browses_people(user.id, true)
+        .await
+        .expect("grant");
+    store.upsert_user(&user).await.expect("upsert again");
+    assert!(read().await.browses_people, "saving keeps it");
+    assert!(
+        store
+            .list_users()
+            .await
+            .expect("list")
+            .iter()
+            .any(|listed| listed.id == user.id && listed.browses_people)
+    );
+
+    store
+        .set_user_browses_people(user.id, false)
+        .await
+        .expect("revoke");
+    assert!(!read().await.browses_people);
+    store
+        .set_user_browses_people(UserId::new(), true)
+        .await
+        .expect("an unknown user is a no-op");
 }
 
 /// A lock is per session and counts its own wrong PINs. A PIN lives apart from

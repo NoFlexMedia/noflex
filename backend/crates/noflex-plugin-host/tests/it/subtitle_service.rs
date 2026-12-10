@@ -215,6 +215,7 @@ async fn a_download_is_kept_once_in_the_cache_as_utf8() {
         created_at: OffsetDateTime::now_utc(),
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     };
     h.storage.upsert_user(&viewer).await.expect("viewer");
     let viewer = viewer.id;

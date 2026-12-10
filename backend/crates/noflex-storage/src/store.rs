@@ -753,6 +753,10 @@ pub trait Storage: Send + Sync + 'static {
     async fn set_user_pin(&self, user: UserId, pin_hash: Option<&str>) -> StorageResult<()>;
     /// The hash [`Self::set_user_pin`] stored; `None` without a PIN or a user.
     async fn user_pin_hash(&self, user: UserId) -> StorageResult<Option<String>>;
+    /// Let a user see who else is on the server when sharing, or stop them
+    /// ([`User::browses_people`](crate::domain::User::browses_people)).
+    /// Saving the user never changes it. An unknown user is a no-op.
+    async fn set_user_browses_people(&self, user: UserId, allowed: bool) -> StorageResult<()>;
 
     async fn list_user_preferences(&self, user: UserId) -> StorageResult<Vec<UserPreference>>;
     async fn set_user_preference(&self, preference: &UserPreference) -> StorageResult<()>;

@@ -217,6 +217,7 @@ mod tests {
             created_at: now,
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         };
         store.upsert_user(&user).await.expect("upsert user");
         let session = Session {

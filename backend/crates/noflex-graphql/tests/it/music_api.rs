@@ -76,6 +76,7 @@ async fn fixture() -> Fixture {
             created_at: OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         })
         .await
         .expect("user");
@@ -336,6 +337,7 @@ async fn an_app_sees_when_music_changed_and_only_an_administrator_scans() {
             created_at: OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         })
         .await
         .unwrap();

@@ -46,6 +46,7 @@ fn user(name: &str, now: OffsetDateTime) -> User {
         created_at: now,
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     }
 }
 

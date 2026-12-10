@@ -132,6 +132,7 @@ async fn fixture(plugin: &std::path::Path, id: &str, prefix: &str) -> Fixture {
         created_at: OffsetDateTime::now_utc(),
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     };
     let listener = user("listener");
     let stranger = user("stranger");

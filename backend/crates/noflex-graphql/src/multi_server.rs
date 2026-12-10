@@ -351,6 +351,7 @@ impl MultiServerMutation {
             created_at: now,
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         };
         if storage.upsert_user(&user).await.is_err() {
             // Lost a race for the name; the use wasn't really spent.

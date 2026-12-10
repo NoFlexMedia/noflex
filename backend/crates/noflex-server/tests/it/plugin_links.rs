@@ -44,6 +44,7 @@ async fn seed_user(storage: &Arc<TursoStore>) -> UserId {
             created_at: time::OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         })
         .await
         .expect("seed user");

@@ -47,6 +47,7 @@ async fn library(store: &TursoStore, name: &str) -> LibraryId {
         created_at: now,
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     };
     store.upsert_user(&owner).await.unwrap();
     let library = Library {

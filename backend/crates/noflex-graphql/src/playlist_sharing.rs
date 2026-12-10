@@ -3,8 +3,9 @@
 // Sharing playlists: an owner shares one with chosen people on the server,
 // each to listen or to edit its items, and they find it among their own,
 // play it, and may save a copy. A person is found by their exact username
-// (`photos::person_named`, throttled), or among those the owner already
-// shares with: the server never lists its accounts.
+// (`photos::person_named`, throttled), among those the owner already shares
+// with, or, for an owner an administrator lets see who's on the server, in
+// `shareDirectory`.
 
 use std::sync::Arc;
 
@@ -91,7 +92,8 @@ impl PlaylistSharingMutation {
     /// Share a playlist of the caller's with someone, to edit its items or
     /// only to listen, or change how it's shared with them. Name them by
     /// their exact `username`, or by `userId` when they're among
-    /// `playlistShareContacts` or already have it. Owner or admin only.
+    /// `playlistShareContacts`, already have it, or the caller may browse
+    /// `shareDirectory`. Owner or admin only.
     async fn share_playlist(
         &self,
         ctx: &Context<'_>,
@@ -122,7 +124,13 @@ impl PlaylistSharingMutation {
                         .iter()
                         .any(|share| share.user_id == user_id);
                 if !known {
-                    return Err(async_graphql::Error::new("enter their username"));
+                    // An unknown id reads as one the caller can't name, so ids
+                    // can't be fished for either.
+                    let listed = crate::users::browses_people(storage, caller.user_id).await?
+                        && storage.get_user(user_id).await.map_err(gql_err)?.is_some();
+                    if !listed {
+                        return Err(async_graphql::Error::new("enter their username"));
+                    }
                 }
                 user_id
             }

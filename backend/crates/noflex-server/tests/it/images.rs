@@ -459,6 +459,7 @@ async fn playlist_of(
             created_at: now,
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         })
         .await
         .unwrap();

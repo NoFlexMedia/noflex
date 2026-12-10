@@ -1351,6 +1351,7 @@ impl CoreMutation {
             created_at: OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         };
         let created = storage.create_initial_admin(&user).await.map_err(gql_err)?;
         if !created {

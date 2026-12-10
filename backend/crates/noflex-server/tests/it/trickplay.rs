@@ -41,6 +41,7 @@ async fn seed_user(storage: &dyn Storage) -> UserId {
         created_at: OffsetDateTime::now_utc(),
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     };
     storage.upsert_user(&user).await.expect("user");
     user.id
@@ -347,6 +348,7 @@ async fn graphql_trickplay_urls_only_carry_tokens_for_authenticated_requests() {
         created_at: OffsetDateTime::now_utc(),
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     };
     storage.upsert_user(&caller).await.expect("admin");
     let caller = caller.id;

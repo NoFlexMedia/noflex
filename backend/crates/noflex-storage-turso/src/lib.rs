@@ -1069,6 +1069,11 @@ impl Storage for TursoStore {
             conn, user, pin_hash
         ))
     }
+    async fn set_user_browses_people(&self, user: UserId, allowed: bool) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::users::set_browses_people(conn, user, allowed)
+        })
+    }
     async fn user_pin_hash(&self, user: UserId) -> StorageResult<Option<String>> {
         let (_schema, conn) = self.reader().await?;
         repo::users::pin_hash(&conn, user).await
@@ -4783,6 +4788,7 @@ mod concurrency_tests {
             created_at: now,
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         };
         store.upsert_user(&admin).await.unwrap();
         let invite = Invite {

@@ -880,12 +880,25 @@ pub struct User {
     /// Whether a PIN opens their profile on a device they share. Setting or
     /// removing the PIN changes it; saving the user never does.
     pub has_pin: bool,
+    /// Whether an administrator lets them see who else is on the server when
+    /// sharing. Off by default; read through [`User::may_browse_people`],
+    /// which administrators always pass. Written only through
+    /// [`Storage::set_user_browses_people`](crate::Storage::set_user_browses_people);
+    /// saving the user never changes it.
+    #[graphql(skip)]
+    pub browses_people: bool,
 }
 
 impl User {
     /// What to call them: their chosen name, or their username without one.
     pub fn shown_name(&self) -> &str {
         self.display_name.as_deref().unwrap_or(&self.username)
+    }
+
+    /// Whether they may see who else is on the server when sharing: an
+    /// administrator, or someone an administrator allowed.
+    pub fn may_browse_people(&self) -> bool {
+        self.is_admin || self.browses_people
     }
 
     fn signed_avatar_url(
@@ -4086,6 +4099,13 @@ impl User {
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Option<String>> {
         self.signed_avatar_url(ctx)
+    }
+
+    /// Whether they may see who else is on the server when sharing
+    /// (`shareDirectory`): always for an administrator, otherwise as one
+    /// allowed (`updateUser(canBrowsePeople:)`).
+    async fn can_browse_people(&self) -> bool {
+        self.may_browse_people()
     }
 
     /// Libraries this user has been explicitly granted, by id.

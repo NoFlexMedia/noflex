@@ -5086,11 +5086,13 @@ type Mutation {
 	"""
 	createUser(username: String!, password: String!, role: UserRole!): User!
 	"""
-	Update a user's role and/or library grants. Both optional;
+	Update a user's role, library grants and whether they may see who
+	else is on the server when sharing (`canBrowsePeople`, which an
+	administrator has whatever it's set to). Each optional;
 	`libraryIds` is the full desired set, diffed against the
 	stored grants. Admin only.
 	"""
-	updateUser(id: ID!, role: UserRole, libraryIds: [ID!]): User!
+	updateUser(id: ID!, role: UserRole, libraryIds: [ID!], canBrowsePeople: Boolean): User!
 	"""
 	Delete a user, as `deleteAccount` does: everything of theirs goes, and
 	what can't go at once is purged in the background. Refuses the caller's
@@ -6211,7 +6213,8 @@ type Mutation {
 	Share a playlist of the caller's with someone, to edit its items or
 	only to listen, or change how it's shared with them. Name them by
 	their exact `username`, or by `userId` when they're among
-	`playlistShareContacts` or already have it. Owner or admin only.
+	`playlistShareContacts`, already have it, or the caller may browse
+	`shareDirectory`. Owner or admin only.
 	"""
 	sharePlaylist(id: ID!, username: String, userId: ID, canEdit: Boolean!): Playlist!
 	"""
@@ -10072,6 +10075,15 @@ type Query {
 	"""
 	viewer: User!
 	"""
+	People on the server to share with, by name: those whose name or
+	username starts with `text` first, then those holding it, each group
+	by name. Everyone but the caller when `text` is empty. `first`
+	defaults to 20, max 50.
+	Only for an administrator, or someone an administrator allowed
+	(`User.canBrowsePeople`); anyone else gets code `FORBIDDEN`.
+	"""
+	shareDirectory(text: String! = "", first: Int): [SharePerson!]!
+	"""
 	What deleting their own account asks of the viewer, and whether it
 	erases the server.
 	"""
@@ -11923,6 +11935,26 @@ type ShareLink {
 }
 
 """
+Someone on the server, as `shareDirectory` lists them to share with: who
+they are and nothing else about their account.
+"""
+type SharePerson {
+	id: ID!
+	"""
+	What to call them: the name they've chosen, or their username.
+	"""
+	name: String!
+	"""
+	What they sign in with, to tell two people of the same name apart.
+	"""
+	username: String!
+	"""
+	Their picture, as `User.avatarUrl` gives it; null without one.
+	"""
+	avatarUrl: String
+}
+
+"""
 A comment as a public link shows it: who said it, by the name they show,
 and nothing else of theirs.
 """
@@ -13185,6 +13217,12 @@ type User {
 	Null without one, for clients to fall back to `name`'s initials.
 	"""
 	avatarUrl: String
+	"""
+	Whether they may see who else is on the server when sharing
+	(`shareDirectory`): always for an administrator, otherwise as one
+	allowed (`updateUser(canBrowsePeople:)`).
+	"""
+	canBrowsePeople: Boolean!
 	"""
 	Libraries this user has been explicitly granted, by id.
 	Self-serve via `viewer { libraryAccess }`; admins get the same

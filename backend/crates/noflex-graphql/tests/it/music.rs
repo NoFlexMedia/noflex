@@ -124,6 +124,7 @@ async fn fixture() -> Fixture {
             created_at: OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         })
         .await
         .expect("admin");
@@ -1197,6 +1198,7 @@ async fn similar_tracks_are_only_those_the_caller_may_see() {
                 created_at: OffsetDateTime::now_utc(),
                 avatar_updated_at: None,
                 has_pin: false,
+                browses_people: false,
             })
             .await
             .expect("user");
@@ -1434,6 +1436,7 @@ async fn listening_stats_are_the_listener_s_own() {
             created_at: OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         })
         .await
         .unwrap();
@@ -1528,6 +1531,7 @@ async fn a_track_s_waveform_is_asked_for_until_it_s_read() {
             created_at: OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         })
         .await
         .unwrap();

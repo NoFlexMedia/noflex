@@ -55,6 +55,64 @@ pub struct AccountDeletion {
     pub erases_server: bool,
 }
 
+/// Someone on the server, as `shareDirectory` lists them to share with: who
+/// they are and nothing else about their account.
+#[derive(SimpleObject)]
+pub struct SharePerson {
+    pub id: UserId,
+    /// What to call them: the name they've chosen, or their username.
+    pub name: String,
+    /// What they sign in with, to tell two people of the same name apart.
+    pub username: String,
+    /// Their picture, as `User.avatarUrl` gives it; null without one.
+    pub avatar_url: Option<String>,
+}
+
+/// The most people one `shareDirectory` page holds.
+const SHARE_DIRECTORY_MAX: usize = 50;
+/// How many people `shareDirectory` lists when asked for no number.
+const SHARE_DIRECTORY_DEFAULT: usize = 20;
+
+/// "You can't see who's on this server", code `FORBIDDEN`.
+fn no_directory() -> async_graphql::Error {
+    async_graphql::Error::new("you can't see who's on this server")
+        .extend_with(|_, ext| ext.set("code", "FORBIDDEN"))
+}
+
+/// Whether `user` may see who else is on the server when sharing, read from
+/// their row rather than trusted from the token.
+pub(crate) async fn browses_people(
+    storage: &Arc<dyn Storage>,
+    user: UserId,
+) -> async_graphql::Result<bool> {
+    Ok(storage
+        .get_user(user)
+        .await
+        .map_err(gql_err)?
+        .is_some_and(|user| user.may_browse_people()))
+}
+
+/// How well `user` answers `text` (already lowercased): 0 where a name or the
+/// username starts with it, 1 where one holds it, `None` where neither does.
+fn directory_rank(user: &User, text: &str) -> Option<u8> {
+    if text.is_empty() {
+        return Some(0);
+    }
+    let names = [
+        user.shown_name().to_lowercase(),
+        user.username.to_lowercase(),
+    ];
+    if names.iter().any(|name| {
+        name.starts_with(text) || name.split_whitespace().any(|word| word.starts_with(text))
+    }) {
+        Some(0)
+    } else if names.iter().any(|name| name.contains(text)) {
+        Some(1)
+    } else {
+        None
+    }
+}
+
 /// The calling principal, or "authentication required" when the
 /// request carries no authenticated user.
 pub(crate) fn authed_principal(ctx: &Context<'_>) -> async_graphql::Result<Principal> {
@@ -152,6 +210,58 @@ impl UsersQuery {
             .ok_or_else(|| async_graphql::Error::new("user not found"))
     }
 
+    /// People on the server to share with, by name: those whose name or
+    /// username starts with `text` first, then those holding it, each group
+    /// by name. Everyone but the caller when `text` is empty. `first`
+    /// defaults to 20, max 50.
+    /// Only for an administrator, or someone an administrator allowed
+    /// (`User.canBrowsePeople`); anyone else gets code `FORBIDDEN`.
+    async fn share_directory(
+        &self,
+        ctx: &Context<'_>,
+        #[graphql(default)] text: String,
+        first: Option<i32>,
+    ) -> async_graphql::Result<Vec<SharePerson>> {
+        let principal = authed_principal(ctx)?;
+        let storage = storage(ctx)?;
+        if !browses_people(storage, principal.user_id).await? {
+            return Err(no_directory());
+        }
+        let first = first.map_or(SHARE_DIRECTORY_DEFAULT, |n| {
+            usize::try_from(n).unwrap_or(0).min(SHARE_DIRECTORY_MAX)
+        });
+        let text = text.trim().to_lowercase();
+        let mut found: Vec<(u8, String, User)> = storage
+            .list_users()
+            .await
+            .map_err(gql_err)?
+            .into_iter()
+            .filter(|user| user.id != principal.user_id)
+            .filter_map(|user| {
+                let rank = directory_rank(&user, &text)?;
+                Some((rank, user.shown_name().to_lowercase(), user))
+            })
+            .collect();
+        found.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        let signer = ctx
+            .data_opt::<Arc<dyn noflex_storage::MediaUrlSigner>>()
+            .map(Arc::as_ref);
+        found
+            .into_iter()
+            .take(first)
+            .map(|(_, _, user)| {
+                Ok(SharePerson {
+                    avatar_url: user
+                        .avatar_url_for(signer, principal.user_id, principal.session_id)
+                        .map_err(async_graphql::Error::new)?,
+                    id: user.id,
+                    name: user.shown_name().to_string(),
+                    username: user.username,
+                })
+            })
+            .collect()
+    }
+
     /// What deleting their own account asks of the viewer, and whether it
     /// erases the server.
     async fn account_deletion(&self, ctx: &Context<'_>) -> async_graphql::Result<AccountDeletion> {
@@ -229,6 +339,7 @@ impl UsersMutation {
             created_at: OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         };
         storage.upsert_user(&user).await.map_err(|e| match e {
             StorageError::Constraint(_) => async_graphql::Error::new("username already taken"),
@@ -244,7 +355,9 @@ impl UsersMutation {
         Ok(user)
     }
 
-    /// Update a user's role and/or library grants. Both optional;
+    /// Update a user's role, library grants and whether they may see who
+    /// else is on the server when sharing (`canBrowsePeople`, which an
+    /// administrator has whatever it's set to). Each optional;
     /// `libraryIds` is the full desired set, diffed against the
     /// stored grants. Admin only.
     async fn update_user(
@@ -253,6 +366,7 @@ impl UsersMutation {
         id: UserId,
         role: Option<UserRole>,
         library_ids: Option<Vec<LibraryId>>,
+        can_browse_people: Option<bool>,
     ) -> async_graphql::Result<User> {
         crate::access::require_admin(ctx)?;
         let storage = storage(ctx)?;
@@ -263,7 +377,8 @@ impl UsersMutation {
             .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("user not found"))?;
 
-        let changes_requested = role.is_some() || library_ids.is_some();
+        let changes_requested =
+            role.is_some() || library_ids.is_some() || can_browse_people.is_some();
         if let Some(role) = role {
             if user.is_admin && role != UserRole::Admin && admin_count(storage).await? <= 1 {
                 return Err(async_graphql::Error::new(
@@ -273,6 +388,14 @@ impl UsersMutation {
             user.role = role;
             user.is_admin = role == UserRole::Admin;
             storage.upsert_user(&user).await.map_err(gql_err)?;
+        }
+
+        if let Some(allowed) = can_browse_people {
+            storage
+                .set_user_browses_people(uid, allowed)
+                .await
+                .map_err(gql_err)?;
+            user.browses_people = allowed;
         }
 
         if let Some(library_ids) = library_ids {

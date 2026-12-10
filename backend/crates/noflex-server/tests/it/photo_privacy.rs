@@ -65,6 +65,7 @@ async fn person(store: &Arc<dyn Storage>, name: &str, library: Option<bool>) -> 
         created_at: now,
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     };
     store.upsert_user(&user).await.expect("user");
     if let Some(encrypted) = library {

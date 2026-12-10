@@ -305,6 +305,7 @@ async fn an_account_without_a_password_keeps_its_last_identity() {
         created_at: OffsetDateTime::now_utc(),
         avatar_updated_at: None,
         has_pin: false,
+        browses_people: false,
     };
     store.upsert_user(&user).await.expect("seed user");
     for plugin in ["oidc", "other"] {

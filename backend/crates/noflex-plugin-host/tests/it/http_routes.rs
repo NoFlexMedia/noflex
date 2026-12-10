@@ -64,6 +64,7 @@ async fn dispatches_guest_and_never_starts_stale_admissions() {
             created_at: OffsetDateTime::now_utc(),
             avatar_updated_at: None,
             has_pin: false,
+            browses_people: false,
         })
         .await
         .unwrap();

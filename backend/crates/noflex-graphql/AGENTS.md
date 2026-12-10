@@ -19,7 +19,7 @@ The canonical GraphQL schema and its resolvers, the only API clients use.
 
 ## Photos sharing
 
-- **A user is found to share with by their exact username, never from a list** (`person_named`, `src/photos/albums.rs`): the server never lists its accounts. A name nobody goes by counts against the caller in `LoginThrottle`, so names can't be fished for.
+- **A user is found to share an album with by their exact username** (`person_named`, `src/photos/albums.rs`), never from `shareDirectory`. A name nobody goes by counts against the caller in `LoginThrottle`, so names can't be fished for.
 - **`publicPhotoShare` is the only resolver that shows content without an account** (`src/photos/sharing.rs`). It answers only a token from `noflex_auth::sign_link_token`, derived from the link's id (storage keeps nothing that opens a link), answers an unknown and an expired link alike with null, checks a password under `LoginThrottle` before signing anything, and returns `SharedPhoto`, which has no place, camera or file. Keep it that narrow: anything added to `SharedPhoto` is public.
 - **Likes and comments are an album's people's alone** (`src/photos/social.rs`): anyone else, an administrator too, gets "album not found". `publicPhotoShare` shows comments only on an album link its owner turned them on for (`setPhotoShareLinkComments`), as `SharedComment`: the author's shown name, the text and when; never likes. A mutation that changes what an album's activity shows calls `album_changed`, and each `photoAlbumActivity` subscriber reads the feed again for itself, ending once it's out of the album.
 - **`PhotoAsset.location` is a resolver, not a field**: its owner sees it, anyone else only where `photo_location_shown` says (`setPhotoAlbumShareLocation`, `setPartnerShareLocation`, `sharePhotoLibrary(shareLocation:)`), and the server strips it from the files they're served to match. `place`, places, the map and search read only the caller's own library. Keep any new field that says where a photo was taken behind the same check.
@@ -28,11 +28,12 @@ The canonical GraphQL schema and its resolvers, the only API clients use.
 ## Playlists
 
 - **Every playlist resolver asks `authed_playlist_for` with what it needs** (`Need::Listen`, `Edit` or `Own`, `src/collections.rs`): someone it isn't shared with gets "playlist not found", as for a missing row. A field on `Playlist` checks `Playlist::access_for`.
-- **People to share with are found by exact username (`photos::person_named`) or among `playlistShareContacts`**, never from a list, as Photos' are.
+- **People to share with are found by exact username (`photos::person_named`), among `playlistShareContacts`, or in `shareDirectory`** for a caller who may read it: `sharePlaylist(userId:)` takes anyone else only from them, and answers an id it won't take, real or not, alike.
 - **A whole-list write passes its editor** (`set_playlist_items(.., Some(editor))`), so entries they can't see stay; only the server's own writes pass `None`.
 
 ## Users and sessions
 
+- **The server lists its accounts only to administrators (`users`) and, for sharing, to those an administrator allows** (`shareDirectory`, `src/users.rs`, gated on `User::may_browse_people` read from the caller's row; anyone else gets `FORBIDDEN`). It answers `SharePerson`: id, name, username and picture. Keep it that narrow, and never add a field of the account to it.
 - **`User.name` is for showing, `User.username` for signing in.** Show `name` everywhere except where someone needs the credential or has to tell two people apart (admin lists show both, as anyone can choose any name). Key on `id`; a username can change.
 - **A PIN unlocks a session a device already holds; it never makes one.** `unlockSession` takes the refresh token too, and the fifth wrong PIN revokes the session.
 - **A locked session is locked on the server** (`sessions.locked_at`): `principal_from_jwt_checked`, `refreshSession` and the byte routes refuse it.

@@ -40,6 +40,7 @@ query MusicAlbumPage($id: ID!) {
   work(id: $id) {
     id
     musicAlbum { artistCredit albumType compilation originalYear label catalogNumber }
+    overviewSource { ...TextSourceFields }
     tags(namespaces: ["genre", "style"]) { id namespace display }
     similar(first: 12) { ...MusicAlbumCard }
   }
@@ -60,6 +61,7 @@ query MusicTrackFormat($edition: ID!) @cache(policy: CacheOrNetwork) {
 query MusicArtistPage($id: ID!) {
   work(id: $id) {
     id
+    overviewSource { ...TextSourceFields }
     topTracks(first: 20) { ...MusicTrackRow parentId }
     appearsOn(first: 24) { ...MusicAlbumCard }
     similar(first: 16) { ...WorkCard }

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Music's shared marks (DESIGN.md Music): a hidden track's row is drawn by the
-// shared track row and the queue's row with `HiddenMark`, never a screen's own.
-// This fails on a Music file that draws the eye-slash itself.
+// shared track row and the queue's row with `HiddenMark`, and quoted text's
+// credit by `SourceCredit`, never a screen's own. This fails on a file that
+// draws either itself.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -33,4 +34,17 @@ test("a hidden track's mark is only HiddenMark, in the shared rows", () => {
   }
   assert.deepEqual(offenders, []);
   assert.deepEqual(users.sort(), ["components/music/browse/TrackList.svelte", "components/music/player/QueuePanel.svelte"]);
+});
+
+test("quoted text is credited only by SourceCredit", () => {
+  const offenders = [];
+  for (const path of files(root)) {
+    const file = relative(root, path);
+    if (file === "components/music/SourceCredit.svelte") continue;
+    const source = readFileSync(path, "utf8");
+    // A credit line of its own, or a quoted overview or lyrics' credit drawn without the component.
+    if (music(file) && /licenseUrl|CC BY-SA|Lyrics from/.test(source)) offenders.push(file);
+    else if (/overviewSource|lyrics\??\.credit\b/.test(source) && !/<(SourceCredit|About)\b/.test(source)) offenders.push(file);
+  }
+  assert.deepEqual(offenders, []);
 });

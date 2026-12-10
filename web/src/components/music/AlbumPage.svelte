@@ -95,7 +95,7 @@
     </div>
   </header>
 
-  {#if work.overview}<div class="about"><About text={work.overview} label="About {work.title}" /></div>{/if}
+  {#if work.overview}<div class="about"><About text={work.overview} label="About {work.title}" source={data?.work?.overviewSource} /></div>{/if}
 
   {#if failure($trackStore) && !tracks.length}
     <State kind="error" title="The tracks didn’t load" message={failure($trackStore)} action={() => refetch(trackStore)} compact />

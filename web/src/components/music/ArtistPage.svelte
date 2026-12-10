@@ -71,7 +71,7 @@
     </div>
   </header>
 
-  {#if work.overview}<About text={work.overview} label="About {work.title}" />{/if}
+  {#if work.overview}<About text={work.overview} label="About {work.title}" source={data?.work?.overviewSource} />{/if}
 
   {#if failure($store) && !data}
     <State kind="error" title="This artist’s music didn’t load" message={failure($store)} action={() => refetch(store)} compact />

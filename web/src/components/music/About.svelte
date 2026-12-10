@@ -1,11 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import SourceCredit from "./SourceCredit.svelte";
+
   /**
    * An artist's biography or an album's description: three lines, and "More"
-   * when there's more than that, which opens the rest in place.
-   * @type {{ text: string, label: string }}
+   * when there's more than that, which opens the rest in place. `source` is
+   * where it's quoted from (`Work.overviewSource`), credited under it.
+   * @type {{ text: string, label: string, source?: any }}
    */
-  let { text, label } = $props();
+  let { text, label, source = null } = $props();
 
   let open = $state(false);
   let body = $state();
@@ -27,6 +30,7 @@
   {#if overflows || open}
     <button class="more" aria-expanded={open} onclick={() => (open = !open)}>{open ? "Less" : "More"}</button>
   {/if}
+  <SourceCredit {source} />
 </section>
 
 <style>

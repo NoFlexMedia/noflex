@@ -7,6 +7,9 @@ fragment MusicTrackRow on Work {
   musicTrack { artistCredit hasLyrics artists { role artist { id title } } }
 }
 
+# Where quoted text is from, credited under it (SourceCredit).
+fragment TextSourceFields on TextSource { name url license licenseUrl }
+
 # An album as a square card draws it.
 fragment MusicAlbumCard on Work {
   ...WorkCard

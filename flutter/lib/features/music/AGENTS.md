@@ -29,6 +29,11 @@
 - **Every playback URL comes from `TrackSources`** (`track_sources.dart`). `OfflineTrackSources` (`offline/music_offline.dart`) answers from a download, then the cache, then the server; nothing else opens a track's file.
 - The current track and the next two have sessions open, so the server's encodes are under way; their bytes are copied to the device as they come and stand in for the URL once whole.
 
+## Art and motion
+
+- **Draw a track's art through `MusicArt`**: tracks carry no images, so it shows the album's cover from `AlbumCovers` (`album_covers.dart`); `Artwork` on a track draws the placeholder.
+- Music's motion (the bar-to-Now-playing hero, the art wash, the playing bars on cards, skeletons) is `ui/music_motion.dart`; `test/music_motion_test.dart` fails on a spinner standing in for a page load, or on a music view that animates without checking `MediaQuery.disableAnimationsOf`.
+
 ## Waveform
 
 - **Ask for `waveform` only for the track playing and a track being downloaded** (`TrackWaveforms`, `askWaveform` in `waveform.dart`): the server decodes every file it's asked about and hasn't read, so it never goes in `TrackMedia`, a fragment or a list.

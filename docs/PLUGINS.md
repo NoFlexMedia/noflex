@@ -35,6 +35,7 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
 | `noflex-metadata-isfdb/`          | `isfdb`         | ISFDB: science fiction, fantasy and horror titles, series and their order, by ISBN or ISFDB id |
 | `noflex-opensubsonic/`            | `opensubsonic`  | The OpenSubsonic API at `/rest/`, for Subsonic music apps signed in with API keys |
 | `noflex-metadata-wikipedia/`      | `wikipedia`     | Wikipedia: artists' biographies and albums' descriptions, credited under CC BY-SA |
+| `noflex-lyrics-lrclib/`           | `lrclib`        | LRCLIB: timed or plain lyrics for tracks whose files carry none             |
 
 `noflex-embeddings-local`, `noflex-webhook` and `noflex-subtitles-opensubtitles` have READMEs with setup steps. NoFlex ships no shared OpenSubtitles or Google Books key, so those plugins answer `unavailable`, without a request, until an administrator sets one; the NixOS module leaves Google Books off until it's turned on.
 
@@ -49,6 +50,7 @@ The acquisition plugins (`radarr`, `sonarr`, `seerr`) do nothing until an admini
 | `ratings`       | `attribution`, `fetch`                                         | After a work's metadata is applied; for works it hasn't rated    |
 | `subtitle`      | `search`, `download`                                           | A viewer searches online for a file's subtitles                  |
 | `segments`      | `fetch(segment-query)`                                         | Timing an edition's recap, intro, credits and preview remotely   |
+| `lyrics`        | `fetch(lyrics-query)`                                          | A track whose files carry no lyrics is asked for them            |
 | `discovery`     | `supports`, `browse`, `choices`, `details`, `season`, `person` | Viewers browsing titles outside the library                      |
 | `acquisition`   | `describe`, `inspect`, `submit`, `update`, `status`, `cancel`, `retry`, `list-requests`, `decide` | Handing approved requests to Sonarr, Radarr, Seerr, ... |
 | `event-consumer` | `on-event(event-envelope)`                                   | A subscribed library, playback, or derived scrobble event        |
@@ -720,6 +722,14 @@ A `music-planner` reads a listener's description of what to play ("90s albums fo
 
 - One planner is asked, the first by plugin id; without one, or when it fails, the server reads the description itself.
 - Its world is `music-planner-plugin`. First-party `music-planner` asks an OpenAI-compatible endpoint the operator sets (Ollama, llama.cpp's server, or a hosted API), and is off until they do.
+
+## Lyrics
+
+A track's own lyrics (a `.lrc` or `.txt` beside it, a lyrics tag) always win. For one without, the first time someone asks for its lyrics, the host asks the `lyrics` plugins in the administrator's provider order and keeps the first answer with the track; listeners wait a few seconds for it at most, and a slower answer is there the next time.
+
+- **`fetch(lyrics-query)`** gets the track's `title`, its `artist` credit as tagged ("A feat. B"), its `album`, `duration-ms` and `external-ids`. Answer timed lyrics as LRC in `synced`, untimed ones in `plain`, or `instrumental` for a track with no words, and a `source` naming whom to credit and their page: clients show it under the lyrics.
+- `not-found` when you have none; the host asks again after a week. Plain words are asked about again after a month, in case they've been timed since; timed ones stand. `rate-limited` and failures keep what was found and ask again later.
+- The host caches every answer, so cache in the plugin only to coalesce concurrent asks.
 
 ## Subtitles
 

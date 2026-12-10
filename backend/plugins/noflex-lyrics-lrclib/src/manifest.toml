@@ -1,0 +1,15 @@
+manifest_version = 1
+plugin_id = "lrclib"
+display_name = "LRCLIB"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["lyrics"]
+capabilities = ["http.egress"]
+http_egress_hosts = ["lrclib.net"]
+license = "AGPL-3.0-only"
+homepage = "https://lrclib.net"
+
+# An exact lookup and, when it knows none, a search: two requests, paced,
+# and LRCLIB's lookups can be slow when it asks further afield.
+[deadlines_secs]
+lyrics = 30

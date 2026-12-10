@@ -1,0 +1,7 @@
+[
+ {"id":1,"name":"Example Song (Live)","trackName":"Example Song (Live)","artistName":"Example Band","albumName":"Live","duration":250.0,"instrumental":false,"hasWordSync":true,"plainLyrics":"First line","syncedLyrics":"[00:01.00] First line"},
+ {"id":2,"name":"Example Song","trackName":"Example Song","artistName":"Example Band","albumName":"Singles","duration":243.0,"instrumental":false,"hasWordSync":false,"plainLyrics":"First line","syncedLyrics":null},
+ {"id":3,"name":"Example Song","trackName":"Example Song","artistName":"Example Band","albumName":"Example Album (Remaster)","duration":244.5,"instrumental":false,"hasWordSync":true,"plainLyrics":"First line","syncedLyrics":"[00:12.89] First line"},
+ {"id":4,"name":"Example Song","trackName":"Example Song","artistName":"Example Band","albumName":"Edit","duration":231.0,"instrumental":false,"hasWordSync":true,"plainLyrics":"First line","syncedLyrics":"[00:10.00] First line"},
+ {"id":5,"name":"Example Song","trackName":"Example Song","artistName":"Example Band","albumName":"Empty","duration":243.0,"instrumental":false,"hasWordSync":false,"plainLyrics":"","syncedLyrics":""}
+]

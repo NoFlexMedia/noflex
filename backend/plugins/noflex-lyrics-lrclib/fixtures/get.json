@@ -1,0 +1,1 @@
+{"id":1,"name":"Example Song","trackName":"Example Song","artistName":"Example Band","albumName":"Example Album","duration":243.0,"instrumental":false,"hasWordSync":true,"plainLyrics":"First line\nSecond line\n\nThird line","syncedLyrics":"[00:12.89] First line\n[00:16.46] Second line\n[00:20.00] \n[00:24.10] Third line","lyricsfile":"version: '1.0'"}

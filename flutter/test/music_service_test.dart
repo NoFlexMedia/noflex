@@ -4,6 +4,8 @@
 // hands the engine next and how the two join, what it tells the server as
 // it moves on, and how leveling's gain is chosen.
 
+import 'dart:async';
+
 import 'package:ferry/ferry.dart' show OperationRequest;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/di.dart';
@@ -133,12 +135,18 @@ class _Graphql extends Fake implements GraphqlService {
 
 class _Sources implements TrackSources {
   final released = <String>[];
+  final _held = <String, Completer<void>>{};
+
+  /// Keeps [trackId] from being ready until the result is completed.
+  Completer<void> hold(String trackId) => _held[trackId] = Completer();
 
   @override
-  Future<PreparedTrack> prepare(
-    MusicTrack track,
-    GAudioQuality quality,
-  ) async => PreparedTrack(
+  Future<PreparedTrack> prepare(MusicTrack track, GAudioQuality quality) async {
+    await _held[track.id]?.future;
+    return _ready(track);
+  }
+
+  PreparedTrack _ready(MusicTrack track) => PreparedTrack(
     track: track,
     mediaFileId: 'm-${track.id}',
     sessionId: 's-${track.id}',
@@ -190,7 +198,10 @@ class _Engine implements MusicEngine {
   final error = signal<String?>(null);
 
   /// The engine reaching the next track it was given.
-  void advance() => _key.value = nexts.last.$1!.key;
+  void advance() => batch(() {
+    _key.value = nexts.last.$1!.key;
+    _position.value = 0;
+  });
 
   @override
   Future<void> start(
@@ -366,6 +377,40 @@ void main() {
     expect(music.currentTrack.value?.id, 't2');
     expect(graphql.reports, contains(('t1', 42000, GPlaybackState.STOPPED)));
     expect(graphql.positions.last, (102, 0));
+  });
+
+  test('a skip shows the next track from its start, never where the last '
+      'one was', () async {
+    final t3 = sources.hold('t3');
+    await music.playSource(albumSource('album'));
+    await _settle();
+    engine.at(42000);
+    expect(music.position.value, 42000);
+    unawaited(music.skipTo(103));
+    await _settle();
+    expect(music.currentTrack.value?.id, 't3');
+    expect(music.position.value, 0);
+    // The engine sounds the track being left until t3 is ready.
+    engine.at(43000);
+    await _settle();
+    expect(music.position.value, 0);
+    expect(music.prepared.value, isNull);
+    t3.complete();
+    await _settle();
+    expect(engine.started.last.$1.url, 'http://server/t3.opus');
+    expect(music.prepared.value?.track.id, 't3');
+    engine.at(1500);
+    expect(music.position.value, 1500);
+  });
+
+  test('a gapless move shows the next track’s file and gain with it', () async {
+    await music.playSource(albumSource('album'));
+    await _settle();
+    final next = engine.nexts.last.$1!;
+    engine.advance();
+    expect(music.currentTrack.value?.id, 't2');
+    expect(music.prepared.value?.track.id, 't2');
+    expect(music.gainDb.value, next.gainDb);
   });
 
   test('closing lets go of every prepared track', () async {

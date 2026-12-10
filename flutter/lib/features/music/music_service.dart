@@ -223,9 +223,13 @@ class MusicService implements MediaSessionSource {
   /// Prepared tracks by item, current and upcoming.
   final _prepared = <int, Future<PreparedTrack>>{};
 
-  /// Which item each engine key plays.
-  final _keys = <String, int>{};
+  /// What each engine key plays: its item, file and gain.
+  final _keys =
+      <String, ({int itemId, PreparedTrack ready, EngineTrack track})>{};
   var _serial = 0;
+
+  /// The engine key [currentItemId] plays; null while a start waits for its
+  /// track, when the engine is still sounding the one it replaces.
   String? _currentKey;
   ({int itemId, String key})? _next;
   var _planning = 0;
@@ -437,13 +441,17 @@ class MusicService implements MediaSessionSource {
           if (_currentKey != null) unawaited(_planNext(force: true));
         });
       }),
+      // A position counts only with the key it was read in, so the place in
+      // a track left behind is never shown on the one that follows it.
       effect(() {
         final key = engine.currentKey.value;
-        untracked(() => _moved(key));
-      }),
-      effect(() {
         final at = engine.positionMs.value;
-        untracked(() => position.value = at);
+        untracked(
+          () => batch(() {
+            _moved(key);
+            if (key != null && key == _currentKey) position.value = at;
+          }),
+        );
       }),
       effect(() {
         final now = engine.playing.value;
@@ -454,14 +462,15 @@ class MusicService implements MediaSessionSource {
         untracked(() => buffering.value = now);
       }),
       effect(() {
+        final key = engine.currentKey.value;
         final read = engine.bufferedMs.value;
         final ready = prepared.value;
-        untracked(
-          () =>
-              bufferedMs.value = ready != null && !ready.url.startsWith('http')
+        untracked(() {
+          if (key == null || key != _currentKey) return;
+          bufferedMs.value = ready != null && !ready.url.startsWith('http')
               ? ready.durationMs
-              : read,
-        );
+              : read;
+        });
       }),
       effect(() {
         final now = engine.fading.value;
@@ -511,17 +520,19 @@ class MusicService implements MediaSessionSource {
           });
 
   EngineTrack _engineTrack(QueueEntry entry, PreparedTrack ready) {
-    final key = '${entry.itemId}#${++_serial}';
-    _keys[key] = entry.itemId;
     final fresh = sources.freshest(ready);
-    return EngineTrack(
-      key: key,
+    final track = EngineTrack(
+      key: '${entry.itemId}#${++_serial}',
       url: fresh.url,
       durationMs: fresh.durationMs,
       offsetSec: fresh.offsetSec,
       endSec: fresh.endSec,
       gainDb: _gainFor(fresh),
     );
+    // Only the track sounding and the one lined up after it can still move.
+    _keys.removeWhere((key, _) => key != _currentKey && key != _next?.key);
+    _keys[track.key] = (itemId: entry.itemId, ready: ready, track: track);
+    return track;
   }
 
   double? _gainFor(PreparedTrack ready) {
@@ -541,10 +552,18 @@ class MusicService implements MediaSessionSource {
   }) async {
     final engine = _ensureEngine();
     final profile = _profile;
+    final moving = currentItemId.peek() != entry.itemId;
+    // Until the engine starts this track, what it reports is the last one's.
+    _currentKey = null;
     batch(() {
       currentItemId.value = entry.itemId;
       position.value = positionMs;
       seeks.value++;
+      if (moving) {
+        prepared.value = null;
+        gainDb.value = null;
+        bufferedMs.value = 0;
+      }
     });
     _next = null;
     PreparedTrack ready;
@@ -732,37 +751,30 @@ class MusicService implements MediaSessionSource {
     }
   }
 
-  /// The engine moved on to [key]: a gapless join or a sweet fade.
+  /// The engine moved on to [key]: a gapless join or a sweet fade. A move
+  /// while a start waits is the track being replaced running on, so it's
+  /// let be.
   void _moved(String? key) {
-    if (key == null || key == _currentKey) return;
-    final itemId = _keys[key];
-    if (itemId == null) return;
+    if (key == null || _currentKey == null || key == _currentKey) return;
+    final moved = _keys[key];
+    if (moved == null) return;
+    final itemId = moved.itemId;
     final before = current.peek();
     final beforeLength = duration.peek();
     _currentKey = key;
     _next = null;
-    final entry = queue.peek()?.byItem(itemId);
+    // The file and gain move with the item, so the output line and the
+    // waveform never describe the track before.
     batch(() {
       currentItemId.value = itemId;
+      prepared.value = moved.ready;
+      gainDb.value = moved.track.gainDb;
       seeks.value++;
     });
     unawaited(() async {
       // The engine needs the track after this one before this one ends, so
       // it's lined up first and the server told after.
-      if (entry != null) {
-        try {
-          final ready = await _prepare(entry);
-          if (currentItemId.peek() == itemId) {
-            batch(() {
-              prepared.value = ready;
-              gainDb.value = _gainFor(ready);
-            });
-            await _planNext();
-          }
-        } on Exception catch (error) {
-          debugPrint('music: moving on: $error');
-        }
-      }
+      await _planNext();
       if (before != null && before.track != null) {
         await _report(before.track!.work, beforeLength, GPlaybackState.STOPPED);
       }

@@ -330,8 +330,11 @@ class MpvMusicEngine implements MusicEngine {
 
 /// One track in a deck's playlist, in mpv's order.
 class _Entry {
-  _Entry(this.track);
+  _Entry(this.track, {required this.startSec});
   final EngineTrack track;
+
+  /// Where in the file it starts playing.
+  final double startSec;
 
   /// A fade-out moved into place with `af-command`, which a seek's filter
   /// reset forgets: applied again after each.
@@ -432,6 +435,12 @@ class _Deck {
       playingIndex = index;
       loaded = index >= 0;
       eof = false;
+      // time-pos and the read-ahead still hold the last file's, and media_kit
+      // says nothing of a property while it's unavailable, as both are until
+      // the new file opens: left alone, they'd place the new track where the
+      // last one was.
+      timeSec = current?.startSec ?? 0;
+      cacheSec = null;
       _engine._changed(this);
     });
     await native.observeProperty('eof-reached', (value) async {
@@ -542,13 +551,17 @@ class _Deck {
     required String chain,
     required bool play,
   }) async {
-    await _ensure();
+    // Before any wait, so the last file's events no longer count as this
+    // track's.
     entries
       ..clear()
-      ..add(_Entry(track));
+      ..add(_Entry(track, startSec: startSec));
     playingIndex = -1;
     eof = false;
     loaded = false;
+    timeSec = startSec;
+    cacheSec = null;
+    await _ensure();
     await _native.setProperty('pause', play ? 'no' : 'yes');
     await _native.command([
       'loadfile',
@@ -562,7 +575,7 @@ class _Deck {
   /// Queues [track] after the last, to follow it without a gap.
   Future<void> append(EngineTrack track, {required String chain}) async {
     await _ensure();
-    entries.add(_Entry(track));
+    entries.add(_Entry(track, startSec: track.offsetSec));
     // A deck left at the end of its last track takes the new one up at once.
     final resume = eof;
     await _native.command([
@@ -660,6 +673,7 @@ class _Deck {
     eof = false;
     loaded = false;
     timeSec = 0;
+    cacheSec = null;
     if (_ready == null) return;
     await _native.setProperty('pause', 'yes');
     await _commands([

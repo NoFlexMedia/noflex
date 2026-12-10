@@ -30,7 +30,7 @@ The Wasmtime runtime that loads, dispatches and audits plugins, and the services
 
 ## Grants
 
-- **A declaration is never a grant** (`src/grants.rs`): what a plugin may do beyond its sandbox is an administrator's `PluginGrant`, which `PluginRegistry::set_grant` accepts only for what the manifest declares. Every use still checks the declaration too.
+- **A declaration is never a grant** (`src/grants.rs`): what a plugin may do beyond its sandbox is an administrator's `PluginGrant`, which `PluginRegistry::set_grant` accepts only for what the manifest declares. Every use still checks the declaration too. The one default: a `noflex/loudness` provider that can only analyse (`sealed` in `noflex-server/src/music_loudness.rs`) is granted each music library once, and an administrator's revocation sticks.
 - **Read `PluginGrants::current()` at each use; never copy grants into anything long-lived.** What holds authority over time checks again before each step (a durable replay, an open range's read, a queued delegation, an analysis step), so a revocation stops new work at once.
 - **A grant never widens a call already under way**: a call records when it began (`CallTable::started`), and host imports refuse a kind granted more since then (`GrantSet::unchanged_since`).
 

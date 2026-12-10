@@ -22,8 +22,9 @@ use noflex_plugin_host::{
     analysis::{AnalysisError, LOUDNESS},
 };
 use noflex_storage::{
-    Storage,
+    PluginGrant, Storage,
     canonical::media_source_fingerprint,
+    domain::LibraryKind,
     loudness::{LoudnessCandidate, MediaLoudness},
     plugin_analysis::{AnalysisJobId, AnalysisState, AnalysisTarget, AnalysisValue},
 };
@@ -48,6 +49,28 @@ const POLL: Duration = Duration::from_secs(5);
 /// How long a file nothing could measure waits to be tried again, in case
 /// what failed was passing (its disk away, say).
 const UNMEASURABLE_RETRY: time::Duration = time::Duration::days(7);
+
+/// The music libraries each plugin was granted by default, by plugin id.
+const OFFERED_KEY: &str = "music.loudness.offered";
+
+/// Whether a plugin can only analyse: no network, no secrets, no events and
+/// no other hook, so the audio it's handed has nowhere to go. Only such a
+/// loudness provider is granted music libraries without being asked for.
+fn sealed(manifest: &noflex_plugin_host::PluginManifest) -> bool {
+    manifest
+        .hooks
+        .iter()
+        .all(|hook| hook == "analysis-provider")
+        && manifest.capabilities.is_empty()
+        && manifest.http_egress_hosts.is_empty()
+        && manifest.secrets_read.is_empty()
+        && manifest.user_secrets_read.is_empty()
+        && manifest.user_secrets_write.is_empty()
+        && manifest.events.is_empty()
+        && manifest.event_publications.is_empty()
+        && manifest.event_subscriptions.is_empty()
+        && manifest.providers.is_empty()
+}
 
 /// A provider of `noflex/loudness`, its claim's model, and the libraries it
 /// measures.
@@ -161,8 +184,100 @@ impl MusicLoudnessWorker {
         providers
     }
 
+    /// Grant each sealed loudness provider ([`sealed`]) the music libraries
+    /// it hasn't been offered yet, and remember the offer, so an
+    /// administrator who takes a library back keeps it back. Loudness runs
+    /// on every music library unless an administrator turns it off, by
+    /// revoking the grant or disabling the plugin.
+    pub async fn grant_by_default(&self) {
+        let libraries: Vec<LibraryId> = match self.storage.list_libraries().await {
+            Ok(libraries) => libraries
+                .into_iter()
+                .filter(|l| l.kind == LibraryKind::Music)
+                .map(|l| l.id)
+                .collect(),
+            Err(error) => {
+                tracing::warn!(%error, "music loudness: listing libraries failed");
+                return;
+            }
+        };
+        if libraries.is_empty() {
+            return;
+        }
+        let mut offered: std::collections::HashMap<String, Vec<LibraryId>> =
+            match self.storage.integration_setting(OFFERED_KEY).await {
+                Ok(Some(raw)) => serde_json::from_str(&raw).unwrap_or_default(),
+                Ok(None) => Default::default(),
+                Err(error) => {
+                    tracing::warn!(%error, "music loudness: reading default grants failed");
+                    return;
+                }
+            };
+        let mut changed = false;
+        for plugin in self.registry.snapshot() {
+            if !plugin
+                .manifest
+                .analysis
+                .iter()
+                .any(|claim| claim.contract == LOUDNESS)
+                || !sealed(&plugin.manifest)
+            {
+                continue;
+            }
+            let seen = offered.entry(plugin.id.clone()).or_default();
+            let new: Vec<LibraryId> = libraries
+                .iter()
+                .filter(|l| !seen.contains(l))
+                .copied()
+                .collect();
+            if new.is_empty() {
+                continue;
+            }
+            let mut granted = self
+                .registry
+                .grants()
+                .current()
+                .analysis()
+                .get(&plugin.id)
+                .cloned()
+                .unwrap_or_default();
+            granted.extend(
+                new.iter()
+                    .filter(|l| !granted.contains(l))
+                    .copied()
+                    .collect::<Vec<_>>(),
+            );
+            match self
+                .registry
+                .set_grant(
+                    &noflex_plugin_host::PluginId(plugin.id.clone()),
+                    PluginGrant::Analysis { libraries: granted },
+                )
+                .await
+            {
+                Ok(()) => {
+                    seen.extend(new);
+                    changed = true;
+                }
+                Err(error) => {
+                    tracing::warn!(plugin = %plugin.id, %error, "music loudness: default grant refused");
+                }
+            }
+        }
+        if changed
+            && let Ok(raw) = serde_json::to_string(&offered)
+            && let Err(error) = self
+                .storage
+                .set_integration_setting(OFFERED_KEY, &raw)
+                .await
+        {
+            tracing::warn!(%error, "music loudness: remembering default grants failed");
+        }
+    }
+
     /// Queue and keep a measurement of every track file that has none.
     pub async fn sweep(&self) {
+        self.grant_by_default().await;
         let Some(analysis) = self.registry.analysis().cloned() else {
             return;
         };

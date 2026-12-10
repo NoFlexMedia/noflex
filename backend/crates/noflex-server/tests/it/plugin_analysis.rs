@@ -438,3 +438,47 @@ async fn the_loudness_sweep_measures_every_track_and_levels_the_album() {
     assert_eq!(gains[0].1, gains[1].1);
     assert!(gains[0].0 < gains[0].1 && gains[0].1 < gains[1].0);
 }
+
+#[tokio::test]
+async fn audio_levels_measures_music_libraries_until_an_administrator_says_not() {
+    let Some(wasm) = loudness_plugin() else {
+        return;
+    };
+    let store = Arc::new(TursoStore::open_temp().await.unwrap());
+    store.migrate().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let music = music_library(store.as_ref(), &root).await;
+    let films = Library {
+        id: LibraryId::new(),
+        name: "Films".into(),
+        kind: LibraryKind::Movies,
+        paths: vec![root.to_str().unwrap().into()],
+        ..Default::default()
+    };
+    store.upsert_library(&films).await.unwrap();
+    let grants = Arc::new(noflex_plugin_host::PluginGrants::default());
+    let registry = Arc::new(
+        PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap())
+            .unwrap()
+            .with_grants(grants.clone()),
+    );
+    registry.load_from(&wasm).expect("load the analyzer");
+    let granted = || grants.current().analysis().get(PROVIDER).cloned();
+    let sweep = MusicLoudnessWorker::new(store.clone(), registry.clone());
+
+    sweep.grant_by_default().await;
+    assert_eq!(granted(), Some(vec![music]), "music only, without asking");
+
+    // Taken back, it stays back; a new music library is still offered.
+    registry
+        .set_grant(
+            &noflex_plugin_host::PluginId(PROVIDER.into()),
+            noflex_plugin_host::PluginGrant::Analysis { libraries: vec![] },
+        )
+        .await
+        .unwrap();
+    let more = music_library(store.as_ref(), &root).await;
+    sweep.grant_by_default().await;
+    assert_eq!(granted(), Some(vec![more]));
+}

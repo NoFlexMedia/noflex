@@ -40,7 +40,7 @@
     <span class="glyph"><Brain size={20} /></span>
     <div>
       <h3>Models</h3>
-      <p>What finds people, places and text in everyone’s photos. The server downloads each from its pinned source the first time Photos is used, and checks it against its hash. One placed in the plugins’ assets folder (<code>plugin.assets_dir</code>) is used instead.</p>
+      <p>What finds people, places and text in everyone’s photos, and hears what music sounds like. The server downloads each from its pinned source the first time it’s needed, and checks it against its hash. One placed in the plugins’ assets folder (<code>plugin.assets_dir</code>) is used instead.</p>
     </div>
   </header>
   {#if live.error && !models}
@@ -53,7 +53,7 @@
             <span class="name">{uses(m)}</span>
             <span class="state {TONE[m.state]}">{STATE[m.state] ?? m.state}</span>
           </div>
-          <small class="mono">{m.name}</small>
+          <small class="mono">{m.name}{#if m.state === "READY" && m.sizeBytes}<span class="size"> · {bytes(m.sizeBytes)}</span>{/if}</small>
           {#if m.state === "DOWNLOADING"}
             {#if m.totalBytes}
               <Meter pct={(m.downloadedBytes / m.totalBytes) * 100} thin label="Downloaded" />
@@ -65,7 +65,7 @@
             <small class="why">{m.error}</small>
             <div class="actions"><button class="btn sm" disabled={busy === m.name} onclick={() => fetchModel(m)}>Try again</button></div>
           {:else if m.state === "NOT_DOWNLOADED"}
-            <small>Downloads when Photos first needs it.</small>
+            <small>Downloads when {m.kinds.includes("MUSIC") ? "a music library" : "Photos"} first needs it.</small>
           {:else if m.state === "DISABLED" && !m.downloadable}
             <small>Comes with the server’s release bundle. Put <span class="mono">{m.name}/</span> in the assets folder to use it.</small>
           {:else if m.state === "DISABLED" && unaccepted(m)}
@@ -107,6 +107,7 @@
   .terms a { color: var(--accent); }
   .actions { display: flex; justify-content: flex-end; }
   header code { font-size: 0.84em; }
+  .size { font-family: var(--font); }
   .mono { font-family: var(--font-mono, ui-monospace, monospace); }
   .error { color: var(--danger); font-size: 0.88rem; }
 </style>

@@ -92,6 +92,8 @@ dependencies:
   # and the media keys' controls: MPRIS on Linux, SMTC on Windows. The 1.0
   # betas of audio_service_mpris are the ones on the dbus wakelock_plus needs.
   audio_service: ^0.18.19
+  # The stream audio_service's browser API answers with (Android Auto).
+  rxdart: ^0.28.0
   audio_service_mpris: ^1.0.0-beta.4
   audio_service_win: ^0.1.0
   # The OS's audio focus for a book and a video alike: a call or another

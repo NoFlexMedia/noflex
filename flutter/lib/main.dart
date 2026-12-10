@@ -11,10 +11,12 @@ import 'app.dart';
 import 'di.dart';
 import 'features/downloads/background_sync.dart';
 import 'features/downloads/downloads_service.dart';
+import 'features/music/car/car_library.dart';
 import 'features/photos/backup/backup_service.dart';
 import 'features/photos/share_intake.dart';
 import 'features/player/decoder_probe.dart';
 import 'services/device_identity.dart';
+import 'services/media_session.dart';
 import 'services/licenses.dart';
 import 'services/nav_service.dart';
 import 'services/session.dart';
@@ -54,6 +56,12 @@ Future<void> main() async {
   getIt<PhotoBackupService>().start();
   startShareIntake();
   unawaited(getIt<SessionService>().start());
+  if (Platform.isAndroid) {
+    // Android Auto browses Music through the session, and can start the
+    // app for it with nothing playing.
+    AppMediaSession.library = CarLibrary();
+    unawaited(AppMediaSession.start());
+  }
   unawaited(cancelLegacySmartSync());
   // Measured while the user browses, so the first play doesn't wait on it.
   unawaited(getIt<DecoderProbeService>().ready());

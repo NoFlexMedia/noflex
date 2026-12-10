@@ -53,3 +53,14 @@
 - **Reports go through `MusicOffline.report`**: while anything waits or the server is away, they join the journal (`appendToJournal`), which `replayJournal` sends in order, each listen PLAYING to STOPPED with a gap after it, as the server counts a listen again only when it began after the last ended.
 - With the server away, a station's source falls back to `offlineRadio` (`music_manifest.dart`), made from the downloads and titled so it never passes for the server's.
 - `MusicOffline.online` is what Music branches on; it probes the server whenever the subscription socket drops, since `SessionService.reachable` only changes as a session starts.
+
+## Android Auto
+
+`car/` is Music for Android Auto, through audio_service's media browser (`AppMediaSession.library`, `services/media_session.dart`).
+
+- **The session starts with the app on Android** (`AppMediaSession.start` in `main.dart`), not at the first play: Android Auto starts the app through the service with nothing on screen, and audio_service holds every browse call until Dart configures it.
+- **Ids are `CarId`s** (`car_items.dart`), `kind:arg:arg`; the tree, the tabs (at most four), the extras that lay lists out and what a spoken "play …" picks are pure there, so `test/car_items_test.dart` holds them. `CarLibrary` (`car_library.dart`) fills them.
+- **Everything plays as a tap in the app does**: a server queue through `MusicService.playSource` or `resumeQueue`; with the server away (`MusicOffline.online`) the tree is the downloads, played with `playLocal`. The library's `shape` changes as the server comes and goes, and every subscribed list is told to read again.
+- **The car reads pictures only as `content://` URIs**: `carArtUri` wraps an image's URL (with its media token) for `CarArtProvider.kt`, which fetches it into the cache and serves only Android Auto's and Android Automotive's media hosts (and the shell, in a debug build).
+- A description shows `displaySubtitle` only beside a `displayTitle`, so `carFolder` and `carPlayable` set both.
+- Verified against a MediaBrowser client, never the Desktop Head Unit: the emulator images' Android Auto is a Play Store stub that needs a Google account to update.

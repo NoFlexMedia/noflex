@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Android Auto: Music, browsed and played through audio_service's media browser. -->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>

@@ -64,7 +64,8 @@
             </intent-filter>
         </activity>
         <!-- audio_service's: an audiobook's notification, lock screen controls
-             and media buttons. -->
+             and media buttons, and Music's browser for Android Auto
+             (features/music/car/). -->
         <service
             android:name="com.ryanheise.audioservice.AudioService"
             android:foregroundServiceType="mediaPlayback"
@@ -80,6 +81,16 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON"/>
             </intent-filter>
         </receiver>
+        <!-- Android Auto lists the app as a media app. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <!-- Pictures for Android Auto's lists, which it reads only as content
+             URIs (CarArtProvider.kt). -->
+        <provider
+            android:name=".CarArtProvider"
+            android:authorities="dev.noflex.app.artwork"
+            android:exported="true" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

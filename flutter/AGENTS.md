@@ -47,7 +47,7 @@ tool/make_decoder_probes.sh # regenerates assets/decoder-probes/
 - [`lib/features/setup/AGENTS.md`](lib/features/setup/AGENTS.md): the setup guide, first run included.
 - [`lib/features/photos/AGENTS.md`](lib/features/photos/AGENTS.md): the viewer's Photos library, its timeline and viewer, uploads and camera-roll backup.
 - [`lib/features/books/AGENTS.md`](lib/features/books/AGENTS.md): book and audiobook pages, the reader, the audiobook player and the shelf.
-- [`lib/features/music/AGENTS.md`](lib/features/music/AGENTS.md): play queues, the music engine (gapless, sweet fades, leveling, equalizer, bit-perfect), the Music pages and Now playing.
+- [`lib/features/music/AGENTS.md`](lib/features/music/AGENTS.md): play queues, the music engine (gapless, sweet fades, leveling, equalizer, bit-perfect), the Music pages, Now playing and Android Auto.
 
 ## Reactivity: signals only
 

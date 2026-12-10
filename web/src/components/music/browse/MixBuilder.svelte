@@ -5,7 +5,8 @@
      first tracks; Play plays that same queue, which stays in Pick up where you
      left off like any station; a station can be downloaded for hours, as from
      Now playing. Seeds come from the search here or "Add to mix" in the
-     shared menu, and stay for the tab. -->
+     shared menu, and stay for the tab. "Keep it to" holds the blend to one
+     mood, genre, style or decade the library's tracks carry. -->
 <script>
   import Check from "phosphor-svelte/lib/Check";
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
@@ -14,11 +15,12 @@
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import Play from "phosphor-svelte/lib/Play";
   import Plus from "phosphor-svelte/lib/Plus";
-  import { MusicSeedSearchStore } from "$houdini";
-  import { request } from "$lib/graphql.js";
+  import { MusicRadioChoicesStore, MusicSeedSearchStore } from "$houdini";
+  import { fetchQuery, request } from "$lib/graphql.js";
   import { sized } from "$lib/images.js";
   import { coverOf } from "$lib/music/covers.svelte.js";
-  import { addToMix, clearMix, dropPreview, MAX_SEEDS, mix, mixInput, playMix, previewMix, removeSeed } from "$lib/music/mix.svelte.js";
+  import { addToMix, clearMix, dropPreview, MAX_SEEDS, mix, mixInput, playMix, previewMix, removeSeed, seedKey } from "$lib/music/mix.svelte.js";
+  import { mixNarrowings, mixValue, radioChoicesFromFacets } from "$music/browse";
   import { canKeep } from "$lib/music/offline/actions.svelte.js";
   import { offline, STATION_HOURS } from "$lib/music/offline/offline.svelte.js";
   import { MediaQuery } from "svelte/reactivity";
@@ -26,6 +28,7 @@
   import Dialog from "$components/ui/Dialog.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
+  import Select from "$components/ui/Select.svelte";
   import VoiceButton from "$components/ui/VoiceButton.svelte";
   import Cover from "./Cover.svelte";
   import TrackList from "./TrackList.svelte";
@@ -51,9 +54,21 @@
     }, 220);
   });
 
+  // What a mix can keep to: the moods, genres, styles and decades the library's tracks carry.
+  const choices = new MusicRadioChoicesStore();
+  $effect(() => { if (mix.open) fetchQuery(choices); });
+  let narrowings = $derived(mixNarrowings(radioChoicesFromFacets($choices.data?.workFacets ?? [])));
+  let keepTo = $derived([
+    { value: "", label: "Anything" },
+    ...narrowings.flatMap((group) => group.items.map((item) => ({ value: mixValue(item), label: item.label, group: group.title }))),
+  ]);
+  function keep(value) {
+    mix.narrow = narrowings.flatMap((group) => group.items).find((item) => mixValue(item) === value) ?? null;
+  }
+
   let picked = $derived(new Set(mix.seeds.map((seed) => seed.id)));
   let full = $derived(mix.seeds.length >= MAX_SEEDS);
-  let current = $derived(mix.preview && mix.preview.seeds === mix.seeds.map((seed) => seed.id).join(","));
+  let current = $derived(mix.preview && mix.preview.seeds === seedKey());
   // A preview of other seeds is stale: it goes as soon as they change.
   $effect(() => { if (mix.preview && !current) void dropPreview(); });
 
@@ -88,6 +103,13 @@
         <p class="empty">Nothing yet: search below, or choose Add to mix from any album, artist or track’s menu.</p>
       {/each}
     </div>
+
+    {#if narrowings.length}
+      <div class="keep">
+        <span aria-hidden="true">Keep it to</span>
+        <div class="keep-pick"><Select pill value={mixValue(mix.narrow) ?? ""} items={keepTo} label="Keep the mix to a mood, genre, style or decade" onchange={keep} /></div>
+      </div>
+    {/if}
 
     <label class="search">
       <MagnifyingGlass size={17} />
@@ -147,6 +169,8 @@
   .seed-art.round { border-radius: 50%; }
   .seed-art img { width: 100%; height: 100%; object-fit: cover; }
   .empty { color: var(--text-3); font-size: 0.88rem; }
+  .keep { display: flex; align-items: center; gap: 12px; color: var(--text-2); font-size: 0.88rem; font-weight: 600; }
+  .keep-pick { min-width: 0; width: min(240px, 100%); }
   .search { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 6px 0 14px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--line); color: var(--text-3); transition: border-color var(--t); }
   .search:focus-within { border-color: var(--line-strong); }
   .search input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; color: var(--text); font-size: 0.94rem; outline: none; }

@@ -29,6 +29,7 @@ import '../../../widgets/nf_field.dart';
 import '../../../widgets/nf_overlays.dart';
 import '../music_models.dart';
 import 'music_discovery.dart';
+import '../music_service.dart';
 import 'track_row.dart';
 
 /// What a rule's values are typed as.
@@ -618,8 +619,19 @@ class _SmartPlaylistEditorState extends State<SmartPlaylistEditor> {
                 ],
               ),
               const SizedBox(height: 6),
+              // A tap hears what matches, from that track on, without
+              // saving first.
               for (final track in preview)
-                TrackRow(track: track, showArt: true, onTap: () {}),
+                TrackRow(
+                  track: track,
+                  showArt: true,
+                  onTap: () => unawaited(
+                    getIt<MusicService>().playSource(
+                      worksSource([for (final each in preview) each.id]),
+                      startWorkId: track.id,
+                    ),
+                  ),
+                ),
             ],
           );
         },

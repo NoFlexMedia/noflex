@@ -551,6 +551,8 @@ function needsLimiter(gainDb, peakDb, eq) {
 const sound = {
   /** Whether what's loaded is music, which alone is leveled, equalized and faded. */
   music: false,
+  /** Whether the music's server lets this page read it (`readableFrom`), as Web Audio must. */
+  readable: false,
   gainDb: 0,
   /** The track's true peak after `gainDb`, dBTP; null when unknown. */
   peakDb: null,
@@ -561,6 +563,31 @@ const sound = {
   graph: null,
   building: false,
 };
+
+const readableOrigins = new Map();
+/**
+ * Whether `url`'s server answers this page's reads (CORS, and no mixed content
+ * in the way). A media element asked for CORS fails outright where it isn't,
+ * so without it music plays as before, by the element's volume alone. A
+ * server found unreadable is asked again at the next load.
+ */
+function readableFrom(url) {
+  let origin;
+  try { origin = new URL(url).origin; } catch { return Promise.resolve(false); }
+  if (!readableOrigins.has(origin)) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const asked = fetch(`${origin}/graphql`, { mode: "cors", credentials: "omit", referrerPolicy: "no-referrer", signal: controller.signal })
+      .then(() => true, () => false)
+      .then((readable) => {
+        clearTimeout(timer);
+        if (!readable) readableOrigins.delete(origin);
+        return readable;
+      });
+    readableOrigins.set(origin, asked);
+  }
+  return readableOrigins.get(origin);
+}
 
 /** The element CAF plays into: `freshElement` can replace it. */
 let mediaElement = $("media");
@@ -635,7 +662,7 @@ function setLimiter(graph, on) {
 
 /** Play what `sound` says: through the graph where there is one, else by the element's volume. */
 function applySound() {
-  if (sound.music && !sound.graph && (sound.gainDb > 0 || shapes(sound.eq))) void buildGraph();
+  if (sound.music && sound.readable && !sound.graph && (sound.gainDb > 0 || shapes(sound.eq))) void buildGraph();
   const graph = sound.graph && sound.graph.element === mediaElement ? sound.graph : null;
   if (!graph) {
     // An element's volume stops at 1: a boost waits for the graph.
@@ -655,7 +682,8 @@ function applySound() {
 
 /**
  * Give CAF a fresh element for a film, so it plays as if music never went
- * through Web Audio (multichannel, Dolby passed through). CAF takes a new
+ * through Web Audio (multichannel, Dolby passed through), or for music Web
+ * Audio can't read, which it would silence. CAF takes a new
  * element only while nothing is loaded, so which one it used is settled
  * once the film loads (`settleElement`).
  */
@@ -811,6 +839,14 @@ function jump(by) {
 player.setMessageInterceptor(messages.MessageType.LOAD, (request) => {
   const media = request.media;
   if (!media) return request;
+  const music = isMusic(media);
+  return (music ? readableFrom(media.contentId || media.contentUrl) : Promise.resolve(false)).then((readable) => {
+    sound.readable = readable;
+    return intercept(request, media, music);
+  });
+});
+
+function intercept(request, media, music) {
   const data = media.customData || {};
   if (data.protocol !== undefined && data.protocol > SUPPORTED_PROTOCOL) {
     // A newer sender than this receiver: play what it asked, as the media message alone says.
@@ -818,13 +854,15 @@ player.setMessageInterceptor(messages.MessageType.LOAD, (request) => {
   }
   captureProgress(loaded);
   finishProgress(loaded);
-  const music = isMusic(media);
   // The listener's equalizer comes with the load and with each change (`equalizer` messages).
   if (music) sound.eq = equalizerOf(data.eq);
-  else if (player.getPlayerState() === messages.PlayerState.IDLE) freshElement();
-  else filmPending = !!sound.graph;
-  // Web Audio hears only what the server allowed this page to read; set before the source is.
-  if (music) mediaElement.crossOrigin = "anonymous"; else mediaElement.removeAttribute("crossorigin");
+  // A film, or music Web Audio can't read, needs an element that isn't routed into it.
+  if (!music || !sound.readable) {
+    if (player.getPlayerState() === messages.PlayerState.IDLE) freshElement();
+    else filmPending = !!sound.graph;
+  }
+  // Web Audio hears only what the server lets this page read; set before the source is.
+  if (music && sound.readable) mediaElement.crossOrigin = "anonymous"; else mediaElement.removeAttribute("crossorigin");
   adopt(media, request.currentTime);
   // A growing transcode is still a film, not a live stream: seeking and the timeline must work.
   media.streamType = messages.StreamType.BUFFERED;
@@ -841,7 +879,7 @@ player.setMessageInterceptor(messages.MessageType.LOAD, (request) => {
   drawNowPlaying(media);
   drawState();
   return request;
-});
+}
 
 player.setMessageInterceptor(messages.MessageType.SEEK, (request) => {
   if (loaded) loaded.zeroSeek = request.currentTime === 0;

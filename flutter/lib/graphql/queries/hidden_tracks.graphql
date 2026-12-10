@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/music_track_fields.graphql'
+# The tracks the listener hid ("Don't play this"), latest first.
+query HiddenTracks {
+  hiddenTracks { ...MusicTrackFields }
+}

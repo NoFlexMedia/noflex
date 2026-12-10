@@ -4,9 +4,11 @@
 // and how the queue view splits it.
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noflex/di.dart';
 import 'package:noflex/features/music/music_models.dart';
 import 'package:noflex/graphql/__generated__/schema.schema.gql.dart';
 import 'package:noflex/models/work.dart';
+import 'package:noflex/services/watch_state.dart';
 
 MusicTrack _track(String id) => MusicTrack(
   work: WorkSummary(id: id, kind: 'TRACK', libraryId: 'l', title: id),
@@ -16,11 +18,13 @@ QueueEntry _entry(
   int index, {
   GQueueOrigin origin = GQueueOrigin.SOURCE,
   bool visible = true,
+  bool hidden = false,
 }) => QueueEntry(
   itemId: 100 + index,
   index: index,
   origin: origin,
   track: visible ? _track('t$index') : null,
+  hidden: hidden,
 );
 
 PlayQueueState _queue(
@@ -56,6 +60,49 @@ void main() {
     expect(entryAfter(queue, queue.current!)?.index, 2);
     final last = _queue(items, current: 2);
     expect(entryBefore(last, last.current!)?.index, 0);
+  });
+
+  group('a hidden track', () {
+    final items = [
+      _entry(0),
+      _entry(1, hidden: true),
+      _entry(2),
+      _entry(3, hidden: true),
+    ];
+
+    test('is passed over moving on, by itself or with next and previous', () {
+      final queue = _queue(items);
+      expect(entryAfter(queue, queue.current!)?.index, 2);
+      expect(entryAfter(queue, queue.current!, skipping: true)?.index, 2);
+      final later = _queue(items, current: 2);
+      expect(entryBefore(later, later.current!)?.index, 0);
+      expect(entryAfter(later, later.current!), isNull);
+    });
+
+    test('plays on as the current one, repeated or not', () {
+      final started = _queue(items, current: 1);
+      expect(entryAfter(started, started.current!)?.index, 2);
+      final repeating = _queue(items, current: 1, repeat: GRepeatMode.ONE);
+      expect(entryAfter(repeating, repeating.current!)?.index, 1);
+    });
+
+    test('wrapping round starts at the first that plays', () {
+      final first = [_entry(0, hidden: true), _entry(1), _entry(2)];
+      final queue = _queue(first, current: 2, repeat: GRepeatMode.ALL);
+      expect(entryAfter(queue, queue.current!)?.index, 1);
+    });
+
+    test('follows what the listener changed on this device', () {
+      getIt.registerSingleton(WatchStateService());
+      addTearDown(() => getIt.unregister<WatchStateService>());
+      final watch = getIt<WatchStateService>();
+      watch.set('t2', const WatchData(hidden: true));
+      watch.set('t1', const WatchData());
+      final queue = _queue(items);
+      expect(entryAfter(queue, queue.current!)?.index, 1);
+      final last = _queue(items, current: 3);
+      expect(entryBefore(last, last.current!)?.index, 1);
+    });
   });
 
   test('the end is the end, unless the queue repeats', () {

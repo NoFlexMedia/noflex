@@ -86,6 +86,7 @@ Map<String, dynamic> _queue({String source = 'album', int length = 3}) => {
         'itemId': 101 + i,
         'index': i,
         'origin': 'SOURCE',
+        'hidden': false,
         'track': _track(i + 1),
       },
   ],

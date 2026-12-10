@@ -25,6 +25,7 @@ import '../music_service.dart';
 import 'music_menu.dart';
 import 'music_playlists.dart';
 import 'music_widgets.dart';
+import 'track_row.dart';
 
 /// Where an item moved from [from] to [to] of [section] goes: after the item
 /// before it, or after [lead] (what precedes the section) at its top. [to]
@@ -239,6 +240,12 @@ class _Row extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final music = getIt<MusicService>();
+    return SignalBuilder(
+      builder: (context) => _body(track, music, hidden: !playsThrough(entry)),
+    );
+  }
+
+  Widget _body(MusicTrack track, MusicService music, {required bool hidden}) {
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -251,7 +258,14 @@ class _Row extends StatelessWidget {
               Stack(
                 alignment: Alignment.center,
                 children: [
-                  MusicArt(work: track.work, size: 42, radius: NfRadii.xs),
+                  Opacity(
+                    opacity: hidden ? hiddenArtOpacity : 1,
+                    child: MusicArt(
+                      work: track.work,
+                      size: 42,
+                      radius: NfRadii.xs,
+                    ),
+                  ),
                   if (current)
                     Container(
                       width: 42,
@@ -280,7 +294,11 @@ class _Row extends StatelessWidget {
                       style: nfText(
                         14,
                         weight: 600,
-                        color: current ? NfColors.accent : NfColors.text,
+                        color: current
+                            ? NfColors.accent
+                            : hidden
+                            ? NfColors.text3
+                            : NfColors.text,
                       ),
                     ),
                     Text(
@@ -304,6 +322,7 @@ class _Row extends StatelessWidget {
                     look: NfChipLook.outline,
                   ),
                 ),
+              if (hidden) ...[const HiddenMark(), const SizedBox(width: 8)],
               if (track.durationMs > 0)
                 Text(
                   timecode(track.durationMs),

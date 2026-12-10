@@ -4,5 +4,6 @@ fragment PlayQueueEntryFields on PlayQueueEntry {
   itemId
   index
   origin
+  hidden
   track { ...MusicTrackFields }
 }

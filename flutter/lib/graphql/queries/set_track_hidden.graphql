@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation SetTrackHidden($id: ID!, $hidden: Boolean!) {
+  setTrackHidden(id: $id, hidden: $hidden) { hidden }
+}

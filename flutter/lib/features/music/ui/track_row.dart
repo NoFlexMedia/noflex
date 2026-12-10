@@ -15,8 +15,32 @@ import '../music_service.dart';
 import 'music_menu.dart';
 import 'music_widgets.dart';
 
+/// How much of a hidden track's art shows, in its row and the queue's.
+const hiddenArtOpacity = 0.5;
+
+/// The glyph before a hidden track's length ("Don't play this"), in the
+/// track row and the queue row alike.
+class HiddenMark extends StatelessWidget {
+  const HiddenMark({super.key});
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.only(left: 8),
+    child: Tooltip(
+      message: 'Hidden from autoplay',
+      child: Icon(
+        PhosphorIconsRegular.eyeSlash,
+        size: 15,
+        color: NfColors.text3,
+        semanticLabel: 'Hidden from autoplay',
+      ),
+    ),
+  );
+}
+
 /// One track in a list: its number (or the playing glyph), title, the
 /// artists beyond the album's own in the secondary tone, and its length.
+/// A track the listener hid is dimmed, with [HiddenMark] before its length.
 class TrackRow extends StatelessWidget {
   const TrackRow({
     super.key,
@@ -46,6 +70,7 @@ class TrackRow extends StatelessWidget {
         final music = getIt<MusicService>();
         final here = music.currentTrack.value?.id == track.id;
         final playing = here && music.playing.value;
+        final hidden = trackHidden(track);
         return GestureDetector(
           onSecondaryTap: () =>
               unawaited(openMusicMenu(track.work, track: track)),
@@ -64,10 +89,13 @@ class TrackRow extends StatelessWidget {
                         ? Stack(
                             alignment: Alignment.center,
                             children: [
-                              MusicArt(
-                                work: track.work,
-                                size: 44,
-                                radius: NfRadii.xs,
+                              Opacity(
+                                opacity: hidden ? hiddenArtOpacity : 1,
+                                child: MusicArt(
+                                  work: track.work,
+                                  size: 44,
+                                  radius: NfRadii.xs,
+                                ),
                               ),
                               if (here)
                                 Container(
@@ -109,7 +137,11 @@ class TrackRow extends StatelessWidget {
                           style: nfText(
                             14.5,
                             weight: 550,
-                            color: here ? NfColors.accent : NfColors.text,
+                            color: here
+                                ? NfColors.accent
+                                : hidden
+                                ? NfColors.text3
+                                : NfColors.text,
                           ),
                         ),
                         if (featured != null)
@@ -122,6 +154,7 @@ class TrackRow extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (hidden) const HiddenMark(),
                   if (track.durationMs > 0)
                     Padding(
                       padding: const EdgeInsets.only(left: 8),

@@ -21,6 +21,7 @@ MusicTrack _track(
   int? number,
   int durationMs = 200000,
   String artist = 'Aurora Lane',
+  bool hidden = false,
 }) => MusicTrack(
   work: WorkSummary(
     id: id,
@@ -30,6 +31,7 @@ MusicTrack _track(
     parentId: album,
     indexNumber: number,
     runtimeMs: durationMs,
+    userData: hidden ? const WatchData(hidden: true) : null,
   ),
   artistCredit: artist,
   artists: [(id: 'artist-$artist', name: artist, role: 'MAIN')],
@@ -319,6 +321,24 @@ void main() {
         );
         expect({for (final t in radio.tracks.take(2)) t.id}, {'5', '6'});
         expect(radio.title, 'Glass Harbor radio · Downloads');
+      });
+
+      test('leaves out what the listener hid, unless it’s the seed', () {
+        final hiding = [
+          ...more,
+          _track('7', album: 'al3', number: 3, hidden: true),
+        ];
+        final withHidden = OfflineLibrary.of(
+          MusicManifest(
+            tracks: {for (final track in hiding) track.id: _stored(track)},
+          ),
+          {for (final track in hiding) track.id},
+        );
+        final radio = offlineRadio(withHidden, random: Random(4));
+        expect([for (final t in radio.tracks) t.id], isNot(contains('7')));
+        final seeded = offlineRadio(withHidden, seedId: '7', random: Random(4));
+        expect(seeded.tracks.first.id, '7');
+        expect(seeded.tracks.where((t) => t.id == '7').length, 1);
       });
 
       test('with nothing to start from, it shuffles everything', () {

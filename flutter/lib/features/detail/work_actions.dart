@@ -162,7 +162,9 @@ Future<bool> setPlayed(
     final was = before[item.id]!;
     watch.set(
       item.id,
-      played ? was.copyWith(played: true) : WatchData(favorite: was.favorite),
+      played
+          ? was.copyWith(played: true)
+          : WatchData(favorite: was.favorite, hidden: was.hidden),
     );
   }
   final graphql = getIt<GraphqlService>();

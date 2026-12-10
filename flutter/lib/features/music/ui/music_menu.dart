@@ -8,7 +8,10 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../../di.dart';
 import '../../../graphql/__generated__/schema.schema.gql.dart';
+import '../../../graphql/queries/__generated__/set_track_hidden.req.gql.dart';
 import '../../../models/work.dart';
+import '../../../services/graphql.dart';
+import '../../../services/toast_service.dart';
 import '../../../services/watch_state.dart';
 import '../../../widgets/nf_overlays.dart';
 import '../offline/music_offline.dart';
@@ -34,6 +37,7 @@ enum _Act {
   rate,
   favorite,
   playlist,
+  hide,
 }
 
 GPlayQueueSourceInput sourceOf(WorkSummary work) => switch (work.kind) {
@@ -137,6 +141,16 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
           'Add to playlist',
           leading: icon(PhosphorIconsRegular.cardsThree),
         ),
+      if (online && isTrack)
+        NfOption(
+          _Act.hide,
+          hideLabel(hidden: watch.hidden),
+          leading: icon(
+            watch.hidden
+                ? PhosphorIconsRegular.eye
+                : PhosphorIconsRegular.eyeSlash,
+          ),
+        ),
     ],
   );
   final music = getIt<MusicService>();
@@ -171,7 +185,33 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
       await offline.setFavorite(work, !watch.favorite);
     case _Act.playlist:
       await addToMusicPlaylist([work]);
+    case _Act.hide:
+      await setTrackHidden(work, !watch.hidden);
   }
+}
+
+/// What the toggle reads for a track that's [hidden] or not.
+String hideLabel({required bool hidden}) =>
+    hidden ? 'Play this again' : 'Don’t play this';
+
+/// Hides [track] from what's picked for the listener ("Don't play this"),
+/// or lets it play again. Every row of it dims at once; a failure puts it
+/// back.
+Future<void> setTrackHidden(WorkSummary track, bool hidden) async {
+  final watch = getIt<WatchStateService>();
+  final before = watch.of(track);
+  watch.set(track.id, before.copyWith(hidden: hidden));
+  final done = await getIt<ToastService>().attempt(
+    () => getIt<GraphqlService>().run(
+      GSetTrackHiddenReq(
+        (b) => b.vars
+          ..id = track.id
+          ..hidden = hidden,
+      ),
+      server: track.server,
+    ),
+  );
+  if (done == null) watch.set(track.id, before);
 }
 
 /// Five stars out of a rating of ten.

@@ -11,6 +11,7 @@
 - The sleep timer is `music_sleep.dart`, a port of `lib/ts/music/sleep.ts`: change both together. It fades through a gain of its own on top of `volume`, never the listener's setting.
 - Stations, Sonic Adventure and Sonic Sage are queue sources (`radioSource`, `adventureSource`, `sageSource`); the server refills a station or an autoplay queue as `playQueuePosition` nears the end, so nothing here adds tracks.
 - **A local queue (`PlayQueueState.local`, id `local:…`) is the one exception**: made by `playLocal` when the server can't be reached, it holds every item and its changes are made here; only listens leave it, through the journal.
+- **What plays next or before is only `entryAfter` and `entryBefore`** (`music_models.dart`): they pass over an entry that isn't `playsThrough` (gone, or a track the listener hid, by the server's `hidden` or what they changed here), so a hidden track plays only as the current one or when picked in the queue.
 - `createPlayQueue`'s builder refuses a request without `shuffle`, `repeat` and `autoplay`: set all three.
 
 ## Engine

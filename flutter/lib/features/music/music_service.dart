@@ -124,6 +124,7 @@ PlayQueueState queueStateOf(
         index: item.index,
         origin: item.origin,
         track: item.track == null ? null : MusicTrack.of(item.track!),
+        hidden: item.hidden,
       ),
   ],
 );
@@ -685,9 +686,7 @@ class MusicService implements MediaSessionSource {
       final merged = state.withItems(_merge(state.items, fetched.items));
       queue.value = merged;
       return entryAfter(merged, now) ??
-          (atEnd
-              ? fetched.items.where((e) => e.track != null).firstOrNull
-              : null);
+          (atEnd ? fetched.items.where(playsThrough).firstOrNull : null);
     } on Exception {
       return null;
     }
@@ -1015,6 +1014,7 @@ class MusicService implements MediaSessionSource {
             index: 0,
             origin: GQueueOrigin.ADDED,
             track: track,
+            hidden: trackHidden(track),
           ),
       ];
       final items = [...state.items];

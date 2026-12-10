@@ -664,7 +664,8 @@ const offlineRadioLength = 60;
 /// plays [decade] (its first year) first, or simply shuffles it all. The
 /// downloads carry no genres or moods, so a station of one plays them all.
 /// The title says it's from downloads, so it never passes for the
-/// server's.
+/// server's. Hidden tracks are left out, as the server's stations leave
+/// them.
 ({String title, List<MusicTrack> tracks}) offlineRadio(
   OfflineLibrary lib, {
   String? seedId,
@@ -700,7 +701,8 @@ const offlineRadioLength = 60;
   final era = <StoredTrack>[];
   final rest = <StoredTrack>[];
   for (final track in lib.tracks) {
-    if (track == seedTrack) continue;
+    // A station never picks what the listener hid; the seed they chose plays.
+    if (track == seedTrack || trackHidden(track.track)) continue;
     if (artistsOf(track).any(artists.contains)) {
       kin.add(track);
     } else if (decades.contains(decadeOf(track))) {

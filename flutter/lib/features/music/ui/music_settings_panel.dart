@@ -22,6 +22,7 @@ import '../engine/usb_bit_perfect.dart';
 import '../music_service.dart';
 import '../music_settings.dart';
 import 'eq_editor.dart';
+import 'hidden_tracks.dart';
 
 const _qualities = [
   GAudioQuality.ORIGINAL,
@@ -193,6 +194,12 @@ class _MusicSettingsPanelState extends State<MusicSettingsPanel> {
               value: prefs.autoplay,
               onChanged: (on) =>
                   _update((prefs) => prefs.copyWith(autoplay: on)),
+            ),
+            // Yours on every device, unlike the rest of the panel.
+            _PickRow(
+              title: 'Hidden tracks',
+              value: 'What you’ve asked not to play, to play again',
+              onTap: () => unawaited(openHiddenTracks()),
             ),
             const Divider(height: 24),
             AccountToggle(

@@ -2,7 +2,8 @@
 //
 // Now playing: the art large over its blurred, tinted copy; title, artist,
 // album and the listener's stars; the scrubber; shuffle, previous, play, next
-// and repeat; then Lyrics, Queue, Similar, Sleep and Devices, and the line
+// and repeat; then Lyrics, Queue, Similar, Sleep, Devices and Hide (Don't
+// play this), and the line
 // saying what's really playing. Wide windows put lyrics, the queue or similar
 // tracks in a pane beside the art; narrow ones show them in its place. Changing tracks crossfades the art and words for a sweet fade
 // and simply swaps them at a gapless join.
@@ -385,24 +386,33 @@ class _Player extends StatelessWidget {
                 const SizedBox(height: 6),
                 const _Transport(),
                 const SizedBox(height: 14),
-                Row(
-                  children: [
-                    for (final (value, icon, label) in const [
-                      (_Pane.lyrics, PhosphorIconsRegular.quotes, 'Lyrics'),
-                      (_Pane.queue, PhosphorIconsRegular.queue, 'Queue'),
-                      (_Pane.similar, PhosphorIconsRegular.waveform, 'Similar'),
-                    ])
-                      Expanded(
-                        child: _Tool(
-                          icon: icon,
-                          label: label,
-                          on: (wide ? side : pane) == value,
-                          onTap: () => onPane(value),
+                // Hiding a track needs the server, so it shows only with it.
+                SignalBuilder(
+                  builder: (context) => Row(
+                    children: [
+                      for (final (value, icon, label) in const [
+                        (_Pane.lyrics, PhosphorIconsRegular.quotes, 'Lyrics'),
+                        (_Pane.queue, PhosphorIconsRegular.queue, 'Queue'),
+                        (
+                          _Pane.similar,
+                          PhosphorIconsRegular.waveform,
+                          'Similar',
                         ),
-                      ),
-                    const Expanded(child: _SleepButton()),
-                    const Expanded(child: _DevicesButton()),
-                  ],
+                      ])
+                        Expanded(
+                          child: _Tool(
+                            icon: icon,
+                            label: label,
+                            on: (wide ? side : pane) == value,
+                            onTap: () => onPane(value),
+                          ),
+                        ),
+                      const Expanded(child: _SleepButton()),
+                      const Expanded(child: _DevicesButton()),
+                      if (getIt<MusicOffline>().online.value)
+                        Expanded(child: _HideButton(track: track)),
+                    ],
+                  ),
                 ),
                 const _QueueModes(),
                 const SizedBox(height: 10),
@@ -704,6 +714,25 @@ class _SleepButton extends SignalWidget {
       on: sleep != null,
       tooltip: sleep == null ? 'Sleep timer' : 'Sleep timer: $label',
       onTap: () => unawaited(_choose(music)),
+    );
+  }
+}
+
+/// Don't play this: hides the playing track from what's picked for the
+/// listener, in the accent while it's hidden; again lets it play.
+class _HideButton extends SignalWidget {
+  const _HideButton({required this.track});
+  final MusicTrack track;
+
+  @override
+  Widget build(BuildContext context) {
+    final hidden = trackHidden(track);
+    return _Tool(
+      icon: PhosphorIconsRegular.eyeSlash,
+      label: hidden ? 'Hidden' : 'Hide',
+      on: hidden,
+      tooltip: hideLabel(hidden: hidden),
+      onTap: () => unawaited(setTrackHidden(track.work, !hidden)),
     );
   }
 }

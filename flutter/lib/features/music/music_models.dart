@@ -3,11 +3,13 @@
 // Tracks, albums and the play queue as the music views draw them, mapped
 // once from whichever generated type they arrived in.
 
+import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/fragments/__generated__/music_album_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/music_track_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/play_queue_fields.data.gql.dart';
 import '../../models/work.dart';
+import '../../services/watch_state.dart';
 import 'engine/audio_chain.dart';
 
 bool isMusicKind(String kind) =>
@@ -124,6 +126,7 @@ class QueueEntry {
     required this.index,
     required this.origin,
     this.track,
+    this.hidden = false,
   });
 
   final int itemId;
@@ -134,6 +137,29 @@ class QueueEntry {
 
   /// Null once the listener can't see it; it's skipped.
   final MusicTrack? track;
+
+  /// The listener hid its track ("Don't play this"), as the server said.
+  final bool hidden;
+}
+
+/// What the listener changed about [track] on this device, if anything.
+WatchData? _told(MusicTrack track) => getIt.isRegistered<WatchStateService>()
+    ? getIt<WatchStateService>().overrideFor(track.id)
+    : null;
+
+/// Whether the listener hid [track], as this device last heard: what they
+/// changed here, else what it was fetched with.
+bool trackHidden(MusicTrack track) =>
+    (_told(track) ?? track.work.userData)?.hidden ?? false;
+
+/// Whether moving on by itself, or with Next or Previous, plays [entry]: not
+/// once the listener can't see it or has hidden it. A hidden one still plays
+/// when it's picked, or is what they started on.
+bool playsThrough(QueueEntry entry) {
+  final track = entry.track;
+  if (track == null) return false;
+  if (_told(track) case final told?) return !told.hidden;
+  return !entry.hidden && !trackHidden(track);
 }
 
 /// The server's queue, as last heard: its head and a window of its items.
@@ -190,6 +216,7 @@ class PlayQueueState {
           index: index,
           origin: GQueueOrigin.SOURCE,
           track: track,
+          hidden: trackHidden(track),
         ),
     ];
     final current = items.isEmpty
@@ -311,6 +338,7 @@ List<QueueEntry> renumbered(List<QueueEntry> items) => [
       index: index,
       origin: entry.origin,
       track: entry.track,
+      hidden: entry.hidden,
     ),
 ];
 
@@ -349,9 +377,9 @@ String djDetail(GGuestDj dj) => switch (dj) {
 }
 
 /// What plays after [from] in [queue]'s window, as its repeat says: the same
-/// item on repeat one (unless the listener is [skipping]), the first again past the end on repeat all (when the
-/// window holds it), else the next one the listener can see. Null for
-/// nothing, or for an item beyond the window.
+/// item on repeat one (unless the listener is [skipping]), the first again
+/// past the end on repeat all (when the window holds it), else the next one
+/// that [playsThrough]. Null for nothing, or for an item beyond the window.
 QueueEntry? entryAfter(
   PlayQueueState queue,
   QueueEntry from, {
@@ -365,13 +393,12 @@ QueueEntry? entryAfter(
   final at = items.indexWhere((entry) => entry.itemId == from.itemId);
   if (at < 0) return null;
   for (var i = at + 1; i < items.length; i++) {
-    if (items[i].track != null) return items[i];
+    if (playsThrough(items[i])) return items[i];
   }
   final reachesEnd = items.isNotEmpty && items.last.index >= queue.length - 1;
-  if (queue.repeat == GRepeatMode.ALL && reachesEnd) {
-    return items
-        .where((entry) => entry.index == 0 && entry.track != null)
-        .firstOrNull;
+  final startsAt = items.isEmpty ? -1 : items.first.index;
+  if (queue.repeat == GRepeatMode.ALL && reachesEnd && startsAt == 0) {
+    return items.take(at).where(playsThrough).firstOrNull;
   }
   return null;
 }
@@ -381,7 +408,7 @@ QueueEntry? entryBefore(PlayQueueState queue, QueueEntry from) {
   final items = queue.items;
   final at = items.indexWhere((entry) => entry.itemId == from.itemId);
   for (var i = at - 1; i >= 0; i--) {
-    if (items[i].track != null) return items[i];
+    if (playsThrough(items[i])) return items[i];
   }
   return null;
 }

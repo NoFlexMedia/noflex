@@ -18,6 +18,15 @@ const AUDIO_ENTRY_HEADER = 8 + 8 + 20;
 
 const fourcc = (bytes: Uint8Array, at: number): string => String.fromCharCode(bytes[at]!, bytes[at + 1]!, bytes[at + 2]!, bytes[at + 3]!);
 
+// 64-bit fields as two words, never BigInt: the webOS and Tizen bundles are ES5,
+// which has no BigInt literal, and a sample count stays exact in a double.
+const WORD = 2 ** 32;
+const get64 = (view: DataView, at: number): number => view.getUint32(at) * WORD + view.getUint32(at + 4);
+function set64(view: DataView, at: number, value: number): void {
+  view.setUint32(at, Math.floor(value / WORD));
+  view.setUint32(at + 4, value % WORD);
+}
+
 /**
  * Rewrites a lossy fMP4's `moov` and `moof` boxes in place, in order: the
  * first sample's duration is taken as the frame every sample decodes to.
@@ -25,7 +34,7 @@ const fourcc = (bytes: Uint8Array, at: number): string => String.fromCharCode(by
 export class WholeFrames {
   /** Samples a frame, once the first is seen. */
   frame = 0;
-  #decodeTime = 0n;
+  #decodeTime = 0;
 
   /** Rewrite one whole top-level box; anything but `moov` and `moof` is left as it is. */
   rewrite(box: Uint8Array): void {
@@ -59,8 +68,8 @@ export class WholeFrames {
     for (let index = 0; index < count; index++) {
       const entry = body + 8 + index * (version ? 20 : 12);
       if (version) {
-        view.setBigUint64(entry, 0n);
-        view.setBigInt64(entry + 8, 0n);
+        set64(view, entry, 0);
+        set64(view, entry + 8, 0);
       } else {
         view.setUint32(entry, 0);
         view.setInt32(entry + 4, 0);
@@ -79,8 +88,8 @@ export class WholeFrames {
   }
 
   #tfdt(view: DataView, body: number): void {
-    if (view.getUint8(body)) view.setBigUint64(body + 4, this.#decodeTime);
-    else view.setUint32(body + 4, Number(this.#decodeTime & 0xffffffffn));
+    if (view.getUint8(body)) set64(view, body + 4, this.#decodeTime);
+    else view.setUint32(body + 4, this.#decodeTime % WORD);
   }
 
   #trun(view: DataView, body: number): void {
@@ -99,7 +108,7 @@ export class WholeFrames {
         if (flags & 0x800) at += 4;
       }
     }
-    this.#decodeTime += BigInt(count * this.frame);
+    this.#decodeTime += count * this.frame;
   }
 }
 
@@ -131,7 +140,7 @@ export function wholeFrames(input: ReadableStream<Uint8Array>): ReadableStream<U
           const small = view.getUint32(0);
           const type = fourcc(held, 4);
           if (small === 1 && held.byteLength < 16) { /* a 64-bit size still coming */ } else {
-            const size = small === 1 ? Number(view.getBigUint64(8)) : small === 0 ? Infinity : small;
+            const size = small === 1 ? get64(view, 8) : small === 0 ? Infinity : small;
             if (type !== "moov" && type !== "moof") { through = size; continue; }
             if (held.byteLength >= size) {
               const box = held.slice(0, size);

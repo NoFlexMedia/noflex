@@ -53,3 +53,16 @@ describe("ExoPlayer's trimming", () => {
     expect(exoTrim({ container: "MP3", codec: "MP3", encoderDelaySamples: 1105, paddingSamples: 479 })).toEqual({ delay: 576, padding: 1008 });
   });
 });
+
+describe("the shared music code", () => {
+  // The webOS and Tizen bundles are one ES5 script, checked by an ES5 parser:
+  // a BigInt literal anywhere fails the build, and BigInt itself is missing on older sets.
+  it("never uses BigInt", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const dir = new URL("../../../../lib/ts/music/", import.meta.url);
+    for (const name of readdirSync(dir).filter((file) => file.endsWith(".ts"))) {
+      const source = readFileSync(new URL(name, dir), "utf8").replace(/\/\/.*$/gm, "");
+      expect(source, name).not.toMatch(/\bBigInt\b|\b\d[\d_]*n\b/);
+    }
+  });
+});

@@ -38,6 +38,7 @@
   import LibraryPerson from "$pages/books/LibraryPerson.svelte";
   import Playlist from "$pages/music/Playlist.svelte";
   import MusicBrowseValue from "$pages/music/BrowseValue.svelte";
+  import MusicListening from "$pages/music/Listening.svelte";
   import ActionSheet from "$components/ActionSheet.svelte";
   import TextPrompt from "$components/TextPrompt.svelte";
   import NotificationsSheet from "$components/NotificationsSheet.svelte";
@@ -120,6 +121,7 @@
     { path: "people/:id", component: LibraryPerson },
     { path: "playlists/:id", component: Playlist },
     { path: "music/browse/:key/:value", component: MusicBrowseValue },
+    { path: "music/listening", component: MusicListening },
   ] }];
 
   startSetUpReceiver();

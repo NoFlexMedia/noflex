@@ -103,6 +103,7 @@ describe("documents", () => {
       MusicArtistAlbums: CachePolicy.CacheAndNetwork,
       MusicPlaylists: CachePolicy.CacheAndNetwork,
       MusicPlaylist: CachePolicy.CacheAndNetwork,
+      MyListening: CachePolicy.CacheAndNetwork,
       MusicAlbumsById: CachePolicy.CacheOrNetwork,
       MusicTrackFormat: CachePolicy.CacheOrNetwork,
       TrackEditions: CachePolicy.CacheOrNetwork,

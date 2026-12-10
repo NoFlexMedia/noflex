@@ -22,6 +22,7 @@ import caretDown from "@phosphor-icons/core/assets/regular/caret-down.svg?vector
 import caretLeft from "@phosphor-icons/core/assets/regular/caret-left.svg?vector";
 import caretRight from "@phosphor-icons/core/assets/regular/caret-right.svg?vector";
 import caretUp from "@phosphor-icons/core/assets/regular/caret-up.svg?vector";
+import chartBar from "@phosphor-icons/core/assets/regular/chart-bar.svg?vector";
 import chatCircleText from "@phosphor-icons/core/assets/regular/chat-circle-text.svg?vector";
 import check from "@phosphor-icons/core/assets/bold/check-bold.svg?vector";
 import checkCircle from "@phosphor-icons/core/assets/regular/check-circle.svg?vector";
@@ -162,6 +163,7 @@ export const ICON_VECTORS = {
   "caret-left": caretLeft,
   "caret-right": caretRight,
   "caret-up": caretUp,
+  "chart-bar": chartBar,
   "chat-circle-text": chatCircleText,
   check,
   "check-circle": checkCircle,

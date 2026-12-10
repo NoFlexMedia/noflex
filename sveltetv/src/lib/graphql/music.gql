@@ -344,3 +344,17 @@ mutation DeletePlayQueue($id: ID!) {
 query TrackWaveform($edition: ID!) @cache(policy: NetworkOnly) {
   mediaFiles(editionId: $edition) { id waveform { peaks rms durationMs } }
 }
+
+# ---- your listening ---------------------------------------------------------------------
+
+query MyListening($period: StatsRange!, $offset: Int) @cache(policy: CacheAndNetwork) {
+  myListeningStats(period: $period, utcOffsetMinutes: $offset, top: 10) {
+    listens
+    listenedMs
+    days { start listens listenedMs }
+    topArtists { listens work { ...WorkCard } }
+    topAlbums { listens work { ...MusicAlbumCard } }
+    topTracks { listens work { ...MusicTrackRow } }
+    topGenres { listens tag { id slug display } }
+  }
+}

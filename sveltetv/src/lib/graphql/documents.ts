@@ -121,6 +121,7 @@ import MusicSeedSearchArtifact, { type MusicSeedSearch } from '$houdini/artifact
 import DeletePlayQueueArtifact, { type DeletePlayQueue } from '$houdini/artifacts/DeletePlayQueue';
 import CreateMusicPlaylistArtifact, { type CreateMusicPlaylist } from '$houdini/artifacts/CreateMusicPlaylist';
 import SaveMusicQueueAsPlaylistArtifact, { type SaveMusicQueueAsPlaylist } from '$houdini/artifacts/SaveMusicQueueAsPlaylist';
+import MyListeningArtifact, { type MyListening } from '$houdini/artifacts/MyListening';
 import CreateSmartPlaylistArtifact, { type CreateSmartPlaylist } from '$houdini/artifacts/CreateSmartPlaylist';
 import UpdateSmartPlaylistArtifact, { type UpdateSmartPlaylist } from '$houdini/artifacts/UpdateSmartPlaylist';
 import RenameMusicPlaylistArtifact, { type RenameMusicPlaylist } from '$houdini/artifacts/RenameMusicPlaylist';
@@ -253,6 +254,7 @@ export const DELETE_PLAY_QUEUE = document<DeletePlayQueue>(DeletePlayQueueArtifa
 export const TRACK_WAVEFORM = document<TrackWaveform>(TrackWaveformArtifact);
 export const CREATE_MUSIC_PLAYLIST = document<CreateMusicPlaylist>(CreateMusicPlaylistArtifact);
 export const SAVE_MUSIC_QUEUE_AS_PLAYLIST = document<SaveMusicQueueAsPlaylist>(SaveMusicQueueAsPlaylistArtifact);
+export const MY_LISTENING = document<MyListening>(MyListeningArtifact);
 export const CREATE_SMART_PLAYLIST = document<CreateSmartPlaylist>(CreateSmartPlaylistArtifact);
 export const UPDATE_SMART_PLAYLIST = document<UpdateSmartPlaylist>(UpdateSmartPlaylistArtifact);
 export const RENAME_MUSIC_PLAYLIST = document<RenameMusicPlaylist>(RenameMusicPlaylistArtifact);

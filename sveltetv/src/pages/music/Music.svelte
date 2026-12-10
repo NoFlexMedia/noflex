@@ -242,6 +242,7 @@
                 <Button id="music-mix" label={mix.seeds.length ? `Mix builder · ${mix.seeds.length}` : "Mix builder"} icon="intersect-three" onPress={openMix} />
                 <Button id="music-sage" label="Sonic Sage" icon="chat-circle-text" onPress={sage} />
                 <Button id="music-shuffle-all" label="Shuffle the library" icon="shuffle" quiet onPress={() => void startRadio({ kind: "LIBRARY" })} />
+                <Button id="music-listening" label="Your listening" icon="chart-bar" quiet onPress={() => navigate("/music/listening")} />
               </Row>
             </Column>
           </view>

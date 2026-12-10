@@ -14,7 +14,10 @@ use noflex_core::{
 use noflex_graphql::{SchemaContext, build_schema};
 use noflex_plugin_host::{
     BackgroundTaskKind, BackgroundTasks, EngineConfig, PluginRegistry, PressureHandle,
-    analysis::AnalysisError, build_engine,
+    PressureLevel,
+    analysis::AnalysisError,
+    build_engine,
+    pressure::{PressureMonitor, PressureSettings, Readings},
 };
 use noflex_server::{music_loudness::MusicLoudnessWorker, plugin_media::ServerPluginMedia};
 use noflex_storage::{
@@ -103,6 +106,15 @@ async fn add_track(
     amplitude: f64,
 ) -> AnalysisTarget {
     let work = work(library, WorkKind::Track, "Test audio", album);
+    let path = root.join(format!("{}.wav", work.id));
+    pcm_fixture(&path, amplitude);
+    // The container claims 8 s more than the 12 s of audio it holds, so the
+    // second step's read ends short, 2 s in, at the track's end.
+    add_file(store, work, &path, 20.0).await
+}
+
+/// `work`'s file at `path`, 8 kHz mono that the scan probed as `seconds` long.
+async fn add_file(store: &dyn Storage, work: Work, path: &Path, seconds: f64) -> AnalysisTarget {
     store.upsert_work(&work).await.unwrap();
     let edition = store
         .upsert_edition(&Edition {
@@ -110,20 +122,16 @@ async fn add_track(
             id: EditionId::new(),
             work_id: work.id,
             name: "Original".into(),
-            runtime_ms: Some(12_000),
+            runtime_ms: Some((seconds * 1000.0) as i64),
             chapters: Vec::new(),
         })
         .await
         .unwrap();
-    let path = root.join(format!("{}.wav", work.id));
-    pcm_fixture(&path, amplitude);
-    let stat = std::fs::metadata(&path).unwrap();
-    // The container claims 8 s more than the 12 s of audio it holds, so the
-    // second step's read ends short, 2 s in, at the track's end.
+    let stat = std::fs::metadata(path).unwrap();
     let probe = ProbeReport::from_ffprobe_json(serde_json::json!({
-        "format": {"format_name": "wav", "duration": "20.0"},
+        "format": {"format_name": "wav", "duration": seconds.to_string()},
         "streams": [{"index": 0, "codec_type": "audio", "codec_name": "pcm_s16le",
-            "sample_rate": "8000", "channels": 1}]
+            "sample_rate": SAMPLE_RATE.to_string(), "channels": 1}]
     }))
     .unwrap();
     let file = MediaFile {
@@ -161,8 +169,14 @@ fn loudness_plugin() -> Option<PathBuf> {
     }
 }
 
-/// A registry with the real analyzer loaded and granted `library`.
-async fn registry_for(store: &Arc<TursoStore>, wasm: &Path, library: LibraryId) -> PluginRegistry {
+/// A registry with the real analyzer loaded and granted `library`, its
+/// decodes under `pressure`.
+async fn registry_for(
+    store: &Arc<TursoStore>,
+    wasm: &Path,
+    library: LibraryId,
+    pressure: PressureHandle,
+) -> PluginRegistry {
     let grants = Arc::new(noflex_plugin_host::PluginGrants::default());
     grants
         .set(
@@ -177,7 +191,7 @@ async fn registry_for(store: &Arc<TursoStore>, wasm: &Path, library: LibraryId) 
         store.clone(),
         grants.clone(),
         noflex_core::bundle::ffmpeg_tool("ffmpeg", "FFMPEG_BIN"),
-        PressureHandle::default(),
+        pressure,
     ));
     let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap())
         .unwrap()
@@ -201,7 +215,7 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
     let library = music_library(store.as_ref(), &root).await;
     let target = add_track(store.as_ref(), library, &root, None, 0.5).await;
     let pressure = PressureHandle::default();
-    let registry = registry_for(&store, &wasm, library).await;
+    let registry = registry_for(&store, &wasm, library, pressure.clone()).await;
 
     let user = UserId::new();
     store
@@ -358,7 +372,7 @@ async fn the_loudness_sweep_measures_every_track_and_levels_the_album() {
     store.upsert_work(&album).await.unwrap();
     let loud = add_track(store.as_ref(), library, &root, Some(album.id), 0.5).await;
     let quiet = add_track(store.as_ref(), library, &root, Some(album.id), 0.125).await;
-    let registry = Arc::new(registry_for(&store, &wasm, library).await);
+    let registry = Arc::new(registry_for(&store, &wasm, library, PressureHandle::default()).await);
     let tasks = BackgroundTasks::default();
     let _worker = registry.analysis().unwrap().clone().spawn(
         PressureHandle::default(),
@@ -442,6 +456,67 @@ async fn the_loudness_sweep_measures_every_track_and_levels_the_album() {
     assert!((gains[1].0 - 0.06).abs() < 0.2, "{gains:?}");
     assert_eq!(gains[0].1, gains[1].1);
     assert!(gains[0].0 < gains[0].1 && gains[0].1 < gains[1].0);
+}
+
+/// A server that never quiets, as one transcoding all day doesn't: its CPU
+/// stays elevated throughout. Each analysis step waits out the configured
+/// defer and then runs, decodes and all, so the sweep finishes, slowly.
+#[tokio::test]
+async fn the_loudness_sweep_finishes_on_a_host_that_never_quiets() {
+    let Some(wasm) = loudness_plugin() else {
+        return;
+    };
+    let store = Arc::new(TursoStore::open_temp().await.unwrap());
+    store.migrate().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let library = music_library(store.as_ref(), &root).await;
+    let tracks = [
+        add_track(store.as_ref(), library, &root, None, 0.5).await,
+        add_track(store.as_ref(), library, &root, None, 0.25).await,
+    ];
+    let max_defer = Duration::from_millis(500);
+    let mut monitor = PressureMonitor::new(PressureSettings { max_defer });
+    let transcoding = Readings {
+        cpu_others_percent: Some(80.0),
+        ..Default::default()
+    };
+    let now = tokio::time::Instant::now();
+    monitor.observe(transcoding.clone(), now);
+    monitor.observe(transcoding, now + Duration::from_secs(2));
+    let pressure = monitor.handle();
+    assert_eq!(pressure.overall(), PressureLevel::Elevated);
+
+    let registry = Arc::new(registry_for(&store, &wasm, library, pressure.clone()).await);
+    let tasks = BackgroundTasks::default();
+    let _worker = registry.analysis().unwrap().clone().spawn(
+        pressure.clone(),
+        Default::default(),
+        tasks.register(BackgroundTaskKind::MediaAnalysis),
+    );
+    let sweep = MusicLoudnessWorker::new(store.clone(), registry.clone())
+        .with_pressure(pressure.clone())
+        .with_task(tasks.register(BackgroundTaskKind::MusicLoudness));
+    let started = std::time::Instant::now();
+    tokio::time::timeout(Duration::from_secs(60), sweep.sweep())
+        .await
+        .expect("the sweep measures both tracks under pressure");
+    for target in &tracks {
+        let kept = store.media_loudness(target.file).await.unwrap().unwrap();
+        assert!(kept.value.is_some(), "{kept:?}");
+    }
+    // Two tracks of two steps each, every step held back the whole defer.
+    assert!(
+        started.elapsed() >= max_defer * 4,
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        pressure.overall(),
+        PressureLevel::Elevated,
+        "busy throughout"
+    );
+    drop(monitor);
 }
 
 #[tokio::test]

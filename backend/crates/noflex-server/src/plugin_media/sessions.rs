@@ -16,9 +16,15 @@
 //! A run holds one of [`MAX_SESSIONS`] permits for its life, and a decode slot
 //! only while a read pulls from it: waiting on a full pipe, it costs memory
 //! but no CPU, and blocks no other decode. It's killed once idle for [`IDLE`],
-//! under pressure, when its job finishes or is cancelled
+//! while memory is short, when its job finishes or is cancelled
 //! ([`AudioSessions::release`]), or, least recently used first, to make room
 //! for another job's.
+//!
+//! Reads don't answer to host pressure themselves: the analysis worker
+//! admits each step through its background gate, which waits out pressure
+//! up to the configured defer and then runs the step, as every sweep runs
+//! the item it was admitted for. Refusing here too would starve analysis on
+//! a host that's never quiet.
 
 use std::{
     collections::HashMap,
@@ -110,7 +116,8 @@ impl AudioSessions {
 
     /// Read `span` of `job`'s audio from `opened`, which the caller has just
     /// authorized, carrying on the job's run where it can. Fewer bytes than
-    /// the span holds mean the track ended.
+    /// the span holds mean the track ended. `pressure` only says when to
+    /// let an idle run go.
     // Each is a distinct part of one authorized read.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn read(
@@ -127,8 +134,7 @@ impl AudioSessions {
         if span.end_ms <= span.start_ms {
             return Err(MediaError::BadInput);
         }
-        let mut watch = pressure.subscribe();
-        if cancel.is_cancelled() || watch.borrow_and_update().overall != PressureLevel::Normal {
+        if cancel.is_cancelled() {
             self.release(job);
             return Err(MediaError::Unavailable);
         }
@@ -188,19 +194,9 @@ impl AudioSessions {
         let bytes = if run.ended {
             Vec::new()
         } else {
-            let pressured = async {
-                if watch
-                    .wait_for(|p| p.overall != PressureLevel::Normal)
-                    .await
-                    .is_err()
-                {
-                    std::future::pending::<()>().await;
-                }
-            };
             let read = tokio::select! {
                 biased;
                 () = cancel.cancelled() => None,
-                () = pressured => None,
                 read = tokio::time::timeout(READ_TIMEOUT, fill(&mut run, want)) => read.ok(),
             };
             match read {
@@ -221,6 +217,12 @@ impl AudioSessions {
     pub(super) fn release(&self, job: AnalysisJobId) {
         let removed = self.lock().remove(&job);
         drop(removed);
+    }
+
+    /// Whether `job` has a run.
+    #[cfg(test)]
+    pub(super) fn holds(&self, job: AnalysisJobId) -> bool {
+        self.lock().contains_key(&job)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<AnalysisJobId, Shared>> {
@@ -288,8 +290,9 @@ impl AudioSessions {
         })
     }
 
-    /// Kill `shared` once it sits idle for [`IDLE`], or at once under
-    /// pressure, unless it was released or replaced first.
+    /// Kill `shared` once it sits idle for [`IDLE`], or as soon as memory is
+    /// short, unless it was released or replaced first. A read under way
+    /// finishes first.
     fn watch(&self, job: AnalysisJobId, shared: &Shared, pressure: PressureHandle) {
         let live = Arc::downgrade(&self.live);
         let session = Arc::downgrade(shared);
@@ -306,7 +309,7 @@ impl AudioSessions {
                 let pressured = tokio::select! {
                     () = tokio::time::sleep_until(idle_at) => false,
                     true = async {
-                        pressure.wait_for(|p| p.overall != PressureLevel::Normal).await.is_ok()
+                        pressure.wait_for(|p| p.memory != PressureLevel::Normal).await.is_ok()
                     } => true,
                 };
                 let Some(run) = session.upgrade() else {

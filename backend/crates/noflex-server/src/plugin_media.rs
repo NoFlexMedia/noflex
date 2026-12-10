@@ -571,6 +571,8 @@ impl ServerPluginMedia {
         request: Transform,
     ) -> Result<Vec<u8>, MediaError> {
         let limit = request.output_limit()?;
+        // An analysis step was admitted through the worker's pressure gate.
+        let gated = matches!(access.principal, Principal::Analysis(..));
         let service = self.clone();
         self.with_source(
             access,
@@ -584,13 +586,13 @@ impl ServerPluginMedia {
                         &opened,
                         request,
                         limit,
-                        &service.pressure,
+                        (!gated).then_some(&service.pressure),
                         &cancel,
                     )
                     .await;
                 #[cfg(not(any(unix, windows)))]
                 {
-                    let _ = (service, source, opened, cancel, limit);
+                    let _ = (service, source, opened, cancel, limit, gated);
                     Err(MediaError::Unavailable)
                 }
             },
@@ -1531,6 +1533,124 @@ mod tests {
                 .await,
             Err(MediaError::Denied)
         );
+    }
+
+    /// A host transcoding all day: CPU elevated and staying there.
+    #[tokio::test]
+    async fn analysis_decodes_on_a_host_that_never_quiets() {
+        use analysis::{AnalysisMedia as _, AudioSpan};
+        use noflex_plugin_host::pressure::{PressureMonitor, PressureSettings, Readings};
+
+        let store = migrated_store().await;
+        let dir = tempfile::Builder::new()
+            .prefix("plugin-media-")
+            .tempdir()
+            .unwrap();
+        let lib = library(
+            &dir.path().canonicalize().unwrap(),
+            "audio",
+            LibraryKind::Music,
+        );
+        store.upsert_library(&lib).await.unwrap();
+        fixture(
+            Path::new(&lib.paths[0]),
+            "tone.wav",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=16000:duration=1",
+                "-c:a",
+                "pcm_s16le",
+            ],
+        );
+        let wav = media(store.as_ref(), &lib, WorkKind::Track, "tone.wav").await;
+        let plugin = PluginId("reader".into());
+        let admin = user(store.as_ref(), "admin", UserRole::Admin).await;
+        let grants = Arc::new(PluginGrants::default());
+        grants
+            .set(
+                &plugin.0,
+                PluginGrant::MediaRead {
+                    libraries: vec![lib.id],
+                },
+            )
+            .await
+            .unwrap();
+        let mut monitor = PressureMonitor::new(PressureSettings::default());
+        let service = ServerPluginMedia::new(store, grants, ffmpeg(), monitor.handle());
+        let busy = Readings {
+            cpu_others_percent: Some(80.0),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        monitor.observe(busy.clone(), now);
+        monitor.observe(busy.clone(), now + Duration::from_secs(2));
+        assert_eq!(monitor.handle().overall(), PressureLevel::Elevated);
+
+        let format = AudioFormat {
+            sample_rate: 8000,
+            layout: ChannelLayout::Mono,
+            sample: SampleFormat::S16Le,
+        };
+        let revision = analysis::AnalysisMedia::info(&service, None, lib.id, wav.id)
+            .await
+            .unwrap()
+            .revision;
+        let clip = Transform::Audio {
+            start_ms: 0,
+            duration_ms: 400,
+            track: 0,
+            format,
+        };
+        assert_eq!(
+            MediaService::transform(&service, &plugin, admin, wav.id, revision, clip).await,
+            Err(MediaError::Unavailable),
+            "a plugin's own decode, which no gate admitted, waits"
+        );
+        assert_eq!(
+            analysis::AnalysisMedia::transform(&service, None, lib.id, wav.id, revision, clip)
+                .await
+                .unwrap()
+                .len(),
+            6400,
+            "an analysis step was admitted through the worker's gate"
+        );
+        let span = |start_ms, end_ms| AudioSpan {
+            start_ms,
+            end_ms,
+            track: 0,
+            format,
+        };
+        let job = AnalysisJobId(uuid::Uuid::now_v7());
+        let read = |span| service.audio(None, lib.id, wav.id, revision, job, span);
+        let started = || {
+            service
+                .decoder
+                .sessions
+                .started
+                .load(std::sync::atomic::Ordering::Relaxed)
+        };
+        assert_eq!(read(span(0, 400)).await.unwrap().len(), 6400);
+        assert_eq!(read(span(400, 800)).await.unwrap().len(), 6400);
+        assert_eq!(started(), 1, "busy CPU keeps the run going between reads");
+
+        // An idle run only holds memory, so it goes once memory is short.
+        let short = Readings {
+            mem_available_bytes: Some(1 << 30),
+            mem_limit_bytes: Some(10 << 30),
+            ..busy
+        };
+        monitor.observe(short, now + Duration::from_secs(4));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while service.decoder.sessions.holds(job) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the idle run is let go");
+        assert_eq!(read(span(800, 1000)).await.unwrap().len(), 3200);
+        assert_eq!(started(), 2);
     }
 
     #[tokio::test]

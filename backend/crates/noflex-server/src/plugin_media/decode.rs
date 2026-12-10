@@ -58,17 +58,27 @@ impl Decoder {
     }
 
     /// Decode from the authorized descriptor, without opening any source path.
+    ///
+    /// With `pressure`, the decode is refused while the host is under
+    /// pressure and stopped if it comes under it. Analysis passes `None`:
+    /// its worker admits each step through its background gate, which runs
+    /// the step anyway once it has waited the configured defer, and a decode
+    /// refused here would undo that and starve analysis on a busy host.
     pub(super) async fn run(
         &self,
         media: &MediaFile,
         opened: &Descriptor,
         request: Transform,
         limit: usize,
-        pressure: &PressureHandle,
+        pressure: Option<&PressureHandle>,
         cancel: &CancellationToken,
     ) -> Result<Vec<u8>, MediaError> {
-        let mut pressure = pressure.subscribe();
-        if cancel.is_cancelled() || pressure.borrow_and_update().overall != PressureLevel::Normal {
+        let mut pressure = pressure.map(PressureHandle::subscribe);
+        if cancel.is_cancelled()
+            || pressure
+                .as_mut()
+                .is_some_and(|p| p.borrow_and_update().overall != PressureLevel::Normal)
+        {
             return Err(MediaError::Unavailable);
         }
         let slot = self.slot()?;
@@ -130,7 +140,12 @@ impl Decoder {
         tokio::pin!(capture);
         let bytes = tokio::select! {
             biased;
-            true = async { pressure.wait_for(|p| p.overall != PressureLevel::Normal).await.is_ok() } => {
+            true = async {
+                match pressure.as_mut() {
+                    Some(p) => p.wait_for(|p| p.overall != PressureLevel::Normal).await.is_ok(),
+                    None => false,
+                }
+            } => {
                 cancel.cancel();
                 let _ = capture.await;
                 return Err(MediaError::Unavailable);

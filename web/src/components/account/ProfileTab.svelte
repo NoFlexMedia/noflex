@@ -166,6 +166,7 @@
     audioLanguages: prefs.audioLanguages.join(", "),
     skip: { ...DEFAULT_SKIP, ...prefs.skip },
     audiobookSpeed: prefs.audiobookSpeed ?? 1,
+    dialogueBoost: prefs.dialogueBoost,
   });
   const SKIPS = [
     { key: "recap", label: "Recaps", hint: "“Previously on” before an episode." },
@@ -187,6 +188,7 @@
       audioLanguages: splitList(playback.audioLanguages),
       skip: { recap: playback.skip.recap, intro: playback.skip.intro, credits: playback.skip.credits, preview: playback.skip.preview },
       audiobookSpeed: playback.audiobookSpeed,
+      dialogueBoost: playback.dialogueBoost,
     };
     savingPlayback = true;
     const saved = await attempt(() => setPlaybackPreferences.mutate({ input }), "Playback preferences saved");
@@ -344,6 +346,7 @@
         <div class="toggles">
           <label class="toggle"><input type="checkbox" class="switch" bind:checked={playback.autoplayNext} /><span><strong>Autoplay next episode</strong><small>Roll straight into the next episode or track.</small></span></label>
           <label class="toggle"><input type="checkbox" class="switch" bind:checked={playback.subtitles} /><span><strong>Subtitles on by default</strong><small>Pick a matching track when one exists.</small></span></label>
+          <label class="toggle"><input type="checkbox" class="switch" bind:checked={playback.dialogueBoost} /><span><strong>Dialogue boost</strong><small>Lift speech above music and effects, and even out loud scenes.</small></span></label>
         </div>
         <div class="skips" id="skip" role="group" aria-labelledby="skip-head">
           <div class="skip-head"><strong id="skip-head">Recaps, intros and credits</strong><small>Ask shows a button to skip; Skip jumps past it once, so going back plays it; Play shows nothing.</small></div>

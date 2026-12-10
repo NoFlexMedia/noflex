@@ -141,4 +141,5 @@ The player's design (theater dim, mini player, touch, the upright page, subtitle
 - The mini player is the same `<video>`, so nothing restarts; only full size owns a history entry.
 - In the upright page, place everything that sits on the picture within `.stage`, never the whole player.
 - A dialog in the player mounts in it (`portal={root}`), or it won't show in fullscreen.
+- **Dialogue boost is shaped in the browser** (`$lib/dialogueBoost.ts`) wherever it can be, as a port of the server's `dialogue_boost_filter` (`noflex-transcoder/src/ffmpeg_argv.rs`): change both together. Only where it can't (`boostOnServer`: no Media Source, AirPlay, a linked server's file) does a session ask the server to filter the sound.
 - **Playing elsewhere** shares one Play-on menu: NoFlex Connect (`lib/connect.svelte.ts`), Cast (`lib/cast.svelte.ts`; [`cast/AGENTS.md`](../cast/AGENTS.md)) and AirPlay. AirPlay has never run against a real Apple TV.

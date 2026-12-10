@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { CachePolicy, ChildPageStore, MediaFilesStore, StartPlaybackStore, StopPlaybackStore, WorkDetailStore } from "$houdini";
+import { CachePolicy, ChildPageStore, MediaFilesStore, SetDialogueBoostStore, StartPlaybackStore, StopPlaybackStore, WorkDetailStore } from "$houdini";
 import type { CachePolicies } from "houdini/runtime";
 import { clientCapabilities, type ClientCapabilities } from "$codecs";
 import { decodeChoice, encodeChoice, sessionQuality, startingChoice, type QualityChoice, type StreamQuality } from "$quality";
 import { connect } from "$lib/connect.svelte.js";
+import { shapesSound } from "$lib/dialogueBoost.js";
 import { app } from "$lib/session.svelte.js";
 import { syncWatchState } from "$lib/sync.js";
 import { isImageSubtitle, preferredAudio, preferredSubtitle } from "$tracks";
 import { mediaUrl, usingLinkedServer } from "$lib/tokens.js";
 import { transport } from "$lib/transport.svelte.js";
 import { request } from "$lib/graphql.js";
-import { toast } from "$lib/ui.svelte.js";
+import { attempt, toast } from "$lib/ui.svelte.js";
 
 export interface StreamSummary {
   container?: string | null; videoCodec?: string | null; videoProfile?: string | null; videoLevel?: number | null;
@@ -69,6 +70,8 @@ export interface Playback extends Session {
   quality?: QualityChoice;
   /** Auto moved this title off the original because it struggled. */
   leftOriginal?: boolean;
+  /** The server filters this session's sound for dialogue boost. */
+  dialogueBoost?: boolean;
 }
 
 /** `mini`: shrunk to a card anywhere in the window while the viewer browses. */
@@ -127,12 +130,30 @@ export interface QualityRequest { adaptive: boolean; maxBitrateBps: number | nul
 // Probe while the user browses so the first play doesn't wait on it.
 if (typeof window !== "undefined") (window.requestIdleCallback ?? setTimeout)(() => { clientCapabilities().catch(() => {}); });
 
+/**
+ * Whether this browser's sessions ask the server to filter the sound for
+ * dialogue boost: where it can't shape the sound itself, while AirPlay
+ * (`remote`) plays the stream elsewhere, and for a linked server, whose file
+ * played directly reaches Web Audio from another origin as silence.
+ */
+export function boostOnServer(remote = false): boolean {
+  return !!app.playbackPrefs.dialogueBoost && (remote || usingLinkedServer() || !shapesSound());
+}
+
+/** Turn dialogue boost on or off for the viewer, on every device. */
+export async function setDialogueBoost(on: boolean): Promise<void> {
+  const before = app.playbackPrefs;
+  app.playbackPrefs = { ...before, dialogueBoost: on };
+  const saved = await attempt(() => request(new SetDialogueBoostStore(), { on }, { metadata: { ownServer: true } }));
+  app.playbackPrefs = saved?.setPlaybackPreferences ?? before;
+}
+
 /** Open a session; a transcode starts at `startPositionMs` so far seeks don't wait on ffmpeg. */
-export async function startSession(mediaFileId: string, subtitle: number | null = null, startPositionMs = 0, audioStream: number | null = null, profile?: any, quality: QualityRequest = sessionQuality(qualityChoice(), null)): Promise<Session> {
+export async function startSession(mediaFileId: string, subtitle: number | null = null, startPositionMs = 0, audioStream: number | null = null, profile?: any, quality: QualityRequest = sessionQuality(qualityChoice(), null), dialogueBoost = false): Promise<Session> {
   // A device other than this browser plays it when `profile` says what that device decodes.
   const measured = profile ?? await clientCapabilities();
   const capabilities = quality.maxBitrateBps ? { ...measured, maxBitrateBps: quality.maxBitrateBps } : measured;
-  const data = await request(new StartPlaybackStore(), { media: mediaFileId, capabilities, subtitle, start: Math.max(0, Math.round(startPositionMs)), audio: audioStream, adaptive: quality.adaptive });
+  const data = await request(new StartPlaybackStore(), { media: mediaFileId, capabilities, subtitle, start: Math.max(0, Math.round(startPositionMs)), audio: audioStream, adaptive: quality.adaptive, dialogueBoost });
   const session = data.startPlaybackSession as Session;
   return { ...session, url: mediaUrl(session.url), subtitles: session.subtitles?.map((track: any) => ({ ...track, url: mediaUrl(track.url) })) } as Session;
 }
@@ -198,7 +219,8 @@ export async function playWork(work: any, options: PlayOptions = {}): Promise<bo
     }
     const { detail, edition, mediaFileId, audioStream, subtitleIndex, burnedSubtitle, resume } = await resolvePlayable(work, options);
     const quality = qualityChoice();
-    const session = await startSession(mediaFileId, burnedSubtitle, resume, audioStream, undefined, sessionQuality(quality, null));
+    const dialogueBoost = boostOnServer();
+    const session = await startSession(mediaFileId, burnedSubtitle, resume, audioStream, undefined, sessionQuality(quality, null), dialogueBoost);
     await showPlayback({
       ...session,
       workId: work.id,
@@ -213,6 +235,7 @@ export async function playWork(work: any, options: PlayOptions = {}): Promise<bo
       subtitleIndex,
       burnedSubtitle,
       quality,
+      dialogueBoost,
     }, options.keepSize);
     return true;
   } catch (cause) {
@@ -272,20 +295,22 @@ export async function nextSibling(work: any): Promise<any | null> {
 /**
  * Replace the current session with one starting at `positionMs` — to burn
  * in a different subtitle, play another audio stream, seek a transcode far
- * from its offset, or play at another quality. Resolves false (after a
- * toast) when no new session could be opened.
+ * from its offset, play at another quality, or have the server filter the
+ * sound or stop. Resolves false (after a toast) when no new session could be
+ * opened.
  */
-export async function restartSession(subtitle: number | null, positionMs: number, change: { audioStream?: number; quality?: QualityChoice; leftOriginal?: boolean } = {}): Promise<boolean> {
+export async function restartSession(subtitle: number | null, positionMs: number, change: { audioStream?: number; quality?: QualityChoice; leftOriginal?: boolean; dialogueBoost?: boolean } = {}): Promise<boolean> {
   const current = player.current;
   if (!current?.mediaFileId) return false;
   const quality = change.quality ?? current.quality ?? qualityChoice();
   const leftOriginal = change.leftOriginal ?? (change.quality ? false : current.leftOriginal ?? false);
   const audioStream = change.audioStream ?? current.audioStream ?? null;
+  const dialogueBoost = change.dialogueBoost ?? current.dialogueBoost ?? false;
   try {
     await stopSession(current.sessionId);
-    const session = await startSession(current.mediaFileId, subtitle, positionMs, audioStream, undefined, sessionQuality(quality, current.decision?.source ?? null, leftOriginal));
+    const session = await startSession(current.mediaFileId, subtitle, positionMs, audioStream, undefined, sessionQuality(quality, current.decision?.source ?? null, leftOriginal), dialogueBoost);
     // The ladder a session offers depends on the limit it was asked with; the first one's is the whole of it.
-    player.current = { ...current, ...session, qualities: current.qualities?.length ? current.qualities : session.qualities, resumeMs: positionMs, audioStream, quality, leftOriginal };
+    player.current = { ...current, ...session, qualities: current.qualities?.length ? current.qualities : session.qualities, resumeMs: positionMs, audioStream, quality, leftOriginal, dialogueBoost };
     return true;
   } catch (cause) {
     toast(cause instanceof Error ? cause.message : String(cause), "error");
@@ -306,7 +331,8 @@ export async function playRoom(room: any, isHost: boolean): Promise<void> {
       positionMs: room.positionMs ?? 0,
     });
     const quality = qualityChoice();
-    const session = await startSession(mediaFileId, burnedSubtitle, room.positionMs ?? 0, audioStream, undefined, sessionQuality(quality, null));
+    const dialogueBoost = boostOnServer();
+    const session = await startSession(mediaFileId, burnedSubtitle, room.positionMs ?? 0, audioStream, undefined, sessionQuality(quality, null), dialogueBoost);
     await showPlayback({
       ...session,
       workId: work.id,
@@ -320,6 +346,7 @@ export async function playRoom(room: any, isHost: boolean): Promise<void> {
       subtitleIndex,
       burnedSubtitle,
       quality,
+      dialogueBoost,
       room: { id: room.id, isHost },
     });
   } catch (cause) {

@@ -32,6 +32,7 @@
   import Subtitles from "phosphor-svelte/lib/Subtitles";
   import Timer from "phosphor-svelte/lib/Timer";
   import Translate from "phosphor-svelte/lib/Translate";
+  import UserSound from "phosphor-svelte/lib/UserSound";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import X from "phosphor-svelte/lib/X";
   import { DropdownMenu, Slider } from "bits-ui";
@@ -41,11 +42,12 @@
   import { chapterStops, clampSubtitleShift, createSeekBubble, PLAN_LABELS, SUBTITLE_PLACES, SUBTITLE_STEP_MS, subtitleBottom, subtitlePlace, subtitleTiming, TRANSCODE_REACH } from "$player";
   import { codecName, endsAt, languageName, levelName, profileName, timecode } from "$format";
   import { audioChoices, subtitleLabel } from "$tracks";
+  import { DialogueBoost } from "$lib/dialogueBoost.js";
   import { hlsOptions } from "$lib/hls.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { request, writeUserData } from "$lib/graphql.js";
   import { onReconnect } from "$lib/live.js";
-  import { canMinimize, closePlayer, measured, miniPlayer, nextSibling, player, playWork, rememberQuality, restartSession, setMiniPlayer, stopSession } from "$lib/playback.svelte.js";
+  import { boostOnServer, canMinimize, closePlayer, measured, miniPlayer, nextSibling, player, playWork, rememberQuality, restartSession, setDialogueBoost, setMiniPlayer, stopSession } from "$lib/playback.svelte.js";
   import { STEP_REPEAT_MS } from "$listening";
   import { AutoQuality, frameLabel, megabits, sameChoice } from "$quality";
   import { offerAt, skipAction } from "$segments";
@@ -1025,6 +1027,27 @@
     rememberQuality(next);
     if (!sameChoice(next, choice)) changeStream({ quality: next });
   }
+
+  // ---- dialogue boost -------------------------------------------------------
+  let boost = $derived(!!app.playbackPrefs.dialogueBoost);
+  /** Shapes the sound here, made the first time boost is on: a media element can be connected only once. */
+  let shaper = $state.raw(null);
+  let shapeHere = $derived(boost && !playback.dialogueBoost);
+  let audioChannels = $derived(playback.decision?.target?.audioChannels ?? playback.decision?.source?.audioChannels ?? 2);
+  $effect(() => {
+    if (!video || !shapeHere || shaper) return;
+    const stop = new AbortController();
+    DialogueBoost.attach(video, stop.signal).then((made) => { if (made) shaper = made; });
+    return () => stop.abort();
+  });
+  $effect(() => { shaper?.set(shapeHere, audioChannels); });
+  // Where the sound can't be shaped here the server filters the stream, and
+  // switching that takes a new session; so does AirPlay, which sends the
+  // stream itself to the target, unshaped.
+  $effect(() => {
+    const wanted = boostOnServer(airplay.active);
+    untrack(() => { if (wanted !== !!playback.dialogueBoost) changeStream({ dialogueBoost: wanted }); });
+  });
   // Auto moves between the original and the ladder; along the ladder, hls.js adapts.
   $effect(() => {
     if (choice.kind !== "auto" || playback.room) return;
@@ -1297,6 +1320,7 @@
       clearTimeout(idleTimer); clearInterval(heartbeat); clearInterval(countdownTimer); clearTimeout(restartTimer); clearTimeout(holdTimer);
       seekBubble.reset();
       saveShift(false);
+      shaper?.close();
       finish();
     };
   });
@@ -1586,13 +1610,17 @@
         {#if stops.length && !pageMode}
           <Tip portal={root} text={chapters.length ? "Chapters" : "Scenes"} hint="c">{#snippet children(props)}<button {...props} class="ctl" class:on={stripOpen} aria-label={chapters.length ? "Chapters" : "Scenes"} aria-expanded={stripOpen} onclick={() => (stripOpen = !stripOpen)}><Stack size={20} /></button>{/snippet}</Tip>
         {/if}
-        {#if audioOptions.length > 1}
-          <Menu portal={root} side="top" width={260}>
-            {#snippet trigger(props)}<button {...props} class="ctl" aria-label="Audio language"><Translate size={20} /></button>{/snippet}
+        <Menu portal={root} side="top" width={260}>
+          {#snippet trigger(props)}<button {...props} class="ctl" class:on={boost} aria-label="Audio">{#if audioOptions.length > 1}<Translate size={20} />{:else}<UserSound size={20} />{/if}</button>{/snippet}
+          {#if audioOptions.length > 1}
             <div class="nf-menu-label">Audio</div>
             {#each audioOptions as option (option.value)}<MenuItem icon={audioPlaying === option.value ? Check : null} hint={option.hint || undefined} onSelect={() => chooseAudio(option.value)}>{option.label}</MenuItem>{/each}
-          </Menu>
-        {/if}
+            <div class="nf-menu-sep"></div>
+          {/if}
+          <DropdownMenu.CheckboxItem class="nf-menu-item boost" checked={boost} closeOnSelect={false} onCheckedChange={setDialogueBoost}>
+            <UserSound size={17} /><span>Dialogue boost<small class="detail">Lifts speech over music and effects</small></span><span class="switch-look" aria-hidden="true"></span>
+          </DropdownMenu.CheckboxItem>
+        </Menu>
         {#if !pageMode}{@render subtitleMenu("top")}{/if}
         {#if !pageMode}{@render settingsMenu("top")}{/if}
         {#if airplay.available}<Tip portal={root} text={airplay.active ? "Playing with AirPlay" : "AirPlay"}>{#snippet children(props)}<button {...props} class="ctl" class:on={airplay.active} aria-label="AirPlay" aria-pressed={airplay.active} onclick={() => video.webkitShowPlaybackTargetPicker()}><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d={siAirplayvideo.path} /></svg></button>{/snippet}</Tip>{/if}
@@ -1629,6 +1657,11 @@
   .timing :global(.nf-menu-item) { justify-content: center; gap: 6px; }
   .timing :global(.nf-menu-item > span) { flex: none; }
   .timing output { min-width: 7.5em; text-align: center; font-size: 0.86rem; font-weight: 600; }
+  /* The app's .switch, drawn for a menu row rather than an input. */
+  .switch-look { position: relative; flex: none; width: 32px; height: 18px; border-radius: 99px; background: var(--surface-3); transition: background var(--t) var(--ease-out); }
+  .switch-look::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-1); transition: transform var(--t) var(--ease-spring); }
+  :global(.boost[data-state="checked"]) .switch-look { background: var(--accent); }
+  :global(.boost[data-state="checked"]) .switch-look::after { transform: translateX(14px); background: var(--accent-ink); }
   .player :global(.skip-steps) { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
   .player :global(.skip-steps .nf-menu-item) { justify-content: center; font-variant-numeric: tabular-nums; }
   .player :global(.skip-steps .nf-menu-item[data-state="checked"]) { color: var(--accent); background: var(--surface-2); }

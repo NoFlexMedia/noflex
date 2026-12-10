@@ -183,7 +183,7 @@
             {#if about || release}
               <view width={LIST_WIDTH} height={aboutHeight(about, release) + 32} forwardFocus={0}>
                 <view y={32} width={LIST_WIDTH} height={aboutHeight(about, release)} forwardFocus={0}>
-                  <AboutText id="album-about" text={about} detail={release} title={work.title} width={LIST_WIDTH} />
+                  <AboutText id="album-about" text={about} detail={release} source={detail?.overviewSource} title={work.title} width={LIST_WIDTH} />
                 </view>
               </view>
             {/if}

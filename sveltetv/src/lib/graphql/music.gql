@@ -7,6 +7,9 @@ fragment MusicTrackRow on Work {
   musicTrack { artistCredit hasLyrics artists { role artist { id title } } }
 }
 
+# Where quoted text is from, credited where it shows (SourceCredit).
+fragment TextSourceFields on TextSource { name url license licenseUrl }
+
 # An album as a square card draws it.
 fragment MusicAlbumCard on Work {
   ...WorkCard
@@ -57,6 +60,7 @@ query MusicAlbumPage($id: ID!) @cache(policy: CacheAndNetwork) {
   work(id: $id) {
     ...MusicAlbumCard
     overview
+    overviewSource { ...TextSourceFields }
     musicAlbum { artistCredit albumType compilation originalYear label catalogNumber }
     tags(namespaces: ["genre", "style"]) { id namespace display }
     similar(first: 12) { ...MusicAlbumCard }
@@ -80,6 +84,7 @@ query MusicArtistPage($id: ID!) @cache(policy: CacheAndNetwork) {
   work(id: $id) {
     ...WorkCard
     overview
+    overviewSource { ...TextSourceFields }
     topTracks(first: 20) { ...MusicTrackRow }
     appearsOn(first: 24) { ...MusicAlbumCard }
     similar(first: 16) { ...WorkCard }

@@ -28,15 +28,18 @@
   import { Text } from "svelte-tv-native";
   import Sheet from "$components/Sheet.svelte";
   import { color, SHEET_PAD, SHEET_WIDTH, type, weight } from "$theme";
+  import SourceCredit, { creditHeight, type TextSource } from "./SourceCredit.svelte";
 
   /**
    * An album's description or an artist's bio, readable ten feet away: a few
    * lines on the page that take focus (white, as anything focused is), and on
    * OK the whole text in a sheet, a paragraph at a time with Up and Down.
    * `detail` is a quiet line under it, as an album's label and catalogue number.
+   * `source` is where quoted text is from (`Work.overviewSource`), credited
+   * at the end of the whole text.
    */
-  let { id, text, title, width, lines = 4, detail = "", onUp, onDown }: {
-    id: string; text: string; title: string; width: number; lines?: number; detail?: string;
+  let { id, text, title, width, lines = 4, detail = "", source = null, onUp, onDown }: {
+    id: string; text: string; title: string; width: number; lines?: number; detail?: string; source?: TextSource | null;
     onUp?: () => boolean; onDown?: () => boolean;
   } = $props();
   const LINE = 40;
@@ -74,5 +77,12 @@
           onEvent={{ loaded: (_node, event) => { if (event?.type === "text") measured = { ...measured, [index]: Math.ceil(event.dimensions.h) }; } }}>{chunk}</Text>
       </view>
     {/each}
+    {#if source?.name}
+      <!-- The credit is the last stop, so stepping down brings it into view. -->
+      <view width={READ_WIDTH} height={creditHeight(source)} onFocusChanged={(has) => { if (has) at = chunks.length; }}>
+        <view width={4} height={creditHeight(source) - 8} y={8} borderRadius={2} color={at === chunks.length ? color.light : color.clear} />
+        <SourceCredit {source} x={24} width={READ_WIDTH - 24} />
+      </view>
+    {/if}
   </Sheet>
 {/if}

@@ -79,7 +79,7 @@
     {#if bio}
       <view width={PAGE_WIDTH} height={aboutHeight(bio, "", 3)} forwardFocus={0}>
         <view x={-24} width={LIST_WIDTH} height={aboutHeight(bio, "", 3)} forwardFocus={0}>
-          <AboutText id="artist-about" text={bio} title={`About ${work.title}`} width={LIST_WIDTH} lines={3} />
+          <AboutText id="artist-about" text={bio} source={detail?.overviewSource} title={`About ${work.title}`} width={LIST_WIDTH} lines={3} />
         </view>
       </view>
     {/if}

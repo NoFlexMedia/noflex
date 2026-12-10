@@ -261,6 +261,26 @@ async fn fails(f: &Fixture, user: UserId, query: &str, variables: Value) -> Stri
 }
 
 #[tokio::test]
+async fn recently_added_leaves_music_to_its_own_shelf() {
+    let f = fixture().await;
+    let data = run(
+        &f,
+        "{ home: recentlyAdded { nodes { id } }
+           albums: recentlyAdded(category: MUSIC, kinds: [ALBUM]) { nodes { id } } }",
+        json!({}),
+    )
+    .await;
+    assert_eq!(data["home"]["nodes"], json!([]));
+    let albums = data["albums"]["nodes"].as_array().unwrap();
+    assert_eq!(albums.len(), 2);
+    assert!(
+        albums
+            .iter()
+            .any(|album| album["id"] == f.album.to_string())
+    );
+}
+
+#[tokio::test]
 async fn an_album_lists_its_tracks_by_disc_with_their_performers() {
     let f = fixture().await;
     let data = run(

@@ -58,6 +58,8 @@ fn works_query(
         parent: filter.parent_id,
         tag: filter.tag,
         kinds: filter.kinds.unwrap_or_default(),
+        exclude_kinds: Vec::new(),
+        within: None,
         year_min: filter.year_min,
         year_max: filter.year_max,
         favorite_for: filter.favorite_for,

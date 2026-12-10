@@ -10554,6 +10554,24 @@ async fn recently_added_lists_seasons_and_episodes_as_they_arrive<S: Storage + ?
         listed(Some(crate::domain::ContentCategory::Shows), 20).await,
         vec![c1, b1e5, a2, c, b, a]
     );
+    let episodes = store
+        .list_works(&crate::ListWorksQuery {
+            access_user_id: Some(viewer.id),
+            category: Some(crate::domain::ContentCategory::Shows),
+            kinds: vec![WorkKind::Episode],
+            recursive: true,
+            limit: 20,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(episodes.items.iter().any(|work| work.id == b1e5));
+    assert!(
+        episodes
+            .items
+            .iter()
+            .all(|work| work.kind == WorkKind::Episode && work.library_id == shows.id)
+    );
 
     for library in [&films, &shows, &hidden] {
         store.delete_library(library.id).await.ok();

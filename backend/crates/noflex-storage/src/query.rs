@@ -336,6 +336,10 @@ pub struct ListWorksQuery {
     /// Restrict to works carrying this tag.
     pub tag: Option<TagId>,
     pub kinds: Vec<WorkKind>,
+    /// Leave out works of these kinds, whatever `kinds` keeps.
+    pub exclude_kinds: Vec<WorkKind>,
+    /// Only these works, when set: which of a known few pass the rest.
+    pub within: Option<Vec<WorkId>>,
     pub year_min: Option<i32>,
     pub year_max: Option<i32>,
     pub favorite_for: Option<UserId>,

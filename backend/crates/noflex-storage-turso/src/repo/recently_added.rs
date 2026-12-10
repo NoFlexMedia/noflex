@@ -15,7 +15,7 @@ use crate::{
     convert::{dt_to_text, uuid_to_blob},
     error::map_turso,
     repo::{
-        list_works::{self, push_access_filter, push_category_filter},
+        list_works::{self, push_access_filter, push_root_category},
         works::row_to_work,
     },
 };
@@ -38,6 +38,11 @@ pub(crate) async fn list(
         &ListWorksQuery {
             access_user_id: Some(user),
             category,
+            exclude_kinds: if category.is_none() {
+                vec![WorkKind::Artist, WorkKind::Album, WorkKind::Track]
+            } else {
+                Vec::new()
+            },
             limit,
             ..Default::default()
         },
@@ -144,12 +149,7 @@ async fn later_arrivals(
     }
     push_access_filter(&mut clauses, &mut params, user);
     if let Some(category) = category {
-        let mut of_category = Vec::new();
-        push_category_filter(&mut of_category, &mut params, category);
-        clauses.push(format!(
-            "works.root_id IN (SELECT id FROM works WHERE {})",
-            of_category.join(" AND ")
-        ));
+        push_root_category(&mut clauses, &mut params, category);
     }
     let sql = format!(
         "SELECT works.id, works.kind, works.parent_id, works.library_id, works.title, \

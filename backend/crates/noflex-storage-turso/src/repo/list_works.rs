@@ -262,6 +262,32 @@ async fn push_conditions(
         params.push(Value::Blob(uuid_to_blob(tag.into_uuid())));
     }
     push_kind_filter(clauses, params, &q.kinds);
+    if !q.exclude_kinds.is_empty() {
+        let placeholders: Vec<String> = (0..q.exclude_kinds.len())
+            .map(|i| format!("?{}", params.len() + 1 + i))
+            .collect();
+        params.extend(
+            q.exclude_kinds
+                .iter()
+                .map(|k| Value::Text(crate::convert::work_kind_to_text(*k).to_string())),
+        );
+        clauses.push(format!("kind NOT IN ({})", placeholders.join(",")));
+    }
+    if let Some(within) = &q.within {
+        if within.is_empty() {
+            clauses.push("0".to_string());
+        } else {
+            let placeholders: Vec<String> = (0..within.len())
+                .map(|i| format!("?{}", params.len() + 1 + i))
+                .collect();
+            params.extend(
+                within
+                    .iter()
+                    .map(|id| Value::Blob(uuid_to_blob(id.into_uuid()))),
+            );
+            clauses.push(format!("id IN ({})", placeholders.join(",")));
+        }
+    }
     if let Some(ymin) = q.year_min {
         clauses.push(format!("year >= ?{}", params.len() + 1));
         params.push(Value::Integer(ymin as i64));
@@ -346,6 +372,21 @@ pub(crate) fn push_category_filter(
     push_category_scope(clauses, params, category, category.kinds());
 }
 
+/// A season or episode belongs to the category of its series, which is
+/// where the anime tag lives.
+pub(crate) fn push_root_category(
+    clauses: &mut Vec<String>,
+    params: &mut Vec<Value>,
+    category: ContentCategory,
+) {
+    let mut root = Vec::new();
+    push_category_filter(&mut root, params, category);
+    clauses.push(format!(
+        "works.root_id IN (SELECT id FROM works WHERE {})",
+        root.join(" AND ")
+    ));
+}
+
 /// `category`'s top level, or where `kinds` names kinds the category holds
 /// (Music's albums and tracks beneath its artists), its works of those
 /// kinds at any depth.
@@ -355,6 +396,15 @@ pub(crate) fn push_category(
     category: ContentCategory,
     kinds: &[WorkKind],
 ) {
+    if matches!(category, ContentCategory::Shows | ContentCategory::Anime)
+        && kinds
+            .iter()
+            .any(|kind| matches!(kind, WorkKind::Season | WorkKind::Episode))
+    {
+        push_root_category(clauses, params, category);
+        push_kind_filter(clauses, params, kinds);
+        return;
+    }
     let nested: Vec<WorkKind> = kinds
         .iter()
         .copied()

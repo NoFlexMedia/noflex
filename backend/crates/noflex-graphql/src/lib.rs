@@ -541,8 +541,9 @@ impl CoreQuery {
     /// titles as they're added, and a show's new season, or a new episode
     /// of a season it already had, as it arrives. Episodes of one season
     /// arriving together are listed as their season. `category` narrows it
-    /// to one category. Ranked; `first` defaults to 20, max 100, at most
-    /// 200 deep.
+    /// to one category. Home leaves music to its own shelf. With `kinds`,
+    /// list those kinds at any depth, without grouping. `first` defaults
+    /// to 20, max 100. The grouped shelf ranks at most 200 arrivals.
     #[graphql(complexity = "paging::cost(first, 20, 100, child_complexity)")]
     async fn recently_added(
         &self,
@@ -550,10 +551,28 @@ impl CoreQuery {
         category: Option<noflex_storage::domain::ContentCategory>,
         first: Option<i32>,
         after: Option<String>,
+        kinds: Option<Vec<noflex_core::WorkKind>>,
     ) -> async_graphql::Result<Connection<String, Work>> {
-        let window = shelf_window(first, after)?;
         let storage = storage(ctx)?;
         let user = access::request_user(ctx)?;
+        if let Some(kinds) = kinds.filter(|kinds| !kinds.is_empty()) {
+            let window = paging::Window::new(first, after, 20, 100)?;
+            let resumed = window.after.is_some();
+            let page = storage
+                .list_works(&noflex_storage::ListWorksQuery {
+                    access_user_id: user.access_user_id(),
+                    category,
+                    recursive: true,
+                    kinds,
+                    limit: window.first,
+                    cursor: window.after,
+                    ..Default::default()
+                })
+                .await
+                .map_err(gql_err)?;
+            return Ok(paging::from_item_page(page, resumed));
+        }
+        let window = shelf_window(first, after)?;
         let works = storage
             .recently_added(user.user_id, category, window.fetch() as u32)
             .await

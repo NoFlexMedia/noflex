@@ -2802,7 +2802,8 @@ pub trait Storage: Send + Sync + 'static {
 
     // ---- Aggregations ---------------------------------------------------
     /// "Recently added": up to `limit` (at least one) works `user` can see,
-    /// of `category` or of every category, newest arrival first.
+    /// of `category` or, on Home, of every category except music, newest
+    /// arrival first.
     ///
     /// A top-level work arrives at its `added_at`. So does a season added
     /// at least [`ARRIVED_APART`](crate::query::ARRIVED_APART) after its

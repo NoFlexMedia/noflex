@@ -20,6 +20,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     a_category_lists_the_kinds_asked_for_at_any_depth(store).await;
     music_facets_count_the_kinds_asked_for(store).await;
     played_music_stays_off_watch_again(store).await;
+    leaving_kinds_out_of_a_listing(store).await;
 }
 
 struct Catalog {
@@ -623,4 +624,40 @@ async fn played_music_stays_off_watch_again<S: Storage + ?Sized>(store: &S) {
     assert_eq!(music.iter().map(|w| w.id).collect::<Vec<_>>(), [c.track]);
     store.delete_library(c.library).await.unwrap();
     store.delete_user(listener.id).await.unwrap();
+}
+
+/// Home's Recently Added leaves music's artists to Music by excluding kinds,
+/// and a mix narrowed to a genre asks which of its picks are in it.
+async fn leaving_kinds_out_of_a_listing<S: Storage + ?Sized>(store: &S) {
+    let c = catalog(store, "music-recently-added").await;
+    let listed = |exclude_kinds: Vec<WorkKind>| crate::query::ListWorksQuery {
+        library: Some(c.library),
+        exclude_kinds,
+        recursive: true,
+        limit: 10,
+        ..Default::default()
+    };
+    let all = store.list_works(&listed(Vec::new())).await.unwrap();
+    assert_eq!(all.items.len(), 3);
+    let rest = store
+        .list_works(&listed(vec![WorkKind::Artist, WorkKind::Album]))
+        .await
+        .unwrap();
+    assert_eq!(
+        rest.items.iter().map(|w| w.id).collect::<Vec<_>>(),
+        [c.track]
+    );
+    let within = store
+        .list_works(&crate::query::ListWorksQuery {
+            within: Some(vec![c.album, c.artist]),
+            ..listed(vec![WorkKind::Artist])
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        within.items.iter().map(|w| w.id).collect::<Vec<_>>(),
+        [c.album],
+        "only the works named, less the kinds left out"
+    );
+    store.delete_library(c.library).await.unwrap();
 }

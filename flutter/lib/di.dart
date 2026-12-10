@@ -11,6 +11,7 @@ import 'features/discover/discover_filter.dart';
 import 'features/discover/requests.dart';
 import 'features/downloads/downloads_service.dart';
 import 'features/home/home_service.dart';
+import 'features/music/album_covers.dart';
 import 'features/music/music_service.dart';
 import 'features/music/music_settings.dart';
 import 'features/music/offline/music_offline.dart';
@@ -93,6 +94,7 @@ void configureDependencies() {
             ..follow(getIt<MusicService>().prepared),
       dispose: (waveforms) => waveforms.dispose(),
     )
+    ..registerLazySingleton(AlbumCovers.new)
     ..registerLazySingleton(DiscoverChoices.new)
     ..registerLazySingleton(HomeService.new)
     ..registerLazySingleton(ProviderCredits.new)

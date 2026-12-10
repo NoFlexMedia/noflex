@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Albums whose covers stand for their tracks, which carry no art of their own.
+#import 'fragments/work_card.graphql'
+query MusicCovers($ids: [ID!]!) {
+  worksById(ids: $ids) {
+    ...WorkCard
+  }
+}

@@ -8,6 +8,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../../di.dart';
 import '../../../layout/window.dart';
@@ -16,6 +17,7 @@ import '../../../services/nav_service.dart';
 import '../../../theme.dart';
 import '../../../widgets/artwork.dart';
 import '../../../widgets/nf_press.dart';
+import '../album_covers.dart';
 import '../music_models.dart';
 import '../offline/music_offline.dart';
 import 'album_page.dart';
@@ -51,11 +53,23 @@ class MusicArt extends StatelessWidget {
         circle: circle,
       );
     }
+    // A track's art is its album's, once that's read.
+    if (work.kind == 'TRACK' &&
+        work.images.isEmpty &&
+        getIt.isRegistered<AlbumCovers>()) {
+      return SignalBuilder(
+        builder: (context) => _art(getIt<AlbumCovers>().coverOf(work)),
+      );
+    }
+    return _art(work);
+  }
+
+  Widget _art(WorkSummary shown) {
     final art = AspectRatio(
       aspectRatio: 1,
       child: circle
-          ? ClipOval(child: Artwork(work: work, radius: 0))
-          : Artwork(work: work, radius: radius),
+          ? ClipOval(child: Artwork(work: shown, radius: 0))
+          : Artwork(work: shown, radius: radius),
     );
     return size == null ? art : SizedBox.square(dimension: size, child: art);
   }

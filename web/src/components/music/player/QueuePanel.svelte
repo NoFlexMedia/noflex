@@ -120,7 +120,7 @@
   {@const origin = ORIGIN[item.origin]}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="row"
+    class="entry"
     class:played={!upcoming && item.itemId !== current?.itemId}
     class:hidden-track={!!item.hidden}
     class:lifted={dragging?.id === item.itemId}
@@ -166,23 +166,23 @@
   {/if}
 
   {#if parts.played.length}
-    <ol class="list">{#each parts.played as item (item.itemId)}<li animate:flip={{ duration: motionMs(280), easing: expoOut }} out:fade={{ duration: motionMs(160) }}>{@render row(item, false)}</li>{/each}</ol>
-    <hr class="divider" aria-hidden="true" />
+    <ol class="entries">{#each parts.played as item (item.itemId)}<li animate:flip={{ duration: motionMs(280), easing: expoOut }} out:fade={{ duration: motionMs(160) }}>{@render row(item, false)}</li>{/each}</ol>
+    <hr class="rule" aria-hidden="true" />
   {/if}
 
   {#if current}
     <p class="label">Now playing</p>
-    <ol class="list now"><li>{@render row(current, false)}</li></ol>
+    <ol class="entries now"><li>{@render row(current, false)}</li></ol>
   {/if}
 
   {#if parts.next.length}
-    <div class="section"><p class="label">Playing next</p><button class="btn ghost sm" onclick={() => removeItems(parts.next.map((item) => item.itemId))}>Clear</button></div>
-    <ol class="list">{#each parts.next as item (item.itemId)}<li animate:flip={{ duration: motionMs(280), easing: expoOut }} out:fade={{ duration: motionMs(160) }}>{@render row(item, true)}</li>{/each}</ol>
+    <div class="group"><p class="label">Playing next</p><button class="btn ghost sm" onclick={() => removeItems(parts.next.map((item) => item.itemId))}>Clear</button></div>
+    <ol class="entries">{#each parts.next as item (item.itemId)}<li animate:flip={{ duration: motionMs(280), easing: expoOut }} out:fade={{ duration: motionMs(160) }}>{@render row(item, true)}</li>{/each}</ol>
   {/if}
 
   {#if parts.rest.length}
-    <div class="section"><p class="label">From {music.queue?.title ?? "the queue"}</p><button class="btn ghost sm" onclick={clearSource}>Clear</button></div>
-    <ol class="list">{#each parts.rest as item (item.itemId)}<li animate:flip={{ duration: motionMs(280), easing: expoOut }} out:fade={{ duration: motionMs(160) }}>{@render row(item, true)}</li>{/each}</ol>
+    <div class="group"><p class="label">From {music.queue?.title ?? "the queue"}</p><button class="btn ghost sm" onclick={clearSource}>Clear</button></div>
+    <ol class="entries">{#each parts.rest as item (item.itemId)}<li animate:flip={{ duration: motionMs(280), easing: expoOut }} out:fade={{ duration: motionMs(160) }}>{@render row(item, true)}</li>{/each}</ol>
   {:else if !parts.next.length}
     <p class="empty">{music.queue?.autoplay || music.queue?.radio ? "Similar music follows when this ends." : "Nothing after this. Add tracks with Play next or Add to queue."}</p>
   {/if}
@@ -198,6 +198,7 @@
 </Dialog>
 
 <style>
+  /* Named apart from app.css's .list, .row, .section and .divider, which would lay these out as a settings page's. */
   .head-actions { display: flex; gap: 4px; }
   .wide { width: 100%; }
   .head { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 8px 16px; border-bottom: 1px solid var(--line); }
@@ -206,28 +207,28 @@
   .options { display: grid; gap: 10px; padding: 6px 8px 14px; }
   .toggle { color: var(--text-2); font-size: 0.86rem; }
   .label { padding: 10px 8px 4px; color: var(--text-3); font-size: 0.76rem; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; }
-  .section { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-right: 2px; }
-  .divider { margin: 10px 8px; border: none; border-top: 1px solid var(--line); }
-  .list { display: grid; gap: 2px; }
-  .row { position: relative; display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 6px; border-radius: var(--r); background: transparent; transition: background var(--t), opacity var(--t), box-shadow var(--t); touch-action: pan-y; }
-  .row:hover { background: var(--surface-2); }
-  .row.played { opacity: 0.5; }
-  .row.lifted { z-index: 2; background: var(--surface-3); box-shadow: var(--shadow-2); }
-  .row.target { box-shadow: inset 0 2px 0 var(--accent); }
-  .now .row { background: var(--accent-soft); }
+  .group { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-right: 2px; }
+  .rule { margin: 10px 8px; border: none; border-top: 1px solid var(--line); }
+  .entries { display: grid; gap: 2px; }
+  .entry { position: relative; display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 6px; border-radius: var(--r); background: transparent; transition: background var(--t), opacity var(--t), box-shadow var(--t); touch-action: pan-y; }
+  .entry:hover { background: var(--surface-2); }
+  .entry.played { opacity: 0.5; }
+  .entry.lifted { z-index: 2; background: var(--surface-3); box-shadow: var(--shadow-2); }
+  .entry.target { box-shadow: inset 0 2px 0 var(--accent); }
+  .now .entry { background: var(--accent-soft); }
   .play { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-align: left; }
   .thumb { position: relative; flex: none; width: 40px; height: 40px; border-radius: var(--r-xs); overflow: hidden; }
   .mark { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(7 8 11 / 0.55); }
   .what { display: grid; min-width: 0; }
   .what strong { font-size: 0.88rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .what small { color: var(--text-3); font-size: 0.78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .row :global(.origin) { flex: none; }
+  .entry :global(.origin) { flex: none; }
   .time { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--text-3); font-size: 0.8rem; min-width: 3.2em; }
   /* Hidden ("Don't play this"), dimmed as the shared track row is: moving on passes over it. */
   .hidden-track .what strong, .hidden-track .what small { color: var(--text-3); }
   .hidden-track .thumb { opacity: 0.5; }
   .remove { opacity: 0; }
-  .row:hover .remove, .remove:focus-visible { opacity: 1; }
+  .entry:hover .remove, .remove:focus-visible { opacity: 1; }
   .grip { cursor: grab; touch-action: none; color: var(--text-3); }
   .lifted .grip { cursor: grabbing; }
   .empty { padding: 14px 8px; color: var(--text-3); font-size: 0.86rem; }

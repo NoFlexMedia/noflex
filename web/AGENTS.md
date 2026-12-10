@@ -29,6 +29,7 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - **Import through aliases**: `$components/...` or `$lib/...` for anything outside the current feature folder, never `../../`.
 - Components use plain-JS `<script>`; `src/lib/` is TypeScript.
 - Style with the tokens in `app.css`; never hard-code colors or radii.
+- **`app.css`'s bare classes (`.list`, `.row`, `.section`, `.divider`, …) style whatever carries them, scoped or not**: name a component's own parts otherwise, or they inherit a settings page's layout. `tests/globalClasses.test.mjs` fails on a component defining a `.list` of its own.
 - **Chips and badges come only from `components/ui/Chip.svelte`, `Badge.svelte` and `StatusChip.svelte`** ([`DESIGN.md`](../DESIGN.md#chips-and-badges)); `tests/chips.test.mjs` fails on a chip styled anywhere else. A `class` passed to them only places them (position, margin, alignment, `max-width`); a capsule that isn't a chip goes in that test's `CAPSULES` with why.
 - **Dictation comes only from `components/ui/VoiceButton.svelte`** ([`DESIGN.md`](../DESIGN.md#voice-input)), placed in a `.with-voice` field; `tests/voice.test.mjs` fails on speech recognition anywhere else and on a Music or search text field without one. The server sends no `Permissions-Policy`, so the microphone is the page's own to ask for.
 - **The CSP is strict** (`style-src 'self'`, no `data:`): never write a static `style="…"`; use `style:prop={…}`, which Svelte applies through the CSSOM.

@@ -39,6 +39,7 @@ String _use(GPhotoAnalysisKind kind) => switch (kind) {
   GPhotoAnalysisKind.LABELS => 'Labels',
   GPhotoAnalysisKind.PLACES => 'Places',
   GPhotoAnalysisKind.DUPLICATES => 'Duplicates',
+  GPhotoAnalysisKind.MUSIC => 'Music by its sound, moods and styles',
   _ => kind.name,
 };
 

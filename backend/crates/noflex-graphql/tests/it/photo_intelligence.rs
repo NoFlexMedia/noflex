@@ -298,6 +298,7 @@ impl noflex_graphql::PhotoAnalysisModels for SomeModels {
             state: noflex_graphql::PhotoModelState::Downloading,
             downloaded_bytes: 10,
             total_bytes: Some(40),
+            size_bytes: None,
             error: None,
             downloadable: true,
         }]

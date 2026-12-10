@@ -209,7 +209,8 @@ fn needs(kind: PhotoAnalysisKind) -> &'static [&'static str] {
         ],
         PhotoAnalysisKind::Labels => &[files::RFDETR],
         PhotoAnalysisKind::Places => &[files::PLACES],
-        PhotoAnalysisKind::Duplicates => &[],
+        // Music's model is listed with Photos' but reads no photo.
+        PhotoAnalysisKind::Duplicates | PhotoAnalysisKind::Music => &[],
     }
 }
 
@@ -426,6 +427,7 @@ impl PhotoAnalysisWorker {
                     PhotoAnalysisKind::Labels => &slots.labels,
                     PhotoAnalysisKind::Places => &slots.places,
                     PhotoAnalysisKind::Duplicates => &Some(slots.hash.clone()),
+                    PhotoAnalysisKind::Music => &None,
                 };
                 AnalysisModel {
                     kind,
@@ -444,11 +446,20 @@ impl PhotoAnalysisWorker {
         self.models
             .statuses()
             .into_iter()
-            .filter(|status| status.model.feature == crate::models::Feature::Photos)
+            .filter(|status| {
+                matches!(
+                    status.model.feature,
+                    crate::models::Feature::Photos | crate::models::Feature::Music
+                )
+            })
             .map(|status| {
                 let model = status.model;
+                let mut size = None;
                 let (state, bytes, total, error) = match status.state {
-                    ModelState::Ready(_) => (PhotoModelState::Ready, 0, None, None),
+                    ModelState::Ready(dir) => {
+                        size = Some(size_on_disk(&dir, model));
+                        (PhotoModelState::Ready, 0, None, None)
+                    }
                     ModelState::Downloading { bytes, total } => {
                         (PhotoModelState::Downloading, bytes, total, None)
                     }
@@ -461,10 +472,16 @@ impl PhotoAnalysisWorker {
                 };
                 PhotoAnalysisModel {
                     name: model.dir.clone(),
-                    kinds: PhotoAnalysisKind::ALL
-                        .into_iter()
-                        .filter(|kind| needs(*kind).iter().any(|file| dir_of(file) == model.dir))
-                        .collect(),
+                    kinds: if model.feature == crate::models::Feature::Music {
+                        vec![PhotoAnalysisKind::Music]
+                    } else {
+                        PhotoAnalysisKind::ALL
+                            .into_iter()
+                            .filter(|kind| {
+                                needs(*kind).iter().any(|file| dir_of(file) == model.dir)
+                            })
+                            .collect()
+                    },
                     license: model.license.clone(),
                     source: model.source.clone(),
                     needs_acceptance: !model.redistribute,
@@ -472,6 +489,7 @@ impl PhotoAnalysisWorker {
                     state,
                     downloaded_bytes: bytes,
                     total_bytes: total,
+                    size_bytes: size,
                     error,
                     downloadable: model.fetchable(),
                 }
@@ -883,6 +901,16 @@ impl PhotoAnalysisWorker {
             })
             .collect()
     }
+}
+
+/// What `model`'s files in `dir` take on disk.
+fn size_on_disk(dir: &Path, model: &crate::models::Model) -> u64 {
+    model
+        .files
+        .iter()
+        .filter_map(|file| std::fs::metadata(dir.join(&file.name)).ok())
+        .map(|meta| meta.len())
+        .sum()
 }
 
 #[async_trait]

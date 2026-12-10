@@ -33,6 +33,11 @@ pub enum PhotoAnalysisKind {
     Places,
     /// The perceptual hash that finds duplicates.
     Duplicates,
+    /// What music sounds like: radios and search by sound, moods and styles.
+    /// Not a Photos analysis: music's model is listed beside Photos' so an
+    /// administrator finds every model in one place, and no photo is
+    /// analysed for it.
+    Music,
 }
 
 impl PhotoAnalysisKind {
@@ -56,6 +61,7 @@ impl PhotoAnalysisKind {
             Self::Labels => "labels",
             Self::Places => "places",
             Self::Duplicates => "hash",
+            Self::Music => "music",
         }
     }
 }
@@ -107,6 +113,8 @@ pub struct PhotoAnalysisModel {
     pub downloaded_bytes: u64,
     /// The model's size while `DOWNLOADING`, when its host said.
     pub total_bytes: Option<u64>,
+    /// Its files' size on disk once `READY`.
+    pub size_bytes: Option<u64>,
     /// Why the last download failed, while `FAILED`.
     pub error: Option<String>,
     /// Whether the server can download it; a gazetteer comes only with
@@ -235,8 +243,9 @@ impl PhotoAnalysisQuery {
             .collect())
     }
 
-    /// The models Photos runs, each as it stands on this server: what
-    /// `photoAnalysisModels` subscribes to. Administrator only.
+    /// The models Photos runs, and music's sound model (kind `MUSIC`), each
+    /// as it stands on this server: what `photoAnalysisModels` subscribes
+    /// to. Administrator only.
     async fn photo_analysis_models(
         &self,
         ctx: &Context<'_>,
@@ -251,8 +260,9 @@ pub struct PhotoAnalysisMutation;
 
 #[Object]
 impl PhotoAnalysisMutation {
-    /// Download one of Photos' models now, whether or not anything needs
-    /// it yet or `models.download` is on, or try a failed download again.
+    /// Download one of Photos' models, or music's, now, whether or not
+    /// anything needs it yet or `models.download` is on, or try a failed
+    /// download again.
     /// For a model whose terms need it, this accepts them for the server.
     /// Administrator only.
     async fn download_photo_analysis_model(

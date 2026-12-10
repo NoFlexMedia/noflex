@@ -6057,8 +6057,9 @@ type Mutation {
 	"""
 	resolvePhotoDuplicates(keep: [ID!]!, trash: [ID!]!): [PhotoAsset!]!
 	"""
-	Download one of Photos' models now, whether or not anything needs
-	it yet or `models.download` is on, or try a failed download again.
+	Download one of Photos' models, or music's, now, whether or not
+	anything needs it yet or `models.download` is on, or try a failed
+	download again.
 	For a model whose terms need it, this accepts them for the server.
 	Administrator only.
 	"""
@@ -6688,6 +6689,13 @@ enum PhotoAnalysisKind {
 	The perceptual hash that finds duplicates.
 	"""
 	DUPLICATES
+	"""
+	What music sounds like: radios and search by sound, moods and styles.
+	Not a Photos analysis: music's model is listed beside Photos' so an
+	administrator finds every model in one place, and no photo is
+	analysed for it.
+	"""
+	MUSIC
 }
 
 """
@@ -6728,6 +6736,10 @@ type PhotoAnalysisModel {
 	The model's size while `DOWNLOADING`, when its host said.
 	"""
 	totalBytes: Int
+	"""
+	Its files' size on disk once `READY`.
+	"""
+	sizeBytes: Int
 	"""
 	Why the last download failed, while `FAILED`.
 	"""
@@ -10389,8 +10401,9 @@ type Query {
 	"""
 	photoAnalysis: [PhotoAnalysisProgress!]!
 	"""
-	The models Photos runs, each as it stands on this server: what
-	`photoAnalysisModels` subscribes to. Administrator only.
+	The models Photos runs, and music's sound model (kind `MUSIC`), each
+	as it stands on this server: what `photoAnalysisModels` subscribes
+	to. Administrator only.
 	"""
 	photoAnalysisModels: [PhotoAnalysisModel!]!
 	"""

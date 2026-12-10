@@ -13,7 +13,7 @@
    * model whose license allows only research use waits for an administrator
    * to read its terms and accept them here.
    */
-  const KINDS = { SEMANTIC: "Search by what’s in a photo", FACES: "People", PETS: "Pets", TEXT: "Text in photos", LABELS: "Labels", PLACES: "Places", DUPLICATES: "Duplicates" };
+  const KINDS = { SEMANTIC: "Search by what’s in a photo", FACES: "People", PETS: "Pets", TEXT: "Text in photos", LABELS: "Labels", PLACES: "Places", DUPLICATES: "Duplicates", MUSIC: "Music by its sound, moods and styles" };
   const STATE = { READY: "Ready", DOWNLOADING: "Downloading", NOT_DOWNLOADED: "Not downloaded", FAILED: "Failed", DISABLED: "Off" };
   const TONE = { READY: "ok", DOWNLOADING: "busy", NOT_DOWNLOADED: "", FAILED: "bad", DISABLED: "warn" };
 

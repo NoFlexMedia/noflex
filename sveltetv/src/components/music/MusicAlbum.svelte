@@ -20,6 +20,8 @@
   import SkeletonPulse from "$components/SkeletonPulse.svelte";
   import { CATALOG_SCENE, type CatalogScene } from "$components/catalogScene.js";
   import { chip, color, PAGE_WIDTH, PAGE_X, radius, SCREEN, type, weight } from "$theme";
+  import WorkRail from "$components/WorkRail.svelte";
+  import AboutText, { aboutHeight } from "./AboutText.svelte";
   import TrackRow from "./TrackRow.svelte";
 
   /**
@@ -103,6 +105,10 @@
     return guests.length ? `feat. ${guests.join(", ")}` : album?.compilation ? track.musicTrack?.artistCredit ?? "" : "";
   };
   const discHeading = 64;
+  // Its description, where it was released and by whom, and what sounds like it, after the tracks.
+  const about = $derived(detail?.overview?.trim() ?? "");
+  const release = $derived([album?.originalYear && album.originalYear !== work.year ? `First released ${album.originalYear}` : null, detail?.musicAlbum?.label, detail?.musicAlbum?.catalogNumber].filter(Boolean).join("  ·  "));
+  const similar = $derived((detail?.similar ?? []) as unknown as Work[]);
   const focusIndex = $derived(Math.max(0, tracks.findIndex((track) => track.id === focusTrack)));
 </script>
 
@@ -174,6 +180,17 @@
                 </view>
               {/each}
             {/each}
+            {#if about || release}
+              <view width={LIST_WIDTH} height={aboutHeight(about, release) + 32} forwardFocus={0}>
+                <view y={32} width={LIST_WIDTH} height={aboutHeight(about, release)} forwardFocus={0}>
+                  <AboutText id="album-about" text={about} detail={release} title={work.title} width={LIST_WIDTH} />
+                </view>
+              </view>
+            {/if}
+            {#if similar.length}
+              <WorkRail id="album-similar" title="More like this" works={similar} square width={LIST_WIDTH}
+                onOpen={(target: Work) => navigate(`/works/${target.id}`)} onMenu={openWorkMenu} />
+            {/if}
           </Column>
         {/if}
       </view>

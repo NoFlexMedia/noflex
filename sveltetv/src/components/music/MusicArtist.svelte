@@ -17,12 +17,13 @@
   import WorkRail from "$components/WorkRail.svelte";
   import { CATALOG_SCENE, type CatalogScene } from "$components/catalogScene.js";
   import { color, PAGE_WIDTH, PAGE_X, SCREEN, type, weight } from "$theme";
+  import AboutText, { aboutHeight } from "./AboutText.svelte";
   import TrackRow from "./TrackRow.svelte";
 
   /**
    * An artist's page (DESIGN.md Music): a circular portrait over the ambient,
-   * Play and Radio, then Top tracks (five, expandable), albums grouped by
-   * type, Appears on, and Similar artists.
+   * Play and Radio, their story when it's known, then Top tracks (five,
+   * expandable), albums grouped by type, Appears on, and Similar artists.
    */
   let { work }: { work: Work } = $props();
   const navigate = useNavigate();
@@ -43,6 +44,7 @@
   const portrait = $derived(pickImage(work.images, "poster"));
   const busy = $derived(music.preparing === work.id);
   const open = (target: Work) => navigate(`/works/${target.id}`);
+  const bio = $derived(detail?.overview?.trim() ?? "");
 
   $effect(() => {
     const route = location();
@@ -74,6 +76,13 @@
         <Button id="artist-more" label="More" icon="dots-three" iconOnly height={76} onPress={() => openWorkMenu(work)} />
       </Row>
     </view>
+    {#if bio}
+      <view width={PAGE_WIDTH} height={aboutHeight(bio, "", 3)} forwardFocus={0}>
+        <view x={-24} width={LIST_WIDTH} height={aboutHeight(bio, "", 3)} forwardFocus={0}>
+          <AboutText id="artist-about" text={bio} title={`About ${work.title}`} width={LIST_WIDTH} lines={3} />
+        </view>
+      </view>
+    {/if}
     {#if top.length}
       <view width={PAGE_WIDTH} height={72 + shown.length * 104 + (top.length > 5 ? 84 : 0)} forwardFocus={0}>
         <text height={56} lineHeight={56} fontSize={type.lead} fontWeight={weight.semibold}>Top tracks</text>

@@ -61,6 +61,9 @@ async fn authed_playlist(
 /// Most ids one membership write may carry.
 pub(crate) const MAX_ITEMS_PER_WRITE: usize = 1000;
 
+/// How many pages of a listener's playlists a search reads.
+const PLAYLIST_SEARCH_PAGES: usize = 10;
+
 pub(crate) fn check_item_count(len: usize) -> async_graphql::Result<()> {
     if len > MAX_ITEMS_PER_WRITE {
         return Err(async_graphql::Error::new(format!(
@@ -188,6 +191,56 @@ impl CollectionsQuery {
             .await
             .map_err(gql_err)?;
         Ok(paging::from_item_page(page, resumed))
+    }
+
+    /// The caller's playlists whose title holds `text` (ignoring case and
+    /// accents), best first: a title that is the text, then one starting
+    /// with it, then one with a word starting with it, then the rest, each
+    /// by title. Search's playlists, asked for beside `search`. `first`
+    /// defaults to 10, max 50.
+    async fn search_playlists(
+        &self,
+        ctx: &Context<'_>,
+        text: String,
+        first: Option<u32>,
+    ) -> async_graphql::Result<Vec<Playlist>> {
+        let principal = authed_principal(ctx)?;
+        let storage = storage(ctx)?;
+        let wanted = noflex_core::text::sort_fold(text.trim());
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let first = first.unwrap_or(10).clamp(1, 50) as usize;
+        let mut found: Vec<(u8, String, Playlist)> = Vec::new();
+        let mut cursor = None;
+        // A listener's playlists number in the hundreds at most.
+        for _ in 0..PLAYLIST_SEARCH_PAGES {
+            let page = storage
+                .list_playlists(principal.user_id, ITEM_PAGE_MAX, cursor)
+                .await
+                .map_err(gql_err)?;
+            cursor = page.next_cursor();
+            for playlist in page.items {
+                let title = noflex_core::text::sort_fold(&playlist.title);
+                let rank = if title == wanted {
+                    0
+                } else if title.starts_with(&wanted) {
+                    1
+                } else if title.contains(&format!(" {wanted}")) {
+                    2
+                } else if title.contains(&wanted) {
+                    3
+                } else {
+                    continue;
+                };
+                found.push((rank, title, playlist));
+            }
+            if cursor.is_none() {
+                break;
+            }
+        }
+        found.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        Ok(found.into_iter().take(first).map(|(_, _, p)| p).collect())
     }
 
     /// A single playlist by id. Null when it doesn't exist or belongs

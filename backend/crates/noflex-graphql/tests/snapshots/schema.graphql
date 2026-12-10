@@ -9811,6 +9811,14 @@ type Query {
 	"""
 	playlists(first: Int, after: String): PlaylistConnection!
 	"""
+	The caller's playlists whose title holds `text` (ignoring case and
+	accents), best first: a title that is the text, then one starting
+	with it, then one with a word starting with it, then the rest, each
+	by title. Search's playlists, asked for beside `search`. `first`
+	defaults to 10, max 50.
+	"""
+	searchPlaylists(text: String!, first: Int): [Playlist!]!
+	"""
 	A single playlist by id. Null when it doesn't exist or belongs
 	to someone else (admins see all).
 	"""

@@ -667,6 +667,54 @@ async fn playlists_are_isolated_per_user() {
 }
 
 #[tokio::test]
+async fn search_finds_only_the_caller_s_playlists_best_first() {
+    let (schema, jwt, _store) = authed_schema().await;
+    let admin = setup_admin(&schema, &jwt).await;
+    let bob = create_user(&schema, admin, "bob").await;
+    let run = |query: String, who: Principal| {
+        let schema = schema.clone();
+        async move {
+            let resp = schema
+                .execute(Request::new(query).data(who).data(as_request_user(who)))
+                .await;
+            assert!(resp.errors.is_empty(), "{:?}", resp.errors);
+            resp.data.into_json().unwrap()
+        }
+    };
+    for title in ["Late Night Café", "Café", "Cafés of Paris", "Road trip"] {
+        run(
+            format!(r#"mutation {{ createPlaylist(title: "{title}") {{ id }} }}"#),
+            admin,
+        )
+        .await;
+    }
+    run(
+        r#"mutation { createPlaylist(title: "Bob's cafe") { id } }"#.into(),
+        bob,
+    )
+    .await;
+
+    let found = run(
+        r#"{ searchPlaylists(text: "cafe") { title } }"#.into(),
+        admin,
+    )
+    .await;
+    assert_eq!(
+        found["searchPlaylists"],
+        serde_json::json!([
+            { "title": "Café" },
+            { "title": "Cafés of Paris" },
+            { "title": "Late Night Café" },
+        ])
+    );
+    let bobs = run(r#"{ searchPlaylists(text: "café") { title } }"#.into(), bob).await;
+    assert_eq!(
+        bobs["searchPlaylists"],
+        serde_json::json!([{ "title": "Bob's cafe" }])
+    );
+}
+
+#[tokio::test]
 async fn playlist_mixed_items_round_trip() {
     let (schema, jwt, store) = authed_schema().await;
     let admin = setup_admin(&schema, &jwt).await;

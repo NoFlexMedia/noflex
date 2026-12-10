@@ -8,6 +8,10 @@ The ffmpeg subprocess manager: playback decisions, HLS planning, hardware detect
 - **A run at an offset starts its stream at `start_secs` exactly**, so a linear session's `startPositionMs` is the stream's zero: `-copypriorss 0` drops copied packets from before it, where ffmpeg's seek lands. The server snaps a copy's offset back to a keyframe (`noflex_scanner::ffprobe::keyframe_at_or_before`) so its picture starts at once.
 - **Runs splice because their timestamps agree**: source time plus `PTS_PAD_SECS`, which gives every run the same init segment. Don't use `-copyts`, which misplaces streams of a source that doesn't start at zero; audio is re-encoded in runs (`audio_for_runs`), as copied audio ignores the input seek.
 
+## Audio
+
+- **`dialogue_boost_filter` (`src/ffmpeg_argv.rs`) is the one definition of dialogue boost.** Clients that shape sound themselves mirror its numbers, and the server applies it for those that can't; change it and every client's port together.
+
 ## Dolby Vision
 ## Inputs
 

@@ -1127,6 +1127,122 @@ async fn session_burn_subtitle_forces_transcode() {
     stop_and_wait(&service, &transcoder, user, &job_id).await;
 }
 
+#[tokio::test]
+async fn dialogue_boost_filters_stereo_audio_beside_a_copied_picture() {
+    let dir = temp_dir("boost");
+    let (store, edition, user) = seed_store().await;
+    let mut surround = web_matching_probe();
+    surround.audio[0].channels = 6;
+    let probe = serde_json::to_value(&surround).expect("probe json");
+    let (id, _path) = insert_media_file(&store, edition, &dir, b"fake mp4", probe).await;
+    let ffmpeg_dir = temp_dir("boost-ffmpeg");
+    let transcoder = Arc::new(FfmpegJobManager::new(
+        make_mock_ffmpeg(&ffmpeg_dir),
+        ffmpeg_dir.join("cache"),
+    ));
+    let service = session_service(&store, &transcoder);
+    let boosted = |id| PlaybackStart {
+        dialogue_boost: true,
+        ..PlaybackStart::new(id, ClientCapabilities::web())
+    };
+
+    // What would play as it is keeps its picture and has its sound filtered.
+    let session = service.start(user, None, boosted(id)).await.expect("start");
+    assert_eq!(session.route, PlaybackRouteKind::Transcode);
+    assert_eq!(session.decision.plan, PlaybackPlanKind::TranscodeAudio);
+    assert_eq!(
+        session
+            .decision
+            .reasons
+            .iter()
+            .map(|reason| reason.code)
+            .collect::<Vec<_>>(),
+        [TranscodeReason::DialogueBoost]
+    );
+    let job_id = session.job_id.expect("job_id").to_string();
+    let job = transcoder.registry().get(&job_id).await.expect("job");
+    assert!(matches!(job.request.plan.video, VideoPlan::Copy { .. }));
+    assert_eq!(
+        job.request.plan.audio,
+        AudioPlan::Encode {
+            codec: AudioCodec::Aac,
+            channels: 2
+        }
+    );
+    assert_eq!(
+        job.request.audio_filter,
+        Some(noflex_transcoder::ffmpeg_argv::dialogue_boost_filter(6))
+    );
+    stop_and_wait(&service, &transcoder, user, &job_id).await;
+
+    // A file whose picture would be encoded is boosted from a ready version
+    // that copies, rather than played from the version as it is.
+    let mut hevc = web_matching_probe();
+    let video = hevc.video.as_mut().expect("video");
+    (video.codec, video.profile) = (VideoCodec::H265, Some(VideoProfile::HevcMain));
+    let other = temp_dir("boost-version");
+    let (id, _path) = insert_media_file(
+        &store,
+        edition,
+        &other,
+        b"fake mkv",
+        serde_json::to_value(&hevc).expect("probe json"),
+    )
+    .await;
+    let media = store
+        .media_file_by_id(id)
+        .await
+        .expect("media")
+        .expect("there");
+    let version_path = other.join("version.mp4");
+    let version = noflex_storage::domain::OptimizedVersion {
+        id: noflex_core::OptimizedVersionId::new(),
+        media_file_id: id,
+        variant_key: "h264-1080".to_string(),
+        status: noflex_storage::domain::OptimizedVersionStatus::Ready,
+        priority: 1,
+        plan: serde_json::json!({}),
+        source_size: media.size_bytes,
+        source_mtime: media.mtime,
+        progress: 1.0,
+        attempts: 0,
+        path: Some(version_path.to_string_lossy().into_owned()),
+        size_bytes: Some(1),
+        index: None,
+        probe: Some(serde_json::to_value(web_matching_probe()).expect("probe")),
+        error: None,
+        created_at: OffsetDateTime::now_utc(),
+        finished_at: None,
+        last_used_at: None,
+        unwanted_since: None,
+    };
+    store
+        .enqueue_optimized_version(&version)
+        .await
+        .expect("enqueue");
+    store
+        .update_optimized_version(&version)
+        .await
+        .expect("ready");
+    let plain = service
+        .start(
+            user,
+            None,
+            PlaybackStart::new(id, ClientCapabilities::web()),
+        )
+        .await
+        .expect("start");
+    assert_eq!(plain.route, PlaybackRouteKind::Optimized);
+    let session = service.start(user, None, boosted(id)).await.expect("start");
+    assert_eq!(session.route, PlaybackRouteKind::Transcode);
+    let job_id = session.job_id.expect("job_id").to_string();
+    let job = transcoder.registry().get(&job_id).await.expect("job");
+    assert_eq!(job.request.input.as_path(), Some(version_path.as_path()));
+    assert!(matches!(job.request.plan.video, VideoPlan::Copy { .. }));
+    assert!(job.request.audio_filter.is_some());
+    stop_and_wait(&service, &transcoder, user, &job_id).await;
+}
+
 /// A subtitle downloaded for media file `id`, kept by `service`, as one
 /// line of SubRip.
 async fn downloaded_subtitle(

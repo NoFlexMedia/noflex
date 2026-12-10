@@ -13,10 +13,10 @@ import type { TrackPreferences } from "./tracks";
  * The viewer's `playbackPreferences`, as every client reads them. A client
  * that doesn't ask for `skip` offers every skip, as `DEFAULT_SKIP` does.
  */
-export interface PlaybackPreferences extends TrackPreferences { quality: StreamingQuality; autoplayNext: boolean; skip?: SegmentSkip; audiobookSpeed?: number }
+export interface PlaybackPreferences extends TrackPreferences { quality: StreamingQuality; autoplayNext: boolean; skip?: SegmentSkip; audiobookSpeed?: number; dialogueBoost?: boolean }
 
 /** What the server answers for a viewer who has set nothing. */
-export const DEFAULT_PLAYBACK_PREFERENCES: PlaybackPreferences = { quality: "AUTO", autoplayNext: true, audioLanguages: [], subtitles: false, subtitleLanguages: [], audiobookSpeed: 1 };
+export const DEFAULT_PLAYBACK_PREFERENCES: PlaybackPreferences = { quality: "AUTO", autoplayNext: true, audioLanguages: [], subtitles: false, subtitleLanguages: [], audiobookSpeed: 1, dialogueBoost: false };
 
 /** A session's `decision.plan` as viewers read it. */
 export const PLAN_LABELS: Record<string, string> = { DIRECT_PLAY: "Direct play", REMUX: "Direct stream (remux)", TRANSCODE_AUDIO: "Transcoding audio", TRANSCODE_VIDEO: "Transcoding video", TRANSCODE: "Transcoding" };

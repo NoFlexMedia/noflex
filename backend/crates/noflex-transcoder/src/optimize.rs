@@ -594,6 +594,7 @@ mod tests {
             encode_video: vec![VideoCodec::H265, VideoCodec::H264],
             encode_audio: vec![AudioCodec::Aac],
             audio_stream: None,
+            dialogue_boost: false,
         }
     }
 

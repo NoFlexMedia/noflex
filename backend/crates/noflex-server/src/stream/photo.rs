@@ -124,6 +124,7 @@ impl ServerPlaybackSessions {
                 &capabilities,
                 playable_audio(&candidate.probe),
                 encode,
+                false,
                 &policy,
             );
             let direct = matches!(settled.decision.route, PlaybackRoute::Direct);
@@ -175,6 +176,8 @@ impl ServerPlaybackSessions {
             policy,
             burn_source: None,
             burn_offset_ms: 0,
+            dialogue_boost: false,
+            version: None,
             decision,
             ladder,
             steps,

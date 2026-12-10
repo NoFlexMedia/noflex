@@ -155,13 +155,13 @@ async fn playback_preferences_change_only_what_is_sent_and_stay_out_of_the_gener
     };
 
     let (data, errors) = run(
-        r#"{ playbackPreferences { quality autoplayNext audioLanguages subtitles subtitleLanguages audiobookSpeed } }"#,
+        r#"{ playbackPreferences { quality autoplayNext audioLanguages subtitles subtitleLanguages audiobookSpeed dialogueBoost } }"#,
     )
     .await;
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(
         data["playbackPreferences"],
-        serde_json::json!({ "quality": "AUTO", "autoplayNext": true, "audioLanguages": [], "subtitles": false, "subtitleLanguages": [], "audiobookSpeed": 1.0 })
+        serde_json::json!({ "quality": "AUTO", "autoplayNext": true, "audioLanguages": [], "subtitles": false, "subtitleLanguages": [], "audiobookSpeed": 1.0, "dialogueBoost": false })
     );
 
     let (_, errors) = run(
@@ -170,12 +170,12 @@ async fn playback_preferences_change_only_what_is_sent_and_stay_out_of_the_gener
     .await;
     assert!(errors.is_empty(), "{errors:?}");
     let (data, errors) =
-        run(r#"mutation { setPlaybackPreferences(input: { autoplayNext: false, audiobookSpeed: 1.5 }) { quality autoplayNext subtitleLanguages audiobookSpeed } }"#)
+        run(r#"mutation { setPlaybackPreferences(input: { autoplayNext: false, audiobookSpeed: 1.5, dialogueBoost: true }) { quality autoplayNext subtitleLanguages audiobookSpeed dialogueBoost } }"#)
             .await;
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(
         data["setPlaybackPreferences"],
-        serde_json::json!({ "quality": "UP_TO_720P", "autoplayNext": false, "subtitleLanguages": ["ja", "en"], "audiobookSpeed": 1.5 })
+        serde_json::json!({ "quality": "UP_TO_720P", "autoplayNext": false, "subtitleLanguages": ["ja", "en"], "audiobookSpeed": 1.5, "dialogueBoost": true })
     );
 
     let (data, errors) = run(r#"{ preferences { key } }"#).await;

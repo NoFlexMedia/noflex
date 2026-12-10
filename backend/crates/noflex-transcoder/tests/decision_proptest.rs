@@ -411,6 +411,22 @@ proptest! {
     }
 
     #[test]
+    fn dialogue_boost_never_direct_plays_and_encodes_stereo(probe in arb_probe_report(), client in arb_client_caps()) {
+        if probe.audio.is_empty() {
+            return Ok(());
+        }
+        let boost = DecideOptions { dialogue_boost: true, ..opts() };
+        match decide(&probe, &client, &boost).route {
+            PlaybackRoute::Direct => prop_assert!(false, "dialogue boost direct played"),
+            PlaybackRoute::Transcoding { plan, reasons } => {
+                let stereo = matches!(plan.audio, AudioPlan::Encode { channels: 2, .. });
+                prop_assert!(stereo, "{:?}", plan.audio);
+                prop_assert!(reasons.contains(TranscodeReasons::DialogueBoost));
+            }
+        }
+    }
+
+    #[test]
     fn copies_only_what_the_segments_carry(probe in arb_probe_report(), client in arb_client_caps()) {
         if let PlaybackRoute::Transcoding { plan, .. } = decide(&probe, &client, &opts()).route {
             match plan.video {

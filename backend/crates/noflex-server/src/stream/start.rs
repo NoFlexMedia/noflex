@@ -19,6 +19,7 @@ use noflex_transcoder::{
     PlaybackDecision, PlaybackDecisionInfo, PlaybackRoute, SegmentConfig, SegmentGrid,
     SegmentedRequest, SubtitleBurnSource, TonemapOptions, TranscodeInput, TranscodePlan,
     TranscodeReasons, TranscodeRequest, Transcoder, VideoPlan, decide,
+    ffmpeg_argv::dialogue_boost_filter,
     hls::HlsVariant,
     hwdecode::HwAccel,
     probe::ProbeReport,
@@ -51,6 +52,11 @@ pub(super) struct PreparedStart {
     pub(super) burn_source: Option<SubtitleBurnSource>,
     /// How far the user shifts the burned-in track, in ms.
     pub(super) burn_offset_ms: i64,
+    /// Whether the audio is filtered for dialogue boost.
+    pub(super) dialogue_boost: bool,
+    /// A ready optimized version transcoded in the file's place, whose
+    /// probe `probe` then is.
+    pub(super) version: Option<PathBuf>,
     pub(super) decision: PlaybackDecision,
     /// The whole ladder the file is offered at, best first.
     pub(super) ladder: Vec<LadderStep>,
@@ -98,6 +104,7 @@ struct RunTemplate {
     audio_stream: Option<usize>,
     subtitle_burn: Option<SubtitleBurnSource>,
     subtitle_offset_ms: i64,
+    audio_filter: Option<String>,
 }
 
 impl RunTemplate {
@@ -116,6 +123,7 @@ impl RunTemplate {
         request.audio_stream = self.audio_stream;
         request.subtitle_burn = self.subtitle_burn.clone();
         request.subtitle_offset_ms = self.subtitle_offset_ms;
+        request.audio_filter = self.audio_filter.clone();
         request
     }
 }
@@ -129,15 +137,24 @@ impl ServerPlaybackSessions {
         login: Option<SessionId>,
         request: PlaybackStart,
     ) -> Result<PlaybackSession, PlaybackError> {
-        let start = self.prepare_start(user, login, request).await?;
-        // Burned-in subtitles are the one thing a prepared version can't offer.
-        let prepared = match (&start.decision.route, &start.burn_source) {
-            (PlaybackRoute::Transcoding { .. }, None) => {
+        let mut start = self.prepare_start(user, login, request).await?;
+        // Burned-in subtitles are the one thing a prepared version can't
+        // offer. Dialogue boost transcodes the audio whatever plays, so a
+        // version is worth it only for a picture the file's would encode.
+        let mut prepared = match (&start.decision.route, &start.burn_source) {
+            (PlaybackRoute::Transcoding { plan, .. }, None)
+                if !(start.dialogue_boost && plan.copies_video()) =>
+            {
                 self.playable_version(&start.media, &start.capabilities)
                     .await?
             }
             _ => None,
         };
+        if start.dialogue_boost
+            && let Some(version) = prepared.take()
+        {
+            self.transcode_version(&mut start, &version)?;
+        }
         let mut session = match (&start.decision.route, prepared) {
             (_, Some(version)) => self.start_optimized(&start, &version).await?,
             (PlaybackRoute::Direct, None) => self.start_direct(&start).await?,
@@ -186,6 +203,7 @@ impl ServerPlaybackSessions {
             start_position_ms,
             audio_stream,
             adaptive,
+            dialogue_boost,
         } = request;
         let media = self
             .storage
@@ -245,6 +263,7 @@ impl ServerPlaybackSessions {
             &capabilities,
             audio_stream,
             burn_source.is_some(),
+            dialogue_boost,
             &policy,
         );
         let subtitles = if burn_source.is_some() {
@@ -281,6 +300,8 @@ impl ServerPlaybackSessions {
             policy,
             burn_source,
             burn_offset_ms,
+            dialogue_boost,
+            version: None,
             decision,
             ladder,
             steps,
@@ -301,10 +322,12 @@ impl ServerPlaybackSessions {
         capabilities: &ClientCapabilities,
         audio_stream: Option<usize>,
         burn_subtitle: bool,
+        dialogue_boost: bool,
         policy: &UserRestrictions,
     ) -> Settled {
         let options = DecideOptions {
             audio_stream,
+            dialogue_boost,
             ..self.decide_options(burn_subtitle)
         };
         let mut decision = decide(probe, capabilities, &options);
@@ -362,6 +385,44 @@ impl ServerPlaybackSessions {
             }
             (None, None, None) => Err(not_found()),
         }
+    }
+
+    /// Transcode a ready optimized `version` in the file's place, for what
+    /// only a transcode adds: its picture is copied where the file's would be
+    /// encoded. The ladder offered is the version's.
+    fn transcode_version(
+        &self,
+        start: &mut PreparedStart,
+        version: &OptimizedVersion,
+    ) -> Result<(), PlaybackError> {
+        let (Some(path), Some(probe)) = (&version.path, &version.probe) else {
+            return Ok(());
+        };
+        let probe = ProbeReport::deserialize(probe)
+            .map_err(|e| anyhow::anyhow!("version {} has no readable probe: {e}", version.id))?;
+        // A version keeps every audio track of its source, in order.
+        let audio_stream = start
+            .decision
+            .audio_stream
+            .filter(|stream| *stream < probe.audio.len());
+        let Settled {
+            decision,
+            ladder,
+            steps,
+        } = self.settle(
+            &probe,
+            &start.capabilities,
+            audio_stream,
+            false,
+            start.dialogue_boost,
+            &start.policy,
+        );
+        start.probe = probe;
+        start.decision = decision;
+        start.ladder = ladder;
+        start.steps = steps;
+        start.version = Some(PathBuf::from(path));
+        Ok(())
     }
 
     /// Play a ready optimized `version` of the file as it is.
@@ -464,11 +525,21 @@ impl ServerPlaybackSessions {
                 )
             }
             None => (
-                TranscodeInput::File(PathBuf::from(&start.media.path)),
+                TranscodeInput::File(
+                    start
+                        .version
+                        .clone()
+                        .unwrap_or_else(|| PathBuf::from(&start.media.path)),
+                ),
                 None,
                 PlaybackJobTarget::Work(start.work),
             ),
         };
+        let channels = start
+            .probe
+            .audio
+            .get(start.decision.audio_stream.unwrap_or(0))
+            .map_or(2, |track| track.channels);
         let template = RunTemplate {
             input,
             reasons,
@@ -482,6 +553,9 @@ impl ServerPlaybackSessions {
             audio_stream: start.decision.audio_stream,
             subtitle_burn: start.burn_source.clone(),
             subtitle_offset_ms: start.burn_offset_ms,
+            audio_filter: start
+                .dialogue_boost
+                .then(|| dialogue_boost_filter(channels)),
         };
         // A video encode with a known length goes on a grid of segments the
         // player can seek anywhere in.
@@ -675,7 +749,11 @@ impl ServerPlaybackSessions {
         let mut request = template.request(*plan, encoder, ladder);
         let start_offset_ms = match (start.start_offset_ms, &plan.video, &start.photo) {
             (Some(ms), VideoPlan::Copy { .. }, None) => {
-                Some(snap_to_keyframe(&start.media, ms).await)
+                let path = start
+                    .version
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from(&start.media.path));
+                Some(snap_to_keyframe(&path, ms).await)
             }
             (offset, ..) => offset,
         };
@@ -730,14 +808,13 @@ impl ServerPlaybackSessions {
     }
 }
 
-/// The keyframe at or before `offset_ms` in `media`, where a copied video
+/// The keyframe at or before `offset_ms` in `path`, where a copied video
 /// stream shows a picture from its first moment: from anywhere else, it has
 /// none until the next keyframe. `offset_ms` itself when the lookup finds
 /// none or fails.
-async fn snap_to_keyframe(media: &MediaFile, offset_ms: i64) -> i64 {
+async fn snap_to_keyframe(path: &Path, offset_ms: i64) -> i64 {
     let target = offset_ms as f64 / 1000.0;
-    match noflex_scanner::ffprobe::keyframe_at_or_before(Path::new(&media.path), target, None).await
-    {
+    match noflex_scanner::ffprobe::keyframe_at_or_before(path, target, None).await {
         Ok(Some(keyframe)) => (keyframe * 1000.0).round() as i64,
         Ok(None) => offset_ms,
         Err(error) => {

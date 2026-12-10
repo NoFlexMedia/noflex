@@ -4098,7 +4098,11 @@ type Mutation {
 		"""
 		Transcode to a ladder the player adapts along, from the chosen quality down.
 		"""
-		adaptive: Boolean! = false
+		adaptive: Boolean! = false,
+		"""
+		Filter the audio for dialogue boost, transcoding it to stereo. Only for a device that can't shape the sound itself.
+		"""
+		dialogueBoost: Boolean! = false
 	): PlaybackSession!
 	"""
 	End a session started by `startPlaybackSession`, stopping its
@@ -7519,6 +7523,12 @@ type PlaybackPreferences {
 	from 0.5 to 4.
 	"""
 	audiobookSpeed: Float!
+	"""
+	Lift speech above music and effects and even out loud scenes. A
+	device that can't shape the sound itself asks `startPlaybackSession`
+	for `dialogueBoost`.
+	"""
+	dialogueBoost: Boolean!
 }
 
 """
@@ -7533,6 +7543,7 @@ input PlaybackPreferencesInput {
 	subtitleLanguages: [String!]
 	skip: SegmentSkipInput
 	audiobookSpeed: Float
+	dialogueBoost: Boolean
 }
 
 type PlaybackReason {
@@ -11552,6 +11563,7 @@ enum TranscodeReason {
 	CONTAINER_BITRATE_EXCEEDS_LIMIT
 	SUBTITLE_BURN_IN
 	AUDIO_TRACK_CHOSEN
+	DIALOGUE_BOOST
 }
 
 type TranscoderInfo {

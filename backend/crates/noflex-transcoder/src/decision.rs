@@ -335,6 +335,10 @@ pub struct DecideOptions {
     /// Index into `ProbeReport::audio` the viewer picked, overriding the
     /// default. Out of range is treated as not picking.
     pub audio_stream: Option<usize>,
+    /// The audio is filtered for dialogue boost: rules out direct play and
+    /// audio stream copy, and encodes stereo. The video is still copied
+    /// wherever it could be.
+    pub dialogue_boost: bool,
 }
 
 impl Default for DecideOptions {
@@ -344,6 +348,7 @@ impl Default for DecideOptions {
             encode_video: vec![VideoCodec::H264],
             encode_audio: vec![AudioCodec::Aac],
             audio_stream: None,
+            dialogue_boost: false,
         }
     }
 }
@@ -472,6 +477,11 @@ pub fn decide(
     } else {
         TranscodeReasons::AudioTrackChosen
     };
+    let boost_bit = if opts.dialogue_boost && audio.is_some() {
+        TranscodeReasons::DialogueBoost
+    } else {
+        TranscodeReasons::empty()
+    };
     let video = probe.video.as_ref();
     let over_bitrate = matches!(
         (caps.max_bitrate_bps, probe.format_bit_rate),
@@ -491,7 +501,8 @@ pub fn decide(
             let mut r = video_issues(video, &profile.video_codecs, caps, false)
                 | audio_issues(audio, &profile.audio_codecs, caps)
                 | bitrate_bit
-                | chosen_bit;
+                | chosen_bit
+                | boost_bit;
             if !probe
                 .container
                 .as_deref()
@@ -537,6 +548,7 @@ pub fn decide(
             None => TranscodeReasons::empty(),
         };
         let a_issues = audio_issues(audio, &audio_ok, caps)
+            | boost_bit
             | if video.is_none() {
                 bitrate_bit
             } else {
@@ -582,7 +594,11 @@ pub fn decide(
                 audio: match audio {
                     Some(a) => AudioPlan::Encode {
                         codec: AudioCodec::Aac,
-                        channels: a.channels.clamp(1, 2),
+                        channels: if opts.dialogue_boost {
+                            2
+                        } else {
+                            a.channels.clamp(1, 2)
+                        },
                     },
                     None => AudioPlan::None,
                 },
@@ -590,7 +606,7 @@ pub fn decide(
             (
                 plan,
                 TranscodeReasons::VideoCodecNotSupported | burn_bit | bitrate_bit,
-                TranscodeReasons::AudioCodecNotSupported,
+                TranscodeReasons::AudioCodecNotSupported | boost_bit,
             )
         }
     };
@@ -722,6 +738,9 @@ fn plan_audio(
         .chain(allowed)
         .copied()
         .find(|c| allowed.contains(c) && can_encode_audio(*c))?;
+    if opts.dialogue_boost {
+        return Some(AudioPlan::Encode { codec, channels: 2 });
+    }
     let ceiling = caps
         .audio_support(codec)
         .and_then(|s| s.max_channels)
@@ -1413,6 +1432,54 @@ mod tests {
             decide(&probe, &caps, &opts).route,
             PlaybackRoute::Direct
         ));
+    }
+
+    #[test]
+    fn dialogue_boost_encodes_stereo_audio_beside_the_video_it_would_copy() {
+        let boost = DecideOptions {
+            dialogue_boost: true,
+            ..DecideOptions::default()
+        };
+        // What would play as it is still copies its picture.
+        let (plan, reasons) = transcoding(&decide(&basic(), &ClientCapabilities::web(), &boost));
+        assert_eq!(reasons, TranscodeReasons::DialogueBoost);
+        assert!(plan.copies_video());
+        assert_eq!(
+            plan.audio,
+            AudioPlan::Encode {
+                codec: AudioCodec::Aac,
+                channels: 2
+            }
+        );
+
+        // 5.1 the client could take comes down to stereo, and mono goes up.
+        for channels in [6, 1] {
+            let probe = probe("mov", h264_1080p(), audio("aac", channels));
+            let (plan, _) = transcoding(&decide(&probe, &ClientCapabilities::web(), &boost));
+            assert_eq!(
+                plan.audio,
+                AudioPlan::Encode {
+                    codec: AudioCodec::Aac,
+                    channels: 2
+                },
+                "{channels} channels"
+            );
+        }
+
+        // A picture that needs encoding anyway explains both.
+        let probe = probe("mov", hevc_hdr10_4k(), audio("eac3", 6));
+        let (plan, reasons) = transcoding(&decide(&probe, &ClientCapabilities::web(), &boost));
+        assert!(!plan.copies_video() && !plan.copies_audio());
+        assert!(reasons.contains(TranscodeReasons::DialogueBoost));
+        assert!(reasons.contains(TranscodeReasons::VideoCodecNotSupported));
+
+        // Without audio there's nothing to boost.
+        let mut silent = basic();
+        silent.audio.clear();
+        assert_eq!(
+            decide(&silent, &ClientCapabilities::web(), &boost).route,
+            PlaybackRoute::Direct
+        );
     }
 
     #[test]

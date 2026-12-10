@@ -205,6 +205,9 @@ pub struct TranscodeRequest {
     pub subtitle_burn: Option<SubtitleBurnSource>,
     /// Shifts the burned-in subtitle by this many ms, later when positive.
     pub subtitle_offset_ms: i64,
+    /// Filters an encoded audio stream (`-af`), as [`dialogue_boost_filter`]
+    /// does; a copied one is left alone.
+    pub audio_filter: Option<String>,
     /// What the master playlist announces for this job, carried here so
     /// the playlist route renders from the job registry alone.
     pub variant: HlsVariant,
@@ -238,6 +241,7 @@ impl TranscodeRequest {
             audio_stream: None,
             subtitle_burn: None,
             subtitle_offset_ms: 0,
+            audio_filter: None,
             variant: HlsVariant {
                 bandwidth_bps: 1,
                 resolution: None,
@@ -366,6 +370,9 @@ fn push_streams(argv: &mut Vec<String>, req: &TranscodeRequest) {
                 "-ac".to_string(),
                 channels.to_string(),
             ]);
+            if let Some(filter) = &req.audio_filter {
+                argv.extend(["-af".to_string(), filter.clone()]);
+            }
             if !matches!(codec, AudioCodec::Flac | AudioCodec::Pcm) {
                 argv.extend([
                     "-b:a".to_string(),
@@ -498,6 +505,42 @@ fn push_hevc_tag(argv: &mut Vec<String>, codec: VideoCodec, fmp4: bool) {
 fn audio_map(req: &TranscodeRequest) -> String {
     format!("0:a:{}", req.audio_stream.unwrap_or(0))
 }
+
+/// Dialogue boost, as an audio filter chain over a source track of
+/// `channels`, out in stereo. Every client that shapes sound itself mirrors
+/// these numbers:
+///
+/// 1. Downmix with the centre lifted: L = 0.6·FL + 1.0·FC + 0.4·SL (BL
+///    where there are no side channels), R mirrored, LFE dropped. Stereo
+///    keeps its mix, and mono goes to both sides.
+/// 2. High-pass at 120 Hz.
+/// 3. Peaking EQ, +4 dB at 2.5 kHz, Q 0.9.
+/// 4. Compressor: threshold −24 dBFS, ratio 3:1, attack 10 ms, release
+///    250 ms, soft knee (9 dB), makeup +6 dB.
+/// 5. Limiter at −1 dBFS.
+pub fn dialogue_boost_filter(channels: u8) -> String {
+    // `pan` skips a channel its source lacks. Below seven channels no common
+    // layout has both side and back pairs, so naming both takes whichever is
+    // there; from seven on, every common layout has sides.
+    let downmix = match channels {
+        0..=1 => Some("pan=stereo|c0=c0|c1=c0"),
+        2 => None,
+        3..=6 => Some("pan=stereo|FL=0.6*FL+FC+0.4*SL+0.4*BL|FR=0.6*FR+FC+0.4*SR+0.4*BR"),
+        _ => Some("pan=stereo|FL=0.6*FL+FC+0.4*SL|FR=0.6*FR+FC+0.4*SR"),
+    };
+    downmix
+        .into_iter()
+        .chain([DIALOGUE_BOOST_SHAPING])
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Steps 2 to 5 of [`dialogue_boost_filter`]. `knee` is linear: 2.82843 is
+/// 9 dB. The limiter's `level` is off, as it would otherwise raise the
+/// output back to full scale.
+const DIALOGUE_BOOST_SHAPING: &str = "highpass=f=120,equalizer=f=2500:t=q:w=0.9:g=4,\
+    acompressor=threshold=-24dB:ratio=3:attack=10:release=250:knee=2.82843:makeup=6dB,\
+    alimiter=limit=-1dB:level=disabled";
 
 /// ffmpeg encoder for an audio codec the decision may target.
 pub fn audio_encoder_flag(codec: AudioCodec) -> &'static str {
@@ -1545,6 +1588,32 @@ mod tests {
         assert!(argv.iter().position(|a| a == "-ss").unwrap() < i);
         assert_eq!(after(&argv, "-ss"), "30.5");
         assert_eq!(after(&argv, "-t"), "120");
+    }
+
+    #[test]
+    fn dialogue_boost_filters_an_encoded_track_down_to_stereo() {
+        let mut r = req(Encoder::Software264);
+        r.audio_filter = Some(dialogue_boost_filter(6));
+        let argv = build_ffmpeg_argv(&r);
+        assert_eq!(
+            after(&argv, "-af"),
+            "pan=stereo|FL=0.6*FL+FC+0.4*SL+0.4*BL|FR=0.6*FR+FC+0.4*SR+0.4*BR,\
+             highpass=f=120,equalizer=f=2500:t=q:w=0.9:g=4,\
+             acompressor=threshold=-24dB:ratio=3:attack=10:release=250:knee=2.82843:makeup=6dB,\
+             alimiter=limit=-1dB:level=disabled"
+        );
+        assert_eq!(after(&argv, "-ac"), "2");
+        // Audio alone, as music and audiobooks transcode, is filtered too.
+        r.plan.video = VideoPlan::None;
+        assert!(build_ffmpeg_argv(&r).contains(&"-af".to_string()));
+        r.plan.audio = AudioPlan::Copy {
+            codec: AudioCodec::Aac,
+        };
+        assert!(!build_ffmpeg_argv(&r).contains(&"-af".to_string()));
+
+        assert!(dialogue_boost_filter(2).starts_with("highpass="));
+        assert!(dialogue_boost_filter(1).starts_with("pan=stereo|c0=c0|c1=c0,highpass="));
+        assert!(dialogue_boost_filter(8).starts_with("pan=stereo|FL=0.6*FL+FC+0.4*SL|FR="));
     }
 
     #[test]

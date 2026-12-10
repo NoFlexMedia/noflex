@@ -114,6 +114,10 @@ pub struct PlaybackPreferences {
     /// The speed an audiobook starts at until the viewer sets one for it,
     /// from 0.5 to 4.
     pub audiobook_speed: f64,
+    /// Lift speech above music and effects and even out loud scenes. A
+    /// device that can't shape the sound itself asks `startPlaybackSession`
+    /// for `dialogueBoost`.
+    pub dialogue_boost: bool,
 }
 
 impl Default for PlaybackPreferences {
@@ -126,6 +130,7 @@ impl Default for PlaybackPreferences {
             subtitle_languages: Vec::new(),
             skip: SegmentSkip::default(),
             audiobook_speed: 1.0,
+            dialogue_boost: false,
         }
     }
 }
@@ -141,6 +146,7 @@ pub struct PlaybackPreferencesInput {
     pub subtitle_languages: Option<Vec<String>>,
     pub skip: Option<SegmentSkip>,
     pub audiobook_speed: Option<f64>,
+    pub dialogue_boost: Option<bool>,
 }
 
 impl PlaybackPreferences {
@@ -153,6 +159,7 @@ impl PlaybackPreferences {
             subtitle_languages,
             skip,
             audiobook_speed,
+            dialogue_boost,
         } = change;
         if let Some(speed) = audiobook_speed {
             self.audiobook_speed = speed_on_grid(speed)?;
@@ -174,6 +181,9 @@ impl PlaybackPreferences {
         }
         if let Some(languages) = subtitle_languages {
             self.subtitle_languages = languages_of(languages);
+        }
+        if let Some(dialogue_boost) = dialogue_boost {
+            self.dialogue_boost = dialogue_boost;
         }
         Ok(())
     }
@@ -286,10 +296,12 @@ mod tests {
                 autoplay_next: Some(false),
                 audio_languages: Some(vec![" en ".into(), "".into(), "en".into(), "fr".into()]),
                 audiobook_speed: Some(1.33),
+                dialogue_boost: Some(true),
                 ..Default::default()
             })
             .expect("a valid change");
         assert_eq!(preferences.audiobook_speed, 1.35);
+        assert!(preferences.dialogue_boost);
         assert!(!preferences.autoplay_next);
         assert_eq!(preferences.audio_languages, ["en", "fr"]);
         assert_eq!(preferences.subtitle_languages, ["ja"]);

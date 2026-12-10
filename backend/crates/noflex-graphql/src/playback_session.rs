@@ -171,6 +171,8 @@ pub struct PlaybackStart {
     /// Transcode to the whole ladder up to the chosen quality rather than to
     /// that quality alone. The original still plays when the client can play it.
     pub adaptive: bool,
+    /// Filter the audio for dialogue boost, which transcodes it to stereo.
+    pub dialogue_boost: bool,
 }
 
 impl PlaybackStart {
@@ -184,6 +186,7 @@ impl PlaybackStart {
             start_position_ms: None,
             audio_stream: None,
             adaptive: false,
+            dialogue_boost: false,
         }
     }
 }

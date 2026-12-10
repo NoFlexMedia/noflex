@@ -585,6 +585,12 @@ impl PlaybackMutation {
             desc = "Transcode to a ladder the player adapts along, from the chosen quality down."
         )]
         adaptive: bool,
+        #[graphql(
+            default,
+            desc = "Filter the audio for dialogue boost, transcoding it to stereo. Only for a \
+                    device that can't shape the sound itself."
+        )]
+        dialogue_boost: bool,
     ) -> async_graphql::Result<PlaybackSession> {
         let user = authed_user(ctx)?;
         let service = ctx
@@ -616,6 +622,7 @@ impl PlaybackMutation {
                     start_position_ms,
                     audio_stream,
                     adaptive,
+                    dialogue_boost,
                 },
             )
             .await

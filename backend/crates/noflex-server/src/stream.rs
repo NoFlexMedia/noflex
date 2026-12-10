@@ -1282,6 +1282,7 @@ impl ServerPlaybackSessions {
             encode_video,
             encode_audio,
             audio_stream: None,
+            dialogue_boost: false,
         }
     }
 

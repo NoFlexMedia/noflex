@@ -27,6 +27,9 @@ bitflags! {
         /// The client asked for an audio track other than the one a browser
         /// plays by default, which progressive playback can't switch to.
         const AudioTrackChosen             = 1 << 12;
+        /// The viewer turned dialogue boost on, for a device that can't
+        /// shape the sound itself, so the server filters it.
+        const DialogueBoost                = 1 << 13;
 
         /// Reasons that force the video stream to be re-encoded.
         const VIDEO = Self::VideoCodecNotSupported.bits()
@@ -41,7 +44,8 @@ bitflags! {
 
         /// Reasons that force the audio stream to be re-encoded.
         const AUDIO = Self::AudioCodecNotSupported.bits()
-            | Self::AudioChannelsNotSupported.bits();
+            | Self::AudioChannelsNotSupported.bits()
+            | Self::DialogueBoost.bits();
     }
 }
 
@@ -61,6 +65,7 @@ pub enum TranscodeReason {
     ContainerBitrateExceedsLimit,
     SubtitleBurnIn,
     AudioTrackChosen,
+    DialogueBoost,
 }
 
 /// Bit order is the order `codes()`/`describe()` report in.
@@ -129,6 +134,11 @@ const TABLE: &[(TranscodeReasons, TranscodeReason, &str)] = &[
         TranscodeReasons::AudioTrackChosen,
         TranscodeReason::AudioTrackChosen,
         "an audio track other than the default was chosen",
+    ),
+    (
+        TranscodeReasons::DialogueBoost,
+        TranscodeReason::DialogueBoost,
+        "dialogue boost is on",
     ),
 ];
 

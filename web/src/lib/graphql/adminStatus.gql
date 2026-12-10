@@ -207,3 +207,8 @@ subscription AdminOptimizedVersionsUpdates($after: String) {
     pageInfo { hasNextPage endCursor }
   }
 }
+
+# How far music's sweeps have got across every library: not pushed, so read again as their tasks move.
+query AdminMusicAnalysis @cache(policy: NetworkOnly) {
+  musicAnalysisProgress { tracks trackFiles loudnessMeasured waveformsRead sonicAnalysed }
+}

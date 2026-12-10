@@ -22,6 +22,7 @@
   import { ago } from "$components/account/relative.js";
   import Chip from "$components/ui/Chip.svelte";
   import EmbeddingSettings from "./EmbeddingSettings.svelte";
+  import MusicAnalysis from "./MusicAnalysis.svelte";
   import { chipTone, ratio, stamp } from "./status/fmt.js";
   import Meter from "./status/Meter.svelte";
 
@@ -168,6 +169,7 @@
         </ul>
       </section>
     {/if}
+    <MusicAnalysis {tasks} />
     {#if !entries.length}
       <State icon={Books} title="No libraries" message="Create a library on the Libraries tab; its scans, watcher and schedule show up here." />
     {/if}

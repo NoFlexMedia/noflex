@@ -11,88 +11,11 @@ use async_graphql::{
     Enum, SimpleObject,
     dataloader::{DataLoader, Loader},
 };
+pub use noflex_core::AlbumType;
 use noflex_core::WorkId;
 use serde::{Deserialize, Serialize};
 
 use crate::{Storage, StorageError};
-
-/// What sort of release an album is, from MusicBrainz's release types as
-/// taggers write them. A secondary type (live, compilation, soundtrack,
-/// remix) outranks the primary one, since that's what a listener sorts by.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
-#[serde(rename_all = "snake_case")]
-pub enum AlbumType {
-    #[default]
-    Album,
-    Ep,
-    Single,
-    Compilation,
-    Live,
-    Soundtrack,
-    Remix,
-    Other,
-}
-
-impl AlbumType {
-    /// The stored spelling.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Album => "album",
-            Self::Ep => "ep",
-            Self::Single => "single",
-            Self::Compilation => "compilation",
-            Self::Live => "live",
-            Self::Soundtrack => "soundtrack",
-            Self::Remix => "remix",
-            Self::Other => "other",
-        }
-    }
-
-    /// The type a stored spelling names; anything unknown is [`Self::Other`].
-    #[must_use]
-    pub fn parse(text: &str) -> Self {
-        match text {
-            "album" => Self::Album,
-            "ep" => Self::Ep,
-            "single" => Self::Single,
-            "compilation" => Self::Compilation,
-            "live" => Self::Live,
-            "soundtrack" => Self::Soundtrack,
-            "remix" => Self::Remix,
-            _ => Self::Other,
-        }
-    }
-
-    /// The type a `releasetype` tag names, like `album; compilation` or
-    /// `album/live`. Absent or unrecognised is [`Self::Album`].
-    #[must_use]
-    pub fn from_release_type(tag: &str) -> Self {
-        let parts: Vec<String> = tag
-            .split([';', '/', ','])
-            .map(|part| part.trim().to_ascii_lowercase())
-            .filter(|part| !part.is_empty())
-            .collect();
-        let has = |name: &str| parts.iter().any(|part| part == name);
-        if has("live") {
-            Self::Live
-        } else if has("soundtrack") {
-            Self::Soundtrack
-        } else if has("compilation") {
-            Self::Compilation
-        } else if has("remix") {
-            Self::Remix
-        } else if has("ep") {
-            Self::Ep
-        } else if has("single") {
-            Self::Single
-        } else if parts.is_empty() || has("album") {
-            Self::Album
-        } else {
-            Self::Other
-        }
-    }
-}
 
 /// An album's release, as its tracks' tags give it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
@@ -101,6 +24,11 @@ pub struct MusicAlbum {
     /// parent work is that artist.
     pub artist_credit: String,
     pub album_type: AlbumType,
+    /// Whether the files' tags say `album_type`. When they don't, writing
+    /// the album keeps a type a metadata provider gave it
+    /// ([`Storage::set_provider_album_type`](crate::Storage::set_provider_album_type)).
+    #[graphql(skip)]
+    pub album_type_tagged: bool,
     /// Various artists, under the "Various Artists" artist.
     pub compilation: bool,
     /// When the release first came out, where the album's `year` is a

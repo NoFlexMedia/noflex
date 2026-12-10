@@ -27,6 +27,19 @@ interface types {
         book,
     }
 
+    /// What sort of release a music album is. A secondary type (live,
+    /// compilation, soundtrack, remix) outranks the primary one.
+    enum album-type {
+        album,
+        ep,
+        single,
+        compilation,
+        live,
+        soundtrack,
+        remix,
+        other,
+    }
+
     enum image-kind {
         primary,
         backdrop,
@@ -167,6 +180,9 @@ interface types {
         budget-usd: option<u64>,
         /// For a book or an audiobook.
         book: option<book-details>,
+        /// For a music album: its release type. Kept only where the album's
+        /// files don't tag one.
+        album-type: option<album-type>,
     }
 
     /// One series a book belongs to.

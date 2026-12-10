@@ -218,6 +218,7 @@ mod guest {
             });
         }
         metadata::MetadataPayload {
+            album_type: None,
             external_ids,
             title: payload.title,
             sort_title: None,

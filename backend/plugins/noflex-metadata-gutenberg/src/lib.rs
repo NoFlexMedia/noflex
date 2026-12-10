@@ -154,6 +154,7 @@ mod guest {
 
     fn to_wit(ebook: Ebook) -> metadata::MetadataPayload {
         metadata::MetadataPayload {
+            album_type: None,
             external_ids: vec![ebook_id(ebook.number)],
             title: ebook.title,
             sort_title: None,

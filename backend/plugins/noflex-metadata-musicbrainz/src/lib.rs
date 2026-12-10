@@ -196,6 +196,7 @@ mod guest {
                     .ok_or(metadata::PluginError::NotFound)?;
                 return fetch_audiobook(&found.group, Some(found.release)).await;
             }
+            let id = group_of_release(id).await?;
             let kind = kind_from_external_id(&id)?;
             let url = api::fetch_url(kind, &id.value).map_err(metadata::PluginError::BadInput)?;
             let body = get(url).await?;
@@ -205,6 +206,7 @@ mod guest {
             }
             let payload = api::parse_fetch(kind, &body).map_err(metadata::PluginError::Internal)?;
             Ok(metadata::MetadataPayload {
+                album_type: payload.release_type.map(album_type),
                 external_ids: vec![external_id(payload.external_id_kind, payload.external_id)],
                 title: payload.title,
                 sort_title: payload.sort_title,
@@ -285,6 +287,38 @@ mod guest {
                 died: person.died,
                 birthplace: person.birthplace,
             })
+        }
+    }
+
+    /// A `musicbrainz-release` id as its release group's, the id albums are
+    /// fetched by, remembering the release as the one an audiobook's
+    /// chapters come from; any other id as it is.
+    async fn group_of_release(
+        id: metadata::ExternalId,
+    ) -> Result<metadata::ExternalId, metadata::PluginError> {
+        if id.namespace != audiobook::RELEASE_NAMESPACE {
+            return Ok(id);
+        }
+        let url =
+            api::release_group_of_url(&id.value).map_err(|_| metadata::PluginError::NotFound)?;
+        let group = api::parse_release_group_of(&get(url).await?)
+            .map_err(metadata::PluginError::Internal)?
+            .ok_or(metadata::PluginError::NotFound)?;
+        CHOSEN.with(|c| c.put(group.clone(), id.value.clone()));
+        Ok(external_id(IdKind::ReleaseGroup, group))
+    }
+
+    fn album_type(release: api::ReleaseType) -> metadata::AlbumType {
+        use api::ReleaseType as R;
+        match release {
+            R::Album => metadata::AlbumType::Album,
+            R::Ep => metadata::AlbumType::Ep,
+            R::Single => metadata::AlbumType::Single,
+            R::Compilation => metadata::AlbumType::Compilation,
+            R::Live => metadata::AlbumType::Live,
+            R::Soundtrack => metadata::AlbumType::Soundtrack,
+            R::Remix => metadata::AlbumType::Remix,
+            R::Other => metadata::AlbumType::Other,
         }
     }
 
@@ -422,6 +456,7 @@ mod guest {
             .chain(p.narrators.into_iter().map(|n| person(n, "Narrator")))
             .collect();
         metadata::MetadataPayload {
+            album_type: None,
             external_ids,
             title: p.title,
             sort_title: None,
@@ -518,8 +553,9 @@ mod guest {
             match response.status {
                 200 => return Ok((response.body, header("content-type"))),
                 301 | 302 | 303 | 307 | 308 => {
-                    url = header("location")
-                        .ok_or_else(|| PluginError::Unavailable("a redirect went nowhere".into()))?;
+                    url = header("location").ok_or_else(|| {
+                        PluginError::Unavailable("a redirect went nowhere".into())
+                    })?;
                 }
                 404 => return Err(PluginError::NotFound),
                 status => {
@@ -544,7 +580,10 @@ mod guest {
 
     /// Where the `kind` image of the record `id` names is, if anywhere: an
     /// album's front cover, or an artist's portrait.
-    async fn artwork_url(id: &image::ExternalId, kind: image::ImageKind) -> Result<String, PluginError> {
+    async fn artwork_url(
+        id: &image::ExternalId,
+        kind: image::ImageKind,
+    ) -> Result<String, PluginError> {
         if kind != image::ImageKind::Primary {
             return Err(PluginError::NotFound);
         }

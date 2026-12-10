@@ -8,7 +8,7 @@ package noflex:plugin@0.1.0;
 /// across providers in v1.
 interface metadata {
     use types.{
-        search-query, metadata-match, metadata-payload, metadata-person,
+        search-query, metadata-match, metadata-payload, metadata-person, album-type,
         provider-attribution, external-id, work-id, work-kind, plugin-error,
     };
 

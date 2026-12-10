@@ -479,6 +479,15 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::music::listened(&conn, user, from, to, limit).await
     }
+    async fn set_provider_album_type(
+        &self,
+        album: WorkId,
+        album_type: noflex_storage::music::AlbumType,
+    ) -> StorageResult<bool> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::music::set_provider_album_type(conn, album, album_type)
+        })
+    }
     async fn play_counts(&self, works: &[WorkId]) -> StorageResult<HashMap<WorkId, u64>> {
         let (_schema, conn) = self.reader().await?;
         repo::music::play_counts(&conn, works).await

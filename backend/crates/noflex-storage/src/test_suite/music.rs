@@ -22,6 +22,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     played_music_stays_off_watch_again(store).await;
     leaving_kinds_out_of_a_listing(store).await;
     listening_tops_rank_what_was_heard_most(store).await;
+    a_provider_s_album_type_fills_in_for_the_tags(store).await;
 }
 
 struct Catalog {
@@ -85,6 +86,7 @@ async fn subtype_rows_round_trip<S: Storage + ?Sized>(store: &S) {
     let album = MusicAlbum {
         artist_credit: "Artist".into(),
         album_type: AlbumType::Live,
+        album_type_tagged: true,
         compilation: false,
         original_year: Some(1969),
         label: Some("Label".into()),
@@ -793,4 +795,43 @@ async fn listening_tops_rank_what_was_heard_most<S: Storage + ?Sized>(store: &S)
     store.delete_library(c.library).await.unwrap();
     store.delete_user(listener.id).await.unwrap();
     store.delete_user(stranger.id).await.unwrap();
+}
+
+/// A provider's album type stands only where the tags say none, and a
+/// rescan of untagged files keeps it.
+async fn a_provider_s_album_type_fills_in_for_the_tags<S: Storage + ?Sized>(store: &S) {
+    let c = catalog(store, "music-album-type").await;
+    let write = |info: MusicAlbum| {
+        atomic(store, move |tx| {
+            let info = info.clone();
+            Box::pin(async move { tx.set_music_album(c.album, &info).await })
+        })
+    };
+    let read = || async { store.music_albums(&[c.album]).await.unwrap()[&c.album].album_type };
+    write(MusicAlbum::default()).await.unwrap();
+    assert!(
+        store
+            .set_provider_album_type(c.album, AlbumType::Ep)
+            .await
+            .unwrap()
+    );
+    assert_eq!(read().await, AlbumType::Ep);
+    write(MusicAlbum::default()).await.unwrap();
+    assert_eq!(read().await, AlbumType::Ep, "a rescan keeps the provider's");
+    write(MusicAlbum {
+        album_type: AlbumType::Live,
+        album_type_tagged: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(read().await, AlbumType::Live, "the tags win");
+    assert!(
+        !store
+            .set_provider_album_type(c.album, AlbumType::Ep)
+            .await
+            .unwrap()
+    );
+    assert_eq!(read().await, AlbumType::Live);
+    store.delete_library(c.library).await.unwrap();
 }

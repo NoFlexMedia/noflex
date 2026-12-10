@@ -161,7 +161,13 @@ impl metadata::Guest for Fixture {
         } else {
             Vec::new()
         };
+        // An album's id says it's an EP, as MusicBrainz's release group would.
+        let album_type = id
+            .value
+            .starts_with("album/")
+            .then_some(metadata::AlbumType::Ep);
         Ok(metadata::MetadataPayload {
+            album_type,
             title: format!("Fetched {}", id.value),
             external_ids: vec![id],
             sort_title: None,

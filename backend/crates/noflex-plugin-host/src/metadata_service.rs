@@ -505,6 +505,15 @@ impl MetadataService {
                 }
             }
         }
+        if work.kind == WorkKind::Album
+            && let Some(album_type) = payload.album_type
+            && let Err(error) = self
+                .storage
+                .set_provider_album_type(work.id, album_type)
+                .await
+        {
+            tracing::warn!(work = %work.id, plugin = %provider.0, %error, "metadata: album type not stored");
+        }
         self.matched(&work, payload, &report.changed, edition).await;
         // Vectors are computed from this metadata, and a work is usually
         // embedded on being added, before it has any. The next sweep redoes it.
@@ -1101,23 +1110,24 @@ impl MetadataService {
         })
     }
 
-    /// Match an unidentified work automatically: search the candidates in
-    /// order and take the first provider whose best match clears
-    /// [`AUTO_MATCH_THRESHOLD`] and leads the runner-up by
-    /// [`AUTO_MATCH_MARGIN`], fetch that id, and apply it with artwork.
-    /// Only `Unconfirmed` works without provider ids are touched (the
-    /// work is re-read just before writing, so a concurrent user edit
-    /// wins); seasons and episodes match through their identified series
-    /// via search hints. Locked fields stay locked. A candidate that can't
+    /// Match an unidentified work automatically: by the ids it carries when
+    /// a candidate knows one, else search the candidates in order and take
+    /// the first provider whose best match clears [`AUTO_MATCH_THRESHOLD`]
+    /// and leads the runner-up by [`AUTO_MATCH_MARGIN`], fetch that id, and
+    /// apply it with artwork. Only works [`Self::needs_match`] says are
+    /// touched (the work is re-read just before writing, so a concurrent
+    /// user edit wins); seasons and episodes match through their identified
+    /// series via search hints. Locked fields stay locked. A candidate that can't
     /// answer for now ends the walk with [`AutoIdentify::Deferred`].
     pub async fn auto_identify(&self, id: WorkId) -> Result<AutoIdentify, MetadataError> {
         let (work, library) = self.load(id).await?;
         if !self.needs_match(&work) {
             return Ok(AutoIdentify::Skipped);
         }
-        if self.orphaned(&work)
-            && let Some(matched) = self.rematch_by_ids(&work, library.as_ref()).await?
-        {
+        // Ids the work carries, from a provider that's gone or from its own
+        // files' tags (a MusicBrainz release, say), name it outright: no
+        // search, so no guess.
+        if let Some(matched) = self.match_by_ids(&work, library.as_ref()).await? {
             return Ok(matched);
         }
         let Some(query) = self.search_query(&work).await? else {
@@ -1214,10 +1224,10 @@ impl MetadataService {
             })
     }
 
-    /// Take an orphaned work over by the ids it already carries, from the
-    /// first candidate that knows one: no search, so no new guess. `None`
-    /// when none does, and the work is searched for like an unmatched one.
-    async fn rematch_by_ids(
+    /// Match a work by the ids it already carries, from the first candidate
+    /// that knows one: an orphaned work's, or what an unmatched one's files
+    /// tag. `None` when none does, and the work is searched for instead.
+    async fn match_by_ids(
         &self,
         work: &Work,
         library: Option<&Library>,
@@ -1235,7 +1245,7 @@ impl MetadataService {
         };
         let _writing = self.writing.lock(work.id).await;
         let (fresh, library) = self.load(work.id).await?;
-        if !self.orphaned(&fresh) {
+        if !self.needs_match(&fresh) {
             return Ok(Some(AutoIdentify::Skipped));
         }
         let work = self

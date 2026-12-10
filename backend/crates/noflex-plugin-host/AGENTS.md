@@ -60,7 +60,7 @@ The Wasmtime runtime that loads, dispatches and audits plugins, and the services
 ## Metadata
 
 - **Ids are open namespaces** (`noflex_core::external_id`): normalize what plugins answer with `registry::from_wit_id(s)`, read scope, labels and links from the registry's `Vocabulary` (its manifests' `[[id_namespaces]]`), and never branch on a namespace. Core knows only `isbn`, `asin` and `imdb`.
-- **A work confirmed by a provider that's gone is matched again** (`MetadataService::needs_match`): by the ids it carries first, else by search.
+- **A work is matched by the ids it carries first, else by search** (`MetadataService::match_by_ids`): an unmatched work's from its files' tags (an album's MusicBrainz release group or release), or those of a provider that's gone, whose works `needs_match` matches again.
 - **Provider-exclusive fetch.** `fetch()` runs on exactly one candidate per work, whose answer is applied whole. Fall back to the next candidate only on `fetch()` failure.
 - **Other providers only fill in** (`metadata_service/fill_in.rs`, rules in `noflex_metadata::fill`): an `enrich` provider writes only empty, unlocked fields and namespaces nobody else tagged, recorded per field in `work_fills` so it's credited and replaces only its own. Works wait in the store's fill queue (`queue_work_fill`), never in memory, so a first scan's matches survive a restart. `MetadataService::matched` hands the matching provider back whatever its new answer holds.
 - **Credit follows the data.** Every provider-written row sets `Work.metadata_provider`, `Image.provider` or `WorkRating.provider`, and `provider_attributions` outlives the plugin.

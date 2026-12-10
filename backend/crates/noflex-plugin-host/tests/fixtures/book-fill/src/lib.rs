@@ -29,8 +29,7 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
 
 use exports::noflex::plugin::{background, metadata};
 use noflex::plugin::types::{
-    BookDetails, BookSeries, ChapterMark, ExternalId, MetadataPerson, PluginError, Rating,
-    WorkKind,
+    BookDetails, BookSeries, ChapterMark, ExternalId, MetadataPerson, PluginError, Rating, WorkKind,
 };
 
 struct Fixture;
@@ -73,6 +72,7 @@ impl metadata::Guest for Fixture {
             return Err(PluginError::NotFound);
         }
         Ok(metadata::MetadataPayload {
+            album_type: None,
             external_ids: vec![
                 id("examplebook", "work-1"),
                 id("exampleother", "linked"),

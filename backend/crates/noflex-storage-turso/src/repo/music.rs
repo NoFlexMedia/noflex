@@ -18,12 +18,19 @@ use crate::{
     error::{backend_msg, map_turso},
 };
 
+/// A type the tags don't give leaves a provider's in place.
 const SET_ALBUM: &str = "INSERT INTO music_albums (\
-    work_id, artist_credit, album_type, compilation, original_year, label, catalog_number\
-) VALUES (?1,?2,?3,?4,?5,?6,?7) \
+    work_id, artist_credit, album_type, compilation, original_year, label, catalog_number, \
+    album_type_source\
+) VALUES (?1,?2,?3,?4,?5,?6,?7,?8) \
 ON CONFLICT(work_id) DO UPDATE SET \
     artist_credit = excluded.artist_credit, \
-    album_type = excluded.album_type, \
+    album_type = CASE WHEN excluded.album_type_source IS NULL \
+        AND music_albums.album_type_source = 'provider' \
+        THEN music_albums.album_type ELSE excluded.album_type END, \
+    album_type_source = CASE WHEN excluded.album_type_source IS NULL \
+        AND music_albums.album_type_source = 'provider' \
+        THEN 'provider' ELSE excluded.album_type_source END, \
     compilation = excluded.compilation, \
     original_year = excluded.original_year, \
     label = excluded.label, \
@@ -99,7 +106,7 @@ pub(crate) async fn albums(
     let (filter, params) = ids_in("work_id", ids);
     let sql = format!(
         "SELECT work_id, artist_credit, album_type, compilation, original_year, label, \
-         catalog_number FROM music_albums WHERE {filter}"
+         catalog_number, album_type_source FROM music_albums WHERE {filter}"
     );
     let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
     let mut out = HashMap::with_capacity(ids.len());
@@ -114,6 +121,7 @@ pub(crate) async fn albums(
                 original_year: col_int_opt(&get(4)?)?.and_then(|y| i32::try_from(y).ok()),
                 label: col_text_opt(&get(5)?)?,
                 catalog_number: col_text_opt(&get(6)?)?,
+                album_type_tagged: col_text_opt(&get(7)?)?.as_deref() == Some("file"),
             },
         );
     }
@@ -203,11 +211,31 @@ pub(crate) async fn set_album(
             opt_int(info.original_year),
             opt_text(info.label.as_deref()),
             opt_text(info.catalog_number.as_deref()),
+            opt_text(info.album_type_tagged.then_some("file")),
         ],
     )
     .await
     .map_err(map_turso)?;
     Ok(())
+}
+
+pub(crate) async fn set_provider_album_type(
+    conn: &Connection,
+    album: WorkId,
+    album_type: AlbumType,
+) -> StorageResult<bool> {
+    let changed = conn
+        .execute(
+            "UPDATE music_albums SET album_type = ?2, album_type_source = 'provider' \
+             WHERE work_id = ?1 AND (album_type_source IS NULL OR album_type_source = 'provider')",
+            vec![
+                Value::Blob(uuid_to_blob(album.into_uuid())),
+                Value::Text(album_type.as_str().to_string()),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    Ok(changed > 0)
 }
 
 /// Writes `track`'s row and credits, then deletes the artists it stopped

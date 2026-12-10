@@ -597,6 +597,43 @@ async fn auto_identify_takes_only_confident_matches_of_unconfirmed_works() {
 }
 
 #[tokio::test]
+async fn ids_a_work_s_files_carry_match_it_without_a_search() {
+    use noflex_storage::{music::MusicAlbum, store::atomic};
+
+    let h = harness!(ART);
+    let library = h.library(&[ART], &[]).await;
+    let service = h.service();
+    // Its title would search as `movie/a-guess`; its tags name the album.
+    let mut album = h.work(&library, WorkKind::Album, "A Guess").await;
+    album.external_ids.push(tmdb("album/tagged"));
+    h.save(&album).await;
+    let id = album.id;
+    atomic(h.storage.as_ref(), |tx| {
+        Box::pin(async move { tx.set_music_album(id, &MusicAlbum::default()).await })
+    })
+    .await
+    .expect("album row");
+
+    let AutoIdentify::Matched { work, .. } =
+        service.auto_identify(album.id).await.expect("identify")
+    else {
+        panic!("the tagged id should match");
+    };
+    assert_eq!(work.title, "Fetched album/tagged");
+    assert_eq!(
+        work.external_ids,
+        [tmdb("album/tagged")],
+        "no search's guess"
+    );
+    // The tags said no type, so the provider's stands.
+    let row = h.storage.music_albums(&[album.id]).await.expect("albums");
+    assert_eq!(
+        row[&album.id].album_type,
+        noflex_storage::music::AlbumType::Ep
+    );
+}
+
+#[tokio::test]
 async fn seasons_and_episodes_match_through_their_identified_series() {
     let h = harness!(ART);
     let library = h.library(&[ART], &[]).await;

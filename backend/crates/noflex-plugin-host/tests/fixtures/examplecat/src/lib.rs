@@ -172,6 +172,7 @@ impl metadata::Guest for Fixture {
             _ => return Err(PluginError::NotFound),
         };
         Ok(metadata::MetadataPayload {
+            album_type: None,
             external_ids: vec![external],
             title,
             sort_title: None,

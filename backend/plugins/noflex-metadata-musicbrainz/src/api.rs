@@ -103,6 +103,82 @@ pub struct Payload {
     pub people: Vec<Person>,
     /// MusicBrainz users' average, out of 5.
     pub rating: Option<Score>,
+    /// A release group's type; `None` for anything else, or an untyped group.
+    pub release_type: Option<ReleaseType>,
+}
+
+/// What sort of release a release group is, from its primary and secondary
+/// types: a secondary type (live, soundtrack, compilation, remix) outranks
+/// the primary one, as the host's own reading of a `releasetype` tag does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseType {
+    Album,
+    Ep,
+    Single,
+    Compilation,
+    Live,
+    Soundtrack,
+    Remix,
+    Other,
+}
+
+impl ReleaseType {
+    /// The type `primary` and `secondary` (as MusicBrainz names them) make;
+    /// `None` when the group has neither.
+    pub fn of(primary: Option<&str>, secondary: &[String]) -> Option<Self> {
+        let has = |name: &str| secondary.iter().any(|s| s.eq_ignore_ascii_case(name));
+        let typed = if has("live") {
+            Self::Live
+        } else if has("soundtrack") {
+            Self::Soundtrack
+        } else if has("compilation") {
+            Self::Compilation
+        } else if has("remix") {
+            Self::Remix
+        } else {
+            match primary.map(str::to_ascii_lowercase).as_deref() {
+                Some("album") => Self::Album,
+                Some("ep") => Self::Ep,
+                Some("single") => Self::Single,
+                Some(_) => Self::Other,
+                None if secondary.is_empty() => return None,
+                None => Self::Other,
+            }
+        };
+        Some(typed)
+    }
+}
+
+/// A release lookup naming its release group: how an album tagged only with
+/// its release's MBID finds the group the host matches albums to.
+pub fn release_group_of_url(release: &str) -> Result<String, String> {
+    if !is_mbid(release) {
+        return Err("invalid MusicBrainz identifier".into());
+    }
+    Ok(format!(
+        "{API_BASE}/release/{release}?fmt=json&inc=release-groups"
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+struct ReleaseWithGroup {
+    #[serde(rename = "release-group")]
+    release_group: Option<GroupRef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GroupRef {
+    id: String,
+}
+
+/// The release group a [`release_group_of_url`] lookup names.
+///
+/// # Errors
+/// The body is not a release.
+pub fn parse_release_group_of(body: &[u8]) -> Result<Option<String>, String> {
+    let release: ReleaseWithGroup =
+        serde_json::from_slice(body).map_err(|e| format!("parse release response: {e}"))?;
+    Ok(release.release_group.map(|group| group.id))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -297,6 +373,10 @@ struct ReleaseGroupResponse {
     #[serde(rename = "artist-credit", default)]
     artist_credit: Vec<ArtistCredit>,
     rating: Option<RatingResponse>,
+    #[serde(rename = "primary-type")]
+    primary_type: Option<String>,
+    #[serde(rename = "secondary-types", default)]
+    secondary_types: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -370,6 +450,7 @@ pub fn parse_fetch(kind: EntityKind, body: &[u8]) -> Result<Payload, String> {
                 genres: genre_names(item.genres),
                 people: Vec::new(),
                 rating: item.rating.and_then(RatingResponse::score),
+                release_type: None,
             })
         }
         EntityKind::Album => {
@@ -387,6 +468,7 @@ pub fn parse_fetch(kind: EntityKind, body: &[u8]) -> Result<Payload, String> {
                 genres: genre_names(item.genres),
                 people: people(item.artist_credit),
                 rating: item.rating.and_then(RatingResponse::score),
+                release_type: ReleaseType::of(item.primary_type.as_deref(), &item.secondary_types),
             })
         }
         EntityKind::Track => {
@@ -405,6 +487,7 @@ pub fn parse_fetch(kind: EntityKind, body: &[u8]) -> Result<Payload, String> {
                 genres: genre_names(item.genres),
                 people: people(item.artist_credit),
                 rating: item.rating.and_then(RatingResponse::score),
+                release_type: None,
             })
         }
     }
@@ -561,6 +644,44 @@ mod tests {
         let group = br#"{"id":"b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d","name":"The Beatles","type":"Group","life-span":{"begin":"1960","end":"1970-04-10"},"begin-area":{"name":"Liverpool"}}"#;
         let g = parse_person(group).unwrap();
         assert_eq!((g.born, g.died, g.birthplace), (None, None, None));
+    }
+
+    #[test]
+    fn a_release_group_s_type_puts_secondary_before_primary() {
+        let typed = |primary: Option<&str>, secondary: &[&str]| {
+            let secondary: Vec<String> = secondary.iter().map(|s| s.to_string()).collect();
+            ReleaseType::of(primary, &secondary)
+        };
+        assert_eq!(typed(Some("Album"), &[]), Some(ReleaseType::Album));
+        assert_eq!(typed(Some("EP"), &[]), Some(ReleaseType::Ep));
+        assert_eq!(typed(Some("Single"), &[]), Some(ReleaseType::Single));
+        assert_eq!(typed(Some("Album"), &["Live"]), Some(ReleaseType::Live));
+        assert_eq!(
+            typed(Some("Album"), &["Compilation", "Soundtrack"]),
+            Some(ReleaseType::Soundtrack)
+        );
+        assert_eq!(typed(Some("Single"), &["Remix"]), Some(ReleaseType::Remix));
+        assert_eq!(typed(Some("Broadcast"), &[]), Some(ReleaseType::Other));
+        assert_eq!(typed(None, &[]), None);
+
+        let album = format!(
+            r#"{{"id":"{ALBUM_ID}","title":"Live at Leeds","primary-type":"Album","secondary-types":["Live"]}}"#
+        );
+        let a = parse_fetch(EntityKind::Album, album.as_bytes()).unwrap();
+        assert_eq!(a.release_type, Some(ReleaseType::Live));
+    }
+
+    #[test]
+    fn a_release_names_its_group() {
+        assert_eq!(
+            release_group_of_url(TRACK_ID).unwrap(),
+            format!("{API_BASE}/release/{TRACK_ID}?fmt=json&inc=release-groups")
+        );
+        let body = format!(r#"{{"id":"{TRACK_ID}","release-group":{{"id":"{ALBUM_ID}"}}}}"#);
+        assert_eq!(
+            parse_release_group_of(body.as_bytes()).unwrap().as_deref(),
+            Some(ALBUM_ID)
+        );
     }
 
     #[test]

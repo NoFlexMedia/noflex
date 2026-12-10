@@ -32,7 +32,7 @@ pub use ids::{
     TagId, UserId, WatchRoomId, WorkId,
 };
 pub use model::{
-    AudioCodec, AudioObjectType, ChannelLayout, ColorPrimaries, DolbyVisionProfile,
+    AlbumType, AudioCodec, AudioObjectType, ChannelLayout, ColorPrimaries, DolbyVisionProfile,
     EmbeddingTarget, HdrTransfer, ImageKind, MatrixCoefficients, MetadataStatus, PixelFormat,
     PlayTarget, PlayTargetKind, Segment, SegmentKind, SegmentSource, SubtitleCodec, TagTarget,
     TonemapCurve, UserRole, VideoCodec, VideoProfile, WorkField, WorkKind,

@@ -150,6 +150,10 @@ CREATE TABLE IF NOT EXISTS music_albums (
     artist_credit  TEXT NOT NULL,
     -- `album`, `ep`, `single`, `compilation`, `live`, `soundtrack`, `remix`, `other`.
     album_type     TEXT NOT NULL DEFAULT 'album',
+    -- Who says `album_type`: `file` (the tags), `provider` (a metadata
+    -- provider's match, kept only where the tags say nothing), or NULL for
+    -- the default. The files always win; a rescan keeps a provider's.
+    album_type_source TEXT,
     compilation    INTEGER NOT NULL DEFAULT 0,
     -- When the release first came out, where a reissue's `year` is later.
     original_year  INTEGER,

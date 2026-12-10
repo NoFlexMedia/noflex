@@ -184,6 +184,14 @@ pub trait Storage: Send + Sync + 'static {
     /// What each of `albums`' tags say of its release, for those that have a
     /// record; anything but an album has none.
     async fn music_albums(&self, albums: &[WorkId]) -> StorageResult<HashMap<WorkId, MusicAlbum>>;
+    /// Record `album_type` as a metadata provider's reading of `album`,
+    /// unless its files tag a type of their own. Returns whether it was
+    /// written; an album with no record writes nothing.
+    async fn set_provider_album_type(
+        &self,
+        album: WorkId,
+        album_type: crate::music::AlbumType,
+    ) -> StorageResult<bool>;
     /// What each of `tracks`' tags say beyond its work, for those that have
     /// a record; anything but a track has none.
     async fn music_tracks(&self, tracks: &[WorkId]) -> StorageResult<HashMap<WorkId, MusicTrack>>;

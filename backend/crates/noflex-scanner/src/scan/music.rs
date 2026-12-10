@@ -482,6 +482,7 @@ impl ScanRun<'_> {
                     } else {
                         AlbumType::Album
                     }),
+                    album_type_tagged: tags.album_type.is_some() || tags.compilation,
                     compilation: identity.artist == VARIOUS_ARTISTS,
                     original_year: tags.original_year,
                     label: tags.label.clone(),

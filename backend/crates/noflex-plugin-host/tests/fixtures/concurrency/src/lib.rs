@@ -76,6 +76,7 @@ impl metadata::Guest for Fixture {
     ) -> Result<metadata::MetadataPayload, metadata::PluginError> {
         use noflex::plugin::types::{ImageKind, MetadataImage, MetadataPerson, Rating};
         Ok(metadata::MetadataPayload {
+            album_type: None,
             external_ids: vec![id],
             title: "Fixture Title".into(),
             sort_title: Some("Fixture Title".into()),

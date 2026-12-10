@@ -172,6 +172,7 @@ mod guest {
 
     fn to_wit(payload: api::Payload) -> metadata::MetadataPayload {
         metadata::MetadataPayload {
+            album_type: None,
             external_ids: vec![itunes_id(payload.id)],
             title: payload.title,
             sort_title: None,

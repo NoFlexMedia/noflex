@@ -238,6 +238,7 @@ mod guest {
             .into_iter()
             .collect();
         metadata::MetadataPayload {
+            album_type: None,
             external_ids: payload.ids.iter().map(wit_id).collect(),
             title: payload.title,
             sort_title: None,

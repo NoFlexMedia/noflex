@@ -211,6 +211,7 @@ mod guest {
 
     fn to_wit(payload: api::Payload) -> metadata::MetadataPayload {
         metadata::MetadataPayload {
+            album_type: None,
             external_ids: payload
                 .ids
                 .into_iter()

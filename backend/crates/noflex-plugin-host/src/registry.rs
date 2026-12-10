@@ -1966,6 +1966,23 @@ pub fn metadata_payload_from_wit(
         keywords: payload.keywords,
         budget_usd: payload.budget_usd,
         book: payload.book.map(from_wit_book),
+        album_type: payload.album_type.map(from_wit_album_type),
+    }
+}
+
+fn from_wit_album_type(kind: crate::plugin_types::AlbumType) -> noflex_core::AlbumType {
+    use noflex_core::AlbumType;
+
+    use crate::plugin_types::AlbumType as Wit;
+    match kind {
+        Wit::Album => AlbumType::Album,
+        Wit::Ep => AlbumType::Ep,
+        Wit::Single => AlbumType::Single,
+        Wit::Compilation => AlbumType::Compilation,
+        Wit::Live => AlbumType::Live,
+        Wit::Soundtrack => AlbumType::Soundtrack,
+        Wit::Remix => AlbumType::Remix,
+        Wit::Other => AlbumType::Other,
     }
 }
 

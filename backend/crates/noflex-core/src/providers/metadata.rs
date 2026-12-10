@@ -123,6 +123,9 @@ pub struct MetadataPayload {
     pub budget_usd: Option<u64>,
     /// For a book or an audiobook.
     pub book: Option<BookDetails>,
+    /// For a music album: its release type, kept only where the album's
+    /// files don't tag one.
+    pub album_type: Option<crate::AlbumType>,
 }
 
 /// One series a book belongs to.

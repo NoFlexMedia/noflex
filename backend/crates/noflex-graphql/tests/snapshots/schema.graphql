@@ -4505,6 +4505,31 @@ type MusicAlbum {
 }
 
 """
+How far music's background analyses have got across every library:
+how many tracks, and track files, there are, and how many each sweep has
+a current result for (of the bytes the file has now).
+"""
+type MusicAnalysisCounts {
+	tracks: Int!
+	"""
+	Every file of every track; loudness and waveforms are per file.
+	"""
+	trackFiles: Int!
+	"""
+	Files with a loudness measurement.
+	"""
+	loudnessMeasured: Int!
+	"""
+	Files with a waveform.
+	"""
+	waveformsRead: Int!
+	"""
+	Tracks the sound model has heard, by any model.
+	"""
+	sonicAnalysed: Int!
+}
+
+"""
 A music track's loudness for leveling (ReplayGain 2.0 gains at -18 LUFS)
 and for crossfades that follow how one track ends and the next begins.
 """
@@ -9621,6 +9646,11 @@ type Query {
 	only.
 	"""
 	serverActivity: ServerActivity!
+	"""
+	How far music's loudness, sound and waveform sweeps have got, as
+	"N of M tracks": counts across every library. Administrator only.
+	"""
+	musicAnalysisProgress: MusicAnalysisCounts!
 	"""
 	Indexing health of every library. Administrator only.
 	"""

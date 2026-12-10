@@ -3572,6 +3572,13 @@ impl Storage for TursoStore {
         repo::music_sonic::missing(&conn, model, failed_before, after, limit).await
     }
 
+    async fn music_analysis_counts(
+        &self,
+    ) -> StorageResult<noflex_storage::music::MusicAnalysisCounts> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music::analysis_counts(&conn).await
+    }
+
     async fn record_music_sonic(
         &self,
         record: &noflex_storage::music_sonic::SonicRecord,

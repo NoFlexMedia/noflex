@@ -2636,6 +2636,11 @@ pub trait Storage: Send + Sync + 'static {
         after: Option<WorkId>,
         limit: u32,
     ) -> StorageResult<Vec<crate::music_sonic::SonicCandidate>>;
+    /// How many tracks and track files there are, and how many have a
+    /// current loudness measurement, waveform and sonic analysis. A result
+    /// of bytes a file no longer has, or one that found nothing, doesn't
+    /// count. Server-internal and unfiltered.
+    async fn music_analysis_counts(&self) -> StorageResult<crate::music::MusicAnalysisCounts>;
 
     /// Record `record` for its track if its file still has the bytes it
     /// records: its vector in place of any other model's, and its tags in

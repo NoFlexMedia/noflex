@@ -782,6 +782,20 @@ impl AdminStatusQuery {
         crate::live::server_activity(ctx).await
     }
 
+    /// How far music's loudness, sound and waveform sweeps have got, as
+    /// "N of M tracks": counts across every library. Administrator only.
+    async fn music_analysis_progress(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<noflex_storage::music::MusicAnalysisCounts> {
+        access::require_admin(ctx)?;
+        ctx.data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?
+            .music_analysis_counts()
+            .await
+            .map_err(gql_err)
+    }
+
     /// Indexing health of every library. Administrator only.
     async fn scanner_status(
         &self,

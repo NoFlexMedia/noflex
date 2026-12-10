@@ -23,6 +23,9 @@ export const TASK_LABEL: Record<string, string> = {
   PHOTO_ENCRYPTION: "Photos encryption",
   ACCOUNT_PURGE: "Deleted accounts",
   PLUGIN_EVENT_RETENTION: "Plugin event cleanup",
+  MUSIC_LOUDNESS: "Music loudness",
+  MUSIC_SONIC: "Music sound analysis",
+  MUSIC_WAVEFORMS: "Music waveforms",
 };
 
 export const TASK_ABOUT: Record<string, string> = {
@@ -43,6 +46,9 @@ export const TASK_ABOUT: Record<string, string> = {
   PHOTO_ENCRYPTION: "Encrypts or decrypts a Photos library’s files on disk after its owner changes the setting.",
   ACCOUNT_PURGE: "Removes the activity and files deleted accounts left behind.",
   PLUGIN_EVENT_RETENTION: "Removes expired plugin notifications and idle delivery cursors.",
+  MUSIC_LOUDNESS: "Measures each track’s loudness, so music plays at one level and sweet fades follow how tracks end and begin.",
+  MUSIC_SONIC: "Listens to each track to find music that sounds alike, and the moods and styles it hears.",
+  MUSIC_WAVEFORMS: "Reads how loud each track is along its length, for the waveform players draw as a seek bar.",
 };
 
 export const STEP_LABEL: Record<string, string> = {
@@ -72,6 +78,9 @@ export const STEP_LABEL: Record<string, string> = {
   CONVERTING_PHOTOS: "Encrypting or decrypting photos",
   PURGING_ACCOUNTS: "Removing what deleted accounts left",
   PRUNING_PLUGIN_EVENTS: "Pruning plugin events",
+  MEASURING_LOUDNESS: "Measuring loudness",
+  ANALYSING_MUSIC: "Listening to music",
+  READING_WAVEFORMS: "Reading waveforms",
 };
 
 /** "Andor · S2 · E1, One Year Later" for an episode; a film or series is its title. */

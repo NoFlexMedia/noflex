@@ -322,3 +322,19 @@ mod tests {
         assert_eq!(AlbumType::from_release_type("broadcast"), AlbumType::Other);
     }
 }
+
+/// How far music's background analyses have got across every library:
+/// how many tracks, and track files, there are, and how many each sweep has
+/// a current result for (of the bytes the file has now).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, SimpleObject)]
+pub struct MusicAnalysisCounts {
+    pub tracks: u64,
+    /// Every file of every track; loudness and waveforms are per file.
+    pub track_files: u64,
+    /// Files with a loudness measurement.
+    pub loudness_measured: u64,
+    /// Files with a waveform.
+    pub waveforms_read: u64,
+    /// Tracks the sound model has heard, by any model.
+    pub sonic_analysed: u64,
+}

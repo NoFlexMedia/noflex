@@ -653,3 +653,51 @@ pub(crate) async fn listening_tops(
         genres,
     })
 }
+
+/// Every music analysis's progress in one pass over the track files: one
+/// grouped read, so a library of any size costs one scan of its tracks.
+pub(crate) async fn analysis_counts(
+    conn: &Connection,
+) -> StorageResult<noflex_storage::music::MusicAnalysisCounts> {
+    let mut rows = conn
+        .query(
+            "SELECT count(DISTINCT t.work_id), count(m.id), \
+                count(l.file_id), count(v.file_id) \
+             FROM music_tracks t \
+             JOIN editions e ON e.work_id = t.work_id \
+             JOIN media_files m ON m.edition_id = e.id \
+             LEFT JOIN media_loudness l ON l.file_id = m.id \
+                AND l.size_bytes = m.size_bytes AND l.mtime = m.mtime \
+                AND l.value_json IS NOT NULL \
+             LEFT JOIN media_waveforms v ON v.file_id = m.id \
+                AND v.size_bytes = m.size_bytes AND v.mtime = m.mtime \
+                AND v.peaks IS NOT NULL",
+            (),
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut counts = noflex_storage::music::MusicAnalysisCounts::default();
+    if let Some(row) = rows.next().await.map_err(map_turso)? {
+        let get = |i| -> StorageResult<u64> {
+            Ok(u64::try_from(col_int(&row.get_value(i).map_err(map_turso)?)?).unwrap_or(0))
+        };
+        counts.tracks = get(0)?;
+        counts.track_files = get(1)?;
+        counts.loudness_measured = get(2)?;
+        counts.waveforms_read = get(3)?;
+    }
+    drop(rows);
+    let mut rows = conn
+        .query(
+            "SELECT count(*) FROM music_sonic s JOIN media_files m ON m.id = s.file_id \
+             WHERE s.heard = 1 AND s.size_bytes = m.size_bytes AND s.mtime = m.mtime",
+            (),
+        )
+        .await
+        .map_err(map_turso)?;
+    if let Some(row) = rows.next().await.map_err(map_turso)? {
+        counts.sonic_analysed =
+            u64::try_from(col_int(&row.get_value(0).map_err(map_turso)?)?).unwrap_or(0);
+    }
+    Ok(counts)
+}

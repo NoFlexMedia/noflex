@@ -23,6 +23,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     leaving_kinds_out_of_a_listing(store).await;
     listening_tops_rank_what_was_heard_most(store).await;
     a_provider_s_album_type_fills_in_for_the_tags(store).await;
+    analysis_counts_follow_what_s_current(store).await;
 }
 
 struct Catalog {
@@ -833,5 +834,44 @@ async fn a_provider_s_album_type_fills_in_for_the_tags<S: Storage + ?Sized>(stor
             .unwrap()
     );
     assert_eq!(read().await, AlbumType::Live);
+    store.delete_library(c.library).await.unwrap();
+}
+
+/// Music's sweeps count only results of the bytes a file has now.
+async fn analysis_counts_follow_what_s_current<S: Storage + ?Sized>(store: &S) {
+    let before = store.music_analysis_counts().await.unwrap();
+    let c = catalog(store, "music-analysis-counts").await;
+    set_track(
+        store,
+        MusicTrack {
+            work_id: c.track,
+            artist_credit: "Artist".into(),
+            ..Default::default()
+        },
+        vec![],
+    )
+    .await;
+    let file = store.media_file_by_id(c.file).await.unwrap().unwrap();
+    let waveform = |size_bytes: u64| crate::waveform::MediaWaveform {
+        file: c.file,
+        size_bytes,
+        mtime: file.mtime,
+        value: Some(crate::waveform::Waveform {
+            peaks: vec![1; crate::waveform::WAVEFORM_BINS],
+            rms: vec![1; crate::waveform::WAVEFORM_BINS],
+            duration_ms: 1_000,
+        }),
+        measured_at: time::OffsetDateTime::now_utc(),
+    };
+    store
+        .keep_media_waveform(&waveform(file.size_bytes))
+        .await
+        .unwrap();
+    let after = store.music_analysis_counts().await.unwrap();
+    assert_eq!(after.tracks, before.tracks + 1);
+    assert_eq!(after.track_files, before.track_files + 1);
+    assert_eq!(after.waveforms_read, before.waveforms_read + 1);
+    assert_eq!(after.loudness_measured, before.loudness_measured);
+    assert_eq!(after.sonic_analysed, before.sonic_analysed);
     store.delete_library(c.library).await.unwrap();
 }

@@ -45,6 +45,8 @@ class _Engine implements PlayerEngine {
   final _completed = StreamController<bool>.broadcast(sync: true);
   final _position = StreamController<Duration>.broadcast(sync: true);
   final _duration = StreamController<Duration>.broadcast(sync: true);
+  final _audio = StreamController<AudioParams>.broadcast(sync: true);
+  final _error = StreamController<String>.broadcast(sync: true);
 
   /// mpv's properties as last set.
   final properties = <String, String>{};
@@ -67,6 +69,7 @@ class _Engine implements PlayerEngine {
     const Stream.empty(),
     const Stream.empty(),
     const Stream.empty(),
+    _audio.stream,
     const Stream.empty(),
     const Stream.empty(),
     const Stream.empty(),
@@ -77,9 +80,13 @@ class _Engine implements PlayerEngine {
     const Stream.empty(),
     const Stream.empty(),
     const Stream.empty(),
-    const Stream.empty(),
-    const Stream.empty(),
+    _error.stream,
   );
+
+  /// The audio decodes with [channels], as libmpv reports once it starts.
+  void decodes(int channels) => _audio.add(AudioParams(channelCount: channels));
+
+  void fails(String message) => _error.add(message);
 
   void lasts(int ms) {
     state = state.copyWith(duration: Duration(milliseconds: ms));
@@ -174,6 +181,8 @@ class _Service extends Fake implements PlaybackService {
   final skipStep = signal(10);
   @override
   int? measuredBps;
+  @override
+  bool boostOnServer = false;
 
   final restarts = <int>[];
   final stopped = <String?>[];
@@ -614,6 +623,75 @@ void main() {
       -600,
     );
     expect(service.restarts, [1000]);
+    controller.dispose();
+  });
+
+  testWidgets('dialogue boost filters for the channels decoding', (
+    tester,
+  ) async {
+    session.playbackPrefs.value = const PlaybackPrefs(dialogueBoost: true);
+    final controller = await play(tester, _direct());
+    expect(engine.properties['af'], isNull);
+
+    // The server's chain, as dialogue_boost_filter's own test has it.
+    const shaping =
+        'highpass=f=120,equalizer=f=2500:t=q:w=0.9:g=4,'
+        'acompressor=threshold=-24dB:ratio=3:attack=10:release=250:knee=2.82843:makeup=6dB,'
+        'alimiter=limit=-1dB:level=disabled';
+    engine.decodes(6);
+    expect(
+      engine.properties['af'],
+      '@dialogue:lavfi=[pan=stereo|FL=0.6*FL+FC+0.4*SL+0.4*BL|FR=0.6*FR+FC+0.4*SR+0.4*BR,$shaping]',
+    );
+    engine.decodes(2);
+    expect(engine.properties['af'], '@dialogue:lavfi=[$shaping]');
+
+    session.playbackPrefs.value = const PlaybackPrefs();
+    expect(engine.properties['af'], '');
+    controller.dispose();
+  });
+
+  testWidgets('a stream the server boosts is not boosted again', (
+    tester,
+  ) async {
+    session.playbackPrefs.value = const PlaybackPrefs(dialogueBoost: true);
+    final controller = await play(
+      tester,
+      ActivePlayback(
+        title: 'F',
+        subtitle: '',
+        work: _work,
+        session: const SessionInfo(
+          sessionId: 's1',
+          route: GPlaybackRouteKind.DIRECT,
+          url: 'http://server/s1/master.m3u8',
+          dialogueBoost: true,
+        ),
+      ),
+    );
+    engine.decodes(6);
+    expect(engine.properties['af'], isNull);
+    controller.dispose();
+  });
+
+  testWidgets('filters libmpv refuses hand the boost to the server', (
+    tester,
+  ) async {
+    session.playbackPrefs.value = const PlaybackPrefs(dialogueBoost: true);
+    final controller = await play(tester, _subtitled());
+    engine
+      ..lasts(100 * _minute)
+      ..reaches(1000)
+      ..decodes(6)
+      ..fails('Audio filter initialized failed!');
+
+    expect(service.boostOnServer, isTrue);
+    expect(engine.properties['af'], '');
+    expect(service.restarts, [1000]);
+    expect(controller.error.value, isEmpty);
+
+    engine.decodes(2);
+    expect(engine.properties['af'], '');
     controller.dispose();
   });
 

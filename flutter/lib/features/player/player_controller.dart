@@ -28,6 +28,7 @@ import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/mark_played.req.gql.dart';
 import '../../graphql/queries/__generated__/report_progress.req.gql.dart';
+import '../../graphql/queries/__generated__/set_playback_preferences.req.gql.dart';
 import '../../graphql/queries/__generated__/set_subtitle_offset.req.gql.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
@@ -36,10 +37,12 @@ import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
 import '../../services/watch_state.dart';
 import '../../services/watch_sync.dart';
+import '../../utils/tracks.dart';
 import '../downloads/downloads_service.dart';
 import 'decoder_probe.dart';
 import 'decoders.dart';
 import 'device_turn.dart';
+import 'dialogue_boost.dart';
 import 'segments.dart';
 import 'ladder.dart';
 import 'playback_position.dart';
@@ -190,6 +193,10 @@ class PlayerController {
         _applyTracks();
       }),
       _engine.stream.error.listen(_onError),
+      _engine.stream.audioParams.listen((params) {
+        _audioChannels = params.channelCount;
+        unawaited(_applyBoost());
+      }),
       _engine.stream.width.listen((_) => _onSize()),
       _engine.stream.height.listen((_) => _onSize()),
     ]);
@@ -199,6 +206,10 @@ class PlayerController {
       final playing = _service.current.value;
       if (playing == null || identical(playing, _opened?.playback)) return;
       untracked(() => unawaited(_open(playing)));
+    });
+    _stopFollowingBoost = effect(() {
+      _boostHere.value;
+      untracked(() => unawaited(_applyBoost()));
     });
     _qualityTimer = Timer.periodic(
       const Duration(seconds: 1),
@@ -219,6 +230,7 @@ class PlayerController {
   final surfaceHandle = signal<int?>(null);
   final _subscriptions = <StreamSubscription<dynamic>>[];
   late final void Function() _stopWatchingCurrent;
+  late final void Function() _stopFollowingBoost;
 
   /// What's open, or opening.
   _Opened? _opened;
@@ -724,6 +736,11 @@ class PlayerController {
   }
 
   void _onError(String message) {
+    // mpv plays on without the filters it couldn't build.
+    if (_boostChannels != null && message.startsWith('Audio filter')) {
+      _boostRefused();
+      return;
+    }
     debugPrint('player: $message');
     // libmpv reports recoverable things here too, like a hardware decoder it
     // then falls back from. It also still calls itself playing when a stream
@@ -1458,6 +1475,71 @@ class PlayerController {
     }
   }
 
+  // ---- dialogue boost ---------------------------------------------------
+
+  /// libmpv shapes the sound for dialogue boost, rather than the server.
+  late final _boostHere = computed(
+    () =>
+        getIt<SessionService>().playbackPrefs.value.dialogueBoost &&
+        !(_service.current.value?.session?.dialogueBoost ?? false),
+  );
+
+  /// The playing audio's channels, as decoded.
+  int? _audioChannels;
+
+  /// The channels the boost's filter in `af` is built for; null while off.
+  int? _boostChannels;
+
+  /// Boost by the playing track's channels, or take the filter off. libmpv
+  /// decodes to PCM throughout, so there's always sound to filter.
+  Future<void> _applyBoost() async {
+    if (_disposed) return;
+    final channels = _audioChannels ?? 0;
+    final wanted = _boostHere.peek() && !_service.boostOnServer && channels > 0
+        ? channels
+        : null;
+    if (wanted == _boostChannels) return;
+    _boostChannels = wanted;
+    await _engine.setProperty(
+      'af',
+      wanted == null ? '' : dialogueBoostFilter(wanted),
+    );
+  }
+
+  /// This libmpv's FFmpeg lacks a filter the boost needs: the server boosts
+  /// from here on, starting with this stream where it was.
+  void _boostRefused() {
+    debugPrint('dialogue boost: libmpv refused its filters; the server boosts');
+    _service.boostOnServer = true;
+    _boostChannels = null;
+    unawaited(_engine.setProperty('af', ''));
+    if (canRetry) unawaited(_replaceStream());
+  }
+
+  /// The viewer's dialogue boost, on every device until they turn it off.
+  /// Where the server shapes the sound, the stream restarts where it was.
+  Future<void> setDialogueBoost(bool on) async {
+    final session = getIt<SessionService>();
+    final before = session.playbackPrefs.peek();
+    if (before.dialogueBoost == on) return;
+    session.playbackPrefs.value = before.withDialogueBoost(on);
+    final data = await getIt<ToastService>().attempt(
+      () => _graphql.run(
+        GSetPlaybackPreferencesReq((b) => b.vars.input.dialogueBoost = on),
+      ),
+    );
+    session.playbackPrefs.value = data == null
+        ? before
+        : PlaybackPrefs.fromFields(data.setPlaybackPreferences);
+    final playing = _current?.session;
+    if (_service.boostOnServer &&
+        canRetry &&
+        playing != null &&
+        playing.dialogueBoost != session.playbackPrefs.peek().dialogueBoost) {
+      await _replaceStream();
+    }
+  }
+
   // ---- quality ----------------------------------------------------------
 
   /// Kept for this device, and played from here on.
@@ -1672,6 +1754,7 @@ class PlayerController {
   void dispose() {
     _phase = _Phase.disposed;
     _stopWatchingCurrent();
+    _stopFollowingBoost();
     _settleShift();
     for (final timer in [
       _idle,

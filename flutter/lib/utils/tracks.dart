@@ -23,6 +23,7 @@ class PlaybackPrefs {
     this.subtitleLanguages = const [],
     this.skip = defaultSkip,
     this.audiobookSpeed = 1,
+    this.dialogueBoost = false,
   });
 
   factory PlaybackPrefs.fromFields(GPlaybackPreferencesFields fields) =>
@@ -39,6 +40,7 @@ class PlaybackPrefs {
           preview: fields.skip.preview,
         ),
         audiobookSpeed: fields.audiobookSpeed,
+        dialogueBoost: fields.dialogueBoost,
       );
 
   /// Where a device that hasn't picked a quality starts, or the ceiling the
@@ -57,6 +59,21 @@ class PlaybackPrefs {
   /// Where a book starts until the viewer sets its own speed.
   final double audiobookSpeed;
 
+  /// Lift speech above music and effects, on this device where it can shape
+  /// sound and on the server where it can't.
+  final bool dialogueBoost;
+
+  PlaybackPrefs withDialogueBoost(bool on) => PlaybackPrefs(
+    quality: quality,
+    autoplayNext: autoplayNext,
+    audioLanguages: audioLanguages,
+    subtitlesOn: subtitlesOn,
+    subtitleLanguages: subtitleLanguages,
+    skip: skip,
+    audiobookSpeed: audiobookSpeed,
+    dialogueBoost: on,
+  );
+
   // By value, so a refetch that changed nothing doesn't reseed a form.
   @override
   bool operator ==(Object other) =>
@@ -66,6 +83,7 @@ class PlaybackPrefs {
       other.subtitlesOn == subtitlesOn &&
       other.skip == skip &&
       other.audiobookSpeed == audiobookSpeed &&
+      other.dialogueBoost == dialogueBoost &&
       listEquals(other.audioLanguages, audioLanguages) &&
       listEquals(other.subtitleLanguages, subtitleLanguages);
 
@@ -76,6 +94,7 @@ class PlaybackPrefs {
     subtitlesOn,
     skip,
     audiobookSpeed,
+    dialogueBoost,
     Object.hashAll(audioLanguages),
     Object.hashAll(subtitleLanguages),
   );

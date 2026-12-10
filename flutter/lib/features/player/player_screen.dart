@@ -20,6 +20,7 @@ import '../../di.dart';
 import '../../layout/window.dart';
 import '../../services/nav_service.dart';
 import '../../services/pip_service.dart';
+import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
 import '../../theme.dart';
@@ -33,6 +34,7 @@ import '../../widgets/skip_glyph.dart';
 import '../account/account_widgets.dart';
 import 'decoder_probe.dart';
 import 'decoders.dart';
+import 'dialogue_boost.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/work_detail.data.gql.dart';
 import '../../models/work.dart';
@@ -1106,6 +1108,8 @@ class _BottomBar extends SignalWidget {
     final length = player.duration.value;
     final position = player.position.value;
     final audio = current.version?.probe.audio ?? const [];
+    // Its menu also holds dialogue boost, which needs only sound.
+    final hasAudio = audio.isNotEmpty || player.audioTracks.value.isNotEmpty;
     final hasSubtitles =
         current.subtitleTracks.isNotEmpty ||
         player.embeddedSubtitles.value.isNotEmpty;
@@ -1147,10 +1151,10 @@ class _BottomBar extends SignalWidget {
         Expanded(
           child: _TimeReadout(position: position, length: length, size: 13),
         ),
-        if (audio.length > 1)
+        if (hasAudio)
           NfIconButton(
             icon: PhosphorIconsRegular.translate,
-            label: 'Audio track',
+            label: 'Audio',
             onPressed: () => _chooseAudio(player, audio),
           ),
         NfIconButton(
@@ -1201,24 +1205,41 @@ class _BottomBar extends SignalWidget {
   }
 }
 
+/// The file's audio tracks, when it has a choice of them, with dialogue boost
+/// at the foot.
 Future<void> _chooseAudio(
   PlayerController player,
   List<dynamic> streams,
 ) async {
-  final choice = await pickOption<int>(
-    title: 'Audio',
-    selected: player.audioIndex.value,
-    options: [
-      for (final stream in streams)
-        NfOption(
-          stream.index as int,
-          (languageName(stream.language as String?).isNotEmpty
-              ? languageName(stream.language as String?)
-              : (stream.title as String?) ??
-                    'Track ${(stream.index as int) + 1}'),
-          detail: stream.format as String,
+  final choice = await getIt<NavService>().openSheet<int>(
+    (context) => NfOptionList<int>(
+      title: 'Audio',
+      selected: player.audioIndex.value,
+      onPick: (index) => Navigator.of(context).pop(index),
+      options: [
+        if (streams.length > 1)
+          for (final stream in streams)
+            NfOption(
+              stream.index as int,
+              (languageName(stream.language as String?).isNotEmpty
+                  ? languageName(stream.language as String?)
+                  : (stream.title as String?) ??
+                        'Track ${(stream.index as int) + 1}'),
+              detail: stream.format as String,
+            ),
+      ],
+      footer: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 4, 22, 0),
+        child: SignalBuilder(
+          builder: (context) => AccountToggle(
+            title: dialogueBoostTitle,
+            detail: dialogueBoostDetail,
+            value: getIt<SessionService>().playbackPrefs.value.dialogueBoost,
+            onChanged: (on) => unawaited(player.setDialogueBoost(on)),
+          ),
         ),
-    ],
+      ),
+    ),
   );
   if (choice != null) await player.chooseAudio(choice);
 }
@@ -2031,6 +2052,8 @@ class _UprightChrome extends SignalWidget {
     final length = player.duration.value;
     final position = player.position.value;
     final audio = current.version?.probe.audio ?? const [];
+    // Its menu also holds dialogue boost, which needs only sound.
+    final hasAudio = audio.isNotEmpty || player.audioTracks.value.isNotEmpty;
     final hasSubtitles =
         current.subtitleTracks.isNotEmpty ||
         player.embeddedSubtitles.value.isNotEmpty;
@@ -2093,10 +2116,10 @@ class _UprightChrome extends SignalWidget {
                           size: 12,
                         ),
                       ),
-                      if (audio.length > 1)
+                      if (hasAudio)
                         NfIconButton(
                           icon: PhosphorIconsRegular.translate,
-                          label: 'Audio track',
+                          label: 'Audio',
                           size: 40,
                           onPressed: () => _chooseAudio(player, audio),
                         ),

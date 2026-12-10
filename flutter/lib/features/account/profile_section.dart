@@ -24,6 +24,7 @@ import '../../widgets/user_avatar.dart';
 import '../books/listening.dart';
 import '../player/decoder_probe.dart';
 import '../player/decoders.dart';
+import '../player/dialogue_boost.dart';
 import '../player/playback_service.dart';
 import '../player/quality.dart';
 import '../player/segments.dart';
@@ -631,6 +632,7 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
   final _subtitlesOn = signal(false);
   final _skip = signal(defaultSkip);
   final _audiobookSpeed = signal(1.0);
+  final _dialogueBoost = signal(false);
   final _busy = signal(false);
   late final void Function() _stopSeeding;
 
@@ -654,6 +656,7 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
     _subtitlesOn.value = prefs.subtitlesOn;
     _skip.value = prefs.skip;
     _audiobookSpeed.value = prefs.audiobookSpeed;
+    _dialogueBoost.value = prefs.dialogueBoost;
   }
 
   @override
@@ -675,6 +678,7 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
         subtitleLanguages: splitLanguages(_subtitleLanguages.text),
         skip: _skip.value,
         audiobookSpeed: _audiobookSpeed.value,
+        dialogueBoost: _dialogueBoost.value,
       ),
     );
     if (mounted) _busy.value = false;
@@ -713,6 +717,14 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
             detail: 'Roll straight into the next episode or track.',
             value: _autoplayNext.value,
             onChanged: (value) => _autoplayNext.value = value,
+          ),
+        ),
+        SignalBuilder(
+          builder: (context) => AccountToggle(
+            title: dialogueBoostTitle,
+            detail: dialogueBoostDetail,
+            value: _dialogueBoost.value,
+            onChanged: (value) => _dialogueBoost.value = value,
           ),
         ),
         const SizedBox(height: 8),

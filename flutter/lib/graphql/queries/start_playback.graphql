@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-mutation StartPlayback($media: ID!, $capabilities: ClientCapabilities!, $subtitle: Int, $start: Int, $audio: Int, $adaptive: Boolean! = false) {
-  startPlaybackSession(mediaFileId: $media, capabilities: $capabilities, burnSubtitle: $subtitle, startPositionMs: $start, audioStream: $audio, adaptive: $adaptive) {
+mutation StartPlayback($media: ID!, $capabilities: ClientCapabilities!, $subtitle: Int, $start: Int, $audio: Int, $adaptive: Boolean! = false, $dialogueBoost: Boolean! = false) {
+  startPlaybackSession(mediaFileId: $media, capabilities: $capabilities, burnSubtitle: $subtitle, startPositionMs: $start, audioStream: $audio, adaptive: $adaptive, dialogueBoost: $dialogueBoost) {
     sessionId
     progressToken
     route

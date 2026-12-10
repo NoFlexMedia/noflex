@@ -88,6 +88,7 @@ class SessionInfo {
     this.subtitles = const [],
     this.adaptive = false,
     this.qualities = const [],
+    this.dialogueBoost = false,
   });
 
   final String sessionId;
@@ -105,6 +106,9 @@ class SessionInfo {
 
   /// What this file can be transcoded to for this device, best first.
   final List<StreamQuality> qualities;
+
+  /// The server shapes the audio for dialogue boost, so nothing here should.
+  final bool dialogueBoost;
 
   bool get transcoding => route == GPlaybackRouteKind.TRANSCODE;
 
@@ -513,9 +517,14 @@ class PlaybackService {
             : getIt<LocalRoute>().media(url))
       : url;
 
+  /// Dialogue boost is the server's to do on this device: libmpv here
+  /// couldn't build its filters.
+  bool boostOnServer = false;
+
   /// Open a session. A transcode starts at [startMs] so far seeks don't wait on
   /// ffmpeg. [device] is what another device decodes, when it will play rather
-  /// than this one (Cast).
+  /// than this one (Cast), which can't shape sound, so the server boosts
+  /// dialogue for it.
   Future<SessionInfo> startSession(
     String mediaFileId, {
     ServerRef? server,
@@ -532,6 +541,9 @@ class PlaybackService {
             await _decoders.ready(),
             maxBitrateBps: asked.maxBitrateBps,
           );
+    final boost =
+        getIt<SessionService>().playbackPrefs.peek().dialogueBoost &&
+        (device != null || boostOnServer);
     final data = await _graphql.run(
       GStartPlaybackReq(
         (b) => b.vars
@@ -540,7 +552,8 @@ class PlaybackService {
           ..subtitle = burn
           ..start = startMs < 0 ? 0 : startMs
           ..audio = audio
-          ..adaptive = asked.adaptive,
+          ..adaptive = asked.adaptive
+          ..dialogueBoost = boost,
       ),
       server: server,
     );
@@ -553,6 +566,7 @@ class PlaybackService {
       startPositionMs: session.startPositionMs,
       decision: session.decision,
       adaptive: session.adaptive,
+      dialogueBoost: boost,
       qualities: [
         for (final step in session.qualities)
           StreamQuality(

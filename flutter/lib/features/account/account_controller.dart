@@ -596,7 +596,8 @@ class AccountController {
             ..skip.intro = prefs.skip.intro
             ..skip.credits = prefs.skip.credits
             ..skip.preview = prefs.skip.preview
-            ..audiobookSpeed = prefs.audiobookSpeed,
+            ..audiobookSpeed = prefs.audiobookSpeed
+            ..dialogueBoost = prefs.dialogueBoost,
         ),
       ),
       success: 'Playback preferences saved',

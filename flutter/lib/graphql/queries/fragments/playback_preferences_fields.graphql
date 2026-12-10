@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 fragment PlaybackPreferencesFields on PlaybackPreferences {
-  quality autoplayNext audioLanguages subtitles subtitleLanguages audiobookSpeed
+  quality autoplayNext audioLanguages subtitles subtitleLanguages audiobookSpeed dialogueBoost
   skip { recap intro credits preview }
 }

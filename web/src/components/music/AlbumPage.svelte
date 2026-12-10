@@ -109,7 +109,7 @@
     <TrackList {tracks} numbered onplay={(track) => playMusic({ album: work.id }, { startWorkId: track.id })} label="Tracks on {work.title}" />
     {#if album && (firstReleased || album.label || album.catalogNumber)}
       <p class="release">
-        {#each [firstReleased, album.label, album.catalogNumber].filter(Boolean) as part, index (index)}{#if index} · {/if}{#if part === album.label}<a href={labelHref(part)}>{part}</a>{:else}{part}{/if}{/each}
+        {#each [firstReleased, album.label, album.catalogNumber].filter(Boolean) as part, index (index)}{#if index}{" · "}{/if}{#if part === album.label}<a href={labelHref(part)}>{part}</a>{:else}{part}{/if}{/each}
       </p>
     {/if}
   {/if}

@@ -64,7 +64,7 @@
     <div class="info">
       <p class="eyebrow">Artist</p>
       <h1>{work.title}</h1>
-      {#if data}<p class="facts">{releases} {releases === 1 ? "release" : "releases"}{#if appearsOn.length} · on {appearsOn.length} more{/if}</p>{/if}
+      {#if data}<p class="facts">{releases} {releases === 1 ? "release" : "releases"}{#if appearsOn.length}{` · on ${appearsOn.length} more`}{/if}</p>{/if}
       <div class="actions">
         <button class="btn primary lg" disabled={busy} onclick={() => playMusic({ artist: work.id })}>{#if busy}<span class="spinner sm"></span>{:else}<Play size={19} weight="fill" />{/if}Play</button>
         <button class="btn lg" onclick={() => startRadio({ kind: "ARTIST", seed: work.id })}><Radio size={19} />Radio</button>

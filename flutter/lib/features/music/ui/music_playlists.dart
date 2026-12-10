@@ -48,6 +48,7 @@ import '../music_models.dart';
 import '../music_service.dart';
 import '../offline/music_offline.dart';
 import 'music_widgets.dart';
+import 'playlist_files.dart';
 import 'playlist_share.dart';
 import 'smart_playlist_editor.dart';
 import 'track_row.dart';
@@ -225,6 +226,17 @@ class PlaylistActions extends StatelessWidget {
                 const SmartPlaylistEditor(),
               );
               if (made == true) onChanged();
+            }()),
+          ),
+          NfButton(
+            label: 'Import',
+            style: NfButtonStyle.ghost,
+            icon: const Icon(PhosphorIconsRegular.fileArrowUp, size: 16),
+            onPressed: () => unawaited(() async {
+              final id = await importPlaylistFile();
+              if (id == null) return;
+              onChanged();
+              await getIt<NavService>().push<bool>(MusicPlaylistPage(id: id));
             }()),
           ),
         ],
@@ -548,7 +560,7 @@ class MusicPlaylistPage extends StatefulWidget {
   State<MusicPlaylistPage> createState() => _MusicPlaylistPageState();
 }
 
-enum _ListAct { share, rename, rules, delete, copy, leave }
+enum _ListAct { share, rename, rules, export, delete, copy, leave }
 
 class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
   final _entries = signal<List<PlaylistEntry>>(const []);
@@ -764,6 +776,11 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
             leading: Icon(PhosphorIconsRegular.signOut, size: 18),
           ),
         ],
+        const NfOption(
+          _ListAct.export,
+          'Export as M3U8',
+          leading: Icon(PhosphorIconsRegular.export, size: 18),
+        ),
         if (owner) ...[
           const NfOption(
             _ListAct.share,
@@ -794,6 +811,8 @@ class _MusicPlaylistPageState extends State<MusicPlaylistPage> {
         return;
       case _ListAct.share:
         await openPlaylistShare(widget.id, _title.peek());
+      case _ListAct.export:
+        await exportPlaylistFile(widget.id, _title.peek());
       case _ListAct.copy:
         await _saveCopy();
       case _ListAct.leave:

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation ImportPlaylist($file: String!, $title: String) {
+  importPlaylist(file: $file, title: $title) {
+    playlist { id title }
+    matched
+    unmatched
+    unmatchedEntries
+  }
+}

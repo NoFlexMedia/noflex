@@ -52,7 +52,8 @@ class QueueView extends StatelessWidget {
       final rest = sections.fromSource;
       return CustomScrollView(
         slivers: [
-          if (queue.length > 0)
+          // A queue kept here while the server is away has nowhere to go.
+          if (queue.length > 0 && !queue.local)
             const SliverToBoxAdapter(
               child: Align(
                 alignment: Alignment.centerRight,

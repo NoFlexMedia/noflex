@@ -8,11 +8,13 @@
   import Pause from "phosphor-svelte/lib/Pause";
   import Play from "phosphor-svelte/lib/Play";
   import Stop from "phosphor-svelte/lib/Stop";
+  import UserSound from "phosphor-svelte/lib/UserSound";
   import { megabits } from "$quality";
   import { cast } from "$lib/cast.svelte.js";
   import { connect } from "$lib/connect.svelte.js";
   import { endsAt, timecode } from "$format";
   import { subtitleFor } from "$lib/playback.svelte.js";
+  import { app } from "$lib/session.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import DeviceIcon from "$components/DeviceIcon.svelte";
   import Menu from "$components/ui/Menu.svelte";
@@ -70,6 +72,7 @@
       <Menu side="top" width={240}>
         {#snippet trigger(props)}<button {...props} type="button" class="icon-btn sm" aria-label="Playback settings on {remote.device.name}"><Gear size={18} /></button>{/snippet}
         <MenuItem icon={cast.statsOnTv ? Check : Info} onSelect={() => cast.showStats(!cast.statsOnTv)}>Stream info on the TV</MenuItem>
+        <MenuItem icon={app.playbackPrefs.dialogueBoost ? Check : UserSound} onSelect={() => cast.setDialogueBoost(!app.playbackPrefs.dialogueBoost)}>Dialogue boost</MenuItem>
         {#if cast.qualities.length}
           <div class="nf-menu-sep"></div>
           <div class="nf-menu-label">Quality</div>

@@ -14,7 +14,7 @@ import { castCapabilities } from "$lib/castProfile.js";
 import { connect, type Control, type RemoteDevice } from "$lib/connect.svelte.js";
 import { request, writeUserData } from "$lib/graphql.js";
 import { pickImage } from "$lib/images.js";
-import { qualityChoice, rememberQuality, resolvePlayable, startSession, stopSession, subtitleFor, type PlaybackDecision } from "$lib/playback.svelte.js";
+import { qualityChoice, rememberQuality, resolvePlayable, setDialogueBoost, startSession, stopSession, subtitleFor, type PlaybackDecision } from "$lib/playback.svelte.js";
 import { app } from "$lib/session.svelte.js";
 import { activeGraphqlUrl, mediaUrl } from "$lib/tokens.js";
 import { subtitleLabel } from "$tracks";
@@ -59,6 +59,13 @@ interface Loaded {
 /** A Chromecast can't reach this browser's own loopback address. */
 const loopback = () => /^(localhost|127\.|\[?::1\]?$)/.test(location.hostname);
 const absolute = (url: string) => new URL(mediaUrl(url), location.origin).href;
+
+/** A text track's URL with the viewer's shift applied by the server, as the receiver can't shift cues. */
+function shifted(url: string, offsetMs: number): string {
+  const track = new URL(absolute(url));
+  if (offsetMs) track.searchParams.set("offsetMs", String(offsetMs));
+  return track.href;
+}
 
 async function playlistReady(url: string): Promise<void> {
   for (let attempt = 0; attempt < 40; attempt++) {
@@ -203,6 +210,13 @@ class Cast {
   setQuality(choice: QualityChoice): void {
     rememberQuality(choice);
     if (this.#loaded && !sameChoice(choice, this.#loaded.quality)) void this.#reload({ quality: choice });
+  }
+
+  /** Turn dialogue boost on or off, and play what's on the device again with it: the receiver can't shape sound. */
+  async setDialogueBoost(on: boolean): Promise<void> {
+    await setDialogueBoost(on);
+    const loaded = this.#loaded;
+    if (loaded && app.playbackPrefs.dialogueBoost === on) void this.#reload({ leftOriginal: loaded.leftOriginal });
   }
 
   /** Show or hide the receiver's stream info panel. */
@@ -383,7 +397,7 @@ class Cast {
       this.#preparing = { work: playable.detail.work ?? work, positionMs: playable.resume };
       this.#publish();
       const progressUrl = new URL(activeGraphqlUrl(), location.origin).href;
-      const stream = await startSession(playable.mediaFileId, playable.burnedSubtitle, playable.resume, playable.audioStream, profile, sessionQuality(quality, original, leftOriginal));
+      const stream = await startSession(playable.mediaFileId, playable.burnedSubtitle, playable.resume, playable.audioStream, profile, sessionQuality(quality, original, leftOriginal), !!app.playbackPrefs.dialogueBoost);
       const url = absolute(stream.url);
       const transcode = stream.route === "TRANSCODE";
       if (stream.route !== "DIRECT") await playlistReady(url);
@@ -405,7 +419,7 @@ class Cast {
       const subtitles = stream.subtitles ?? [];
       info.tracks = subtitles.map((item, position) => {
         const track = new chrome.cast.media.Track(position + 1, chrome.cast.media.TrackType.TEXT);
-        track.trackContentId = absolute(item.url);
+        track.trackContentId = shifted(item.url, item.offsetMs);
         track.trackContentType = "text/vtt";
         track.subtype = chrome.cast.media.TextTrackType.SUBTITLES;
         track.name = subtitleLabel(item, item.index);

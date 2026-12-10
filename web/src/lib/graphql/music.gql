@@ -174,3 +174,12 @@ query TrackLyrics($id: ID!) @cache(policy: CacheOrNetwork) {
 mutation CastQueueToDevice($device: ID!, $queue: ID!, $position: Int) {
   castQueueToDevice(deviceId: $device, queueId: $queue, positionMs: $position) { ...ConnectDeviceFields }
 }
+
+# A track for a Cast device: its file, and the grant the receiver reports its progress with.
+mutation StartCastMusicSession($media: ID!, $capabilities: ClientCapabilities!, $audio: AudioPlaybackOptions!) {
+  startPlaybackSession(mediaFileId: $media, capabilities: $capabilities, audio: $audio) {
+    sessionId
+    progressToken
+    audio { url route container codec sampleRate bitDepth lossless bitrateBps durationSamples }
+  }
+}

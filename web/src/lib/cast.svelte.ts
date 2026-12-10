@@ -7,7 +7,7 @@
 // resolves the title, opens the playback session, resumes from the viewer's
 // place and reports progress, for as long as the session lasts.
 
-import { CachePolicy, MarkPlayedStore, ReportProgressStore, WorkDetailStore } from "$houdini";
+import { CachePolicy, MarkPlayedStore, PlayQueuePositionStore, PlayQueueStore, ReportProgressStore, StartCastMusicSessionStore, TrackEditionsStore, TrackFilesStore, WorkDetailStore } from "$houdini";
 import type { ClientCapabilities } from "$codecs";
 import { AutoQuality, decodeChoice, encodeChoice, frameLabel, sameChoice, sessionQuality, type QualityChoice, type StreamQuality } from "$quality";
 import { castCapabilities } from "$lib/castProfile.js";
@@ -20,6 +20,9 @@ import { activeGraphqlUrl, mediaUrl } from "$lib/tokens.js";
 import { subtitleLabel } from "$tracks";
 import { PLAN_LABELS, TRANSCODE_REACH } from "$player";
 import { toast } from "$lib/ui.svelte.js";
+import { albumTitle, coverOf } from "$lib/music/covers.svelte.js";
+import { musicSettings } from "$lib/music/settings.svelte.js";
+import { inAlbumOrder, level } from "$music/leveling";
 
 const SDK = "https://www.gstatic.com/cast/sdk/libs/sender/1.0/cast_framework.js?loadCastFramework=1";
 const DEFAULT_RECEIVER = "CC1AD845";
@@ -55,6 +58,37 @@ interface Loaded {
   source: PlaybackDecision["source"] | null;
 }
 
+
+/** How many of a music queue's items the device holds ahead at once; more are inserted as it plays on. */
+const MUSIC_WINDOW = 10;
+/** How often the device's place goes to the server's queue, and what the server added is looked for. */
+const MUSIC_BEAT_MS = 10_000;
+/** What a Cast device plays from a progressive file, best first (as the app's `castAudioFormats`). */
+const CAST_AUDIO = [
+  { container: "FLAC", codecs: ["FLAC"] },
+  { container: "MP3", codecs: ["MP3"] },
+  { container: "M4A", codecs: ["AAC"] },
+  { container: "OGG", codecs: ["OPUS", "VORBIS"] },
+  { container: "WAV", codecs: ["PCM"] },
+];
+const CAST_CONTENT: Record<string, string> = { FLAC: "audio/flac", MP3: "audio/mpeg", M4A: "audio/mp4", ADTS: "audio/aac", OGG: "audio/ogg", WAV: "audio/wav" };
+
+/** One queue entry as the music player keeps it (`QueueItem`). */
+interface QueueEntry { itemId: number; track: any }
+/** A queue sent to the device: the server's queue stays the truth, and the device's place in it is told back. */
+interface MusicOnCast {
+  queueId: string;
+  title: string;
+  /** The server's item ids the device was given, in order. */
+  loaded: number[];
+  tracks: Map<number, { work: any; durationMs: number | null }>;
+  sessions: string[];
+  /** The server's item the device is on. */
+  current: number | null;
+  following: boolean;
+  /** The device took the load; before that, no media on it means nothing yet, not the end. */
+  started: boolean;
+}
 
 /** A Chromecast can't reach this browser's own loopback address. */
 const loopback = () => /^(localhost|127\.|\[?::1\]?$)/.test(location.hostname);
@@ -105,6 +139,8 @@ class Cast {
   #profiles = new Map<string, Promise<ClientCapabilities>>();
   #replies = new Map<number, (message: any) => void>();
   #nextMessage = 0;
+  #music: MusicOnCast | null = null;
+  #musicBeat: ReturnType<typeof setInterval> | undefined;
 
   /** Load Google's script once, if the server admits it. Returns the disposer. */
   run(): () => void {
@@ -152,11 +188,11 @@ class Cast {
           void this.#profile(session);
         }
       }
-      if (event.sessionState === SessionState.SESSION_ENDED) void this.#finish(false);
+      if (event.sessionState === SessionState.SESSION_ENDED) { void this.#finish(false); void this.#finishMusic(false); }
       this.#publish();
     });
     setInterval(() => this.#steer(), 1000);
-    connect.routes.set("cast", { cast: (work, options) => this.load(work, options), control: (device, action, positionMs) => this.control(device, action, positionMs) });
+    connect.routes.set("cast", { cast: (work, options) => this.load(work, options), control: (device, action, positionMs, item, volume) => this.control(device, action, positionMs, item, volume) });
     this.nearby = context.getCastState() !== cast.framework.CastState.NO_DEVICES_AVAILABLE;
     this.#publish();
   }
@@ -277,6 +313,7 @@ class Cast {
       return;
     }
     const remote = this.#remote;
+    if (this.#music) { this.#publishMusic(device); return; }
     const loaded = this.#loaded;
     const state = remote.playerState as string | null;
     const live = loaded && remote.isMediaLoaded && state && state !== "IDLE";
@@ -393,6 +430,7 @@ class Cast {
       this.#auto.settle();
       const qualities = same ? this.qualities : [];
       await this.#finish(false);
+      await this.#finishMusic(false);
       // From here the bar shows it loading, through opening the session and the encoder's first segments.
       this.#preparing = { work: playable.detail.work ?? work, positionMs: playable.resume };
       this.#publish();
@@ -495,8 +533,9 @@ class Cast {
     }
   }
 
-  /** Steer the title on the Cast device. */
-  async control(device: RemoteDevice, action: Control, positionMs?: number): Promise<void> {
+  /** Steer the title on the Cast device. `item` is the queue item `SKIP_TO` plays, `volume` what `SET_VOLUME` sets. */
+  async control(device: RemoteDevice, action: Control, positionMs?: number, item?: number, volume?: number): Promise<void> {
+    if (this.#music) { this.#controlMusic(action, positionMs, item, volume); return; }
     const loaded = this.#loaded;
     const controller = this.#controller;
     if (!loaded || !controller) return;
@@ -522,6 +561,228 @@ class Cast {
       controller.seek();
     } else if ((action === "PAUSE") !== this.#remote.isPaused) {
       controller.playOrPause();
+    }
+    this.#publish();
+  }
+
+  // ---- music ----------------------------------------------------------------------------------
+  //
+  // A music queue goes to the device as a CAF queue (cast/AGENTS.md, Music): a
+  // window of the server's queue from the current item, each track with its
+  // own session and progress grant, and what the server adds later (a
+  // station's refills, autoplay, the guest DJ) inserted as it plays on. One
+  // media element can't overlap two tracks, so every join there is plain.
+
+  /** Whether a Cast session is open to send a queue to. */
+  get connected(): boolean { return !!this.#session(); }
+
+  /** Send the queue `snapshot` to the device in this session, from `positionMs` into its current item. */
+  async castQueue(snapshot: { info: { id: string | null; title: string; repeat: string; shuffle: boolean }; items: QueueEntry[]; currentItemId: number | null }, positionMs: number): Promise<boolean> {
+    const session = this.#session();
+    const queueId = snapshot.info.id;
+    if (!session || !queueId) return false;
+    if (loopback()) {
+      toast("Open NoFlex at this server’s network address, not localhost, to cast: a Cast device couldn’t reach this one.", "error");
+      return false;
+    }
+    const { chrome } = sdk();
+    await this.#finish(false);
+    await this.#finishMusic(false);
+    const music: MusicOnCast = { queueId, title: snapshot.info.title, loaded: [], tracks: new Map(), sessions: [], current: null, following: false, started: false };
+    try {
+      const from = Math.max(0, snapshot.items.findIndex((entry) => entry.itemId === snapshot.currentItemId));
+      const window = snapshot.items.slice(from).filter((entry) => entry.track).slice(0, MUSIC_WINDOW);
+      const items = (await Promise.all(window.map((entry) => this.#castItem(session, entry, snapshot.items, snapshot.info, music)))).filter(Boolean) as any[];
+      if (!items.length) throw new Error("Nothing in this queue plays on Cast.");
+      const first = items[0].media;
+      const startsHere = first.customData.itemId === snapshot.currentItemId;
+      const load = new chrome.cast.media.LoadRequest(first);
+      load.autoplay = true;
+      load.currentTime = startsHere ? positionMs / 1000 : 0;
+      const repeat = snapshot.info.repeat === "ALL" ? chrome.cast.media.RepeatMode.ALL : snapshot.info.repeat === "ONE" ? chrome.cast.media.RepeatMode.SINGLE : chrome.cast.media.RepeatMode.OFF;
+      load.queueData = new chrome.cast.media.QueueData(queueId, snapshot.info.title, "", repeat, items, 0, load.currentTime);
+      first.customData = { ...first.customData, sender: { user: app.viewer?.id ?? null, queue: queueId } };
+      music.loaded = items.map((item) => item.media.customData.itemId);
+      music.current = music.loaded[0] ?? null;
+      this.#music = music;
+      await session.loadMedia(load);
+      music.started = true;
+      clearInterval(this.#musicBeat);
+      this.#musicBeat = setInterval(() => void this.#musicTick(), MUSIC_BEAT_MS);
+      this.#publish();
+      return true;
+    } catch (cause) {
+      this.#music = music;
+      await this.#finishMusic(false);
+      toast(typeof cause === "string" ? `That Cast device couldn’t play this (${cause}).` : cause instanceof Error ? cause.message : "That Cast device couldn’t play this.", "error");
+      return false;
+    }
+  }
+
+  /** One queue entry as the device plays it: a session in a format it takes, and the leveling chosen here. */
+  async #castItem(session: any, entry: QueueEntry, all: QueueEntry[], info: { shuffle: boolean }, music: MusicOnCast): Promise<any | null> {
+    const { chrome } = sdk();
+    const track = entry.track;
+    try {
+      const edition = (await request(new TrackEditionsStore(), { work: track.id }, { policy: CachePolicy.CacheOrNetwork })).editions[0];
+      if (!edition) return null;
+      const file = (await request(new TrackFilesStore(), { edition: edition.id })).mediaFiles[0];
+      if (!file) return null;
+      const settings = musicSettings.current;
+      const started = (await request(new StartCastMusicSessionStore(), {
+        media: file.id,
+        capabilities: await this.#profile(session),
+        audio: { quality: settings.qualityWifi, formats: CAST_AUDIO, maxSampleRate: 96000, maxBitDepth: 24, maxChannels: 2 },
+      })).startPlaybackSession;
+      const audio = started.audio;
+      if (!audio) return null;
+      music.sessions.push(started.sessionId);
+      const at = all.findIndex((each) => each.itemId === entry.itemId);
+      const album = track.parentId ?? null;
+      const gain = level(settings.leveling, file.loudness, null, inAlbumOrder(album, [all[at - 1]?.track?.parentId, all[at + 1]?.track?.parentId], info.shuffle));
+      const durationMs = audio.durationSamples && audio.sampleRate ? Math.round((audio.durationSamples * 1000) / audio.sampleRate) : track.runtimeMs ?? null;
+      const url = absolute(audio.url);
+      const media = new chrome.cast.media.MediaInfo(url, CAST_CONTENT[audio.container] ?? "audio/webm");
+      media.streamType = chrome.cast.media.StreamType.BUFFERED;
+      if (durationMs) media.duration = durationMs / 1000;
+      const metadata = new chrome.cast.media.MusicTrackMediaMetadata();
+      metadata.title = track.title;
+      metadata.artist = track.musicTrack?.artistCredit ?? "";
+      const albumName = albumTitle(track);
+      if (albumName) metadata.albumName = albumName;
+      if (track.indexNumber != null) metadata.trackNumber = track.indexNumber;
+      const cover = coverOf(track);
+      if (cover) metadata.images = [new chrome.cast.Image(absolute(cover))];
+      media.metadata = metadata;
+      media.customData = {
+        protocol: PROTOCOL,
+        music: true,
+        workId: track.id,
+        itemId: entry.itemId,
+        durationMs,
+        ...(started.progressToken != null ? { progress: { url: new URL(activeGraphqlUrl(), location.origin).href, token: started.progressToken } } : {}),
+        ...(gain.by ? { gainDb: gain.gainDb } : {}),
+        stream: { route: audio.route, codec: audio.codec, sampleRate: audio.sampleRate, bitDepth: audio.bitDepth, bitrateBps: audio.bitrateBps, lossless: audio.lossless },
+      };
+      const item = new chrome.cast.media.QueueItem(media);
+      item.autoplay = true;
+      // The receiver loads the next track this long before one ends.
+      item.preloadTime = 20;
+      music.tracks.set(entry.itemId, { work: track, durationMs });
+      return item;
+    } catch (cause) {
+      console.warn("Cast: a track couldn’t be sent", cause);
+      return null;
+    }
+  }
+
+  /** The server's item the device is on, from what it's playing. */
+  #musicItem(): number | null {
+    const itemId = this.#remote?.mediaInfo?.customData?.itemId;
+    return typeof itemId === "number" ? itemId : null;
+  }
+
+  #publishMusic(device: any): void {
+    const music = this.#music!;
+    const remote = this.#remote;
+    const state = remote.playerState as string | null;
+    const item = this.#musicItem();
+    if (item != null && item !== music.current) {
+      music.current = item;
+      void this.#tellMusicPosition(0);
+    }
+    // The queue ran out, or someone else's media took the device: what it played is told to the server.
+    if (music.started && !remote.isMediaLoaded) {
+      void this.#finishMusic(true);
+      return;
+    }
+    const playing = music.current != null ? music.tracks.get(music.current) : null;
+    connect.external = [{
+      online: true,
+      device: { id: this.#id(device), name: device.friendlyName, client: [device.modelName, "Chromecast"].filter(Boolean).join(" · ") },
+      playback: playing ? {
+        state: state === "PLAYING" ? "PLAYING" : state === "PAUSED" ? "PAUSED" : "BUFFERING",
+        positionMs: Math.max(0, Math.round((remote.currentTime ?? 0) * 1000)),
+        durationMs: playing.durationMs,
+        work: playing.work,
+        queueId: music.queueId,
+        queueItemId: music.current,
+        volume: remote.volumeLevel ?? null,
+      } : null,
+      heardAt: Date.now(),
+      via: "cast",
+    } as unknown as RemoteDevice];
+  }
+
+  /** Tell the server's queue where the device is, and insert what the server has added since. */
+  async #musicTick(): Promise<void> {
+    const music = this.#music;
+    if (!music) return;
+    if (this.#remote?.playerState === "PLAYING") await this.#tellMusicPosition();
+    if (music.following) return;
+    music.following = true;
+    try {
+      const data: any = await request(new PlayQueueStore(), { id: music.queueId });
+      const fresh: QueueEntry[] = [...(data.playQueue?.items ?? [])].sort((a: any, b: any) => a.index - b.index);
+      if (this.#music !== music) return;
+      const last = fresh.findIndex((entry) => entry.itemId === music.loaded.at(-1));
+      if (last < 0) return;
+      const have = new Set(music.loaded);
+      const adding = fresh.slice(last + 1).filter((entry) => entry.track && !have.has(entry.itemId));
+      const ahead = music.loaded.length - Math.max(0, music.loaded.indexOf(music.current ?? music.loaded[0]!));
+      const room = MUSIC_WINDOW - ahead + 1;
+      if (!adding.length || room <= 0) return;
+      const session = this.#session();
+      const items = (await Promise.all(adding.slice(0, room).map((entry) => this.#castItem(session, entry, fresh, { shuffle: !!data.playQueue?.shuffle }, music)))).filter(Boolean);
+      const media = session?.getMediaSession?.();
+      if (!items.length || this.#music !== music || !media) return;
+      music.loaded.push(...items.map((item: any) => item.media.customData.itemId));
+      const { chrome } = sdk();
+      media.queueInsertItems(new chrome.cast.media.QueueInsertItemsRequest(items), () => {}, (cause: unknown) => console.warn("Cast: the queue’s new tracks weren’t taken", cause));
+    } catch (cause) {
+      console.warn("Cast: following the queue", cause);
+    } finally {
+      music.following = false;
+    }
+  }
+
+  async #tellMusicPosition(at?: number): Promise<void> {
+    const music = this.#music;
+    if (!music || music.current == null) return;
+    const position = at ?? Math.max(0, Math.round((this.#remote?.currentTime ?? 0) * 1000));
+    await request(new PlayQueuePositionStore(), { id: music.queueId, item: music.current, position }).catch(() => {});
+  }
+
+  /** Stop following a queue on the device: its place told to the server when it ran out, its sessions closed. */
+  async #finishMusic(tellServer: boolean): Promise<void> {
+    const music = this.#music;
+    if (!music) return;
+    if (tellServer) await this.#tellMusicPosition();
+    this.#music = null;
+    clearInterval(this.#musicBeat);
+    for (const id of music.sessions) void stopSession(id);
+    this.#publish();
+  }
+
+  #controlMusic(action: Control, positionMs?: number, item?: number, volume?: number): void {
+    const controller = this.#controller;
+    const remote = this.#remote;
+    const media = this.#session()?.getMediaSession?.();
+    if (!controller || !remote) return;
+    const failed = (cause: unknown) => console.warn("Cast: the device didn’t take that", cause);
+    switch (action) {
+      case "STOP": controller.stop(); void this.#finishMusic(true); return;
+      case "PLAY": case "PAUSE": if ((action === "PAUSE") !== remote.isPaused) controller.playOrPause(); break;
+      case "SEEK": if (positionMs !== undefined) { remote.currentTime = positionMs / 1000; controller.seek(); } break;
+      case "NEXT": media?.queueNext(() => {}, failed); break;
+      case "PREVIOUS": media?.queuePrev(() => {}, failed); break;
+      case "SKIP_TO": {
+        // The device numbers its items itself; ours rides along in each one's customData.
+        const target = (media?.items ?? []).find((each: any) => each.media?.customData?.itemId === item);
+        if (target) media.queueJumpToItem(target.itemId, () => {}, failed);
+        break;
+      }
+      case "SET_VOLUME": if (volume != null) { remote.volumeLevel = volume; controller.setVolumeLevel(); } break;
     }
     this.#publish();
   }

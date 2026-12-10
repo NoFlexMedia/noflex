@@ -18,7 +18,7 @@ export type Control = "PLAY" | "PAUSE" | "SEEK" | "STOP" | "NEXT" | "PREVIOUS" |
 /** How a device the server doesn't know of is played on and steered, so it shares the picker and the bar. */
 export interface Route {
   cast(work: { id: string }, options: { editionId?: string; mediaFileId?: string; positionMs?: number }): Promise<boolean>;
-  control(device: RemoteDevice, action: Control, positionMs?: number): Promise<void>;
+  control(device: RemoteDevice, action: Control, positionMs?: number, item?: number, volume?: number): Promise<void>;
 }
 
 const updates = new ConnectDeviceUpdatesStore();
@@ -112,7 +112,7 @@ class Connect {
    */
   async control(device: RemoteDevice, action: Control, positionMs?: number, item?: number, volume?: number): Promise<void> {
     const route = device.via ? this.routes.get(device.via) : undefined;
-    if (route) return route.control(device, action, positionMs);
+    if (route) return route.control(device, action, positionMs, item, volume);
     const playback = device.playback;
     // Stopped is stopped: the bar goes now, and the device's word that it's idle only confirms it.
     if (action === "STOP") this.devices = this.devices.map((item) => (item.device.id === device.device.id ? { ...item, playback: null } : item));

@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Devices (DESIGN.md Music): where the music plays. Picking one of the
      viewer's NoFlex devices hands it the queue from where it is; picking this
-     browser brings it back. What's picked also becomes where Play goes. Cast
-     and AirPlay take one title at a time, so they aren't offered for a queue. -->
+     browser brings it back. What's picked also becomes where Play goes. A Cast
+     device in this tab's session takes the queue too, a window of it at a
+     time (`cast.svelte.ts`); AirPlay takes one title at a time, so it isn't
+     offered for a queue. -->
 <script>
   import Check from "phosphor-svelte/lib/Check";
   import { connect } from "$lib/connect.svelte.js";
@@ -11,7 +13,7 @@
 
   let { onclose } = $props();
 
-  let devices = $derived(connect.available.filter((item) => !item.via));
+  let devices = $derived(connect.available.filter((item) => !item.via || item.via === "cast"));
   let busy = $state(null);
 
   async function pick(id) {
@@ -52,7 +54,7 @@
       </li>
     {/each}
   </ul>
-  {#if !devices.length}<p class="note">Your other devices show here while NoFlex is open on them and they let themselves be played on.</p>{/if}
+  {#if !devices.length}<p class="note">Your other devices show here while NoFlex is open on them and they let themselves be played on, as does a Cast device once you connect to it with the Cast button.</p>{/if}
 </div>
 
 <style>

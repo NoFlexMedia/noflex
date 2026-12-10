@@ -69,7 +69,7 @@
   // Music's settings are the signed-in viewer's on this browser.
   $effect(() => { musicSettings.load(app.viewer?.id); });
   // Music playing on another device follows what that device reports.
-  $effect(() => { connect.devices; connect.now; if (music.remote) untrack(followRemote); });
+  $effect(() => { connect.devices; connect.external; connect.now; if (music.remote) untrack(followRemote); });
   // The viewer's other devices hear at once when music here starts, stops or moves on.
   $effect(() => { music.playing; music.current?.itemId; untrack(reportSoon); });
 

@@ -19,6 +19,7 @@
 import { CastQueueToDeviceStore, CreatePlayQueueStore, PlayQueueStore } from "$houdini";
 import { request, writeUserData } from "$lib/graphql.js";
 import { registerAudio, takeAudio } from "$lib/audioFocus.js";
+import { cast } from "$lib/cast.svelte.js";
 import { connect } from "$lib/connect.svelte.js";
 import { sized } from "$lib/images.js";
 import { albumTitle, coverOf } from "$lib/music/covers.svelte.js";
@@ -226,7 +227,7 @@ let delivered: Delivered | null = null;
 function describe(): void {
   const current = music.current;
   const found = current ? levels.get(current.itemId) : null;
-  const remote = music.remote ? connect.devices.find((item) => item.device.id === music.remote) : null;
+  const remote = music.remote ? connect.available.find((item) => item.device.id === music.remote) : null;
   music.output = outputLine(music.remote ? null : delivered, {
     outputRate: output?.sampleRate,
     sweetFade: music.fading,
@@ -789,7 +790,7 @@ export function cycleRepeat(): void {
 /** On a device elsewhere, a control goes there; here it acts on the decks. */
 function remoteControl(action: "PLAY" | "PAUSE" | "SEEK" | "STOP" | "NEXT" | "PREVIOUS" | "SKIP_TO" | "SET_VOLUME", extra: { positionMs?: number; item?: number; volume?: number } = {}): boolean {
   if (!music.remote) return false;
-  const device = connect.devices.find((item) => item.device.id === music.remote);
+  const device = connect.available.find((item) => item.device.id === music.remote);
   if (device) void connect.control(device, action, extra.positionMs, extra.item, extra.volume);
   return true;
 }
@@ -822,7 +823,7 @@ export function pause(): void {
 export const toggle = (): void => (music.playing || (music.remote && remotePlaying()) ? pause() : resume());
 
 function remotePlaying(): boolean {
-  return connect.devices.find((item) => item.device.id === music.remote)?.playback?.state === "PLAYING";
+  return connect.available.find((item) => item.device.id === music.remote)?.playback?.state === "PLAYING";
 }
 
 export function seek(ms: number): void {
@@ -942,8 +943,14 @@ export async function stopMusic(): Promise<void> {
 
 /** Hand `snapshot`'s queue to `device`, which plays it from `positionMs`; this browser follows it. */
 async function handOver(snapshot: QueueSnapshot, device: string, positionMs?: number): Promise<boolean> {
-  const sent = await attempt(() => request(new CastQueueToDeviceStore(), { device, queue: snapshot.info.id, position: positionMs ?? null }));
+  // A Cast session is reached from this browser, not through the server (`cast.svelte.ts`).
+  const viaCast = connect.available.find((item) => item.device.id === device)?.via === "cast";
+  const sent = viaCast
+    ? await cast.castQueue(snapshot, positionMs ?? 0)
+    : await attempt(() => request(new CastQueueToDeviceStore(), { device, queue: snapshot.info.id, position: positionMs ?? null }));
   if (!sent) return false;
+  // The fade is this browser's; a device elsewhere keeps its own time.
+  sleepTimer.set(null);
   if (music.current && !music.remote) reportTrack(music.current, "STOPPED", music.positionMs);
   generation++;
   wanted = false;
@@ -976,7 +983,7 @@ export async function bringHere(): Promise<void> {
   const remote = music.remote;
   const info = music.queue;
   if (!remote || !info?.id) return;
-  const device = connect.devices.find((item) => item.device.id === remote);
+  const device = connect.available.find((item) => item.device.id === remote);
   const at = device ? connect.position(device) : 0;
   const itemId = device?.playback?.queueItemId ?? music.current?.itemId ?? null;
   if (device) void connect.control(device, "STOP");
@@ -989,7 +996,7 @@ export async function bringHere(): Promise<void> {
 export function followRemote(): void {
   const remote = music.remote;
   if (!remote) return;
-  const device = connect.devices.find((item) => item.device.id === remote);
+  const device = connect.available.find((item) => item.device.id === remote);
   const playback = device?.playback;
   if (!device?.online || !playback) return;
   const item = music.items.find((each) => each.itemId === playback.queueItemId);

@@ -1332,7 +1332,6 @@ async fn a_track_s_waveform_is_asked_for_until_it_s_read() {
 #[tokio::test]
 async fn a_hidden_track_is_never_picked_but_plays_when_chosen() {
     let f = fixture().await;
-    let ids = |w: &[WorkId]| w.iter().map(ToString::to_string).collect::<Vec<_>>();
     let hidden = run(
         &f,
         "mutation($hit: ID!) { setTrackHidden(id: $hit, hidden: true) { hidden favorite } }",
@@ -1349,53 +1348,52 @@ async fn a_hidden_track_is_never_picked_but_plays_when_chosen() {
         json!([{ "id": f.hit.to_string(), "userData": { "hidden": true } }])
     );
 
-    // A play-through of its album passes it by…
-    let album = |start: Option<WorkId>| {
-        let f = &f;
-        async move {
-            run(
-                f,
-                &format!(
-                    "mutation($album: ID!, $start: ID) {{
-                        createPlayQueue(source: {{ album: $album }}, startWorkId: $start) {{ {QUEUE} }}
-                    }}"
-                ),
-                json!({ "album": f.album.to_string(), "start": start.map(|s| s.to_string()) }),
-            )
-            .await["createPlayQueue"]
-                .clone()
-        }
-    };
-    assert_eq!(tracks_of(&album(None).await), ids(&[f.opener, f.closer]));
-    // …unless the listener starts on it.
-    let started = album(Some(f.hit)).await;
-    assert_eq!(tracks_of(&started), ids(&[f.opener, f.hit, f.closer]));
-    assert_eq!(started["currentItemId"], json!(1));
-
-    // Named on its own, it plays; a station never picks it.
-    let alone = run(
+    // A play-through of its album keeps it, marked for players to pass
+    // over unless it's the one playing or the listener picks it.
+    let album = run(
         &f,
-        &format!(
-            "mutation($hit: ID!) {{ createPlayQueue(source: {{ works: [$hit] }}) {{ {QUEUE} }} }}"
-        ),
-        json!({ "hit": f.hit.to_string() }),
+        "mutation($album: ID!) {
+            createPlayQueue(source: { album: $album }) { items(offset: 0) { hidden track { id } } }
+        }",
+        json!({ "album": f.album.to_string() }),
     )
-    .await;
-    assert_eq!(tracks_of(&alone["createPlayQueue"]), ids(&[f.hit]));
+    .await["createPlayQueue"]["items"]
+        .clone();
+    let marked = |items: &Value| -> Vec<(String, bool)> {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                (
+                    i["track"]["id"].as_str().unwrap().to_string(),
+                    i["hidden"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        marked(&album),
+        vec![
+            (f.opener.to_string(), false),
+            (f.hit.to_string(), true),
+            (f.closer.to_string(), false),
+        ]
+    );
+
+    // A station never picks it.
     let (_, titles) = station_titles(&f, json!({ "kind": "GENRE", "value": "rock" })).await;
     assert_eq!(titles, ["Closer", "Opener"]);
 
-    // Played again, it's back in the album's play-through.
+    // Played again, it's no longer marked, and stations have it back.
     run(
         &f,
         "mutation($hit: ID!) { setTrackHidden(id: $hit, hidden: false) { hidden } }",
         json!({ "hit": f.hit.to_string() }),
     )
     .await;
-    assert_eq!(
-        tracks_of(&album(None).await),
-        ids(&[f.opener, f.hit, f.closer])
-    );
+    let (_, titles) = station_titles(&f, json!({ "kind": "GENRE", "value": "rock" })).await;
+    assert_eq!(titles, ["Closer", "Hit", "Opener"]);
     let listed = run(&f, "{ hiddenTracks { id } }", json!({})).await;
     assert_eq!(listed["hiddenTracks"], json!([]));
 

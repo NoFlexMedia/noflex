@@ -6083,8 +6083,8 @@ type Mutation {
 	A new queue of `source`'s tracks the caller can see, starting at
 	`startWorkId` when it's among them (else at `startIndex`, else the
 	first). Shuffled, that track plays first and the rest at random.
-	Tracks the caller hid are left out, but for the one it starts at and
-	a track named on its own.
+	Tracks the caller hid stay in it, marked `hidden`, for players to
+	pass over.
 	"""
 	createPlayQueue(source: PlayQueueSourceInput!, startWorkId: ID, startIndex: Int, shuffle: Boolean! = false, repeat: RepeatMode! = OFF, autoplay: Boolean! = false): PlayQueue!
 	"""
@@ -8227,6 +8227,12 @@ type PlayQueueEntry {
 	"""
 	index: Int!
 	origin: QueueOrigin!
+	"""
+	The listener hid the track ("Don't play this"): a player moving on
+	by itself, or by next and previous, passes over it, and plays it
+	only when it's the one playing or the listener picks it here.
+	"""
+	hidden: Boolean!
 	"""
 	The track; null once the caller can't see it.
 	"""

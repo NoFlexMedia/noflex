@@ -151,6 +151,7 @@ fn is_client_route(path: &str) -> bool {
             | "/music/artists"
             | "/music/playlists"
             | "/music/tracks"
+            | "/music/browse"
     ) || has_single_parameter(path, "/browse/")
         || path
             .strip_suffix("/all")
@@ -163,7 +164,16 @@ fn is_client_route(path: &str) -> bool {
         || has_single_parameter(path, "/read/")
         || has_single_parameter(path, "/book-series/")
         || has_single_parameter(path, "/music/playlists/")
+        || is_music_browse(path)
         || is_discover_title(path)
+}
+
+/// `/music/browse/{facet}/{value}`: music by a genre, mood, style, decade or
+/// label. The facet is the client's to check, so a new one needs no change here.
+fn is_music_browse(path: &str) -> bool {
+    path.strip_prefix("/music/browse/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(facet, value)| !facet.is_empty() && has_single_parameter(value, ""))
 }
 
 /// `/discover/{kind}/{source}/{id}`, a title outside the library. Its
@@ -525,6 +535,26 @@ mod tests {
     /// Every SvelteKit page must be served the shell on a deep link.
     /// `[param]` segments stand for one path parameter; `(group)`
     /// segments don't appear in URLs.
+    #[test]
+    fn music_browse_pages_load_directly() {
+        for page in [
+            "/music/browse",
+            "/music/browse/genre/rock",
+            "/music/browse/decade/1990",
+            "/music/browse/label/warp-records",
+        ] {
+            assert!(is_client_route(page), "{page}");
+        }
+        for not_a_page in [
+            "/music/browse/genre",
+            "/music/browse/genre/",
+            "/music/browse//rock",
+            "/music/browse/genre/rock/more",
+        ] {
+            assert!(!is_client_route(not_a_page), "{not_a_page}");
+        }
+    }
+
     #[test]
     fn client_route_allowlist_covers_every_sveltekit_page() {
         fn walk(dir: &std::path::Path, segments: &mut Vec<String>, routes: &mut Vec<String>) {

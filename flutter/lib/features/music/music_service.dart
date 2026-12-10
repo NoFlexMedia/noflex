@@ -43,6 +43,7 @@ import '../../services/network_service.dart';
 import '../../services/playback_focus.dart';
 import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
+import '../../services/watch_state.dart';
 import '../../utils/images.dart';
 import 'engine/audio_chain.dart';
 import 'engine/music_engine.dart';
@@ -1432,6 +1433,11 @@ class MusicService implements MediaSessionSource {
     final now = playing.value;
     seeks.value;
     currentItemId.value;
+    final track = currentTrack.value;
+    final favorite =
+        track != null &&
+        getIt.isRegistered<WatchStateService>() &&
+        getIt<WatchStateService>().of(track.work).favorite;
     return PlaybackState(
       processingState: !loaded
           ? AudioProcessingState.idle
@@ -1440,11 +1446,21 @@ class MusicService implements MediaSessionSource {
           : AudioProcessingState.ready,
       playing: now,
       controls: [
+        if (track != null)
+          MediaControl.custom(
+            androidIcon: favorite
+                ? 'drawable/ic_session_heart_filled'
+                : 'drawable/ic_session_heart',
+            label: favorite ? 'Remove from favorites' : 'Add to favorites',
+            name: favoriteAction,
+          ),
         MediaControl.skipToPrevious,
         if (now) MediaControl.pause else MediaControl.play,
         MediaControl.skipToNext,
       ],
-      androidCompactActionIndices: const [0, 1, 2],
+      androidCompactActionIndices: track != null
+          ? const [1, 2, 3]
+          : const [0, 1, 2],
       systemActions: const {
         MediaAction.seek,
         MediaAction.playPause,
@@ -1481,6 +1497,22 @@ class MusicService implements MediaSessionSource {
 
   @override
   Future<void> sessionSpeed(double speed) async {}
+
+  /// The heart beside the system's transport: the track playing in or out
+  /// of the listener's favorites.
+  static const favoriteAction = 'favorite';
+
+  @override
+  Future<void> sessionCustom(String name) async {
+    final track = currentTrack.peek();
+    final toggle = toggleFavorite;
+    if (name != favoriteAction || track == null || toggle == null) return;
+    await toggle(track.work);
+  }
+
+  /// Set by offline music, which keeps a heart while the server is away:
+  /// turns [work] in or out of the favorites.
+  Future<void> Function(WorkSummary work)? toggleFavorite;
 }
 
 /// The sleep timer's view of the music, and the music's of the timer.

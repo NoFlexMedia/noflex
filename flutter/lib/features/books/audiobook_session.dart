@@ -117,4 +117,7 @@ class AudiobookSessionSource implements MediaSessionSource {
 
   @override
   Future<void> sessionSpeed(double speed) => _books.setSpeed(speed);
+
+  @override
+  Future<void> sessionCustom(String name) async {}
 }

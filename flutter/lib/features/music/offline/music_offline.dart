@@ -1298,6 +1298,10 @@ MusicService musicWithOffline(MusicOffline offline) {
   );
   music
     ..offlineFallback = offline.fallback
+    ..toggleFavorite = ((work) => offline.setFavorite(
+      work,
+      !getIt<WatchStateService>().of(work).favorite,
+    ))
     ..storedJoin = offline.storedJoin
     ..onTransition = (from, to, maxOverlapMs, join) =>
         offline.recordTransition(from, to, maxOverlapMs, switch (join) {

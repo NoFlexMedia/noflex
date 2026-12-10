@@ -28,6 +28,9 @@ abstract interface class MediaSessionSource {
   Future<void> sessionFastForward();
   Future<void> sessionRewind();
   Future<void> sessionSpeed(double speed);
+
+  /// One of the source's own [MediaControl.custom]s was pressed.
+  Future<void> sessionCustom(String name);
 }
 
 class AppMediaSession extends BaseAudioHandler with SeekHandler {
@@ -106,4 +109,10 @@ class AppMediaSession extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> setSpeed(double speed) async => _source?.sessionSpeed(speed);
+
+  @override
+  Future<dynamic> customAction(
+    String name, [
+    Map<String, dynamic>? extras,
+  ]) async => _source?.sessionCustom(name);
 }

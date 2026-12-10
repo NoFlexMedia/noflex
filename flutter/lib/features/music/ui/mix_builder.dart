@@ -392,44 +392,55 @@ class _KeepTo extends StatelessWidget {
     (GWorkFacet.YEARS, 'decade', 'Decade'),
   ];
 
+  /// The kinds the library's tracks carry, with their values, then the
+  /// value picked; a kind with nothing is left out.
   static Future<void> _pick() async {
-    final kind = await pickOption<String>(
+    final kinds = await getIt<ToastService>().attempt(
+      () => Future.wait([
+        for (final (facet, key, label) in _kinds)
+          mixNarrowValues(facet)
+              .then((values) => (key: key, label: label, values: values)),
+      ]),
+    );
+    if (kinds == null) return;
+    final offered = [
+      for (final kind in kinds)
+        if (kind.values.isNotEmpty) kind,
+    ];
+    if (offered.isEmpty) {
+      getIt<ToastService>().show(
+        'Nothing in your music carries a mood, genre, style or year yet.',
+      );
+      return;
+    }
+    final key = await pickOption<String>(
       title: 'Keep the mix to',
       subtitle: 'One mood, genre, style or decade',
       selected: mixNarrow.peek()?.facet ?? '',
       options: [
         const NfOption('', 'Anything'),
-        for (final (_, key, label) in _kinds) NfOption(key, label),
+        for (final kind in offered) NfOption(kind.key, kind.label),
       ],
     );
-    if (kind == null) return;
-    if (kind.isEmpty) {
+    if (key == null) return;
+    if (key.isEmpty) {
       mixNarrow.value = null;
       return;
     }
-    final (facet, _, title) = _kinds.firstWhere((each) => each.$2 == kind);
-    final values = await getIt<ToastService>().attempt(
-      () => mixNarrowValues(facet),
-    );
-    if (values == null) return;
-    if (values.isEmpty) {
-      getIt<ToastService>().show(
-        'Nothing in your music is tagged that way yet.',
-      );
-      return;
-    }
+    final kind = offered.firstWhere((each) => each.key == key);
     final value = await pickOption<String>(
-      title: title,
+      title: kind.label,
       selected: mixNarrow.peek()?.value,
       options: [
-        for (final each in values.take(60)) NfOption(each.value, each.label),
+        for (final each in kind.values.take(60))
+          NfOption(each.value, each.label),
       ],
     );
     if (value == null) return;
     mixNarrow.value = (
-      facet: kind,
+      facet: key,
       value: value,
-      label: values.firstWhere((each) => each.value == value).label,
+      label: kind.values.firstWhere((each) => each.value == value).label,
     );
   }
 

@@ -203,7 +203,14 @@ export class MseRun {
     } else {
       await idle(buffer);
       // Between whole files the parser waits for the next init segment; abort only resets it.
-      buffer.abort();
+      // A run that had ended (the queue ran out, then grew again) can't be aborted or given a
+      // longer duration; changing its type resets the parser as well and opens it again.
+      if (this.#source.readyState === "ended") {
+        buffer.changeType(type);
+        this.#type = type;
+      } else {
+        buffer.abort();
+      }
       if (type !== this.#type) {
         buffer.changeType(type);
         this.#type = type;

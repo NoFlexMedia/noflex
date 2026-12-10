@@ -13,8 +13,8 @@ use noflex_core::{
 };
 use noflex_graphql::{SchemaContext, build_schema};
 use noflex_plugin_host::{
-    BackgroundTaskKind, BackgroundTasks, EngineConfig, PluginRegistry, PressureHandle,
-    PressureLevel,
+    BackgroundTaskHandle, BackgroundTaskKind, BackgroundTasks, EngineConfig, PluginRegistry,
+    PressureHandle, PressureLevel,
     analysis::AnalysisError,
     build_engine,
     pressure::{PressureMonitor, PressureSettings, Readings},
@@ -23,7 +23,9 @@ use noflex_server::{music_loudness::MusicLoudnessWorker, plugin_media::ServerPlu
 use noflex_storage::{
     RequestUser, Storage,
     domain::{Edition, Library, LibraryKind, MediaFile, User, Work},
+    loudness::MusicLoudness,
     plugin_analysis::{AnalysisJobId, AnalysisState, AnalysisTarget, AnalysisValue},
+    sweet_fade::plan,
 };
 use noflex_storage_turso::TursoStore;
 use noflex_transcoder::ProbeReport;
@@ -32,6 +34,9 @@ use time::OffsetDateTime;
 const PROVIDER: &str = "audio-levels";
 const CONTRACT: &str = "noflex/loudness";
 const SAMPLE_RATE: u32 = 8_000;
+/// How far under a track's body its level falls where the planner takes a
+/// fade to be under way.
+const FADE_ONSET_LU: f64 = 3.0;
 
 /// 12 s of 8 kHz mono: 10 s of a 1 kHz sine peaking at `amplitude`, then
 /// 2 s of silence.
@@ -111,6 +116,34 @@ async fn add_track(
     // The container claims 8 s more than the 12 s of audio it holds, so the
     // second step's read ends short, 2 s in, at the track's end.
     add_file(store, work, &path, 20.0).await
+}
+
+/// Mono of a 1 kHz tone at -12 dBFS for `seconds`, shaped by the
+/// ffmpeg audio filters `shape`, as a track in `library`.
+async fn add_tone(
+    store: &dyn Storage,
+    library: LibraryId,
+    root: &Path,
+    seconds: u32,
+    shape: &str,
+) -> AnalysisTarget {
+    let work = work(library, WorkKind::Track, "Tone", None);
+    let path = root.join(format!("{}.wav", work.id));
+    let made = std::process::Command::new(noflex_core::bundle::ffmpeg_tool("ffmpeg", "FFMPEG_BIN"))
+        .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+        .arg(format!(
+            "sine=frequency=1000:sample_rate={SAMPLE_RATE}:duration={seconds}"
+        ))
+        .args(["-af", &format!("volume=0.25,{shape}"), "-c:a", "pcm_s16le"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    add_file(store, work, &path, f64::from(seconds)).await
 }
 
 /// `work`'s file at `path`, 8 kHz mono that the scan probed as `seconds` long.
@@ -341,7 +374,7 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
     assert_eq!(result.target, target);
     assert_eq!(result.provider, PROVIDER);
     assert_eq!(result.contract, CONTRACT);
-    assert_eq!(result.input.model, "bs1770-r128-edges-v1");
+    assert_eq!(result.input.model, "bs1770-r128-edges-v2");
     assert_eq!(
         analysis
             .submit_user(user, target.clone(), PROVIDER, CONTRACT, 0)
@@ -456,6 +489,65 @@ async fn the_loudness_sweep_measures_every_track_and_levels_the_album() {
     assert!((gains[1].0 - 0.06).abs() < 0.2, "{gains:?}");
     assert_eq!(gains[0].1, gains[1].1);
     assert!(gains[0].0 < gains[0].1 && gains[0].1 < gains[1].0);
+}
+
+/// The planner's fade edges land where the audio's are. It takes a fade-out
+/// to be under way, and a fade-in to have arrived, [`FADE_ONSET_LU`] under
+/// the track's body; `afade` fades linearly in amplitude, so that's 29.3% of
+/// the way through a fade-out and 70.8% through a fade-in.
+#[tokio::test]
+async fn sweet_fades_line_up_with_the_audio() {
+    let Some(wasm) = loudness_plugin() else {
+        return;
+    };
+    let store = Arc::new(TursoStore::open_temp().await.unwrap());
+    store.migrate().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let library = music_library(store.as_ref(), &root).await;
+    // Fades out over 8 s from 30 s in, then 2 s of silence.
+    let fades = add_tone(store.as_ref(), library, &root, 40, "afade=t=out:st=30:d=8").await;
+    // 1 s of silence, then in over 3 s, and it stops dead at 20 s.
+    let rises = add_tone(store.as_ref(), library, &root, 20, "afade=t=in:st=1:d=3").await;
+    let registry = Arc::new(registry_for(&store, &wasm, library, PressureHandle::default()).await);
+    let _worker = registry.analysis().unwrap().clone().spawn(
+        PressureHandle::default(),
+        Default::default(),
+        BackgroundTaskHandle::unlisted(BackgroundTaskKind::MediaAnalysis),
+    );
+    let sweep = MusicLoudnessWorker::new(store.clone(), registry.clone());
+    tokio::time::timeout(Duration::from_secs(60), sweep.sweep())
+        .await
+        .expect("the sweep measures both tones");
+    let measured = async |target: &AnalysisTarget| {
+        let kept = store.media_loudness(target.file).await.unwrap().unwrap();
+        MusicLoudness::new(&kept.value.unwrap(), None)
+    };
+    let (fades, rises) = (measured(&fades).await, measured(&rises).await);
+    let onset = 10f64.powf(-FADE_ONSET_LU / 20.0);
+
+    let out = plan(Some(&fades), fades.duration_ms, Some(&rises), false, 12_000);
+    // Ending cold, a track lets a soft intro in under its end for as long
+    // as the intro takes to arrive.
+    let cold = plan(Some(&rises), rises.duration_ms, Some(&rises), false, 12_000);
+    let fade_out = 30_000.0 + 8_000.0 * (1.0 - onset);
+    let arrival = 1_000.0 + 3_000.0 * onset - cold.incoming_start_ms as f64;
+    eprintln!(
+        "fade-out planned at {} ms, the audio's at {fade_out:.0}; \
+         intro planned to arrive {} ms in, the audio's {arrival:.0}",
+        out.fade_out_start_ms, cold.overlap_ms
+    );
+    assert!(
+        (out.fade_out_start_ms as f64 - fade_out).abs() <= 150.0,
+        "{out:?}"
+    );
+    assert!(
+        (f64::from(cold.overlap_ms) - arrival).abs() <= 150.0,
+        "{cold:?}"
+    );
+    // Silence is 30 LU under: 97% through the fade.
+    assert!((37_600..=37_900).contains(&out.outgoing_end_ms), "{out:?}");
+    assert_eq!(out.incoming_start_ms, 1_100, "{out:?}");
 }
 
 /// A server that never quiets, as one transcoding all day doesn't: its CPU

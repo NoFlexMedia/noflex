@@ -4619,9 +4619,9 @@ type MusicLoudness {
 	"""
 	trailSilenceMs: Int!
 	"""
-	Short-term loudness (a 3 s window), LUFS, every `envelopeStepMs` over
-	the first 30 s: value i for the window ending (i + 1) steps in, which
-	before 3 s holds only the audio so far.
+	Momentary loudness (a 400 ms window), LUFS, every `envelopeStepMs`
+	over the first 30 s: value i for the window ending (i + 1) steps in,
+	which before 400 ms holds only the audio so far.
 	"""
 	intro: [Float!]!
 	"""

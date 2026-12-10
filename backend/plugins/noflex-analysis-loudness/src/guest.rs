@@ -21,7 +21,7 @@ wit_bindgen::generate!({
 static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
     *include_bytes!("manifest.toml");
 
-/// What the `bs1770-r128-edges-v1` model measures. The host offers mono or
+/// What the `bs1770-r128-edges-v2` model measures. The host offers mono or
 /// stereo alone, so anything wider arrives downmixed and is measured as
 /// stereo rather than with BS.1770's surround weights, and mono arrives in
 /// both channels at full level: its true peak is the file's, and its

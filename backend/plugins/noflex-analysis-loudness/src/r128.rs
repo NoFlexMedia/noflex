@@ -7,6 +7,9 @@
 // short-term window. Blocks and short-term values go into 0.1 LU
 // histograms, as libebur128's histogram mode keeps them, so integrated
 // loudness and loudness range come out within 0.05 LU of an exact gate.
+// The edges keep momentary loudness, a block's, every segment: a 3 s
+// short-term value trails the audio by half its window, which put a fade
+// 1.5 s after it began.
 
 use std::f64::consts::PI;
 
@@ -267,8 +270,9 @@ pub(crate) struct Meter {
     blocks: u32,
     block_histogram: [u32; BINS],
     short_histogram: [u32; BINS],
+    /// The first [`EDGE`] momentary values.
     intro: Vec<i16>,
-    /// The last [`EDGE`] short-term values, by segment index.
+    /// The last [`EDGE`] momentary values, by segment index.
     outro: [i16; EDGE],
     /// The first segment at least as loud as each [`LADDER`] level.
     lead: [u32; LADDER],
@@ -361,7 +365,7 @@ impl Meter {
         {
             self.short_histogram[bin] += 1;
         }
-        let value = centi(short_term);
+        let value = centi(lufs(self.mean_of_last(segments.min(BLOCK))));
         if self.intro.len() < EDGE {
             self.intro.push(value);
         }
@@ -697,14 +701,20 @@ mod tests {
         assert_eq!(measured.intro.len(), EDGE);
         assert_eq!(measured.outro.len(), EDGE);
         assert_eq!(measured.intro[0], -12_000);
-        // 3 s into the tone the short-term window is full of it.
-        close(f32::from(measured.intro[60]) / 100.0, -20.0, 0.1);
-        // The last window holds 0.3 s of the tone, a tenth of its power.
-        close(
-            f32::from(*measured.outro.last().unwrap()) / 100.0,
-            -30.0,
-            0.2,
-        );
+        // Each value is the 400 ms up to its segment's end: the tone starts
+        // 1.5 s in, so the window ending 1.6 s in holds a quarter of it, and
+        // the one ending 1.9 s in all of it.
+        let at = |values: &[i16], i: usize| f32::from(values[i]) / 100.0;
+        close(at(&measured.intro, 14), -120.0, 0.0);
+        close(at(&measured.intro, 15), -26.02, 0.1);
+        close(at(&measured.intro, 18), -20.0, 0.1);
+        // The last 3 s: the tone ends 41.5 s in, and the last value is the
+        // window ending 44.2 s in, so the one ending 41.6 s in is 26 before it.
+        let last = measured.outro.len() - 1;
+        close(at(&measured.outro, last - 27), -20.0, 0.1);
+        close(at(&measured.outro, last - 26), -21.25, 0.1);
+        close(at(&measured.outro, last - 15), -70.0, 0.1);
+        close(at(&measured.outro, last), -120.0, 0.0);
         assert_eq!(measured.blocks, 442 - 3);
     }
 

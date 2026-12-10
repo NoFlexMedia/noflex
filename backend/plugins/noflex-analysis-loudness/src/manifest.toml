@@ -8,4 +8,4 @@ license = "AGPL-3.0-only"
 
 [[analysis]]
 contract = "noflex/loudness"
-model = "bs1770-r128-edges-v1"
+model = "bs1770-r128-edges-v2"

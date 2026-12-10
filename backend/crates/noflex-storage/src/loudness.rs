@@ -157,9 +157,9 @@ pub struct MusicLoudness {
     pub lead_silence_ms: u32,
     /// Time after the last 100 ms louder than silence.
     pub trail_silence_ms: u32,
-    /// Short-term loudness (a 3 s window), LUFS, every `envelopeStepMs` over
-    /// the first 30 s: value i for the window ending (i + 1) steps in, which
-    /// before 3 s holds only the audio so far.
+    /// Momentary loudness (a 400 ms window), LUFS, every `envelopeStepMs`
+    /// over the first 30 s: value i for the window ending (i + 1) steps in,
+    /// which before 400 ms holds only the audio so far.
     pub intro: Vec<f32>,
     /// The same over the last 30 s: the last value is for the window ending
     /// at the last whole step of `durationMs`.

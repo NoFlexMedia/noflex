@@ -46,9 +46,10 @@ interface analysis-types {
         lead-silence-ms: u32,
         /// Time after the last 100 ms louder than silence.
         trail-silence-ms: u32,
-        /// Short-term loudness (a 3 s window) every 100 ms over the first
+        /// Momentary loudness (a 400 ms window) every 100 ms over the first
         /// 30 s, in hundredths of a LU: value i for the window ending
-        /// (i + 1) × 100 ms in, which before 3 s holds only the audio so far.
+        /// (i + 1) × 100 ms in, which before 400 ms holds only the audio so
+        /// far.
         intro: list<s16>,
         /// The same over the last 30 s: the last value is for the window
         /// ending at the last whole 100 ms.

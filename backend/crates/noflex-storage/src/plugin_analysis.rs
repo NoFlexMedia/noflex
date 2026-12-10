@@ -120,7 +120,7 @@ pub struct Loudness {
     pub lead_silence_ms: u32,
     /// Time after the last 100 ms louder than silence.
     pub trail_silence_ms: u32,
-    /// Short-term loudness every 100 ms over the first 30 s, in hundredths
+    /// Momentary loudness every 100 ms over the first 30 s, in hundredths
     /// of a LU; `MediaFile.loudness` shows it.
     #[graphql(skip)]
     pub intro: Vec<i16>,

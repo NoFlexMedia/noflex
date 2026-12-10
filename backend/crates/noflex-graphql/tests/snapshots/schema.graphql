@@ -3091,6 +3091,10 @@ enum HookKind {
 	"""
 	SEGMENTS
 	"""
+	A track's lyrics from an online catalogue.
+	"""
+	LYRICS
+	"""
 	Titles outside the library.
 	"""
 	DISCOVERY
@@ -3994,6 +3998,12 @@ type Lyrics {
 	synced: Boolean!
 	lines: [LyricLine!]!
 	source: LyricsSource!
+	"""
+	Whom to credit wherever they show, for lyrics found online ("Lyrics
+	from LRCLIB"): shown under them, linking its page. Null for the
+	files' own.
+	"""
+	credit: TextSource
 }
 
 """
@@ -4008,6 +4018,10 @@ enum LyricsSource {
 	A lyrics tag inside the file.
 	"""
 	EMBEDDED
+	"""
+	Found online by a lyrics provider; `Lyrics.credit` says whose.
+	"""
+	ONLINE
 }
 
 """
@@ -4642,7 +4656,8 @@ type MusicTrack {
 	"""
 	replayGain: ReplayGainTags!
 	"""
-	Lyrics are embedded in the file or kept beside it.
+	It has lyrics: embedded in the file, kept beside it, or found online
+	([`OnlineLyrics`]). Writes record only the files' own.
 	"""
 	hasLyrics: Boolean!
 	"""
@@ -10442,8 +10457,10 @@ type Query {
 	musicTransition(from: ID!, to: ID!, maxOverlapMs: Int! = 10000): TransitionPlan
 	"""
 	A track's lyrics: a `.lrc` or `.txt` beside its file first, else
-	what the file embeds. Null when it has none, or the caller can't see
-	it.
+	what the file embeds, else what an online lyrics provider has, asked
+	the first time (waiting a few seconds at most) and again after a
+	miss only once some days have passed. Null when it has none, or the
+	caller can't see it.
 	"""
 	trackLyrics(id: ID!): Lyrics
 	"""

@@ -1409,3 +1409,63 @@ async fn a_hidden_track_is_never_picked_but_plays_when_chosen() {
     .await;
     assert_eq!(code, "track not found");
 }
+
+#[tokio::test]
+async fn lyrics_found_online_show_with_their_credit() {
+    let f = fixture().await;
+    let ask = |track: WorkId| {
+        let f = &f;
+        async move {
+            run(
+                f,
+                "query($id: ID!) { trackLyrics(id: $id) {
+                    synced source lines { startMs text } credit { name url }
+                } }",
+                json!({ "id": track.to_string() }),
+            )
+            .await["trackLyrics"]
+                .clone()
+        }
+    };
+    assert_eq!(
+        ask(f.hit).await,
+        Value::Null,
+        "no files' lyrics, nobody to ask"
+    );
+
+    let now = OffsetDateTime::now_utc();
+    f.store
+        .record_online_lyrics(&noflex_storage::music::OnlineLyrics {
+            work_id: f.hit,
+            provider: Some("lyrics-provider".into()),
+            text: Some("[00:01.00] First\n[00:02.50] Second".into()),
+            synced: true,
+            instrumental: false,
+            source: Some(noflex_core::providers::TextSource {
+                name: "Lyrics Provider".into(),
+                url: Some("https://lyrics.example".into()),
+                license: None,
+                license_url: None,
+            }),
+            fetched_at: now,
+            retry_at: None,
+        })
+        .await
+        .expect("kept");
+    assert_eq!(
+        ask(f.hit).await,
+        json!({
+            "synced": true,
+            "source": "ONLINE",
+            "lines": [{ "startMs": 1000, "text": "First" }, { "startMs": 2500, "text": "Second" }],
+            "credit": { "name": "Lyrics Provider", "url": "https://lyrics.example" },
+        })
+    );
+    let track = run(
+        &f,
+        "query($id: ID!) { work(id: $id) { musicTrack { hasLyrics } } }",
+        json!({ "id": f.hit.to_string() }),
+    )
+    .await;
+    assert_eq!(track["work"]["musicTrack"]["hasLyrics"], json!(true));
+}

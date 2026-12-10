@@ -9,6 +9,7 @@ use crate::{
 };
 
 pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
+    online_lyrics_are_kept_and_count_as_lyrics(store).await;
     subtype_rows_round_trip(store).await;
     credited_only_artists_go_with_their_tracks(store).await;
     recrediting_prunes_the_artist_left_behind(store).await;
@@ -884,5 +885,74 @@ async fn analysis_counts_follow_what_s_current<S: Storage + ?Sized>(store: &S) {
             .unwrap()
             .is_empty()
     );
+    store.delete_library(c.library).await.unwrap();
+}
+
+async fn has_lyrics<S: Storage + ?Sized>(store: &S, track: WorkId) -> bool {
+    store.music_tracks(&[track]).await.unwrap()[&track].has_lyrics
+}
+
+async fn online_lyrics_are_kept_and_count_as_lyrics<S: Storage + ?Sized>(store: &S) {
+    use crate::music::OnlineLyrics;
+
+    let c = catalog(store, "music-online-lyrics").await;
+    let track = MusicTrack {
+        work_id: c.track,
+        artist_credit: "Artist".into(),
+        ..Default::default()
+    };
+    set_track(store, track, Vec::new()).await;
+    assert_eq!(store.online_lyrics(c.track).await.unwrap(), None);
+    assert!(!has_lyrics(store, c.track).await);
+
+    let now = time::OffsetDateTime::now_utc();
+    let miss = OnlineLyrics {
+        work_id: c.track,
+        provider: None,
+        text: None,
+        synced: false,
+        instrumental: false,
+        source: None,
+        fetched_at: now,
+        retry_at: Some(now + time::Duration::days(7)),
+    };
+    store.record_online_lyrics(&miss).await.unwrap();
+    assert_eq!(store.online_lyrics(c.track).await.unwrap(), Some(miss));
+    assert!(!has_lyrics(store, c.track).await, "a miss is no lyrics");
+
+    let found = OnlineLyrics {
+        work_id: c.track,
+        provider: Some("lyrics-provider".into()),
+        text: Some("[00:01.00] A line".into()),
+        synced: true,
+        instrumental: false,
+        source: Some(noflex_core::providers::TextSource {
+            name: "Lyrics Provider".into(),
+            url: Some("https://lyrics.example".into()),
+            license: None,
+            license_url: None,
+        }),
+        fetched_at: now,
+        retry_at: None,
+    };
+    store.record_online_lyrics(&found).await.unwrap();
+    assert_eq!(
+        store.online_lyrics(c.track).await.unwrap(),
+        Some(found.clone())
+    );
+    assert!(
+        has_lyrics(store, c.track).await,
+        "found online, it has lyrics"
+    );
+
+    assert!(matches!(
+        store
+            .record_online_lyrics(&OnlineLyrics {
+                work_id: WorkId::new(),
+                ..found
+            })
+            .await,
+        Err(crate::StorageError::NotFound)
+    ));
     store.delete_library(c.library).await.unwrap();
 }

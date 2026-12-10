@@ -27,6 +27,7 @@ pub mod image_tone;
 pub mod integration_hooks;
 mod library_writes;
 pub mod local_model;
+pub mod lyrics_providers;
 mod manifest;
 pub mod media;
 pub mod metadata_service;

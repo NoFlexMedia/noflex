@@ -39,6 +39,7 @@ world plugin {
     export image;
     export subtitle;
     export segments;
+    export lyrics;
     export discovery;
     export acquisition;
     export event-consumer;
@@ -235,6 +236,21 @@ world segments-plugin {
     import host-load;
     import host-storage;
     export segments;
+    export background;
+}
+
+/// Convenience world for online lyrics providers (LRCLIB, ...). The host
+/// keeps what they answer, and when to ask again.
+world lyrics-plugin {
+    import host-log;
+    import host-secrets;
+    import host-config;
+    import host-library;
+    import host-metrics;
+    import host-tasks;
+    import host-net;
+    import host-load;
+    export lyrics;
     export background;
 }
 

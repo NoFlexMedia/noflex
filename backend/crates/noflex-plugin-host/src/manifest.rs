@@ -508,6 +508,8 @@ pub enum HookKind {
     Subtitle,
     /// Remote recap, intro and credits markers.
     Segments,
+    /// A track's lyrics from an online catalogue.
+    Lyrics,
     /// Titles outside the library.
     Discovery,
     /// Services that fetch what viewers request.
@@ -535,6 +537,7 @@ impl HookKind {
         HookKind::Image,
         HookKind::Subtitle,
         HookKind::Segments,
+        HookKind::Lyrics,
         HookKind::Discovery,
         HookKind::Acquisition,
         HookKind::EventConsumer,
@@ -557,6 +560,7 @@ impl HookKind {
             HookKind::Image => "image",
             HookKind::Subtitle => "subtitle",
             HookKind::Segments => "segments",
+            HookKind::Lyrics => "lyrics",
             HookKind::Discovery => "discovery",
             HookKind::Acquisition => "acquisition",
             HookKind::EventConsumer => "event-consumer",
@@ -580,6 +584,7 @@ impl HookKind {
             "image" => Some(HookKind::Image),
             "subtitle" => Some(HookKind::Subtitle),
             "segments" => Some(HookKind::Segments),
+            "lyrics" => Some(HookKind::Lyrics),
             "discovery" => Some(HookKind::Discovery),
             "acquisition" => Some(HookKind::Acquisition),
             "event-consumer" => Some(HookKind::EventConsumer),

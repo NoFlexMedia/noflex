@@ -499,6 +499,21 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::music::tracks(&conn, tracks).await
     }
+    async fn online_lyrics(
+        &self,
+        track: WorkId,
+    ) -> StorageResult<Option<noflex_storage::music::OnlineLyrics>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::music::online_lyrics(&conn, track).await
+    }
+    async fn record_online_lyrics(
+        &self,
+        lyrics: &noflex_storage::music::OnlineLyrics,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::music::record_online_lyrics(conn, lyrics)
+        })
+    }
     async fn track_artists(
         &self,
         tracks: &[WorkId],

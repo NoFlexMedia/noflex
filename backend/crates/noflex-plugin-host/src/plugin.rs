@@ -528,6 +528,10 @@ enum HookCall {
         query: hooks_ext::seg::SegmentQuery,
         respond: oneshot::Sender<hooks_ext::HookOutcome<hooks_ext::seg::SegmentsAnswer>>,
     },
+    Lyrics {
+        query: hooks_ext::lyr::LyricsQuery,
+        respond: oneshot::Sender<hooks_ext::HookOutcome<hooks_ext::lyr::LyricsAnswer>>,
+    },
     Discovery {
         op: hooks_ext::DiscoveryOp,
         respond: oneshot::Sender<hooks_ext::HookOutcome<hooks_ext::DiscoveryAnswer>>,
@@ -571,6 +575,7 @@ impl HookCall {
             Self::Provider { respond, .. } => respond.is_closed(),
             Self::Analysis { respond, .. } => respond.is_closed(),
             Self::Segments { respond, .. } => respond.is_closed(),
+            Self::Lyrics { respond, .. } => respond.is_closed(),
             Self::Discovery { respond, .. } => respond.is_closed(),
             Self::Acquisition { respond, .. } => respond.is_closed(),
         }
@@ -662,6 +667,9 @@ impl HookCall {
             HookCall::Segments { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
+            HookCall::Lyrics { respond, .. } => {
+                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
+            }
             HookCall::Discovery { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
@@ -693,6 +701,7 @@ struct BoundHooks {
     providers: Option<ProviderPlugin>,
     analysis: Option<AnalysisPlugin>,
     segments: Option<hooks_ext::SegmentsPlugin>,
+    lyrics: Option<hooks_ext::LyricsPlugin>,
     discovery: Option<hooks_ext::DiscoveryPlugin>,
     acquisition: Option<hooks_ext::AcquisitionPlugin>,
 }
@@ -714,6 +723,7 @@ impl BoundHooks {
             || self.providers.is_some()
             || self.analysis.is_some()
             || self.segments.is_some()
+            || self.lyrics.is_some()
             || self.discovery.is_some()
             || self.acquisition.is_some()
     }
@@ -1557,6 +1567,18 @@ impl LoadedPlugin {
             .map_err(|_| HostError::Wasm(format!("{}: instance dropped call", self.id)))?
     }
 
+    /// Run the plugin's `lyrics.fetch` for one track.
+    pub async fn call_lyrics(
+        &self,
+        query: hooks_ext::lyr::LyricsQuery,
+    ) -> hooks_ext::HookOutcome<hooks_ext::lyr::LyricsAnswer> {
+        let (respond, rx) = oneshot::channel();
+        self.instance
+            .enqueue(&self.id, HookCall::Lyrics { query, respond })?;
+        rx.await
+            .map_err(|_| HostError::Wasm(format!("{}: instance dropped call", self.id)))?
+    }
+
     /// Run one `discovery` operation.
     pub async fn call_discovery(
         &self,
@@ -2372,6 +2394,7 @@ async fn serve_instance(
             subtitle: SubtitlePlugin::new(&mut store, &instance).ok(),
             http_routes: HttpRoutesPlugin::new(&mut store, &instance).ok(),
             segments: hooks_ext::SegmentsPlugin::new(&mut store, &instance).ok(),
+            lyrics: hooks_ext::LyricsPlugin::new(&mut store, &instance).ok(),
             discovery: hooks_ext::DiscoveryPlugin::new(&mut store, &instance).ok(),
             acquisition: hooks_ext::AcquisitionPlugin::new(&mut store, &instance).ok(),
         };
@@ -3404,6 +3427,12 @@ fn dispatch_call<'a>(
             }),
             None => missing_export(respond, "segments"),
         },
+        HookCall::Lyrics { query, respond } => match &hooks.lyrics {
+            Some(plugin) => env.track(inflight, HookKind::Lyrics, respond, move |deadline| {
+                hooks_ext::lyrics(accessor, calls, deadline, plugin, query)
+            }),
+            None => missing_export(respond, "lyrics"),
+        },
         HookCall::Discovery { op, respond } => match &hooks.discovery {
             Some(plugin) => env.track(inflight, HookKind::Discovery, respond, move |deadline| {
                 hooks_ext::discovery(accessor, calls, deadline, plugin, op)
@@ -3499,6 +3528,7 @@ async fn run_task_on(
         music_planner,
         subtitle,
         segments,
+        lyrics,
         discovery,
         acquisition,
     );

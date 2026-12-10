@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // `music_albums`, `music_tracks` and `music_track_artists`: the subtype rows
-// of a music library's works.
+// of a music library's works, and `track_online_lyrics`.
 
 use std::collections::HashMap;
 
-use noflex_core::{UserId, WorkId};
+use noflex_core::{UserId, WorkId, providers::TextSource};
 use noflex_storage::{
     domain::Work,
-    error::StorageResult,
-    music::{AlbumType, CreditRole, Listened, MusicAlbum, MusicTrack, ReplayGainTags, TrackArtist},
+    error::{StorageError, StorageResult},
+    music::{
+        AlbumType, CreditRole, Listened, MusicAlbum, MusicTrack, OnlineLyrics, ReplayGainTags,
+        TrackArtist,
+    },
 };
 use turso::{Connection, Value};
 
 use crate::{
-    convert::{blob_to_uuid, col_blob, col_int, col_int_opt, col_text, col_text_opt, uuid_to_blob},
+    convert::{
+        blob_to_uuid, col_blob, col_int, col_int_opt, col_text, col_text_opt, dt_to_text,
+        text_to_dt, uuid_to_blob,
+    },
     error::{backend_msg, map_turso},
 };
 
@@ -167,7 +173,109 @@ pub(crate) async fn tracks(
             },
         );
     }
+    // Lyrics found online count too; read apart, as a subquery per row would
+    // scan.
+    let (filter, params) = ids_in("work_id", ids);
+    let sql =
+        format!("SELECT work_id FROM track_online_lyrics WHERE {filter} AND text IS NOT NULL");
+    let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let id = work_id(&row.get_value(0).map_err(map_turso)?)?;
+        if let Some(track) = out.get_mut(&id) {
+            track.has_lyrics = true;
+        }
+    }
     Ok(out)
+}
+
+const ONLINE_LYRICS: &str = "SELECT provider, text, synced, instrumental, source_name, \
+    source_url, license, license_url, fetched_at, retry_at \
+    FROM track_online_lyrics WHERE work_id = ?1";
+
+pub(crate) async fn online_lyrics(
+    conn: &Connection,
+    track: WorkId,
+) -> StorageResult<Option<OnlineLyrics>> {
+    let mut rows = conn
+        .query(
+            ONLINE_LYRICS,
+            [Value::Blob(uuid_to_blob(track.into_uuid()))],
+        )
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(None);
+    };
+    let get = |i| row.get_value(i).map_err(map_turso);
+    let source = col_text_opt(&get(4)?)?.map(|name| -> StorageResult<TextSource> {
+        Ok(TextSource {
+            name,
+            url: col_text_opt(&get(5)?)?,
+            license: col_text_opt(&get(6)?)?,
+            license_url: col_text_opt(&get(7)?)?,
+        })
+    });
+    Ok(Some(OnlineLyrics {
+        work_id: track,
+        provider: col_text_opt(&get(0)?)?,
+        text: col_text_opt(&get(1)?)?,
+        synced: col_int(&get(2)?)? != 0,
+        instrumental: col_int(&get(3)?)? != 0,
+        source: source.transpose()?,
+        fetched_at: text_to_dt(col_text(&get(8)?)?)?,
+        retry_at: col_text_opt(&get(9)?)?
+            .map(|t| text_to_dt(&t))
+            .transpose()?,
+    }))
+}
+
+pub(crate) async fn record_online_lyrics(
+    conn: &Connection,
+    lyrics: &OnlineLyrics,
+) -> StorageResult<()> {
+    let id = uuid_to_blob(lyrics.work_id.into_uuid());
+    let mut rows = conn
+        .query(
+            "SELECT 1 FROM works WHERE id = ?1",
+            [Value::Blob(id.clone())],
+        )
+        .await
+        .map_err(map_turso)?;
+    if rows.next().await.map_err(map_turso)?.is_none() {
+        return Err(StorageError::NotFound);
+    }
+    drop(rows);
+    let text = |v: Option<&str>| v.map_or(Value::Null, |v| Value::Text(v.to_string()));
+    let source = lyrics.source.as_ref();
+    conn.execute(
+        "INSERT INTO track_online_lyrics (work_id, provider, text, synced, instrumental, \
+         source_name, source_url, license, license_url, fetched_at, retry_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+         ON CONFLICT(work_id) DO UPDATE SET provider = excluded.provider, \
+         text = excluded.text, synced = excluded.synced, instrumental = excluded.instrumental, \
+         source_name = excluded.source_name, source_url = excluded.source_url, \
+         license = excluded.license, license_url = excluded.license_url, \
+         fetched_at = excluded.fetched_at, retry_at = excluded.retry_at",
+        vec![
+            Value::Blob(id),
+            text(lyrics.provider.as_deref()),
+            text(lyrics.text.as_deref()),
+            Value::Integer(lyrics.synced.into()),
+            Value::Integer(lyrics.instrumental.into()),
+            text(source.map(|s| s.name.as_str())),
+            text(source.and_then(|s| s.url.as_deref())),
+            text(source.and_then(|s| s.license.as_deref())),
+            text(source.and_then(|s| s.license_url.as_deref())),
+            Value::Text(dt_to_text(lyrics.fetched_at)?),
+            match lyrics.retry_at {
+                Some(at) => Value::Text(dt_to_text(at)?),
+                None => Value::Null,
+            },
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
 }
 
 pub(crate) async fn track_artists(

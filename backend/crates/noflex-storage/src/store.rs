@@ -195,6 +195,15 @@ pub trait Storage: Send + Sync + 'static {
     /// What each of `tracks`' tags say beyond its work, for those that have
     /// a record; anything but a track has none.
     async fn music_tracks(&self, tracks: &[WorkId]) -> StorageResult<HashMap<WorkId, MusicTrack>>;
+    /// What online lyrics providers last answered for `track`, if they
+    /// were asked.
+    async fn online_lyrics(
+        &self,
+        track: WorkId,
+    ) -> StorageResult<Option<crate::music::OnlineLyrics>>;
+    /// Keep `lyrics` for its track in place of what was kept. A missing
+    /// track is [`StorageError::NotFound`].
+    async fn record_online_lyrics(&self, lyrics: &crate::music::OnlineLyrics) -> StorageResult<()>;
     /// Albums holding a track that credits `artist` but filed under another
     /// album artist, that `user` can see, newest first.
     async fn artist_appearances(

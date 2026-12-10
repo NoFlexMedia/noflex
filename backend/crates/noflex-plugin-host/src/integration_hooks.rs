@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// The `segments`, `discovery` and `acquisition` exports: their bindings, the
+// The `segments`, `lyrics`, `discovery` and `acquisition` exports: their bindings, the
 // calls the instance task runs for them, and the answers it sends back. Each
 // interface is one `HookCall` carrying an operation, so a new operation is a
 // variant here rather than a new arm through the instance task.
@@ -9,7 +9,7 @@ use wasmtime::component::Accessor;
 
 use crate::{HostError, PluginCtx, dispatch::CallTable, plugin::invoke};
 
-/// Bindings for the three interfaces. Each world also exports `background`,
+/// Bindings for the four interfaces. Each world also exports `background`,
 /// so a plugin exporting only one of them still runs its tasks.
 pub(crate) mod bindings {
     pub mod segments {
@@ -23,6 +23,23 @@ pub(crate) mod bindings {
             ",
             path: "../noflex-plugin-wit/wit",
             world: "noflex:segments-host/segments",
+            with: {
+                "noflex:plugin/types": crate::bindings::metadata_only::noflex::plugin::types,
+            },
+        });
+    }
+
+    pub mod lyrics {
+        wasmtime::component::bindgen!({
+            inline: "
+                package noflex:lyrics-host;
+                world lyrics {
+                    export noflex:plugin/lyrics@0.1.0;
+                    export noflex:plugin/background@0.1.0;
+                }
+            ",
+            path: "../noflex-plugin-wit/wit",
+            world: "noflex:lyrics-host/lyrics",
             with: {
                 "noflex:plugin/types": crate::bindings::metadata_only::noflex::plugin::types,
             },
@@ -66,11 +83,12 @@ pub(crate) mod bindings {
 
 pub(crate) use bindings::{
     acquisition::Acquisition as AcquisitionPlugin, discovery::Discovery as DiscoveryPlugin,
-    segments::Segments as SegmentsPlugin,
+    lyrics::Lyrics as LyricsPlugin, segments::Segments as SegmentsPlugin,
 };
 pub use bindings::{
     acquisition::exports::noflex::plugin::acquisition as acq,
     discovery::exports::noflex::plugin::discovery as disc,
+    lyrics::exports::noflex::plugin::lyrics as lyr,
     segments::exports::noflex::plugin::segments as seg,
 };
 
@@ -174,6 +192,28 @@ pub(crate) async fn segments(
         (query,),
         None,
         "segments.fetch",
+    )
+    .await
+    .map(|(r,)| r)
+}
+
+/// Run `lyrics.fetch`.
+pub(crate) async fn lyrics(
+    accessor: &Accessor<PluginCtx>,
+    calls: &CallTable,
+    deadline: std::time::Instant,
+    plugin: &LyricsPlugin,
+    query: lyr::LyricsQuery,
+) -> HookOutcome<lyr::LyricsAnswer> {
+    let func = plugin.noflex_plugin_lyrics().func_fetch();
+    invoke(
+        accessor,
+        calls,
+        deadline,
+        func,
+        (query,),
+        None,
+        "lyrics.fetch",
     )
     .await
     .map(|(r,)| r)

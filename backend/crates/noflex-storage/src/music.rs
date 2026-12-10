@@ -77,7 +77,8 @@ pub struct MusicTrack {
     pub musical_key: Option<String>,
     /// From the file's tags; the server's own analysis outranks it.
     pub replay_gain: ReplayGainTags,
-    /// Lyrics are embedded in the file or kept beside it.
+    /// It has lyrics: embedded in the file, kept beside it, or found online
+    /// ([`OnlineLyrics`]). Writes record only the files' own.
     pub has_lyrics: bool,
 }
 
@@ -346,4 +347,23 @@ pub struct LibraryContents {
     pub library: noflex_core::LibraryId,
     pub tracks: u64,
     pub changed_at: Option<time::OffsetDateTime>,
+}
+
+/// What online lyrics providers answered for a track whose files carry
+/// none, kept so they're asked once: the words and whom to credit, or
+/// that none had any, and when to ask again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OnlineLyrics {
+    pub work_id: WorkId,
+    /// The plugin that answered; `None` when no provider had words for it.
+    pub provider: Option<String>,
+    /// LRC when `synced`, plain lines otherwise.
+    pub text: Option<String>,
+    pub synced: bool,
+    /// A provider said the track has no words.
+    pub instrumental: bool,
+    pub source: Option<noflex_core::providers::TextSource>,
+    pub fetched_at: time::OffsetDateTime,
+    /// When to ask the providers again; `None` while the answer stands.
+    pub retry_at: Option<time::OffsetDateTime>,
 }

@@ -655,3 +655,34 @@ async fn the_music_planner_asks_nothing_until_it_is_set_up() {
     let error = outcome.expect_err("unconfigured").to_string();
     assert!(error.contains("not set up"), "{error}");
 }
+
+/// LRCLIB loads as a lyrics provider and passes over a track it couldn't
+/// look up without a request.
+#[tokio::test]
+async fn the_lyrics_provider_loads_and_passes_over_a_track_without_an_artist() {
+    let Some(wasm) = plugin_wasm_path("noflex-lyrics-lrclib", "lrclib") else {
+        eprintln!("skipping: build noflex-lyrics-lrclib first with `cargo xtask plugin-build`");
+        return;
+    };
+    let engine = build_engine(&EngineConfig::default()).expect("engine builds");
+    let registry = PluginRegistry::new(engine).expect("registry");
+    registry.load_from(&wasm).expect("lrclib loads");
+    let plugin = registry
+        .get_plugin(&PluginId("lrclib".into()))
+        .expect("lrclib registered");
+    assert!(plugin.exports(HookKind::Lyrics));
+    let outcome = plugin
+        .call_lyrics(noflex_plugin_host::integration_hooks::lyr::LyricsQuery {
+            title: "A Song".into(),
+            artist: String::new(),
+            album: None,
+            duration_ms: Some(200_000),
+            external_ids: Vec::new(),
+        })
+        .await
+        .expect("dispatch");
+    assert!(
+        matches!(outcome, Err(plugin_types::PluginError::NotFound)),
+        "{outcome:?}"
+    );
+}

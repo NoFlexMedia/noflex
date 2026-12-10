@@ -1,0 +1,40 @@
+package noflex:plugin@0.1.0;
+
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// Online lyrics providers: a track's words, found by what the host knows
+/// of it. The host asks, in the administrator's provider order, about a
+/// track whose files carry none (no `.lrc` beside it, no lyrics tag), keeps
+/// the first answer with the track and shows it credited to the provider;
+/// a track's own lyrics always win. The plugin never sees the file.
+interface lyrics {
+    use types.{external-id, plugin-error, text-source};
+
+    /// What the host knows about the track.
+    record lyrics-query {
+        title: string,
+        /// Its performers as its tags credit them ("Artist feat. Guest").
+        artist: string,
+        /// Its album's title, when it's on one.
+        album: option<string>,
+        /// Its length, which a provider tells recordings apart by.
+        duration-ms: option<s64>,
+        /// The track's own ids (`musicbrainz-recording`, ...).
+        external-ids: list<external-id>,
+    }
+
+    record lyrics-answer {
+        /// Timed lyrics as LRC: `[mm:ss.xx]` before each line.
+        synced: option<string>,
+        /// The words without timing; read when `synced` is none.
+        plain: option<string>,
+        /// The track has no words. Neither text is read.
+        instrumental: bool,
+        /// Who to credit wherever the words show, and their page.
+        source: text-source,
+    }
+
+    /// The provider's lyrics for one track. `not-found` when it has none;
+    /// `rate-limited` with the seconds until it will answer again.
+    fetch: async func(query: lyrics-query) -> result<lyrics-answer, plugin-error>;
+}

@@ -182,8 +182,29 @@ CREATE TABLE IF NOT EXISTS music_tracks (
     rg_track_peak   REAL,
     rg_album_gain   REAL,
     rg_album_peak   REAL,
-    -- Lyrics embedded in the file or in a sidecar `.lrc`/`.txt` beside it.
+    -- Lyrics embedded in the file or in a sidecar `.lrc`/`.txt` beside it
+    -- (`MusicTrack.has_lyrics` adds those found online).
     has_lyrics      INTEGER NOT NULL DEFAULT 0
+);
+
+-- What online lyrics providers answered for a track whose files carry none:
+-- the words (LRC when `synced`) and whom to credit for them, or that none
+-- had any, with when to ask again. A track's own lyrics always win.
+CREATE TABLE IF NOT EXISTS track_online_lyrics (
+    work_id      BLOB PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+    -- The plugin that answered; NULL when none had words for it.
+    provider     TEXT,
+    text         TEXT,
+    synced       INTEGER NOT NULL DEFAULT 0,
+    -- A provider said it has no words.
+    instrumental INTEGER NOT NULL DEFAULT 0,
+    source_name  TEXT,
+    source_url   TEXT,
+    license      TEXT,
+    license_url  TEXT,
+    fetched_at   TEXT NOT NULL,
+    -- When to ask the providers again; NULL while the answer stands.
+    retry_at     TEXT
 );
 
 -- Who performs a track, in credit order: each an `artist` work of the same

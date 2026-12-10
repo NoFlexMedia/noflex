@@ -7,11 +7,12 @@ use std::{path::Path, sync::Arc};
 
 use async_graphql::{Context, Enum, Object, SimpleObject};
 use noflex_core::{LibraryId, MediaFileId, WorkId, WorkKind};
-use noflex_plugin_host::{PluginRegistry, embed_music_texts};
+use noflex_plugin_host::{PluginRegistry, embed_music_texts, lyrics_providers::LyricsProviders};
 use noflex_storage::{
     Storage, Work,
     domain::LibraryKind,
     loudness::MusicLoudness,
+    music::OnlineLyrics,
     sweet_fade::{self, TransitionPlan},
 };
 use noflex_transcoder::probe::ProbeReport;
@@ -30,6 +31,8 @@ pub enum LyricsSource {
     Sidecar,
     /// A lyrics tag inside the file.
     Embedded,
+    /// Found online by a lyrics provider; `Lyrics.credit` says whose.
+    Online,
 }
 
 /// One line of lyrics.
@@ -48,6 +51,10 @@ pub struct Lyrics {
     pub synced: bool,
     pub lines: Vec<LyricLine>,
     pub source: LyricsSource,
+    /// Whom to credit wherever they show, for lyrics found online ("Lyrics
+    /// from LRCLIB"): shown under them, linking its page. Null for the
+    /// files' own.
+    pub credit: Option<noflex_core::providers::TextSource>,
 }
 
 /// The largest lyrics file read: a song's lyrics run to a few kilobytes,
@@ -130,6 +137,7 @@ fn lyrics_from(text: &str, source: LyricsSource) -> Option<Lyrics> {
         synced: lines.iter().all(|l| l.start_ms.is_some()),
         lines,
         source,
+        credit: None,
     })
 }
 
@@ -158,9 +166,10 @@ fn embedded(probe: &serde_json::Value) -> Option<String> {
         .map(|(_, value)| value.clone())
 }
 
-/// Track `id`'s lyrics: a `.lrc` or `.txt` beside its file first, else
-/// what the file embeds. `None` for anything but a track, and for a track
-/// with none. The caller checks who may see it.
+/// Track `id`'s own lyrics: a `.lrc` or `.txt` beside its file first, else
+/// what the file embeds, else what was found online for it before. `None`
+/// for anything but a track, and for a track with none. Asks no provider;
+/// the caller checks who may see it.
 pub(crate) async fn lyrics_of(
     storage: &dyn Storage,
     id: WorkId,
@@ -186,7 +195,68 @@ pub(crate) async fn lyrics_of(
             }
         }
     }
-    Ok(None)
+    Ok(storage.online_lyrics(id).await?.as_ref().and_then(online))
+}
+
+/// What was found online, as lyrics; `None` for a miss or an instrumental.
+fn online(found: &OnlineLyrics) -> Option<Lyrics> {
+    let mut lyrics = lyrics_from(found.text.as_deref()?, LyricsSource::Online)?;
+    lyrics.credit = found.source.clone();
+    Some(lyrics)
+}
+
+/// The longest `trackLyrics` waits for a provider before answering without
+/// it; the provider's answer is kept when it comes, for the next ask.
+const ONLINE_WAIT: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// Tracks being asked about online now, so concurrent readers ask once.
+static ASKING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<WorkId>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Track `id`'s lyrics from the online providers, asked now when they
+/// haven't been, or when it's time to ask again. Waits [`ONLINE_WAIT`] at
+/// most; a slower answer is kept for the next ask.
+async fn ask_online(
+    ctx: &Context<'_>,
+    storage: &Arc<dyn Storage>,
+    id: WorkId,
+) -> async_graphql::Result<Option<Lyrics>> {
+    let kept = storage.online_lyrics(id).await.map_err(internal)?;
+    let now = time::OffsetDateTime::now_utc();
+    if let Some(kept) = &kept
+        && kept.retry_at.is_none_or(|at| at > now)
+    {
+        return Ok(online(kept));
+    }
+    let Some(metadata) = ctx.data_opt::<Arc<noflex_plugin_host::MetadataService>>() else {
+        return Ok(kept.as_ref().and_then(online));
+    };
+    let providers = LyricsProviders::new(storage.clone(), metadata.clone());
+    if !providers.any() {
+        return Ok(kept.as_ref().and_then(online));
+    }
+    let first = ASKING
+        .lock()
+        .map(|mut asking| asking.insert(id))
+        .unwrap_or(false);
+    if !first {
+        return Ok(kept.as_ref().and_then(online));
+    }
+    let asked = tokio::spawn(async move {
+        let found = providers.fetch(id).await;
+        if let Ok(mut asking) = ASKING.lock() {
+            asking.remove(&id);
+        }
+        found
+    });
+    match tokio::time::timeout(ONLINE_WAIT, asked).await {
+        Ok(Ok(Ok(found))) => Ok(online(&found)),
+        Ok(Ok(Err(error))) => {
+            tracing::warn!(track = %id, %error, "online lyrics not kept");
+            Ok(kept.as_ref().and_then(online))
+        }
+        Ok(Err(_)) | Err(_) => Ok(kept.as_ref().and_then(online)),
+    }
 }
 
 /// A file's track, if the caller can see it, and its loudness where
@@ -297,8 +367,10 @@ impl MusicQuery {
     }
 
     /// A track's lyrics: a `.lrc` or `.txt` beside its file first, else
-    /// what the file embeds. Null when it has none, or the caller can't see
-    /// it.
+    /// what the file embeds, else what an online lyrics provider has, asked
+    /// the first time (waiting a few seconds at most) and again after a
+    /// miss only once some days have passed. Null when it has none, or the
+    /// caller can't see it.
     async fn track_lyrics(
         &self,
         ctx: &Context<'_>,
@@ -315,7 +387,18 @@ impl MusicQuery {
         {
             return Ok(None);
         }
-        lyrics_of(storage.as_ref(), id).await.map_err(internal)
+        if let Some(lyrics) = lyrics_of(storage.as_ref(), id).await.map_err(internal)? {
+            return Ok(Some(lyrics));
+        }
+        let is_track = storage
+            .get_work(id)
+            .await
+            .map_err(internal)?
+            .is_some_and(|w| w.kind == WorkKind::Track);
+        if !is_track {
+            return Ok(None);
+        }
+        ask_online(ctx, storage, id).await
     }
 
     /// Tracks that sound as `text` describes them ("dreamy synth pop with a

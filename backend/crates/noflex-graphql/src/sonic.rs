@@ -91,7 +91,7 @@ pub(crate) async fn adventure(
     let mut dice = Dice::new(1);
     for i in 1..steps - 1 {
         let point = slerp(&start, &end, i as f32 / (steps - 1) as f32);
-        let candidates = radio::near(storage, user, library, &namespace, &point).await?;
+        let candidates = radio::near(storage, user, &[library], &namespace, &point).await?;
         // Nearest first, then the most loved of those: the walk mustn't
         // wander off the line for a favourite.
         let mut close: Vec<_> = candidates;
@@ -211,19 +211,34 @@ async fn planned(
     }
 }
 
-/// Artist works in `library` named `name`, ignoring case: the exact match
-/// first.
+/// Artist works in `libraries` named `name`, ignoring case: the exact
+/// matches first.
 async fn artists_named(
     storage: &dyn Storage,
     user: RequestUser,
-    library: LibraryId,
+    libraries: &[LibraryId],
     name: &str,
 ) -> async_graphql::Result<Vec<noflex_storage::domain::Work>> {
     let name = name.trim().to_lowercase();
     if name.is_empty() {
         return Ok(Vec::new());
     }
-    let mut artists = storage
+    let mut artists = Vec::new();
+    for &library in libraries {
+        artists.extend(artists_in(storage, user, library, &name).await?);
+    }
+    artists.sort_by_key(|a| a.title.to_lowercase() != name);
+    Ok(artists)
+}
+
+/// Up to five artist works in `library` whose names contain `name`.
+async fn artists_in(
+    storage: &dyn Storage,
+    user: RequestUser,
+    library: LibraryId,
+    name: &str,
+) -> async_graphql::Result<Vec<noflex_storage::domain::Work>> {
+    Ok(storage
         .list_works(&noflex_storage::query::ListWorksQuery {
             access_user_id: Some(user.user_id),
             library: Some(library),
@@ -232,7 +247,7 @@ async fn artists_named(
                 mode: noflex_storage::query::MatchMode::All,
                 rules: vec![noflex_storage::query::WorkRule {
                     facet: noflex_storage::query::WorkFacet::Title,
-                    values: vec![name.clone()],
+                    values: vec![name.to_string()],
                     mode: noflex_storage::query::MatchMode::Any,
                 }],
                 groups: vec![],
@@ -243,9 +258,7 @@ async fn artists_named(
         })
         .await
         .map_err(internal)?
-        .items;
-    artists.sort_by_key(|a| a.title.to_lowercase() != name);
-    Ok(artists)
+        .items)
 }
 
 /// Tracks for a description, like "late-night 90s trip hop" or "upbeat
@@ -262,9 +275,9 @@ pub(crate) async fn sage(
         || async_graphql::Error::new("playlists from a description aren't available right now");
     let registry = registry.ok_or_else(unavailable)?;
     let libraries = music_libraries(storage, user, None).await?;
-    let Some(&library) = libraries.first() else {
+    if libraries.is_empty() {
         return Ok((Vec::new(), prompt.to_string()));
-    };
+    }
     let plan = planned(storage, registry, prompt).await?;
     let sound = plan
         .as_ref()
@@ -293,21 +306,24 @@ pub(crate) async fn sage(
             .unwrap_or_default(),
     };
     for name in steer.iter().take(5) {
-        if let Some(artist) = artists_named(storage, user, library, name).await?.first()
-            && let Some((_, ns, vector)) =
+        // The same artist can sit in several libraries, heard in only some.
+        for artist in artists_named(storage, user, &libraries, name).await? {
+            if let Some((_, ns, vector)) =
                 storage.sonic_vector(artist.id).await.map_err(internal)?
-            && ns == namespace
-        {
-            direction = unit(
-                direction
-                    .iter()
-                    .zip(unit(vector))
-                    .map(|(t, a)| t + a)
-                    .collect(),
-            );
+                && ns == namespace
+            {
+                direction = unit(
+                    direction
+                        .iter()
+                        .zip(unit(vector))
+                        .map(|(t, a)| t + a)
+                        .collect(),
+                );
+                break;
+            }
         }
     }
-    let mut candidates = radio::near(storage, user, library, &namespace, &direction).await?;
+    let mut candidates = radio::near(storage, user, &libraries, &namespace, &direction).await?;
 
     let (year_from, year_to) = match &plan {
         Some(plan) => (plan.year_from, plan.year_to),
@@ -328,7 +344,7 @@ pub(crate) async fn sage(
         let mut excluded = HashSet::new();
         for name in &plan.exclude_artists {
             excluded.extend(
-                artists_named(storage, user, library, name)
+                artists_named(storage, user, &libraries, name)
                     .await?
                     .into_iter()
                     .map(|a| a.id),

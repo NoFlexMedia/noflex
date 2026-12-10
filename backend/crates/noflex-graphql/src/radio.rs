@@ -356,22 +356,22 @@ pub(crate) async fn sounds_like(
     else {
         return Ok(None);
     };
-    near(storage, user, library, &namespace, &direction)
+    near(storage, user, &[library], &namespace, &direction)
         .await
         .map(Some)
 }
 
-/// Tracks of `library` nearest `direction`, weighed by how near and how
+/// Tracks of `libraries` nearest `direction`, weighed by how near and how
 /// loved.
 pub(crate) async fn near(
     storage: &dyn Storage,
     user: RequestUser,
-    library: noflex_core::LibraryId,
+    libraries: &[noflex_core::LibraryId],
     namespace: &str,
     direction: &[f32],
 ) -> async_graphql::Result<Vec<Candidate>> {
     let scored = storage
-        .sonic_search(&[library], namespace, direction, user.user_id, NEAREST)
+        .sonic_search(libraries, namespace, direction, user.user_id, NEAREST)
         .await
         .map_err(internal)?;
     let closeness: HashMap<WorkId, f64> = scored

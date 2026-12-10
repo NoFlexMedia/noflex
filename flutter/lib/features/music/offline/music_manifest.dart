@@ -7,6 +7,8 @@
 // sweet fades between neighbours), and what was heard while the server was
 // away, in order, to tell it later. Pure, so the tests hold it.
 
+import 'dart:math' as math;
+
 import '../../../models/work.dart';
 import '../music_models.dart';
 import '../waveform.dart';
@@ -650,6 +652,78 @@ class OfflineLibrary {
       ],
     );
   }
+}
+
+/// The longest station made from downloads: a few hours.
+const offlineRadioLength = 60;
+
+/// A station made from what's downloaded, for when the server is away and
+/// can't make one: [seedId]'s kin first (a track, album or artist on the
+/// device: the tracks sharing an artist with it, then the rest of its
+/// decade), then everything else, each part shuffled. Without a seed it
+/// plays [decade] (its first year) first, or simply shuffles it all. The
+/// downloads carry no genres or moods, so a station of one plays them all.
+/// The title says it's from downloads, so it never passes for the
+/// server's.
+({String title, List<MusicTrack> tracks}) offlineRadio(
+  OfflineLibrary lib, {
+  String? seedId,
+  int? decade,
+  math.Random? random,
+}) {
+  final shuffle = random ?? math.Random();
+  final seedTrack = lib.tracks.where((t) => t.id == seedId).firstOrNull;
+  final seedAlbum = lib.albums.where((a) => a.id == seedId).firstOrNull;
+  final seedArtist = seedId == null
+      ? null
+      : lib.artists.where((a) => a.id == seedId).firstOrNull;
+  final seeds = <StoredTrack>[
+    ?seedTrack,
+    ...?seedAlbum?.tracks,
+    for (final album in [...?seedArtist?.albums]) ...album.tracks,
+  ];
+  Set<String> artistsOf(StoredTrack track) => {
+    for (final artist in track.track.artists) artist.id,
+    ?track.albumArtistId,
+  };
+  int? decadeOf(StoredTrack track) {
+    final year = track.albumYear ?? track.track.work.year;
+    return year == null ? null : year ~/ 10 * 10;
+  }
+
+  final artists = {...seeds.expand(artistsOf), ?seedArtist?.id};
+  final decades = {
+    ...seeds.map(decadeOf).nonNulls,
+    if (decade != null) decade ~/ 10 * 10,
+  };
+  final kin = <StoredTrack>[];
+  final era = <StoredTrack>[];
+  final rest = <StoredTrack>[];
+  for (final track in lib.tracks) {
+    if (track == seedTrack) continue;
+    if (artistsOf(track).any(artists.contains)) {
+      kin.add(track);
+    } else if (decades.contains(decadeOf(track))) {
+      era.add(track);
+    } else {
+      rest.add(track);
+    }
+  }
+  final order = [
+    ?seedTrack,
+    ...(kin..shuffle(shuffle)),
+    ...(era..shuffle(shuffle)),
+    ...(rest..shuffle(shuffle)),
+  ];
+  final name =
+      seedTrack?.track.title ??
+      seedAlbum?.title ??
+      seedArtist?.name ??
+      (seedId == null && decade != null ? '${decade ~/ 10 * 10}s' : null);
+  return (
+    title: name == null ? 'Downloads radio' : '$name radio · Downloads',
+    tracks: [for (final track in order.take(offlineRadioLength)) track.track],
+  );
 }
 
 int _byTitle(String a, String b) => _sortable(a).compareTo(_sortable(b));

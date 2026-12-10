@@ -6,6 +6,7 @@
 // and searching what's downloaded.
 
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/features/music/music_models.dart';
@@ -286,6 +287,45 @@ void main() {
       expect(found.tracks.length, 2);
       expect(lib.search('KEPLER').artists.single.name, 'Kepler Drive');
       expect(lib.search('song 1').tracks.single.id, '1');
+    });
+
+    group('a station from downloads', () {
+      final more = [
+        ...tracks,
+        _track('5', album: 'al3', number: 1, artist: 'Glass Harbor'),
+        _track('6', album: 'al3', number: 2, artist: 'Glass Harbor'),
+      ];
+      final lib = OfflineLibrary.of(
+        MusicManifest(
+          tracks: {for (final track in more) track.id: _stored(track)},
+        ),
+        {for (final track in more) track.id},
+      );
+
+      test('a track leads, its artist’s tracks follow, then the rest', () {
+        final radio = offlineRadio(lib, seedId: '3', random: Random(1));
+        final ids = [for (final track in radio.tracks) track.id];
+        expect(ids.first, '3');
+        expect(ids[1], '4');
+        expect(ids.toSet(), {'1', '2', '3', '4', '5', '6'});
+        expect(radio.title, 'Song 3 radio · Downloads');
+      });
+
+      test('an artist plays their own first', () {
+        final radio = offlineRadio(
+          lib,
+          seedId: 'artist-Glass Harbor',
+          random: Random(2),
+        );
+        expect({for (final t in radio.tracks.take(2)) t.id}, {'5', '6'});
+        expect(radio.title, 'Glass Harbor radio · Downloads');
+      });
+
+      test('with nothing to start from, it shuffles everything', () {
+        final radio = offlineRadio(lib, seedId: 'not-here', random: Random(3));
+        expect(radio.tracks.length, more.length);
+        expect(radio.title, 'Downloads radio');
+      });
     });
   });
 

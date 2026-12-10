@@ -1172,6 +1172,17 @@ class MusicOffline {
           ? null
           : (title: kept.title, tracks: of(lib.tracksOf(kept)));
     }
+    // A station the server would make is made from what's here instead.
+    if (source.radio case final radio?) {
+      if (lib.tracks.isEmpty) return null;
+      return offlineRadio(
+        lib,
+        seedId: radio.seed ?? radio.seeds?.firstOrNull,
+        decade: radio.kind == GRadioKind.DECADE
+            ? int.tryParse(radio.value ?? '')
+            : null,
+      );
+    }
     if (source.works case final ids?) {
       final byId = {for (final track in lib.tracks) track.id: track};
       final tracks = <MusicTrack>[];

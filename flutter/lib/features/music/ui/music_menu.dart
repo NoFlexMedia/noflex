@@ -77,12 +77,12 @@ Future<void> openMusicMenu(WorkSummary work, {MusicTrack? track}) async {
         'Add to queue',
         leading: icon(PhosphorIconsRegular.listPlus),
       ),
-      if (online)
-        NfOption(
-          _Act.radio,
-          'Start radio',
-          leading: icon(PhosphorIconsRegular.radio),
-        ),
+      NfOption(
+        _Act.radio,
+        // With the server away, a station is made from the downloads.
+        online ? 'Start radio' : 'Radio from downloads',
+        leading: icon(PhosphorIconsRegular.radio),
+      ),
       if (online)
         NfOption(
           _Act.mix,

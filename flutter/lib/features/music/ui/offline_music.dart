@@ -2,8 +2,9 @@
 //
 // Music on the device, browsed and searched without the server: the
 // downloaded albums, artists, playlists and tracks, laid out as Music's
-// tabs lay out the library. It's what Music shows while the server can't
-// be reached, and what its Downloaded filter shows when it can.
+// tabs lay out the library, and a station made from them. It's what Music
+// shows while the server can't be reached, and what its Downloaded filter
+// shows when it can.
 
 import 'dart:async';
 import 'dart:io';
@@ -183,6 +184,28 @@ class _OfflineMusicViewState extends State<OfflineMusicView> {
                         ),
                       ),
                   ],
+                ),
+              ),
+            ),
+          if (!searching && all.tracks.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(gutter, 2, gutter, 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: NfButton(
+                    label: 'Downloads radio',
+                    icon: const Icon(PhosphorIconsRegular.radio, size: 16),
+                    onPressed: () {
+                      final radio = offlineRadio(all);
+                      unawaited(
+                        getIt<MusicService>().playLocal(
+                          radio.tracks,
+                          title: radio.title,
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:ferry/ferry.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -11,6 +12,8 @@ import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/admin_background_tasks_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_indexing.req.gql.dart';
+import '../../graphql/queries/__generated__/admin_music_analysis.data.gql.dart';
+import '../../graphql/queries/__generated__/admin_music_analysis.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_scanner_status_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_search_index_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/cancel_library_scan.req.gql.dart';
@@ -244,6 +247,7 @@ class _IndexingSectionState extends State<IndexingSection> {
       return AdminStack(
         children: [
           if (tasks != null && tasks.tasks.isNotEmpty) _tasksPanel(tasks),
+          _MusicAnalysis(tasks: tasks?.tasks ?? const []),
           if (entries.isEmpty)
             const NfState(
               icon: PhosphorIconsRegular.books,
@@ -732,5 +736,147 @@ class _RunCard extends StatelessWidget {
         ],
       ],
     ),
+  );
+}
+
+/// How far music's sweeps have got, as "N of M": sound per track, loudness
+/// and waveforms per file. The counts aren't pushed, so they're read again
+/// as [tasks] (the background tasks, which are) move, at most every few
+/// seconds; nothing shows without music.
+class _MusicAnalysis extends StatefulWidget {
+  const _MusicAnalysis({required this.tasks});
+  final List<GBackgroundTaskFields> tasks;
+
+  @override
+  State<_MusicAnalysis> createState() => _MusicAnalysisState();
+}
+
+class _MusicAnalysisState extends State<_MusicAnalysis> {
+  static const _gap = Duration(seconds: 3);
+  static final _count = NumberFormat.decimalPattern();
+  final _counts = signal<GAdminMusicAnalysisData_musicAnalysisProgress?>(null);
+  String? _beat;
+  DateTime _last = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _follow();
+  }
+
+  @override
+  void didUpdateWidget(_MusicAnalysis old) {
+    super.didUpdateWidget(old);
+    _follow();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  /// Reads again when a music task's run has moved since the last read.
+  void _follow() {
+    final beat = [
+      for (final task in widget.tasks)
+        if (task.kind.name.startsWith('MUSIC_'))
+          '${task.kind.name}:${task.run?.done}:${task.lastRun?.finishedAt}',
+    ].join('|');
+    if (beat == _beat) return;
+    _beat = beat;
+    _timer?.cancel();
+    final wait = _last.add(_gap).difference(DateTime.now());
+    _timer = Timer(wait.isNegative ? Duration.zero : wait, _read);
+  }
+
+  Future<void> _read() async {
+    _last = DateTime.now();
+    try {
+      final data = await getIt<GraphqlService>().run(
+        GAdminMusicAnalysisReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
+      );
+      if (mounted) _counts.value = data.musicAnalysisProgress;
+    } on Exception {
+      // The next move reads again.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      final counts = _counts.value;
+      if (counts == null || counts.tracks == 0) return const SizedBox.shrink();
+      final rows = [
+        (
+          'Sound',
+          'Heard by the sound model, for radios, Sonic Adventure and moods',
+          counts.sonicAnalysed,
+          counts.tracks,
+          'tracks',
+        ),
+        (
+          'Loudness',
+          'Measured for leveling and sweet fades',
+          counts.loudnessMeasured,
+          counts.trackFiles,
+          'files',
+        ),
+        (
+          'Waveforms',
+          'Read for the seek bar’s waveform',
+          counts.waveformsRead,
+          counts.trackFiles,
+          'files',
+        ),
+      ];
+      final complete = rows.every((row) => row.$3 >= row.$4);
+      return AccountPanel(
+        icon: PhosphorIconsRegular.musicNotes,
+        title: 'Music analysis',
+        detail:
+            'What the server has worked out about every track across the '
+            'music libraries.',
+        child: AdminStack(
+          children: [
+            Wrap(
+              children: [
+                complete
+                    ? const NfChip('All caught up', tone: ChipTone.success)
+                    : const NfChip('In progress', tone: ChipTone.progress),
+              ],
+            ),
+            for (final (label, about, done, of, noun) in rows)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(label, style: nfText(14, weight: 600)),
+                      ),
+                      Text(
+                        '${_count.format(done)} of ${_count.format(of)} $noun',
+                        style: nfText(13, color: NfColors.text2),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Meter(
+                    pct: ratio(done, of),
+                    warn: 101,
+                    bad: 101,
+                    thin: true,
+                    label: '$label: $done of $of $noun',
+                  ),
+                  const SizedBox(height: 4),
+                  Text(about, style: NfType.caption),
+                ],
+              ),
+          ],
+        ),
+      );
+    },
   );
 }

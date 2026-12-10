@@ -104,6 +104,23 @@ export function radioChoicesFromFacets(facets: readonly FacetValues[]): RadioCho
   return { genre: of("GENRE"), mood: of("MOOD"), style: of("STYLE"), decades, earliest: decades.length ? decades[decades.length - 1]! : null };
 }
 
+/** What a mix can be kept to: one mood, style, genre or decade. */
+export interface MixNarrowing { facet: "mood" | "style" | "genre" | "decade"; value: string; label: string }
+
+/** The mix builder's "Keep it to" groups, from what the radio launchers offer, each most common first. */
+export function mixNarrowings(choices: RadioChoices, max = 24): { facet: MixNarrowing["facet"]; title: string; items: MixNarrowing[] }[] {
+  const of = (facet: "mood" | "genre" | "style", list: Choice[]) => list.slice(0, max).map((choice) => ({ facet, value: choice.value, label: choice.label }));
+  return [
+    { facet: "mood" as const, title: "Mood", items: of("mood", choices.mood) },
+    { facet: "genre" as const, title: "Genre", items: of("genre", choices.genre) },
+    { facet: "style" as const, title: "Style", items: of("style", choices.style) },
+    { facet: "decade" as const, title: "Decade", items: choices.decades.map((decade) => ({ facet: "decade" as const, value: String(decade), label: `${decade}s` })) },
+  ].filter((group) => group.items.length);
+}
+
+/** A `MIX`'s `RadioInput.value`: `mood:chill`, `decade:1990`, or none. */
+export const mixValue = (narrow: MixNarrowing | null | undefined): string | null => (narrow ? `${narrow.facet}:${narrow.value}` : null);
+
 // ---- smart playlists ----------------------------------------------------------------------
 
 /** `TitleAsc` → `TITLE_ASC`: the server keeps a smart playlist's rules as its own names. */

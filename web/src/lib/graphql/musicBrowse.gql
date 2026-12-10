@@ -79,6 +79,11 @@ query MusicBrowseChoices @cache(policy: CacheOrNetwork) {
   workFacets(category: MUSIC, kinds: [ALBUM]) { facet values { value label workCount } }
 }
 
+# Tracks like one track, for Similar tracks.
+query MusicSimilarTracks($id: ID!) @cache(policy: CacheOrNetwork) {
+  work(id: $id) { id similar(first: 20) { ...MusicTrackRow } }
+}
+
 # ---- playlists -------------------------------------------------------------------------
 
 fragment MusicPlaylistCard on Playlist {

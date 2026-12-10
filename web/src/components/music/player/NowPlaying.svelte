@@ -12,20 +12,25 @@
   import DotsThree from "phosphor-svelte/lib/DotsThree";
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import GearSix from "phosphor-svelte/lib/GearSix";
+  import Keyboard from "phosphor-svelte/lib/Keyboard";
   import Devices from "phosphor-svelte/lib/Devices";
   import Microphone from "phosphor-svelte/lib/MicrophoneStage";
+  import Moon from "phosphor-svelte/lib/Moon";
   import Queue from "phosphor-svelte/lib/Queue";
   import Repeat from "phosphor-svelte/lib/Repeat";
   import RepeatOnce from "phosphor-svelte/lib/RepeatOnce";
   import Shuffle from "phosphor-svelte/lib/Shuffle";
   import SpeakerHigh from "phosphor-svelte/lib/SpeakerHigh";
   import SpeakerX from "phosphor-svelte/lib/SpeakerX";
+  import Waveform from "phosphor-svelte/lib/Waveform";
   import X from "phosphor-svelte/lib/X";
   import { timecode } from "$format";
+  import { countdownLabel } from "$listening";
+  import { MUSIC_SLEEP_MINUTES, sleepChoiceLabel } from "$music/sleep";
   import { ambientColor, sized } from "$lib/images.js";
   import { modal } from "$lib/modal.js";
   import { albumTitle, coverOf } from "$lib/music/covers.svelte.js";
-  import { cycleRepeat, music, next, pause, previous, seek, setShuffle, setVolume, stopMusic, toggle } from "$lib/music/player.svelte.js";
+  import { cycleRepeat, music, next, pause, previous, seek, setShuffle, setSleep, setVolume, stopMusic, toggle } from "$lib/music/player.svelte.js";
   import { player } from "$lib/playback.svelte.js";
   import { motionMs } from "$lib/ui.svelte.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
@@ -41,6 +46,7 @@
   import DevicesPanel from "./DevicesPanel.svelte";
   import LyricsPanel from "./LyricsPanel.svelte";
   import QueuePanel from "./QueuePanel.svelte";
+  import SimilarPanel from "./SimilarPanel.svelte";
 
   let track = $derived(music.current?.track);
 
@@ -79,6 +85,16 @@
   }
 
   function collapse() { music.expanded = false; }
+
+  // ---- the sleep timer: its countdown moves each second while it runs ------------------------
+  let now = $state(Date.now());
+  $effect(() => {
+    if (music.sleep?.kind !== "minutes") return;
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
+  let sleepLeft = $derived(!music.sleep ? "" : music.sleep.kind === "minutes" ? countdownLabel(music.sleep.endsAt - now) : "End of track");
 
   // A station never ends, so it's kept as hours of it, made now (as Flutter keeps one).
   let station = $derived(music.queue?.radio && music.queue.id && !music.remote ? stationInput(music.queue.source) : null);
@@ -160,7 +176,18 @@
           <Heart work={track} size={20} class="love" />
           {#if hasLyrics}<button class="tool" class:on={panel === "lyrics"} aria-pressed={panel === "lyrics"} onclick={() => togglePanel("lyrics")}><Microphone size={18} />Lyrics</button>{/if}
           <button class="tool" class:on={panel === "queue"} aria-pressed={panel === "queue"} onclick={() => togglePanel("queue")}><Queue size={18} />Queue</button>
+          <button class="tool" class:on={panel === "similar"} aria-pressed={panel === "similar"} onclick={() => togglePanel("similar")}><Waveform size={18} />Similar</button>
           <button class="tool" class:on={panel === "devices" || !!music.remote} aria-pressed={panel === "devices"} onclick={() => togglePanel("devices")}><Devices size={18} />Devices</button>
+          {#if !music.remote}
+            <Menu width={220} portal={root}>
+              {#snippet trigger(props)}<button {...props} class="tool" class:on={!!music.sleep} aria-label={music.sleep ? `Sleep timer: ${sleepLeft}` : "Sleep timer"}><Moon size={18} weight={music.sleep ? "fill" : "regular"} /><span class:tabular={music.sleep?.kind === "minutes"}>{music.sleep ? sleepLeft : "Sleep"}</span></button>{/snippet}
+              {#each MUSIC_SLEEP_MINUTES as minutes (minutes)}
+                <MenuItem onSelect={() => setSleep({ minutes })} detail={music.sleep?.kind === "minutes" && music.sleep.minutes === minutes ? "Running" : null}>Pause in {sleepChoiceLabel(minutes)}</MenuItem>
+              {/each}
+              <MenuItem onSelect={() => setSleep("track")} detail={music.sleep?.kind === "track" ? "Running" : null}>Pause at the end of this track</MenuItem>
+              {#if music.sleep}<MenuItem onSelect={() => setSleep(null)}>Turn off</MenuItem>{/if}
+            </Menu>
+          {/if}
           {#if station && canKeep()}
             <Menu width={220} portal={root}>
               {#snippet trigger(props)}<button {...props} class="tool"><DownloadSimple size={18} />Download</button>{/snippet}
@@ -179,9 +206,10 @@
       </div>
 
       {#if panel}
-        <aside class="pane" transition:fly={{ x: 40, duration: motionMs(320), easing: expoOut }} aria-label={panel === "queue" ? "Queue" : panel === "lyrics" ? "Lyrics" : "Devices"}>
-          {#if panel === "queue"}<QueuePanel onclose={() => (panel = null)} />
+        <aside class="pane" transition:fly={{ x: 40, duration: motionMs(320), easing: expoOut }} aria-label={panel === "queue" ? "Queue" : panel === "lyrics" ? "Lyrics" : panel === "similar" ? "Similar tracks" : "Devices"}>
+          {#if panel === "queue"}<QueuePanel onclose={() => (panel = null)} portal={root} />
           {:else if panel === "lyrics"}<LyricsPanel onclose={() => (panel = null)} />
+          {:else if panel === "similar"}<SimilarPanel onclose={() => (panel = null)} />
           {:else}<DevicesPanel onclose={() => (panel = null)} />{/if}
         </aside>
       {/if}

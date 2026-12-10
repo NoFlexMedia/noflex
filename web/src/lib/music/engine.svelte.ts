@@ -36,6 +36,7 @@ import { following, preceding, sections } from "$music/order";
 import { Output, type Chain } from "$music/output";
 import { LocalQueue, ServerQueue, snapshotOf, type QueueBackend, type QueueSnapshot } from "$lib/music/queue.js";
 import { MseRun } from "$music/run";
+import { SleepTimer, type MusicSleep, type MusicSleepChoice } from "$music/sleep";
 import { musicSettings } from "$lib/music/settings.svelte.js";
 import { probeSupport } from "$music/support";
 import type { GuestDj, MusicSource, QueueInfo, QueueItem, RadioInput, RepeatMode, StartOptions } from "$lib/music/player.svelte.js";
@@ -65,7 +66,9 @@ export const music = $state<{
   bufferedMs: number;
   /** The current track's waveform, for the seek bar; null until it's read, or where there's none. */
   waveform: Waveform | null;
-}>({ queue: null, items: [], current: null, playing: false, waiting: false, positionMs: 0, durationMs: 0, preparing: null, expanded: false, output: "", fading: false, volume: 1, blocked: false, remote: null, bufferedMs: 0, waveform: null });
+  /** The sleep timer, while one runs. */
+  sleep: MusicSleep | null;
+}>({ queue: null, items: [], current: null, playing: false, waiting: false, positionMs: 0, durationMs: 0, preparing: null, expanded: false, output: "", fading: false, volume: 1, blocked: false, remote: null, bufferedMs: 0, waveform: null, sleep: null });
 
 /** How often the place is reported while playing; a skip or a pause reports at once. */
 const REPORT_MS = 10_000;
@@ -239,7 +242,7 @@ export function applySettings(): void {
   music.volume = settings.volume;
   if (!output) return;
   output.setEqualizer(settings.equalizer);
-  output.setVolume(settings.volume);
+  output.setVolume(settings.volume * sleepGain);
   const current = music.current && lined.get(music.current.itemId);
   current?.then((done) => { if (decks) applyLevel(deck(), done); describe(); }, () => {});
   describe();
@@ -889,11 +892,33 @@ export function setVolume(volume: number): void {
   if (remoteControl("SET_VOLUME", { volume: value })) { music.volume = value; return; }
   music.volume = value;
   musicSettings.update({ volume: value });
-  output?.setVolume(value);
+  output?.setVolume(value * sleepGain);
+}
+
+// ---- the sleep timer ------------------------------------------------------------------------------
+
+/** How far the sleep timer has faded the volume, on top of the listener's own. */
+let sleepGain = 1;
+const sleepTimer = new SleepTimer({
+  playing: () => music.playing && !music.remote,
+  track: () => (music.current ? { itemId: music.current.itemId, leftMs: music.durationMs - music.positionMs } : null),
+  fade: (gain) => {
+    if (gain === sleepGain) return;
+    sleepGain = gain;
+    output?.setVolume(music.volume * gain);
+  },
+  expire: () => { pause(); toast("The sleep timer paused the music"); },
+  changed: (sleep) => { music.sleep = sleep; },
+});
+
+/** Pause after some minutes or at the end of this track, fading out first; null turns it off. */
+export function setSleep(choice: MusicSleepChoice | null): void {
+  sleepTimer.set(choice);
 }
 
 /** End the music: its place is saved, nothing stays loaded, and the queue stays on the server to resume. */
 export async function stopMusic(): Promise<void> {
+  sleepTimer.set(null);
   if (music.remote) { remoteControl("STOP"); music.remote = null; }
   if (music.current) reportTrack(music.current, "STOPPED", music.positionMs);
   wanted = false;

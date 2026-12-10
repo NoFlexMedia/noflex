@@ -77,6 +77,7 @@ export {
   moveItem,
   clearUpcoming,
   clearSource,
+  setSleep,
   stopMusic,
   applySettings,
   moveTo,

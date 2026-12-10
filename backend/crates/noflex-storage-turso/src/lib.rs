@@ -3833,13 +3833,25 @@ impl Storage for TursoStore {
         &self,
         user: UserId,
         limit: u32,
+        kinds: &[noflex_core::WorkKind],
     ) -> StorageResult<Vec<noflex_storage::domain::Work>> {
         let cap = limit.max(1) as i64;
         let user_blob = crate::convert::uuid_to_blob(user.into_uuid());
+        // Kinds are a closed enum's own names, so they're safe inline.
+        let kind_filter = if kinds.is_empty() {
+            "w.kind NOT IN ('track', 'album', 'artist')".to_string()
+        } else {
+            let list: Vec<String> = kinds
+                .iter()
+                .map(|k| format!("'{}'", crate::convert::work_kind_to_text(*k)))
+                .collect();
+            format!("w.kind IN ({})", list.join(", "))
+        };
         let (_schema, conn) = self.reader().await?;
         let mut rows = conn
             .query(
-                "SELECT w.id, w.kind, w.parent_id, w.library_id, w.title, w.sort_title, \
+                &format!(
+                    "SELECT w.id, w.kind, w.parent_id, w.library_id, w.title, w.sort_title, \
                         w.year, w.release_date, w.overview, w.external_ids_json, \
                         w.index_number, w.index_end, w.parent_index, w.metadata_status, \
                         w.added_at, w.updated_at, w.tagline, w.original_title, \
@@ -3847,8 +3859,10 @@ impl Storage for TursoStore {
                  FROM user_data ud \
                  JOIN works w ON w.id = ud.target_id \
                  WHERE ud.user_id = ?1 AND ud.target_kind = 'work' AND ud.last_played IS NOT NULL \
+                     AND {kind_filter} \
                  ORDER BY ud.last_played DESC \
-                 LIMIT ?2",
+                 LIMIT ?2"
+                ),
                 [Value::Blob(user_blob), Value::Integer(cap)],
             )
             .await

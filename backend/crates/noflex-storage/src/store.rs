@@ -2820,7 +2820,14 @@ pub trait Storage: Send + Sync + 'static {
 
     /// Top-N most-recently-played works for the given user, ordered
     /// by `last_played` desc. Empty list for users with no plays.
-    async fn recently_played_for_user(&self, user: UserId, limit: u32) -> StorageResult<Vec<Work>>;
+    /// `kinds` keeps only works of those kinds; empty keeps everything but
+    /// music (tracks, albums and artists), which Music shows itself.
+    async fn recently_played_for_user(
+        &self,
+        user: UserId,
+        limit: u32,
+        kinds: &[noflex_core::WorkKind],
+    ) -> StorageResult<Vec<Work>>;
 
     /// Page the user's played targets newest `last_played` first, in a
     /// total order (ties broken by target), so consecutive pages never

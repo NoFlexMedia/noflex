@@ -633,19 +633,22 @@ impl CoreQuery {
 
     /// "Recently Played": the caller's played works, newest
     /// `lastPlayed` first. Ranked; `first` defaults to 20, max 100, at
-    /// most 200 deep.
+    /// most 200 deep. `kinds` keeps only works of those kinds; without it,
+    /// music (tracks, albums, artists) is left out, as Music shows its own.
     #[graphql(complexity = "paging::cost(first, 20, 100, child_complexity)")]
     async fn recently_played(
         &self,
         ctx: &Context<'_>,
         first: Option<i32>,
         after: Option<String>,
+        kinds: Option<Vec<noflex_core::WorkKind>>,
     ) -> async_graphql::Result<Connection<String, Work>> {
         let window = shelf_window(first, after)?;
         let storage = storage(ctx)?;
         let user = access::request_user(ctx)?;
+        let kinds = kinds.unwrap_or_default();
         let works = storage
-            .recently_played_for_user(user.user_id, overfetch(window))
+            .recently_played_for_user(user.user_id, overfetch(window), &kinds)
             .await
             .map_err(gql_err)?;
         Ok(window.connection(visible_works(storage, user, works, window.fetch()).await?))

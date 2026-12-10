@@ -19,6 +19,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     every_listen_counts(store).await;
     a_category_lists_the_kinds_asked_for_at_any_depth(store).await;
     music_facets_count_the_kinds_asked_for(store).await;
+    played_music_stays_off_watch_again(store).await;
 }
 
 struct Catalog {
@@ -599,4 +600,27 @@ async fn music_facets_count_the_kinds_asked_for<S: Storage + ?Sized>(store: &S) 
     );
 
     store.delete_library(c.library).await.unwrap();
+}
+
+/// Home's Watch again leaves music to Music, which asks for its tracks.
+async fn played_music_stays_off_watch_again<S: Storage + ?Sized>(store: &S) {
+    let c = catalog(store, "music-watch-again").await;
+    let listener = super::make_user("watch-again-listener", false);
+    store.upsert_user(&listener).await.unwrap();
+    store
+        .record_listen(listener.id, noflex_core::PlayTarget::Work(c.track))
+        .await
+        .unwrap();
+    let home = store
+        .recently_played_for_user(listener.id, 10, &[])
+        .await
+        .unwrap();
+    assert!(home.is_empty(), "a song isn't something to watch again");
+    let music = store
+        .recently_played_for_user(listener.id, 10, &[WorkKind::Track])
+        .await
+        .unwrap();
+    assert_eq!(music.iter().map(|w| w.id).collect::<Vec<_>>(), [c.track]);
+    store.delete_library(c.library).await.unwrap();
+    store.delete_user(listener.id).await.unwrap();
 }

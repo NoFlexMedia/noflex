@@ -6,6 +6,6 @@ query MusicHome {
   added: works(filter: { kinds: [ALBUM] }, sort: DATE_ADDED_DESC, first: 24) {
     nodes { ...MusicAlbumFields }
   }
-  recentlyPlayed(first: 60) { nodes { ...MusicTrackFields } }
+  recentlyPlayed(first: 60, kinds: [TRACK]) { nodes { ...MusicTrackFields } }
   myPlayQueues(first: 12) { ...PlayQueueFields }
 }

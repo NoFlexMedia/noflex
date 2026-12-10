@@ -9511,9 +9511,10 @@ type Query {
 	"""
 	"Recently Played": the caller's played works, newest
 	`lastPlayed` first. Ranked; `first` defaults to 20, max 100, at
-	most 200 deep.
+	most 200 deep. `kinds` keeps only works of those kinds; without it,
+	music (tracks, albums, artists) is left out, as Music shows its own.
 	"""
-	recentlyPlayed(first: Int, after: String): WorkConnection!
+	recentlyPlayed(first: Int, after: String, kinds: [WorkKind!]): WorkConnection!
 	"""
 	The caller's full play history, newest `lastPlayed` first; rows
 	whose target the caller can no longer see are skipped. `first`

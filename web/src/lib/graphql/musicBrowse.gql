@@ -4,7 +4,7 @@
 query MusicHome {
   musicMixes { key title subtitle artwork { ...MusicAlbumCard } radio { kind seed value seeds } tracks }
   recentlyAddedAlbums: works(category: MUSIC, filter: { kinds: [ALBUM] }, sort: DATE_ADDED_DESC, first: 24) { nodes { ...MusicAlbumCard } }
-  recentlyPlayed(first: 60) { nodes { id kind parentId } }
+  recentlyPlayed(first: 60, kinds: [TRACK]) { nodes { id kind parentId } }
 }
 
 # Albums by id, for recently played tracks' albums.

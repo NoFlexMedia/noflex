@@ -10605,14 +10605,14 @@ async fn recently_played_filters_by_user<S: Storage + ?Sized>(store: &S) {
     let _ = now;
 
     let user_recent = store
-        .recently_played_for_user(user.id, 10)
+        .recently_played_for_user(user.id, 10, &[])
         .await
         .expect("user recent");
     let user_ids: Vec<WorkId> = user_recent.iter().map(|w| w.id).collect();
     assert_eq!(user_ids, vec![movie_id]);
 
     let other_recent = store
-        .recently_played_for_user(other.id, 10)
+        .recently_played_for_user(other.id, 10, &[])
         .await
         .expect("other recent");
     // Other user only has a position_ms=1000, never `played=true`;
@@ -10627,7 +10627,7 @@ async fn recently_played_filters_by_user<S: Storage + ?Sized>(store: &S) {
     // A user with no user_data rows at all gets the empty list.
     let nobody_id = UserId::new();
     let none = store
-        .recently_played_for_user(nobody_id, 10)
+        .recently_played_for_user(nobody_id, 10, &[])
         .await
         .expect("nobody recent");
     assert!(none.is_empty());

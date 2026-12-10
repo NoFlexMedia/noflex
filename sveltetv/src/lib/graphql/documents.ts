@@ -119,6 +119,7 @@ import MusicTransitionArtifact, { type MusicTransition } from '$houdini/artifact
 import TrackLyricsArtifact, { type TrackLyrics } from '$houdini/artifacts/TrackLyrics';
 import MusicSeedSearchArtifact, { type MusicSeedSearch } from '$houdini/artifacts/MusicSeedSearch';
 import DeletePlayQueueArtifact, { type DeletePlayQueue } from '$houdini/artifacts/DeletePlayQueue';
+import TrackWaveformArtifact, { type TrackWaveform } from '$houdini/artifacts/TrackWaveform';
 export const SERVER_INFO = document<ServerInfo>(ServerInfoArtifact);
 export const LIBRARIES = document<Libraries>(LibrariesArtifact);
 export const BOOTSTRAP = document<Bootstrap>(BootstrapArtifact);
@@ -236,3 +237,4 @@ export const MUSIC_TRANSITION = document<MusicTransition>(MusicTransitionArtifac
 export const TRACK_LYRICS = document<TrackLyrics>(TrackLyricsArtifact);
 export const MUSIC_SEED_SEARCH = document<MusicSeedSearch>(MusicSeedSearchArtifact);
 export const DELETE_PLAY_QUEUE = document<DeletePlayQueue>(DeletePlayQueueArtifact);
+export const TRACK_WAVEFORM = document<TrackWaveform>(TrackWaveformArtifact);

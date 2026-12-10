@@ -5,6 +5,7 @@ import { exoTrim } from "./exoTrim.js";
 import { currentLine } from "./lyrics.js";
 import { parseSettings, DEFAULTS } from "./settings.svelte.js";
 import { snapshotOf } from "./queue.js";
+import { scrubStep, waveformBars } from "./waveform.js";
 
 describe("lyrics", () => {
   const lines = [{ startMs: 1000, text: "a" }, { startMs: 4000, text: "b" }, { startMs: null, text: "" }, { startMs: 9000, text: "c" }];
@@ -64,5 +65,23 @@ describe("the shared music code", () => {
       const source = readFileSync(new URL(name, dir), "utf8").replace(/\/\/.*$/gm, "");
       expect(source, name).not.toMatch(/\bBigInt\b|\b\d[\d_]*n\b/);
     }
+  });
+});
+
+describe("the seek bar's waveform", () => {
+  const wave = { peaks: [255, 128, 0, 64], rms: [200, 255, 0, 32] };
+  it("mirrors each bin's peak and body, the body never past the peak and silence a hairline", () => {
+    const bars = waveformBars(wave, 400, 72);
+    expect(bars.map((bar) => Math.round(bar.peak))).toEqual([72, 36, 2, 18]);
+    expect(bars.map((bar) => Math.round(bar.body))).toEqual([56, 36, 2, 9]);
+  });
+  it("leaves a gap between bars where there's room, and packs them where there isn't", () => {
+    const roomy = waveformBars(wave, 400, 72);
+    expect(roomy[1]!.x).toBeGreaterThan(roomy[0]!.x + roomy[0]!.width);
+    const tight = waveformBars({ peaks: Array(200).fill(1), rms: Array(200).fill(1) }, 600, 72);
+    expect(tight[1]!.x).toBeCloseTo(tight[0]!.x + tight[0]!.width);
+  });
+  it("scrubs further the longer a key is held", () => {
+    expect([0, 5, 6, 15, 16, 40].map(scrubStep)).toEqual([5_000, 5_000, 10_000, 10_000, 20_000, 20_000]);
   });
 });

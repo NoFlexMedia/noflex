@@ -21,7 +21,7 @@ import { closePlayer } from "$lib/playback.svelte.js";
 import { stop as stopAudiobook } from "$lib/audiobook.svelte.js";
 import {
   CREATE_PLAY_QUEUE, MUSIC_ALBUMS_BY_ID, MUSIC_TRANSITION, PLAY_QUEUE, REPORT_PROGRESS, START_MUSIC_SESSION, STOP_PLAYBACK,
-  TRACK_EDITIONS, TRACK_FILES, TRACK_TAGS,
+  TRACK_EDITIONS, TRACK_FILES, TRACK_TAGS, TRACK_WAVEFORM,
 } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.svelte.js";
 import { CachePolicy } from "houdini/runtime";
@@ -59,7 +59,12 @@ class MusicState {
   covers = $state.raw<Record<string, string | null>>({});
   /** Their albums' titles, by album id. */
   albums = $state.raw<Record<string, string>>({});
+  /** The playing track's waveform, for the seek bar; null until it's read, or where there's none. */
+  waveform = $state.raw<Waveform | null>(null);
 }
+
+/** A track's amplitude along its length (`MusicWaveform`): 200 bins of peak and RMS, 0 to 255. */
+export interface Waveform { peaks: readonly number[]; rms: readonly number[]; durationMs: number }
 
 export const music = new MusicState();
 
@@ -98,6 +103,7 @@ function ensureDecks(): Promise<{ decks: Decks; formats: () => AudioFormatSuppor
 
 interface Lined {
   item: QueueItem;
+  editionId: string;
   mediaFileId: string;
   loudness: { trackGainDb: number; truePeakDb: number; albumGainDb?: number | null; albumTruePeakDb?: number | null } | null;
   tags: { trackGainDb?: number | null; trackPeak?: number | null; albumGainDb?: number | null; albumPeak?: number | null } | null;
@@ -137,6 +143,7 @@ function line(item: QueueItem): Promise<Lined> {
       if (!audio) throw new Error("The server didn’t offer this track as audio.");
       return {
         item,
+        editionId: edition.id,
         mediaFileId: file.id,
         loudness: file.loudness ?? null,
         tags: tags?.work?.musicTrack?.replayGain ?? null,
@@ -268,6 +275,7 @@ async function start(key: number, offsetMs = 0): Promise<void> {
     const [made, found] = await Promise.all([ensureDecks(), line(item)]);
     done = found;
     if (token !== generation) return;
+    showWaveform(key);
     delivered = done.delivery;
     await made.decks.start(deckTrack(done), offsetMs, wanted);
   } catch (cause) {
@@ -334,6 +342,7 @@ function advance(key: number): void {
   music.positionMs = 0;
   music.durationMs = item.track?.runtimeMs ?? 0;
   lined.get(key)?.then((each) => { delivered = each.delivery; describe(); }, () => {});
+  showWaveform(key);
   backend?.position(key, 0);
   lastReport = Date.now();
   planned = null;
@@ -375,6 +384,37 @@ async function planNext(): Promise<void> {
     ? plan
     : { mode: "PLAIN", outgoingEndMs: endMs, fadeOutStartMs: endMs, incomingStartMs: 0, fadeInMs: 0, overlapMs: 0 };
   await decks.handover(track, effective, music.positionMs);
+}
+
+// ---- the seek bar's waveform -------------------------------------------------------------
+
+/** How long the server takes to read a waveform it hadn't: well under this for a five-minute track. */
+const WAVEFORM_RETRY_MS = 1_500;
+/** The track whose waveform is shown or on its way. Queues number their items afresh, so it's the item and the track. */
+let waveformOf: { key: number; track: string | undefined } | null = null;
+
+/** Read the playing track's waveform: only what's playing has one drawn, so only it's asked for, never a list's. */
+function showWaveform(key: number): void {
+  const track = music.items.find((item) => item.itemId === key)?.track?.id;
+  if (waveformOf?.key === key && waveformOf.track === track) return;
+  const mine = { key, track };
+  waveformOf = mine;
+  music.waveform = null;
+  const read = async (edition: string, file: string): Promise<Waveform | null> => {
+    const { mediaFiles } = await request(TRACK_WAVEFORM, { edition });
+    const found = mediaFiles?.find((each) => each.id === file) ?? mediaFiles?.[0];
+    const wave = found?.waveform;
+    return wave && wave.peaks.length && wave.peaks.length === wave.rms.length ? wave : null;
+  };
+  lined.get(key)?.then(async (done) => {
+    // The first ask starts the read and answers null; one more once it's had time, then the plain bar stands.
+    let found = await read(done.editionId, done.mediaFileId);
+    if (!found && waveformOf === mine) {
+      await new Promise((resolve) => setTimeout(resolve, WAVEFORM_RETRY_MS));
+      if (waveformOf === mine) found = await read(done.editionId, done.mediaFileId);
+    }
+    if (waveformOf === mine) music.waveform = found;
+  }).catch(() => {});
 }
 
 /** The live deck played to its end with nothing lined up behind it. */
@@ -673,6 +713,8 @@ export function stopMusic(): void {
   music.output = "";
   music.format = "";
   music.fading = false;
+  music.waveform = null;
+  waveformOf = null;
 }
 
 // ---- Connect: this TV as a receiver ---------------------------------------------------

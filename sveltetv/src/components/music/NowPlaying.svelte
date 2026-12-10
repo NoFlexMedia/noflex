@@ -12,11 +12,11 @@
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
   import Icon from "$components/Icon.svelte";
   import ScriptText from "$components/ScriptText.svelte";
-  import Timeline from "$components/player/Timeline.svelte";
   import TransportButton, { TRANSPORT_HEIGHT } from "$components/player/TransportButton.svelte";
   import { color, duration, ease, GUTTER, radius, richMotion, SCREEN, type, weight } from "$theme";
   import LyricsPane from "./LyricsPane.svelte";
   import QueuePane from "./QueuePane.svelte";
+  import WaveformBar, { WAVE_HEIGHT } from "./WaveformBar.svelte";
 
   /**
    * Now playing, ten feet away (DESIGN.md Music): the art large over its
@@ -36,6 +36,7 @@
   let controls: import("svelte-tv-native").ElementNode | undefined;
   let root = $state.raw<import("svelte-tv-native").ElementNode>();
   let paneNode: import("svelte-tv-native").ElementNode | undefined;
+  let seekBar: import("svelte-tv-native").ElementNode | undefined;
 
   // Pane closed: the art and words side by side. Open: art and words to the left, the pane to the right.
   const wide = $derived(!pane);
@@ -47,10 +48,9 @@
   const INFO_WIDTH = $derived(wide ? SCREEN.width - INFO_X - GUTTER - 40 : 820);
   const PANE_X = ART_X + 820 + 96;
   const PANE_WIDTH = SCREEN.width - PANE_X - GUTTER;
-  const BAR_Y = $derived(wide ? 640 : INFO_Y + 260);
+  const BAR_Y = $derived(wide ? 600 : INFO_Y + 190);
   const ROW_Y = $derived(wide ? 760 : INFO_Y + 360);
 
-  const fraction = $derived(music.durationMs ? Math.min(1, music.positionMs / music.durationMs) : 0);
   const status = $derived(music.waiting ? "LOADING…" : music.playing ? "NOW PLAYING" : "PAUSED");
   const djLabel = $derived(GUEST_DJS.find((dj) => dj.value === music.queue?.dj)?.label);
 
@@ -144,19 +144,20 @@
         <ScriptText width={INFO_WIDTH} text={albumTitleOf(track) || music.queue?.title || ""} fontSize={type.caption} color={color.text3} />
       {/if}
     </view>
-    <View x={INFO_X} y={BAR_Y} width={INFO_WIDTH} height={100} alpha={drifting ? 0 : 1} transition={richMotion() ? fade : undefined} skipFocus>
-      <Timeline x={0} y={0} width={INFO_WIDTH} played={fraction} buffered={fraction} marks={[]} zones={[]} active={false} seekBubble={{ phase: "idle", label: "" }} />
-      <text y={36} fontSize={type.caption} fontWeight={weight.semibold}>{timecode(music.positionMs)}</text>
-      <text x={INFO_WIDTH - 300} y={36} width={300} contain="width" textAlign="right" fontSize={type.caption} color={color.text2}>
+    <View x={INFO_X} y={BAR_Y} width={INFO_WIDTH} height={WAVE_HEIGHT + 80} alpha={drifting ? 0 : 1} transition={richMotion() ? fade : undefined} forwardFocus={0}>
+      <WaveformBar width={INFO_WIDTH} ref={(node) => { seekBar = node; }} onDown={() => { if (!controls) return false; controls.setFocus(); return true; }} />
+      <text y={WAVE_HEIGHT + 10} fontSize={type.caption} fontWeight={weight.semibold} skipFocus>{timecode(music.positionMs)}</text>
+      <text x={INFO_WIDTH - 300} y={WAVE_HEIGHT + 10} width={300} contain="width" textAlign="right" fontSize={type.caption} color={color.text2} skipFocus>
         {music.durationMs ? `−${timecode(Math.max(0, music.durationMs - music.positionMs))}` : ""}
       </text>
       {#if music.output}
-        <text y={76} width={INFO_WIDTH} contain="width" maxLines={1} fontSize={22} color={music.fading ? color.accent : color.text3}>{music.output}</text>
+        <text y={WAVE_HEIGHT + 46} width={INFO_WIDTH} contain="width" maxLines={1} fontSize={22} color={music.fading ? color.accent : color.text3} skipFocus>{music.output}</text>
       {/if}
     </View>
   </View>
   <View x={INFO_X - 6} y={ROW_Y} width={INFO_WIDTH + 12} height={TRANSPORT_HEIGHT + 80} alpha={controlsHidden ? 0 : 1}
     transition={richMotion() ? fade : undefined} forwardFocus={0}
+    onUp={() => { if (!seekBar) return false; seekBar.setFocus(); return true; }}
     onRight={() => { if (!pane || !paneNode) return false; paneNode.setFocus(); return true; }}>
     <Row ref={(node) => { controls = node; }} x={6} width={INFO_WIDTH} height={TRANSPORT_HEIGHT} gap={wide ? 16 : 8} scroll="none" selected={2}>
       <TransportButton id="music-shuffle" icon="shuffle" label="Shuffle" on={!!music.queue?.shuffle} onPress={() => setShuffle(!music.queue?.shuffle)} />

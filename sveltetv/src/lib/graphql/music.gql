@@ -278,3 +278,9 @@ query MusicSeedSearch($text: String!) @cache(policy: NetworkOnly) {
 mutation DeletePlayQueue($id: ID!) {
   deletePlayQueue(id: $id) { id }
 }
+
+# The playing track's waveform, asked for only for what's playing: the first ask
+# has the server start reading it, and answers null until it has.
+query TrackWaveform($edition: ID!) @cache(policy: NetworkOnly) {
+  mediaFiles(editionId: $edition) { id waveform { peaks rms durationMs } }
+}

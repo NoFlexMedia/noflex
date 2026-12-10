@@ -43,7 +43,7 @@ const runs = new Map<string, TextRun>();
 const FONTS = '"Noto Sans", Roboto, "Droid Sans Fallback", "LG Smart UI", system-ui, sans-serif';
 
 // Drawn in the device pixels it covers, as artwork is asked for (`sized`).
-function pixelRatio(): number {
+export function pixelRatio(): number {
   if (typeof window === "undefined") return 1;
   const scale = Math.min((window.innerWidth || SCREEN.width) / SCREEN.width, (window.innerHeight || SCREEN.height) / SCREEN.height);
   return Math.min(2, scale * (globalThis.devicePixelRatio || 1));

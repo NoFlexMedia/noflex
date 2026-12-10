@@ -15,6 +15,7 @@ const OWNERS = new Set(["components/Chip.svelte", "components/Badge.svelte", "co
 const ALLOWED: Record<string, string> = {
   "components/Button.svelte": "a button: focusable, pressed, measured from its own label",
   "components/player/Timeline.svelte": "the seek bubble (DESIGN.md), a readout that grows out of the playhead",
+  "components/music/WaveformBar.svelte": "music's seek bubble, the scrub head's time over the waveform",
 };
 
 function* files(dir: string): Generator<string> {

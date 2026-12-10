@@ -83,6 +83,7 @@ describe("documents", () => {
       MyPlayQueues: CachePolicy.NetworkOnly,
       PlayQueue: CachePolicy.NetworkOnly,
       TrackFiles: CachePolicy.NetworkOnly,
+      TrackWaveform: CachePolicy.NetworkOnly,
       MusicTrackSearch: CachePolicy.NetworkOnly,
       MusicSeedSearch: CachePolicy.NetworkOnly,
       MusicHome: CachePolicy.CacheAndNetwork,

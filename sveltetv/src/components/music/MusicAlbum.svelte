@@ -109,6 +109,7 @@
   const about = $derived(detail?.overview?.trim() ?? "");
   const release = $derived([album?.originalYear && album.originalYear !== work.year ? `First released ${album.originalYear}` : null, detail?.musicAlbum?.label, detail?.musicAlbum?.catalogNumber].filter(Boolean).join("  ·  "));
   const similar = $derived((detail?.similar ?? []) as unknown as Work[]);
+  const editions = $derived((detail?.musicAlbum?.otherEditions ?? []) as unknown as Work[]);
   const focusIndex = $derived(Math.max(0, tracks.findIndex((track) => track.id === focusTrack)));
 </script>
 
@@ -186,6 +187,10 @@
                   <AboutText id="album-about" text={about} detail={release} source={detail?.overviewSource} title={work.title} width={LIST_WIDTH} />
                 </view>
               </view>
+            {/if}
+            {#if editions.length}
+              <WorkRail id="album-editions" title="Other versions" works={editions} square width={LIST_WIDTH}
+                onOpen={(target: Work) => navigate(`/works/${target.id}`)} onMenu={openWorkMenu} />
             {/if}
             {#if similar.length}
               <WorkRail id="album-similar" title="More like this" works={similar} square width={LIST_WIDTH}

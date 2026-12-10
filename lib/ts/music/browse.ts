@@ -49,6 +49,40 @@ export function releaseSections<T extends AlbumLike>(albums: readonly T[]): { ke
   })).filter((section) => section.albums.length);
 }
 
+export interface EditionLike { id: string; title: string; year?: number | null; musicAlbum?: { editionKeys?: readonly string[] | null } | null }
+
+/**
+ * Albums with each release's editions (an original, its deluxe, its
+ * remaster) gathered under one: albums sharing an `editionKeys` entry are
+ * editions of one release. The earliest stands for them, the shorter title
+ * on a tie, and `versions` holds them all, it first. Groups keep the order of
+ * the album standing for them.
+ */
+export function editionGroups<T extends EditionLike>(albums: readonly T[]): { album: T; versions: T[] }[] {
+  const parent = albums.map((_, index) => index);
+  const root = (index: number): number => (parent[index] === index ? index : (parent[index] = root(parent[index]!)));
+  const byKey = new Map<string, number>();
+  albums.forEach((album, index) => {
+    for (const key of album.musicAlbum?.editionKeys ?? []) {
+      const seen = byKey.get(key);
+      if (seen == null) byKey.set(key, index);
+      else parent[root(index)] = root(seen);
+    }
+  });
+  const groups = new Map<number, T[]>();
+  albums.forEach((album, index) => {
+    const group = groups.get(root(index));
+    if (group) group.push(album);
+    else groups.set(root(index), [album]);
+  });
+  const first = (a: T, b: T) => (a.year ?? Infinity) - (b.year ?? Infinity) || a.title.length - b.title.length;
+  const out = [...groups.values()].map((versions) => {
+    versions.sort(first);
+    return { album: versions[0]!, versions };
+  });
+  return out.sort((a, b) => albums.indexOf(a.album) - albums.indexOf(b.album));
+}
+
 /** Albums of recently played music, newest first: a track stands for its album. */
 export function recentAlbumIds(played: readonly { id: string; kind: string; parentId?: string | null }[], limit = 24): string[] {
   const ids: string[] = [];

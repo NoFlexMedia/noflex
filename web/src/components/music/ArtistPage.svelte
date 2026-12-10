@@ -7,7 +7,7 @@
   import { failure, fetchQuery, nextPage, refetch } from "$lib/graphql.js";
   import { ambientColor, pickImage } from "$lib/images.js";
   import { music, playMusic, startRadio } from "$lib/music/player.svelte.js";
-  import { releaseSections } from "$music/browse";
+  import { editionGroups, releaseSections } from "$music/browse";
   import { ambient } from "$lib/ui.svelte.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
   import State from "$components/State.svelte";
@@ -35,8 +35,11 @@
   let albumsHere = $derived($albumStore.variables?.id === work.id);
   let albums = $derived(albumsHere ? $albumStore.data?.works.edges.map((edge) => edge.node) ?? [] : []);
   $effect(() => { if (albumsHere && $albumStore.pageInfo.hasNextPage && !$albumStore.fetching) nextPage(albumStore).catch(() => {}); });
-  let sections = $derived(releaseSections(albums));
-  let releases = $derived(albums.length);
+  // A release's editions show once, the earliest standing for them.
+  let groups = $derived(editionGroups(albums));
+  let versions = $derived(new Map(groups.map((group) => [group.album.id, group.versions.length])));
+  let sections = $derived(releaseSections(groups.map((group) => group.album)));
+  let releases = $derived(groups.length);
 
   // Five top tracks, the rest a tap away.
   let allTop = $state(false);
@@ -88,7 +91,7 @@
     {#each sections as section (section.key)}
       <section>
         <h2>{section.title}</h2>
-        <div class="music-grid stagger">{#each section.albums as album, index (album.id)}<div style:--i={index}><MusicCard work={album} key="{section.key}:{album.id}" meta={[album.year, album.musicAlbum?.compilation ? "Various artists" : null].filter(Boolean).join(" · ")} /></div>{/each}</div>
+        <div class="music-grid stagger">{#each section.albums as album, index (album.id)}<div style:--i={index}><MusicCard work={album} key="{section.key}:{album.id}" meta={[album.year, album.musicAlbum?.compilation ? "Various artists" : null, (versions.get(album.id) ?? 1) > 1 ? `${versions.get(album.id)} versions` : null].filter(Boolean).join(" · ")} /></div>{/each}</div>
       </section>
     {/each}
     {#if !top.length && !sections.length}<State title="Nothing of theirs here yet" message="Their own albums show here once they’re in a music library." compact />{/if}

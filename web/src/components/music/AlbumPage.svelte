@@ -37,6 +37,7 @@
   $effect(() => { if (tracksHere && $trackStore.pageInfo.hasNextPage && !$trackStore.fetching) nextPage(trackStore).catch(() => {}); });
   let tracksLoaded = $derived(tracksHere && !!$trackStore.data);
   let similar = $derived(data?.work?.similar ?? []);
+  let editions = $derived(album?.otherEditions ?? []);
   let genres = $derived((data?.work?.tags ?? []).map((tag) => tag.display));
   let total = $derived(tracks.reduce((sum, track) => sum + (track.runtimeMs ?? 0), 0));
   let type = $derived(albumTypeLabel(album?.albumType));
@@ -113,6 +114,7 @@
     {/if}
   {/if}
 
+  {#if editions.length}<div class="more"><MusicRail title="Other versions" items={editions} /></div>{/if}
   {#if similar.length}<div class="more"><MusicRail title="Sounds like this" items={similar} /></div>{/if}
 </div>
 

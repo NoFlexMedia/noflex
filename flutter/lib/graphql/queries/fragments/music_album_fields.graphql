@@ -3,5 +3,5 @@
 # An album as grids and rails draw it.
 fragment MusicAlbumFields on Work {
   ...WorkCard
-  musicAlbum { albumType artistCredit compilation originalYear }
+  musicAlbum { albumType artistCredit compilation originalYear editionKeys }
 }

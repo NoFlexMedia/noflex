@@ -188,15 +188,26 @@ String albumLine(MusicAlbum album, {bool artist = true}) => [
 ].join(' · ');
 
 class AlbumCard extends StatelessWidget {
-  const AlbumCard({super.key, required this.album, this.showArtist = true});
+  const AlbumCard({
+    super.key,
+    required this.album,
+    this.showArtist = true,
+    this.note,
+  });
   final MusicAlbum album;
   final bool showArtist;
+
+  /// A fact ending its line, like "3 versions".
+  final String? note;
 
   @override
   Widget build(BuildContext context) => MusicCard(
     work: album.work,
     title: album.work.title,
-    subtitle: albumLine(album, artist: showArtist),
+    subtitle: [
+      albumLine(album, artist: showArtist),
+      ?note,
+    ].where((part) => part.isNotEmpty).join(' · '),
     onTap: () => openAlbum(album.work.id, seed: album.work),
     onMenu: () => unawaited(openMusicMenu(album.work)),
   );

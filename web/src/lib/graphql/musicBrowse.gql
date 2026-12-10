@@ -39,7 +39,7 @@ query MusicTracks($sort: SortOrder) {
 query MusicAlbumPage($id: ID!) {
   work(id: $id) {
     id
-    musicAlbum { artistCredit albumType compilation originalYear label catalogNumber }
+    musicAlbum { artistCredit albumType compilation originalYear label catalogNumber otherEditions { ...MusicAlbumCard } }
     overviewSource { ...TextSourceFields }
     tags(namespaces: ["genre", "style"]) { id namespace display }
     similar(first: 12) { ...MusicAlbumCard }
@@ -70,7 +70,7 @@ query MusicArtistPage($id: ID!) {
 
 query MusicArtistAlbums($id: ID!) {
   works(filter: { parentId: $id, recursive: false, kinds: [ALBUM] }, sort: YEAR_DESC, first: 60) @paginate {
-    edges { node { ...MusicAlbumCard } }
+    edges { node { ...MusicAlbumCard musicAlbum { editionKeys } } }
   }
 }
 

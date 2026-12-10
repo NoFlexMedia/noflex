@@ -4,8 +4,10 @@
 // the web and the TV.
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noflex/features/music/music_models.dart';
 import 'package:noflex/features/music/ui/music_browse.dart';
 import 'package:noflex/graphql/__generated__/schema.schema.gql.dart';
+import 'package:noflex/models/work.dart';
 
 void main() {
   final facets = [
@@ -55,5 +57,37 @@ void main() {
     final rule = browseRules(BrowseKey.style, 'shoegaze').rules!.single;
     expect(rule.facet, GWorkFacet.STYLE);
     expect(rule.Gvalues, ['shoegaze']);
+  });
+
+  test('an artist’s editions of one release list once, earliest first', () {
+    MusicAlbum album(String id, String title, int? year, List<String> keys) =>
+        MusicAlbum(
+          work: WorkSummary(
+            id: id,
+            kind: 'ALBUM',
+            libraryId: 'l',
+            title: title,
+            year: year,
+          ),
+          editionKeys: keys,
+        );
+    final groups = editionGroups([
+      album('deluxe', 'Rumours (Super Deluxe)', 2013, ['title:a:rumours']),
+      album('tusk', 'Tusk', 1979, ['title:a:tusk']),
+      album('original', 'Rumours', 1977, ['group:rg', 'title:a:rumours']),
+      album('japan', 'Rumours [Japanese pressing]', 1977, ['group:rg']),
+      album('plain', 'Mirage', null, []),
+    ]);
+    expect(
+      [
+        for (final group in groups)
+          [for (final each in group.versions) each.work.id],
+      ],
+      [
+        ['tusk'],
+        ['original', 'japan', 'deluxe'],
+        ['plain'],
+      ],
+    );
   });
 }

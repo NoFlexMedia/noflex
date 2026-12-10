@@ -136,6 +136,10 @@ class _AlbumPageState extends State<AlbumPage> {
               for (final tag in [...?work?.tags]) tag.display,
             ],
             label: work?.musicAlbum?.label,
+            editions: [
+              for (final node in [...?work?.musicAlbum?.otherEditions])
+                MusicAlbum.of(node),
+            ],
             badge: _badge.value,
             overview: work?.overview,
             source: switch (work?.overviewSource) {
@@ -170,6 +174,7 @@ class _Layout extends StatelessWidget {
     this.badge,
     this.overview,
     this.source,
+    this.editions = const [],
   });
 
   final MusicAlbum album;
@@ -179,6 +184,7 @@ class _Layout extends StatelessWidget {
   final String? badge;
   final String? overview;
   final QuotedSource? source;
+  final List<MusicAlbum> editions;
 
   @override
   Widget build(BuildContext context) {
@@ -196,6 +202,7 @@ class _Layout extends StatelessWidget {
       tracks: tracks,
       label: label,
       genres: genres,
+      editions: editions,
     );
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -340,12 +347,14 @@ class _Tracks extends StatelessWidget {
     required this.tracks,
     required this.genres,
     this.label,
+    this.editions = const [],
   });
 
   final MusicAlbum album;
   final List<MusicTrack> tracks;
   final List<String> genres;
   final String? label;
+  final List<MusicAlbum> editions;
 
   @override
   Widget build(BuildContext context) {
@@ -394,6 +403,14 @@ class _Tracks extends StatelessWidget {
             ],
           ),
         ],
+        if (editions.isNotEmpty)
+          MusicRail(
+            title: 'Other versions',
+            inset: 0,
+            children: [
+              for (final edition in editions) AlbumCard(album: edition),
+            ],
+          ),
         SimilarRail(workId: album.work.id, title: 'More like this', inset: 0),
       ],
     );

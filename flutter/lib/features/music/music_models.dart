@@ -98,6 +98,7 @@ class MusicAlbum {
     this.type,
     this.compilation = false,
     this.originalYear,
+    this.editionKeys = const [],
   });
 
   factory MusicAlbum.of(GMusicAlbumFields fields, {ServerRef? server}) {
@@ -108,6 +109,7 @@ class MusicAlbum {
       type: album?.albumType,
       compilation: album?.compilation ?? false,
       originalYear: album?.originalYear,
+      editionKeys: [...?album?.editionKeys],
     );
   }
 
@@ -116,6 +118,9 @@ class MusicAlbum {
   final GAlbumType? type;
   final bool compilation;
   final int? originalYear;
+
+  /// Albums sharing any of these are editions of one release.
+  final List<String> editionKeys;
 
   int? get year => originalYear ?? work.year;
 }
@@ -132,6 +137,44 @@ WorkSummary? playlistCover(String id, String title, String? coverUrl) =>
         title: title,
         images: [ArtImage('POSTER', coverUrl)],
       );
+
+/// [albums] with each release's editions (an original, its deluxe, its
+/// remaster) gathered under one, as `editionGroups` in
+/// `lib/ts/music/browse.ts` does: albums sharing an edition key are one
+/// release, the earliest stands for it (the shorter title on a tie), and
+/// `versions` holds them all, it first. Groups keep the order of the album
+/// standing for them.
+List<({MusicAlbum album, List<MusicAlbum> versions})> editionGroups(
+  List<MusicAlbum> albums,
+) {
+  final parent = [for (var i = 0; i < albums.length; i++) i];
+  int root(int i) => parent[i] == i ? i : parent[i] = root(parent[i]);
+  final byKey = <String, int>{};
+  for (var i = 0; i < albums.length; i++) {
+    for (final key in albums[i].editionKeys) {
+      final seen = byKey.putIfAbsent(key, () => i);
+      if (seen != i) parent[root(i)] = root(seen);
+    }
+  }
+  final groups = <int, List<MusicAlbum>>{};
+  for (var i = 0; i < albums.length; i++) {
+    (groups[root(i)] ??= []).add(albums[i]);
+  }
+  int first(MusicAlbum a, MusicAlbum b) {
+    final years = (a.work.year ?? 1 << 30).compareTo(b.work.year ?? 1 << 30);
+    return years != 0
+        ? years
+        : a.work.title.length.compareTo(b.work.title.length);
+  }
+
+  final out = [
+    for (final versions in groups.values)
+      (album: (versions..sort(first)).first, versions: versions),
+  ];
+  return out..sort(
+    (a, b) => albums.indexOf(a.album).compareTo(albums.indexOf(b.album)),
+  );
+}
 
 /// One item of a play queue.
 class QueueEntry {

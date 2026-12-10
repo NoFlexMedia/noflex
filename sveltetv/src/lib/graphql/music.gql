@@ -61,7 +61,7 @@ query MusicAlbumPage($id: ID!) @cache(policy: CacheAndNetwork) {
     ...MusicAlbumCard
     overview
     overviewSource { ...TextSourceFields }
-    musicAlbum { artistCredit albumType compilation originalYear label catalogNumber }
+    musicAlbum { artistCredit albumType compilation originalYear label catalogNumber otherEditions { ...MusicAlbumCard } }
     tags(namespaces: ["genre", "style"]) { id namespace display }
     similar(first: 12) { ...MusicAlbumCard }
   }
@@ -93,7 +93,7 @@ query MusicArtistPage($id: ID!) @cache(policy: CacheAndNetwork) {
 
 query MusicArtistAlbums($id: ID!) @cache(policy: CacheAndNetwork) {
   works(filter: { parentId: $id, recursive: false, kinds: [ALBUM] }, sort: YEAR_DESC, first: 60) {
-    nodes { ...MusicAlbumCard }
+    nodes { ...MusicAlbumCard musicAlbum { editionKeys } }
   }
 }
 

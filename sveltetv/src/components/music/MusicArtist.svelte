@@ -3,7 +3,7 @@
   import { getContext } from "svelte";
   import { Column, Row } from "svelte-tv-native";
   import { useLocation, useNavigate } from "svelte-tv-native/primitives/router";
-  import { releaseSections } from "$music/browse";
+  import { editionGroups, releaseSections } from "$music/browse";
   import { MUSIC_ARTIST_ALBUMS, MUSIC_ARTIST_PAGE } from "$lib/graphql/documents.js";
   import { createQuery } from "$lib/graphql.svelte.js";
   import { pickImage, sized } from "$lib/images.js";
@@ -23,7 +23,8 @@
   /**
    * An artist's page (DESIGN.md Music): a circular portrait over the ambient,
    * Play and Radio, their story when it's known, then Top tracks (five,
-   * expandable), albums grouped by type, Appears on, and Similar artists.
+   * expandable), albums grouped by type (a release's editions once), Appears
+   * on, and Similar artists.
    */
   let { work }: { work: Work } = $props();
   const navigate = useNavigate();
@@ -37,7 +38,11 @@
   const albums = createQuery(MUSIC_ARTIST_ALBUMS, () => ({ id: work.id }));
   const detail = $derived(page.data()?.work?.id === work.id ? page.data()?.work : undefined);
   const top = $derived((detail?.topTracks ?? []) as unknown as Work[]);
-  const sections = $derived(releaseSections((albums.data()?.works.nodes ?? []) as unknown as Work[]));
+  // A release's editions show once, the earliest standing for them.
+  const groups = $derived(editionGroups(albums.data()?.works.nodes ?? []));
+  const versions = $derived(new Map(groups.map((group) => [group.album.id, group.versions.length])));
+  const sections = $derived(releaseSections(groups.map((group) => group.album) as unknown as Work[]));
+  const versionsOf = (album: Work) => { const count = versions.get(album.id) ?? 1; return count > 1 ? `${count} versions` : undefined; };
   const releases = $derived(sections.reduce((sum, section) => sum + section.albums.length, 0));
   let expanded = $state(false);
   const shown = $derived(expanded ? top : top.slice(0, 5));
@@ -105,7 +110,7 @@
       </view>
     {/if}
     {#each sections as section (section.key)}
-      <WorkRail id={`artist-${section.key}`} title={section.title} works={section.albums} square onOpen={open} onMenu={openWorkMenu} />
+      <WorkRail id={`artist-${section.key}`} title={section.title} works={section.albums} square noteFor={versionsOf} onOpen={open} onMenu={openWorkMenu} />
     {/each}
     {#if detail?.appearsOn.length}
       <WorkRail id="artist-appears" title="Appears on" works={detail.appearsOn as unknown as Work[]} square onOpen={open} onMenu={openWorkMenu} />

@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { albumsFilter, browseFilter, browseRadio, browseValues, labelHref } from "../../lib/ts/music/browse.ts";
+import { albumsFilter, browseFilter, browseRadio, browseValues, editionGroups, labelHref } from "../../lib/ts/music/browse.ts";
 import { MUSIC_SLEEP_FADE_MS, musicSleepVolume, SleepTimer } from "../../lib/ts/music/sleep.ts";
 import { draftFromStored, draftInput, ruleSummary } from "../../lib/ts/music/smart.ts";
 
@@ -73,6 +73,23 @@ test("browse values read as the browse pages list them", () => {
   assert.equal(labelHref("Warp / Bleep"), "/music/browse/label/Warp%20%2F%20Bleep", "a label is one path segment");
   assert.deepEqual(albumsFilter("ep,single").rules.rules[0].values, ["ep", "single"]);
   assert.deepEqual(albumsFilter(""), { kinds: ["ALBUM"] });
+});
+
+test("an artist's editions of one release list once, the earliest standing for them", () => {
+  const album = (id, title, year, editionKeys) => ({ id, title, year, musicAlbum: { editionKeys } });
+  const albums = [
+    album("deluxe", "Rumours (Super Deluxe)", 2013, ["title:a:rumours"]),
+    album("tusk", "Tusk", 1979, ["title:a:tusk"]),
+    album("original", "Rumours", 1977, ["group:rg", "title:a:rumours"]),
+    album("japan", "Rumours [Japanese pressing]", 1977, ["group:rg", "title:a:rumours [japanese pressing]"]),
+    album("plain", "Mirage", null, []),
+  ];
+  const groups = editionGroups(albums);
+  assert.deepEqual(groups.map((group) => [group.album.id, group.versions.map((each) => each.id)]), [
+    ["tusk", ["tusk"]],
+    ["original", ["original", "japan", "deluxe"]],
+    ["plain", ["plain"]],
+  ], "a release group and a title chain into one; the earliest, then the shorter title, stands for it");
 });
 
 test("a smart playlist's stored rules round-trip through the flat editor", () => {

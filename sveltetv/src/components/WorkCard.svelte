@@ -21,8 +21,9 @@
   /** `match`: why search found it, in the accent under the card's line, as every client marks it.
    * `caption`: false leaves the title under a poster to a hero that describes the focused card.
    * `round`: an artist's portrait, a circle on a square card.
-   * @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, round?: boolean, compact?: boolean, id?: string, autofocus?: boolean, match?: string, caption?: boolean}} */
-  let { work, onOpen, onMenu, wide = false, square = false, round = false, compact = false, id, autofocus = false, match, caption = true } = $props();
+   * `note`: a fact ending the card's line, like "3 versions".
+   * @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, round?: boolean, compact?: boolean, id?: string, autofocus?: boolean, match?: string, note?: string, caption?: boolean}} */
+  let { work, onOpen, onMenu, wide = false, square = false, round = false, compact = false, id, autofocus = false, match, note, caption = true } = $props();
   let focused = $state(false);
   let pressed = $state(false);
   let node = $state.raw(/** @type {import('svelte-tv-native').ElementNode | undefined} */ (undefined));
@@ -50,6 +51,7 @@
   const subtitle = $derived([subtitleFor(shown),
     series && !/^episode \d+$/i.test(shown.title) ? shown.title : '',
     episode || series ? '' : shown.kind === 'AUDIO_BOOK' ? 'Audiobook' : shown.musicAlbum?.artistCredit ?? shown.musicTrack?.artistCredit ?? titleCase(shown.kind),
+    note,
   ].filter(Boolean).join(' · '));
   const lift = { scale: motion.spring };
   const ringFade = { alpha: motion.fast };

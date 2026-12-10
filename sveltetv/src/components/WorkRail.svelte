@@ -9,9 +9,9 @@
   import { color, COMPACT_POSTER, GUTTER, MATCH_LINE, PAGE_WIDTH, POSTER, RAIL_GAP, RAIL_HEADING, railHeight, SQUARE, type, weight, WIDE } from "$theme";
 
   /** @typedef {import('$lib/types.js').Work} Work */
-  /** `matchFor`: why search found a card, drawn under it (search's rails). `captions`: false where a hero names the focused card.
-   * @type {{title: string, works: readonly Work[], onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, round?: boolean, compact?: boolean, width?: number, id?: string, onMore?: () => void, matchFor?: (work: Work) => string | undefined, captions?: boolean}} */
-  let { title, works, onOpen, onMenu, wide = false, square = false, round = false, compact = false, width = PAGE_WIDTH, id, onMore, matchFor, captions = true } = $props();
+  /** `matchFor`: why search found a card, drawn under it (search's rails). `noteFor`: a fact ending a card's line ("3 versions"). `captions`: false where a hero names the focused card.
+   * @type {{title: string, works: readonly Work[], onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, round?: boolean, compact?: boolean, width?: number, id?: string, onMore?: () => void, matchFor?: (work: Work) => string | undefined, noteFor?: (work: Work) => string | undefined, captions?: boolean}} */
+  let { title, works, onOpen, onMenu, wide = false, square = false, round = false, compact = false, width = PAGE_WIDTH, id, onMore, matchFor, noteFor, captions = true } = $props();
   const railId = $derived(id ?? `rail:${title}`);
   const size = $derived(wide ? WIDE : square || round ? SQUARE : compact ? COMPACT_POSTER : POSTER);
   const matches = $derived(!!matchFor && works.some((work) => matchFor(work)));
@@ -29,7 +29,7 @@
         <view id={`${railId}:slot:${work.id}`} width={size.width} height={slot} forwardFocus={0}>
           <view width={size.width} height={slot} forwardFocus={0}
             in:roll|global={work.id}>
-            <WorkCard id={`${railId}:${work.id}`} {work} {wide} {square} {round} {compact} caption={captions} match={matchFor?.(work)} {onOpen} {onMenu} />
+            <WorkCard id={`${railId}:${work.id}`} {work} {wide} {square} {round} {compact} caption={captions} match={matchFor?.(work)} note={noteFor?.(work)} {onOpen} {onMenu} />
           </view>
         </view>
       {/each}

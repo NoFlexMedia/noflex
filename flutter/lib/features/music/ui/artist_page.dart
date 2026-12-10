@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // An artist: a circular portrait over the ambient, Play and Shuffle, the
-// biography, then top tracks (five, expandable), albums grouped by type, and what else they
-// appear on.
+// biography, then top tracks (five, expandable), albums grouped by type (a
+// release's editions once), and what else they appear on.
 
 import 'dart:async';
 
@@ -96,9 +96,15 @@ class _ArtistPageState extends State<ArtistPage> {
           );
         }
         final top = [for (final track in node.topTracks) MusicTrack.of(track)];
-        final albums = [
+        // A release's editions show once, the earliest standing for them.
+        final groups = editionGroups([
           for (final album in [...?data?.works.nodes]) MusicAlbum.of(album),
-        ];
+        ]);
+        final albums = [for (final group in groups) group.album];
+        final versions = {
+          for (final group in groups)
+            group.album.work.id: group.versions.length,
+        };
         final appears = [
           for (final album in node.appearsOn) MusicAlbum.of(album),
         ];
@@ -212,7 +218,11 @@ class _ArtistPageState extends State<ArtistPage> {
                   if (albums.where((a) => types.contains(a.type)).toList()
                       case final group when group.isNotEmpty) ...[
                     MusicSectionHead(title),
-                    _AlbumGrid(albums: group, showArtist: false),
+                    _AlbumGrid(
+                      albums: group,
+                      showArtist: false,
+                      versions: versions,
+                    ),
                   ],
                 if (appears.isNotEmpty) ...[
                   const MusicSectionHead('Appears on'),
@@ -233,9 +243,16 @@ class _ArtistPageState extends State<ArtistPage> {
 }
 
 class _AlbumGrid extends StatelessWidget {
-  const _AlbumGrid({required this.albums, this.showArtist = true});
+  const _AlbumGrid({
+    required this.albums,
+    this.showArtist = true,
+    this.versions = const {},
+  });
   final List<MusicAlbum> albums;
   final bool showArtist;
+
+  /// How many editions each album stands for, by its id.
+  final Map<String, int> versions;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -249,7 +266,14 @@ class _AlbumGrid extends StatelessWidget {
           for (final album in albums)
             SizedBox(
               width: width,
-              child: AlbumCard(album: album, showArtist: showArtist),
+              child: AlbumCard(
+                album: album,
+                showArtist: showArtist,
+                note: switch (versions[album.work.id]) {
+                  final count? when count > 1 => '$count versions',
+                  _ => null,
+                },
+              ),
             ),
         ],
       );

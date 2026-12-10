@@ -9,7 +9,7 @@ query MusicAlbumPage($id: ID!) {
     overview
     overviewSource { name url license licenseUrl }
     tags(namespaces: ["genre"]) { id display }
-    musicAlbum { label }
+    musicAlbum { label otherEditions { ...MusicAlbumFields } }
   }
   works(filter: { parentId: $id, kinds: [TRACK] }, sort: INDEX_ASC, first: 100) {
     nodes { ...MusicTrackFields }

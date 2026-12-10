@@ -23,7 +23,11 @@
   const MID = HEIGHT / 2;
   const scale = (db: number) => (db / RANGE_DB) * (MID - 16);
   const preset = $derived(presetOf(eq.gains));
-  const curve = $derived(response({ ...eq, enabled: true }, logFrequencies(40)));
+  // Fine enough to read as a curve; each point springs to its place when a preset or reset moves it.
+  const POINTS = 72;
+  const curve = $derived(response({ ...eq, enabled: true }, logFrequencies(POINTS)));
+  const STEP = WIDTH / POINTS;
+  const bend = { y: motion.spring, height: motion.spring };
 
   function change(next: Partial<Equalizer>) {
     musicSettings.update({ equalizer: normalize({ ...eq, ...next }) });
@@ -37,7 +41,8 @@
   const valueOf = (index: number) => (index === BANDS.length ? eq.preampDb : eq.gains[index] ?? 0);
   const signed = (db: number) => `${db > 0 ? "+" : db < 0 ? "−" : ""}${Math.abs(Math.round(db))}`;
   let focused = $state<number | null>(null);
-  const slide = { y: motion.fast, height: motion.fast };
+  // Presets and resets spring the sliders as they do the curve; a nudge just follows.
+  const slide = { y: motion.spring, height: motion.spring };
 </script>
 
 <Sheet title="Equalizer" subtitle={eq.enabled ? `${preset?.label ?? "Custom"} · Left or Right picks a band, Up or Down moves it` : "Off: music plays as it is"} page="eq" {onDismiss}>
@@ -61,15 +66,18 @@
           <view x={SLIDER / 2 - 3} y={db >= 0 ? MID - scale(db) : MID} width={6} height={Math.abs(scale(db))} borderRadius={3}
             color={eq.enabled ? color.accent : color.text3} transition={richMotion() ? slide : undefined} skipFocus />
           <view x={SLIDER / 2 - 14} y={MID - scale(db) - 14} width={28} height={28} borderRadius={14} color={on ? color.light : eq.enabled ? color.accent : color.text3}
-            transition={richMotion() ? { y: motion.fast } : undefined} skipFocus />
+            transition={richMotion() ? { y: motion.spring } : undefined} skipFocus />
         </View>
       {/each}
     </Row>
     <!-- The curve the sliders make, behind them. -->
     <view width={WIDTH} height={HEIGHT} zIndex={1} skipFocus>
       {#each curve as db, index (index)}
-        <view x={(index / curve.length) * WIDTH} y={MID - Math.max(0, scale(db))} width={WIDTH / curve.length - 2} height={Math.max(2, Math.abs(scale(db)))}
-          color={eq.enabled ? color.accentSoft : color.surface2} />
+        <view x={index * STEP} y={MID - Math.max(0, scale(db))} width={STEP + 0.5} height={Math.max(2, Math.abs(scale(db)))}
+          color={eq.enabled ? color.accentSoft : color.surface2} transition={richMotion() ? bend : undefined} />
+        <!-- The curve itself: a short stroke at each point's height. -->
+        <view x={index * STEP} y={MID - scale(db) - 2} width={STEP + 0.5} height={4}
+          color={eq.enabled ? color.accent : color.text3} transition={richMotion() ? { y: motion.spring } : undefined} />
       {/each}
       <view y={MID} width={WIDTH} height={2} color={color.line} />
     </view>

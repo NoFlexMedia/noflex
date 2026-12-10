@@ -9,12 +9,15 @@
   import { sized } from "$lib/images.js";
   import { albumTitleOf, coverOf, cycleRepeat, music, next, previous, seek, setAutoplay, setDj, setShuffle, stopMusic, toggle } from "$lib/music/engine.svelte.js";
   import { GUEST_DJS } from "$lib/music/types.js";
+  import { setFavorite } from "$lib/actions.svelte.js";
+  import { userDataOf } from "$lib/watch.svelte.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
   import Icon from "$components/Icon.svelte";
   import ScriptText from "$components/ScriptText.svelte";
   import TransportButton, { TRANSPORT_HEIGHT } from "$components/player/TransportButton.svelte";
   import { color, duration, ease, GUTTER, radius, richMotion, SCREEN, type, weight } from "$theme";
   import LyricsPane from "./LyricsPane.svelte";
+  import Crossfade from "./Crossfade.svelte";
   import QueuePane from "./QueuePane.svelte";
   import WaveformBar, { WAVE_HEIGHT } from "./WaveformBar.svelte";
 
@@ -106,6 +109,26 @@
     });
   }
 
+  // The heart: favorite the playing track from here, as the menu does; filling it pops.
+  const loved = $derived(!!userDataOf(track as never)?.favorite);
+  let hearts = $state(0);
+  function love() {
+    const target = track;
+    if (!target) return;
+    const added = !loved;
+    if (added) hearts++;
+    void setFavorite(target as never, added);
+  }
+
+  /** The words of a new track fade in over where the last were. */
+  let wordsShown = false;
+  function fadeIn(node: import("svelte-tv-native").ElementNode) {
+    if (!wordsShown) { wordsShown = true; return; }
+    if (!richMotion() || !node.lng?.animate) return;
+    node.alpha = 0;
+    node.animate({ alpha: 1 }, { duration: duration.slow, easing: ease.out }).start();
+  }
+
   const repeatIcon = $derived(music.queue?.repeat === "ONE" ? "repeat-once" : "repeat");
   const repeatLabel = $derived(music.queue?.repeat === "ALL" ? "Repeat all" : music.queue?.repeat === "ONE" ? "Repeat one" : "Repeat");
 </script>
@@ -116,27 +139,25 @@
   onKeyPress={mediaKey}
   initialFocus={() => controls?.children.filter(isElementNode).find((child) => child.id === "music-play") ?? controls}>
   <view width={SCREEN.width} height={SCREEN.height} color={color.bg} skipFocus />
-  {#if cover}
-    {#key cover}
-      <view width={SCREEN.width} height={SCREEN.height} src={sized(cover, 32, 18)} alpha={drifting ? 0.12 : 0.28} skipFocus
-        transition={richMotion() ? fade : undefined} />
-    {/key}
-  {/if}
+  <!-- The colour wash: the cover blown up from a thumbnail, crossfading to each new one. -->
+  <View width={SCREEN.width} height={SCREEN.height} alpha={drifting ? 0.12 : 0.28} transition={richMotion() ? fade : undefined} skipFocus>
+    <Crossfade src={cover ? sized(cover, 32, 18) : null} width={SCREEN.width} height={SCREEN.height} />
+  </View>
   <View x={drift.x} y={drift.y} width={SCREEN.width} height={SCREEN.height} alpha={drifting ? 0.55 : 1}
     transition={richMotion() ? slow : undefined} skipFocus>
     <!-- Changing tracks crossfades the art and words, never a slide. -->
+    <View x={ART_X} y={ART_Y} width={ART} height={ART} borderRadius={radius.l} color={color.surface2} skipFocus
+      transition={richMotion() ? { width: { duration: duration.base, easing: ease.out }, height: { duration: duration.base, easing: ease.out } } : undefined}>
+      {#if !cover}
+        <Icon name="music-notes" size={140} x={(ART - 140) / 2} y={(ART - 140) / 2} color={color.text3} />
+      {/if}
+      <!-- The new cover settles in from slightly large as the last fades under it. -->
+      <Crossfade src={cover ? sized(cover, 640, 640) : null} width={ART} height={ART} borderRadius={radius.l} settle />
+    </View>
+    <text x={INFO_X} y={INFO_Y} fontSize={22} fontWeight={weight.semibold} letterSpacing={3} color={color.text3} skipFocus>{status}</text>
     {#key track?.id}
-      <View x={ART_X} y={ART_Y} width={ART} height={ART} borderRadius={radius.l} color={color.surface2} skipFocus
-        alpha={1} transition={richMotion() ? { alpha: fade.alpha, width: { duration: duration.base, easing: ease.out }, height: { duration: duration.base, easing: ease.out } } : undefined}>
-        {#if cover}
-          <view width={ART} height={ART} borderRadius={radius.l} src={sized(cover, 640, 640)} />
-        {:else}
-          <Icon name="music-notes" size={140} x={(ART - 140) / 2} y={(ART - 140) / 2} color={color.text3} />
-        {/if}
-      </View>
-    {/key}
-    <view x={INFO_X} y={INFO_Y} width={INFO_WIDTH} height={wide ? 420 : 240} display="flex" flexDirection="column" gap={wide ? 14 : 8} skipFocus>
-      <text fontSize={22} fontWeight={weight.semibold} letterSpacing={3} color={color.text3}>{status}</text>
+    <view x={INFO_X} y={INFO_Y + 22 + (wide ? 14 : 8)} width={INFO_WIDTH} height={wide ? 400 : 220} display="flex" flexDirection="column" gap={wide ? 14 : 8} skipFocus
+      onCreate={fadeIn}>
       {#if track}
         <ScriptText width={INFO_WIDTH} text={track.title} alternatives={[track.originalTitle]} maxLines={wide ? 2 : 1}
           lineHeight={wide ? 80 : 64} fontSize={wide ? 68 : 52} fontWeight={weight.bold} />
@@ -144,6 +165,7 @@
         <ScriptText width={INFO_WIDTH} text={albumTitleOf(track) || music.queue?.title || ""} fontSize={type.caption} color={color.text3} />
       {/if}
     </view>
+    {/key}
     <View x={INFO_X} y={BAR_Y} width={INFO_WIDTH} height={WAVE_HEIGHT + 80} alpha={drifting ? 0 : 1} transition={richMotion() ? fade : undefined} forwardFocus={0}>
       <WaveformBar width={INFO_WIDTH} ref={(node) => { seekBar = node; }} onDown={() => { if (!controls) return false; controls.setFocus(); return true; }} />
       <text y={WAVE_HEIGHT + 10} fontSize={type.caption} fontWeight={weight.semibold} skipFocus>{timecode(music.positionMs)}</text>
@@ -161,9 +183,10 @@
     onRight={() => { if (!pane || !paneNode) return false; paneNode.setFocus(); return true; }}>
     <Row ref={(node) => { controls = node; }} x={6} width={INFO_WIDTH} height={TRANSPORT_HEIGHT} gap={wide ? 16 : 8} scroll="none" selected={2}>
       <TransportButton id="music-shuffle" icon="shuffle" label="Shuffle" on={!!music.queue?.shuffle} onPress={() => setShuffle(!music.queue?.shuffle)} />
-      <TransportButton id="music-previous" icon="skip-back" label="Previous" onPress={previous} />
-      <TransportButton id="music-play" icon={music.playing ? "pause" : "play"} label={music.playing ? "Pause" : "Play"} primary onPress={toggle} />
-      <TransportButton id="music-next" icon="skip-forward" label="Next" onPress={next} />
+      <TransportButton id="music-previous" icon="skip-back" label="Previous" nudge={-1} onPress={previous} />
+      <TransportButton id="music-play" icon={music.playing ? "pause" : "play"} label={music.playing ? "Pause" : "Play"} primary
+        busy={music.waiting && !music.playing} onPress={toggle} />
+      <TransportButton id="music-next" icon="skip-forward" label="Next" nudge={1} onPress={next} />
       <TransportButton id="music-repeat" icon={repeatIcon} label={repeatLabel} on={music.queue?.repeat !== "OFF"} onPress={cycleRepeat} />
       <TransportButton id="music-lyrics" icon="microphone-stage" label="Lyrics" open={pane === "lyrics"} on={pane === "lyrics"}
         onPress={() => { pane = pane === "lyrics" ? null : "lyrics"; }} />
@@ -172,6 +195,8 @@
       <TransportButton id="music-autoplay" icon="infinity" label={music.queue?.autoplay ? "Autoplay on" : "Autoplay off"} announce="Autoplay"
         on={!!music.queue?.autoplay} onPress={() => setAutoplay(!music.queue?.autoplay)} />
       <TransportButton id="music-dj" icon="vinyl-record" label={djLabel ? `DJ: ${djLabel}` : "Guest DJ"} announce="Guest DJ" on={!!djLabel} onPress={djMenu} />
+      <TransportButton id="music-heart" icon={loved ? "heart-fill" : "heart"} label={loved ? "Favorite" : "Add to favorites"} announce="Favorite"
+        on={loved} pop={hearts} onPress={love} />
       <TransportButton id="music-more" icon="dots-three" label="More" onPress={() => { if (track) openWorkMenu(track as never); }} />
     </Row>
   </View>

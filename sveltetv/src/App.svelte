@@ -150,7 +150,9 @@
 <View x={originX} y={originY} width={SCREEN.width} height={SCREEN.height}
   ref={(node) => { posters.root = node; }}
   onBack={() => { host.exit?.(); return true; }} onKeyPress={musicKeys}>
-  <View width={SCREEN.width} height={SCREEN.height} alpha={player.current || audiobook.current ? 0 : 1}
+  <!-- Under an opaque screen (a player, Now playing, the mix builder) the pages aren't drawn at all:
+       the TV's GPU pays for every layer of every frame, covered or not. -->
+  <View width={SCREEN.width} height={SCREEN.height} alpha={player.current || audiobook.current || (app.phase === "app" && ((music.expanded && music.current) || mix.open)) ? 0 : 1}
     transition={Config.animationsEnabled && player.current ? { alpha: theater.dim } : undefined}>
     <Backdrop src={backdrop} dim={backdropDim} paused={posters.busy} />
     {#if app.phase === "app"}

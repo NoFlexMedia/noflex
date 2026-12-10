@@ -5,7 +5,7 @@
   import { showActions } from "$lib/actionSheet.svelte.js";
   import { clearUpcoming, coverOf, moveItem, music, playItem, removeItems } from "$lib/music/engine.svelte.js";
   import type { QueueItem } from "$lib/music/types.js";
-  import { color, type, weight } from "$theme";
+  import { color, motion, richMotion, type, weight } from "$theme";
   import TrackRow, { ROW_HEIGHT } from "./TrackRow.svelte";
 
   /**
@@ -17,6 +17,7 @@
    */
   let { width, height }: { width: number; height: number } = $props();
   const HEADING = 64;
+  const slide = { y: motion.out, alpha: motion.fast };
   const GAP = 8;
   const parts = $derived(sections(music.items, music.current?.itemId ?? null));
   /** A row being moved: it and where it would land, as a preview, until it's put down. */
@@ -84,7 +85,9 @@
     {@const item = entry.item}
     {@const moving = lifted?.itemId === item.itemId}
     {@const top = entry.heading ? HEADING : 0}
-    <view {width} height={ROW_HEIGHT + top} forwardFocus={0} alpha={entry.state === "played" ? 0.55 : 1}>
+    <!-- Rows slide to new places as the queue is reordered or loses one (DESIGN.md Music). -->
+    <view {width} height={ROW_HEIGHT + top} forwardFocus={0} alpha={entry.state === "played" ? 0.55 : 1}
+      transition={richMotion() ? slide : undefined}>
       <view y={top} {width} height={ROW_HEIGHT} forwardFocus={0}
         border={moving ? { width: 4, color: color.accent } : undefined} borderRadius={moving ? 18 : 0}>
         {#if item.track}

@@ -8,6 +8,7 @@
 - **This device owns where it is**: `MusicService.currentItemId` leads the server's `currentItemId`, and is told back with `playQueuePosition` on every move and every `reportEvery`.
 - Progress is `reportProgress` on the track's work, as for any title: `PLAYING` on the beat, `PAUSED`, and `STOPPED` as a track ends or is skipped. Plays and scrobbles come from those.
 - `PlaybackService.playWork` hands a track, album or artist to `MusicService.playWork`; cards and menus call `playWork` as for anything else.
+- The sleep timer is `music_sleep.dart`, a port of `lib/ts/music/sleep.ts`: change both together. It fades through a gain of its own on top of `volume`, never the listener's setting.
 - Stations, Sonic Adventure and Sonic Sage are queue sources (`radioSource`, `adventureSource`, `sageSource`); the server refills a station or an autoplay queue as `playQueuePosition` nears the end, so nothing here adds tracks.
 - **A local queue (`PlayQueueState.local`, id `local:…`) is the one exception**: made by `playLocal` when the server can't be reached, it holds every item and its changes are made here; only listens leave it, through the journal.
 - `createPlayQueue`'s builder refuses a request without `shuffle`, `repeat` and `autoplay`: set all three.
@@ -18,6 +19,8 @@
 - `MpvMusicEngine` is two media_kit players without a picture. It drives mpv with `loadfile` and observes properties itself: media_kit's state streams assume it owns the playlist.
 - **Never await an mpv command or property inside an `observeProperty` callback**: media_kit completes them from the event loop running the callback, so the player stops sending events (time-pos freezes, a sweet fade never starts).
 - **Each track's filters are its per-file `af`** (`filterChain` in `engine/audio_chain.dart`), so leveling switches on the sample at a gapless join. Live changes (equalizer bands, a fade-out moved into place) go through `af-command`; a seek rebuilds mpv's filters from the string, so the deck sends them again after each.
+- **mpv refuses an `af-command` until it has built the file's filters, and media_kit only logs the refusal**: a file reports a position only once they exist, so `LiveFadeOut` sends a fade moved before then again at the first one.
+- A stream mpv can't seek in (a session still encoding) opens at its top whatever `start=` says; the incoming deck of a sweet fade then starts that much earlier (`startShortfallSec`).
 - **A gapless or plain join is the next `loadfile append`** in the playing deck; a sweet fade loads the incoming track paused on the other deck and starts it at `outgoingEndMs - overlapMs`. The server's `musicTransition` decides which; the client only executes it.
 - afade reads a duration of 0 as a second: a fade of nothing is left out of the chain, never written as `d=0`.
 - **AAC is asked for bare (ADTS), never in M4A**: mpv drops an extra 1024 samples from an M4A's edit list. `gaplessTrim` cuts bare AAC's priming and padding from the session's counts; mpv trims FLAC, Ogg, MP3 and ALAC itself.
@@ -48,4 +51,5 @@
 - **A kept track stores its session's `audio` delivery, loudness and neighbours' sweet fades**, so `preparedFrom` plays it exactly as streaming does. Original comes through `deviceDownload` when the route is `DIRECT`; anything else only exists as the session's file.
 - Played sessions' whole copies go to `MusicCache` (per account, least recently played out first past `MusicPrefs.cacheBytes`).
 - **Reports go through `MusicOffline.report`**: while anything waits or the server is away, they join the journal (`appendToJournal`), which `replayJournal` sends in order, each listen PLAYING to STOPPED with a gap after it, as the server counts a listen again only when it began after the last ended.
+- With the server away, a station's source falls back to `offlineRadio` (`music_manifest.dart`), made from the downloads and titled so it never passes for the server's.
 - `MusicOffline.online` is what Music branches on; it probes the server whenever the subscription socket drops, since `SessionService.reachable` only changes as a session starts.

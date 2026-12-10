@@ -72,6 +72,13 @@ query MusicArtistAlbums($id: ID!) {
   }
 }
 
+# ---- browsing by genre, mood, style and decade ----------------------------------------------
+
+# The values albums carry, for the browse pages: walks every album, so it's kept for the session.
+query MusicBrowseChoices @cache(policy: CacheOrNetwork) {
+  workFacets(category: MUSIC, kinds: [ALBUM]) { facet values { value label workCount } }
+}
+
 # ---- playlists -------------------------------------------------------------------------
 
 fragment MusicPlaylistCard on Playlist {

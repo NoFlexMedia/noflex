@@ -16,11 +16,13 @@
     { value: "/music/artists", label: "Artists" },
     { value: "/music/albums", label: "Albums" },
     { value: "/music/tracks", label: "Tracks" },
+    { value: "/music/browse", label: "Browse" },
     { value: "/music/playlists", label: "Playlists" },
   ];
   let tab = $derived(TABS.findLast((item) => page.url.pathname === item.value || page.url.pathname.startsWith(`${item.value}/`))?.value ?? "/music");
   // A tab itself (not a playlist under one) shows only what's kept while that's all there is, or asked for.
-  let kept = $derived(offline.showing && TABS.some((item) => item.value === page.url.pathname));
+  // Browse lists what the server's albums carry, so it has no downloaded counterpart.
+  let kept = $derived(offline.showing && page.url.pathname !== "/music/browse" && TABS.some((item) => item.value === page.url.pathname));
 </script>
 
 <div class="page full-bleed music">

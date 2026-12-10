@@ -119,7 +119,7 @@
   .title h2 { font-size: clamp(1.6rem, 3vw, 2.3rem); letter-spacing: -0.03em; line-height: 1.1; }
   .body { display: grid; gap: 34px; min-width: 0; transition: opacity var(--t); }
   .body.dim { opacity: 0.6; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px; }
   .tile { display: grid; gap: 4px; padding: 14px 16px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); min-width: 0; }
   .tile-label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 0.8rem; font-weight: 600; }
   .tile strong { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }

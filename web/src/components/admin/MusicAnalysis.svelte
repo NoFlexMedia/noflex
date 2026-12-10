@@ -3,6 +3,7 @@
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import { untrack } from "svelte";
   import { AdminMusicAnalysisStore } from "$houdini";
+  import { working } from "$lib/backgroundTasks.js";
   import { request } from "$lib/graphql.js";
   import Chip from "$components/ui/Chip.svelte";
   import { ratio } from "./status/fmt.js";
@@ -41,6 +42,8 @@
     { key: "waveforms", label: "Waveforms", about: "Read for the seek bar’s waveform", done: counts.waveformsRead, of: counts.trackFiles, noun: "files" },
   ] : []);
   let complete = $derived(rows.every((row) => row.done >= row.of));
+  // Short of done but idle is a sweep waiting (a model to download, or turned off), not one running.
+  let running = $derived(tasks.some((task) => task.kind.startsWith("MUSIC_") && working(task)));
 </script>
 
 {#if counts?.tracks}
@@ -49,7 +52,7 @@
       <span class="panel-icon"><MusicNotes size={18} /></span>
       <div><h2 id="music-analysis">Music analysis</h2><p>What the server has worked out about every track across the music libraries.</p></div>
       <span class="spacer"></span>
-      {#if complete}<Chip label="All caught up" tone="success" />{:else}<Chip label="In progress" tone="progress" />{/if}
+      {#if complete}<Chip label="All caught up" tone="success" />{:else if running}<Chip label="In progress" tone="progress" />{/if}
     </header>
     <ul class="rows">
       {#each rows as row (row.key)}

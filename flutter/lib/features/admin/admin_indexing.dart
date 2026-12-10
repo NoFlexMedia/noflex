@@ -832,6 +832,11 @@ class _MusicAnalysisState extends State<_MusicAnalysis> {
         ),
       ];
       final complete = rows.every((row) => row.$3 >= row.$4);
+      // Short of done but idle is a sweep waiting (a model to download, or
+      // turned off), not one running.
+      final running = widget.tasks.any(
+        (task) => task.kind.name.startsWith('MUSIC_') && _working(task),
+      );
       return AccountPanel(
         icon: PhosphorIconsRegular.musicNotes,
         title: 'Music analysis',
@@ -840,13 +845,14 @@ class _MusicAnalysisState extends State<_MusicAnalysis> {
             'music libraries.',
         child: AdminStack(
           children: [
-            Wrap(
-              children: [
-                complete
-                    ? const NfChip('All caught up', tone: ChipTone.success)
-                    : const NfChip('In progress', tone: ChipTone.progress),
-              ],
-            ),
+            if (complete || running)
+              Wrap(
+                children: [
+                  complete
+                      ? const NfChip('All caught up', tone: ChipTone.success)
+                      : const NfChip('In progress', tone: ChipTone.progress),
+                ],
+              ),
             for (final (label, about, done, of, noun) in rows)
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

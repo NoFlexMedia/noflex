@@ -53,7 +53,7 @@
             <span class="name">{uses(m)}</span>
             <span class="state {TONE[m.state]}">{STATE[m.state] ?? m.state}</span>
           </div>
-          <small class="mono">{m.name}{#if m.state === "READY" && m.sizeBytes}<span class="size"> · {bytes(m.sizeBytes)}</span>{/if}</small>
+          <small class="mono">{m.name}{#if m.state === "READY" && m.sizeBytes}<span class="size">{` · ${bytes(m.sizeBytes)}`}</span>{/if}</small>
           {#if m.state === "DOWNLOADING"}
             {#if m.totalBytes}
               <Meter pct={(m.downloadedBytes / m.totalBytes) * 100} thin label="Downloaded" />

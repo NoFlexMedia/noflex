@@ -631,7 +631,12 @@ async fn a_radio_and_autoplay_keep_the_music_going() {
     )
     .await["createPlayQueue"]
         .clone();
-    assert_eq!(radio["title"], json!("rock radio"));
+    assert_eq!(radio["title"], json!("Rock radio"), "named as the tag is");
+    let (untagged, _) = station_titles(&f, json!({ "kind": "MOOD", "value": "late-night" })).await;
+    assert_eq!(
+        untagged, "Late night radio",
+        "a slug with no tag reads as a name"
+    );
     assert_eq!(radio["radio"], json!(true));
     let mut titles: Vec<_> = radio["items"]
         .as_array()

@@ -427,7 +427,22 @@ pub(crate) async fn title(
         RadioKind::Artist | RadioKind::Track | RadioKind::Album => {
             format!("{} radio", seed.unwrap_or_default())
         }
-        RadioKind::Mood | RadioKind::Style | RadioKind::Genre => format!("{value} radio"),
+        RadioKind::Mood | RadioKind::Style | RadioKind::Genre => {
+            let namespace = match radio.kind {
+                RadioKind::Mood => "mood",
+                RadioKind::Style => "style",
+                _ => "genre",
+            };
+            let name = match storage
+                .tag_by_slug(namespace, &value)
+                .await
+                .map_err(internal)?
+            {
+                Some(tag) => tag.display,
+                None => capitalised(&value),
+            };
+            format!("{name} radio")
+        }
         RadioKind::Decade => format!("{value}s radio"),
         RadioKind::TimeTravel => "Time travel".to_string(),
         RadioKind::DeepCuts => "Deep cuts".to_string(),
@@ -454,6 +469,17 @@ pub(crate) async fn title(
             }
         }
     })
+}
+
+/// A slug as a name, for a station whose tag is gone: "trip-hop" is
+/// "Trip hop".
+fn capitalised(slug: &str) -> String {
+    let words = slug.replace(['-', '_'], " ");
+    let mut chars = words.trim().chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 /// The next `n` tracks of `station` for `user`, none of `exclude`, after
@@ -1033,6 +1059,13 @@ mod tests {
         let picked = pick(pool, 5, &excluded, &[only], &mut Dice::new(1));
         assert_eq!(picked.len(), 2, "one artist left: the gap gives way");
         assert!(!picked.iter().any(|t| excluded.contains(t)));
+    }
+
+    #[test]
+    fn a_slug_without_its_tag_reads_as_a_name() {
+        assert_eq!(capitalised("trip-hop"), "Trip hop");
+        assert_eq!(capitalised("rock"), "Rock");
+        assert_eq!(capitalised(""), "");
     }
 
     #[test]

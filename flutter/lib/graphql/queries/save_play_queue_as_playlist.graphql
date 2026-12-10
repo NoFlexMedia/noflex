@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation SavePlayQueueAsPlaylist($id: ID!, $title: String!) {
+  savePlayQueueAsPlaylist(id: $id, title: $title) { id }
+}

@@ -18,7 +18,6 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/create_play_queue.req.gql.dart';
-import '../../graphql/queries/__generated__/create_playlist.req.gql.dart';
 import '../../graphql/queries/__generated__/music_transition.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue_add.req.gql.dart';
@@ -32,7 +31,7 @@ import '../../graphql/queries/__generated__/play_queue_set_repeat.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue_set_shuffle.req.gql.dart';
 import '../../graphql/queries/__generated__/play_queue_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/report_progress.req.gql.dart';
-import '../../graphql/queries/__generated__/set_playlist_items.req.gql.dart';
+import '../../graphql/queries/__generated__/save_play_queue_as_playlist.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/play_queue_entry_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/play_queue_fields.data.gql.dart';
 import '../../graphql/query.dart';
@@ -1146,59 +1145,25 @@ class MusicService implements MediaSessionSource {
   }
 
   /// Keeps the whole queue, in order, as a new playlist named [title], and
-  /// returns its id. A playlist holds a track once; a queue may play one
-  /// twice.
+  /// returns its id. The server writes every track the queue holds, past
+  /// what's loaded here, each once.
   Future<String> saveQueueAsPlaylist(String title) async {
     final state = queue.peek();
     if (state == null) throw const ApiError('Nothing is playing.');
-    final tracks = <String>{
-      for (final entry in await _allItems(state)) ?entry.track?.id,
-    };
-    if (tracks.isEmpty) throw const ApiError('The queue is empty.');
+    if (state.local) {
+      throw const ApiError(
+        'Playlists are saved on your server, which can’t be reached.',
+      );
+    }
+    if (state.length == 0) throw const ApiError('The queue is empty.');
     final made = await _graphql.run(
-      GCreatePlaylistReq((b) => b.vars.title = title),
-    );
-    final id = made.createPlaylist.id;
-    await _graphql.run(
-      GSetPlaylistItemsReq(
+      GSavePlayQueueAsPlaylistReq(
         (b) => b.vars
-          ..id = id
-          ..items = ListBuilder([
-            for (final track in tracks)
-              GPlayTargetInput(
-                (t) => t
-                  ..kind = GPlayTargetKind.WORK
-                  ..id = track,
-              ),
-          ]),
+          ..id = state.id
+          ..title = title,
       ),
     );
-    return id;
-  }
-
-  /// Every item of [state], read past what's loaded when it's longer.
-  Future<List<QueueEntry>> _allItems(PlayQueueState state) async {
-    if (state.local || state.length <= state.items.length) return state.items;
-    const page = 200;
-    final all = <QueueEntry>[];
-    for (var offset = 0; offset < state.length; offset += page) {
-      final data = await _graphql.run(
-        GPlayQueueReq(
-          (b) => b
-            // Never the request the live queue holds, which Ferry would
-            // take as the same one.
-            ..fetchPolicy = FetchPolicy.NoCache
-            ..vars.id = state.id
-            ..vars.offset = offset
-            ..vars.first = page,
-        ),
-      );
-      final items = data.playQueue?.items;
-      if (items == null) break;
-      all.addAll(queueStateOf(data.playQueue!, items).items);
-      if (items.length < page) break;
-    }
-    return all;
+    return made.savePlayQueueAsPlaylist.id;
   }
 
   /// Keeps the queue going past its end with similar tracks, or not.

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# A playlist file from another player made a new playlist of the viewer's.
+mutation ImportPlaylistFile($file: String!, $title: String) {
+  importPlaylist(file: $file, title: $title) {
+    playlist { ...MusicPlaylistCard ...MusicPlaylists_insert }
+    matched
+    unmatched
+    unmatchedEntries
+  }
+}
+
+# A playlist as an M3U8 file, its paths relative to the library's root.
+query PlaylistM3u($id: ID!) {
+  playlistM3u(id: $id)
+}

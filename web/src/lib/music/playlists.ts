@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Writing playlists from Music: an edited order, the queue kept as one, and
-// sharing (DESIGN.md Music, Playlists can be shared).
+// Writing playlists from Music: an edited order, the queue kept as one,
+// sharing (DESIGN.md Music, Playlists can be shared), and playlist files
+// (M3U/M3U8) in and out.
 
 import {
   CopyPlaylistStore,
+  ImportPlaylistFileStore,
+  PlaylistM3uStore,
   SaveMusicQueueAsPlaylistStore,
   SetMusicPlaylistItemsStore,
   SharePlaylistStore,
@@ -55,4 +58,47 @@ export async function unsharePlaylist(id: string, userId: string): Promise<void>
 export async function copyPlaylist(id: string, title?: string): Promise<string> {
   const made = await request(new CopyPlaylistStore(), { id, title: title ?? null });
   return made.copyPlaylist.id;
+}
+
+/** What importing a playlist file made: the new playlist's id (null when nothing matched), and the entries that matched nothing. */
+export type PlaylistImport = { id: string | null; title: string | null; matched: number; unmatched: number; unmatchedEntries: string[] };
+
+async function base64(file: Blob): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
+}
+
+/** The name a playlist file gives a playlist: its file name, less the extension. */
+export const titleFromFileName = (name: string): string => name.replace(/\.m3u8?$/i, "").trim();
+
+/**
+ * Make a playlist of an `.m3u`/`.m3u8` file another player wrote: the server
+ * reads it (UTF-8 or Latin-1) and matches each entry to a track by its path,
+ * then by its `#EXTINF` artist, title and length.
+ */
+export async function importPlaylistFile(file: File): Promise<PlaylistImport> {
+  if (file.size > 4 * 1024 * 1024) throw new Error("That playlist file is too large.");
+  const made = await request(new ImportPlaylistFileStore(), { file: await base64(file), title: titleFromFileName(file.name) || null });
+  const result = made.importPlaylist;
+  return { id: result.playlist?.id ?? null, title: result.playlist?.title ?? null, matched: result.matched, unmatched: result.unmatched, unmatchedEntries: result.unmatchedEntries };
+}
+
+/** A file name safe on every system for a playlist titled `title`. */
+export const playlistFileName = (title: string): string => `${title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim() || "Playlist"}.m3u8`;
+
+/**
+ * Save a playlist as an M3U8 file: each track's `#EXTINF` and its path
+ * relative to its library's root, so it plays in another player saved at
+ * that root and imports back here from anywhere.
+ */
+export async function exportPlaylistFile(id: string, title: string): Promise<void> {
+  const read = await request(new PlaylistM3uStore(), { id });
+  const href = URL.createObjectURL(new Blob([read.playlistM3u], { type: "audio/x-mpegurl" }));
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = playlistFileName(title);
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(href), 60_000);
 }

@@ -3,6 +3,7 @@
   import { goto } from "$app/navigation";
   import ArrowsDownUp from "phosphor-svelte/lib/ArrowsDownUp";
   import Copy from "phosphor-svelte/lib/Copy";
+  import Export from "phosphor-svelte/lib/Export";
   import ShareNetwork from "phosphor-svelte/lib/ShareNetwork";
   import SignOut from "phosphor-svelte/lib/SignOut";
   import PencilSimple from "phosphor-svelte/lib/PencilSimple";
@@ -25,7 +26,7 @@
   import PlaylistShare from "$components/music/browse/PlaylistShare.svelte";
   import PlaylistEditor from "$components/music/browse/PlaylistEditor.svelte";
   import SmartPlaylistEditor from "$components/music/browse/SmartPlaylistEditor.svelte";
-  import { changedSince, copyPlaylist, setPlaylistWorks, unsharePlaylist, whose } from "$lib/music/playlists.js";
+  import { changedSince, copyPlaylist, exportPlaylistFile, setPlaylistWorks, unsharePlaylist, whose } from "$lib/music/playlists.js";
   import TrackList from "$components/music/browse/TrackList.svelte";
   import DownloadButton from "$components/music/offline/DownloadButton.svelte";
   import OfflinePage from "$components/music/offline/OfflinePage.svelte";
@@ -119,6 +120,14 @@
     if ((await attempt(() => unsharePlaylist(playlist.id, app.viewer.id), "Removed from your playlists")) !== null) goto("/music/playlists");
   }
 
+  // An M3U8 of its tracks, for another player reading the same disks.
+  let exporting = $state(false);
+  async function exportFile() {
+    exporting = true;
+    await attempt(() => exportPlaylistFile(playlist.id, playlist.title));
+    exporting = false;
+  }
+
   async function remove() {
     if (!(await confirmAction({ title: `Delete “${playlist.title}”?`, message: "The playlist goes; its music stays in the library.", confirmLabel: "Delete", danger: true }))) return;
     if (await attempt(() => request(new DeleteMusicPlaylistStore(), { id: playlist.id }), "Playlist deleted")) goto("/music/playlists");
@@ -156,9 +165,11 @@
         {#if mine}
           <button class="btn ghost" onclick={() => (sharing = true)}><ShareNetwork size={18} />Share</button>
           <button class="icon-btn" aria-label="Rename" title="Rename" onclick={() => { title = playlist.title; renaming = true; }}><PencilSimple size={19} /></button>
+          <button class="icon-btn" aria-label="Export as M3U8" title="Export as M3U8" onclick={exportFile} disabled={exporting || !works.length}>{#if exporting}<span class="spinner sm"></span>{:else}<Export size={19} />{/if}</button>
           <button class="icon-btn" aria-label="Delete playlist" title="Delete playlist" onclick={remove}><Trash size={19} /></button>
         {:else}
           <button class="btn ghost" onclick={saveCopy} disabled={copying}>{#if copying}<span class="spinner sm"></span>{:else}<Copy size={18} />{/if}Save a copy</button>
+          <button class="icon-btn" aria-label="Export as M3U8" title="Export as M3U8" onclick={exportFile} disabled={exporting || !works.length}>{#if exporting}<span class="spinner sm"></span>{:else}<Export size={19} />{/if}</button>
           <button class="icon-btn" aria-label="Remove from my playlists" title="Remove from my playlists" onclick={leave}><SignOut size={19} /></button>
         {/if}
       </div>

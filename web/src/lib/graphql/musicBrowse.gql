@@ -119,6 +119,11 @@ mutation CreateMusicPlaylist($title: String!, $overview: String) {
   createPlaylist(title: $title, overview: $overview) { ...MusicPlaylistCard ...MusicPlaylists_insert }
 }
 
+# The queue kept whole as a new playlist, in its order, each track once.
+mutation SaveMusicQueueAsPlaylist($id: ID!, $title: String!) {
+  savePlayQueueAsPlaylist(id: $id, title: $title) { ...MusicPlaylistCard ...MusicPlaylists_insert }
+}
+
 mutation CreateSmartPlaylist($title: String!, $rules: WorkRuleGroupInput!, $sort: SortOrder, $limit: Int) {
   createSmartPlaylist(title: $title, rules: $rules, sort: $sort, limit: $limit) { ...MusicPlaylistCard ...MusicPlaylists_insert }
 }

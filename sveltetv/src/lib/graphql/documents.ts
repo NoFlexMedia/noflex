@@ -120,6 +120,7 @@ import TrackLyricsArtifact, { type TrackLyrics } from '$houdini/artifacts/TrackL
 import MusicSeedSearchArtifact, { type MusicSeedSearch } from '$houdini/artifacts/MusicSeedSearch';
 import DeletePlayQueueArtifact, { type DeletePlayQueue } from '$houdini/artifacts/DeletePlayQueue';
 import CreateMusicPlaylistArtifact, { type CreateMusicPlaylist } from '$houdini/artifacts/CreateMusicPlaylist';
+import SaveMusicQueueAsPlaylistArtifact, { type SaveMusicQueueAsPlaylist } from '$houdini/artifacts/SaveMusicQueueAsPlaylist';
 import CreateSmartPlaylistArtifact, { type CreateSmartPlaylist } from '$houdini/artifacts/CreateSmartPlaylist';
 import UpdateSmartPlaylistArtifact, { type UpdateSmartPlaylist } from '$houdini/artifacts/UpdateSmartPlaylist';
 import RenameMusicPlaylistArtifact, { type RenameMusicPlaylist } from '$houdini/artifacts/RenameMusicPlaylist';
@@ -129,7 +130,6 @@ import AddPlaylistItemsArtifact, { type AddPlaylistItems } from '$houdini/artifa
 import MusicSimilarTracksArtifact, { type MusicSimilarTracks } from '$houdini/artifacts/MusicSimilarTracks';
 import MusicBrowseFacetsArtifact, { type MusicBrowseFacets } from '$houdini/artifacts/MusicBrowseFacets';
 import MusicTrackFacetsArtifact, { type MusicTrackFacets } from '$houdini/artifacts/MusicTrackFacets';
-import MusicQueuePageArtifact, { type MusicQueuePage } from '$houdini/artifacts/MusicQueuePage';
 import MusicConnectDevicesArtifact, { type MusicConnectDevices } from '$houdini/artifacts/MusicConnectDevices';
 import CastQueueToDeviceArtifact, { type CastQueueToDevice } from '$houdini/artifacts/CastQueueToDevice';
 import TrackWaveformArtifact, { type TrackWaveform } from '$houdini/artifacts/TrackWaveform';
@@ -252,6 +252,7 @@ export const MUSIC_SEED_SEARCH = document<MusicSeedSearch>(MusicSeedSearchArtifa
 export const DELETE_PLAY_QUEUE = document<DeletePlayQueue>(DeletePlayQueueArtifact);
 export const TRACK_WAVEFORM = document<TrackWaveform>(TrackWaveformArtifact);
 export const CREATE_MUSIC_PLAYLIST = document<CreateMusicPlaylist>(CreateMusicPlaylistArtifact);
+export const SAVE_MUSIC_QUEUE_AS_PLAYLIST = document<SaveMusicQueueAsPlaylist>(SaveMusicQueueAsPlaylistArtifact);
 export const CREATE_SMART_PLAYLIST = document<CreateSmartPlaylist>(CreateSmartPlaylistArtifact);
 export const UPDATE_SMART_PLAYLIST = document<UpdateSmartPlaylist>(UpdateSmartPlaylistArtifact);
 export const RENAME_MUSIC_PLAYLIST = document<RenameMusicPlaylist>(RenameMusicPlaylistArtifact);
@@ -261,6 +262,5 @@ export const ADD_PLAYLIST_ITEMS = document<AddPlaylistItems>(AddPlaylistItemsArt
 export const MUSIC_SIMILAR_TRACKS = document<MusicSimilarTracks>(MusicSimilarTracksArtifact);
 export const MUSIC_BROWSE_FACETS = document<MusicBrowseFacets>(MusicBrowseFacetsArtifact);
 export const MUSIC_TRACK_FACETS = document<MusicTrackFacets>(MusicTrackFacetsArtifact);
-export const MUSIC_QUEUE_PAGE = document<MusicQueuePage>(MusicQueuePageArtifact);
 export const MUSIC_CONNECT_DEVICES = document<MusicConnectDevices>(MusicConnectDevicesArtifact);
 export const CAST_QUEUE_TO_DEVICE = document<CastQueueToDevice>(CastQueueToDeviceArtifact);

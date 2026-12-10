@@ -125,6 +125,11 @@ mutation CreateMusicPlaylist($title: String!, $overview: String) {
   createPlaylist(title: $title, overview: $overview) { id title }
 }
 
+# The queue kept whole as a new playlist, in its order, each track once.
+mutation SaveMusicQueueAsPlaylist($id: ID!, $title: String!) {
+  savePlayQueueAsPlaylist(id: $id, title: $title) { id title }
+}
+
 mutation CreateSmartPlaylist($title: String!, $rules: WorkRuleGroupInput!, $sort: SortOrder, $limit: Int) {
   createSmartPlaylist(title: $title, rules: $rules, sort: $sort, limit: $limit) { id title }
 }
@@ -256,11 +261,6 @@ mutation PlayQueueSetDj($id: ID!, $dj: GuestDj) {
 # Moving within an item doesn't change the queue, so only where it is comes back.
 mutation PlayQueuePosition($id: ID!, $item: Int!, $position: Int!) {
   playQueuePosition(id: $id, itemId: $item, positionMs: $position) { id currentItemId currentIndex positionMs version }
-}
-
-# A queue's tracks a page at a time, read whole to save it as a playlist.
-query MusicQueuePage($id: ID!, $offset: Int!, $first: Int!) @cache(policy: NetworkOnly) {
-  playQueue(id: $id) { id length items(offset: $offset, first: $first) { itemId track { id } } }
 }
 
 # ---- Connect: sending the queue elsewhere ----------------------------------------------

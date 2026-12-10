@@ -6,7 +6,7 @@
 // of order or a removal sends every entry back (`setPlaylistItems`).
 
 import {
-  ADD_PLAYLIST_ITEMS, CREATE_MUSIC_PLAYLIST, MUSIC_QUEUE_PAGE, SET_PLAYLIST_ITEMS,
+  ADD_PLAYLIST_ITEMS, CREATE_MUSIC_PLAYLIST, SAVE_MUSIC_QUEUE_AS_PLAYLIST, SET_PLAYLIST_ITEMS,
 } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.svelte.js";
 import { music } from "./engine.svelte.js";
@@ -31,34 +31,14 @@ export async function createPlaylist(title: string): Promise<string> {
   return data.createPlaylist.id;
 }
 
-/** The queue's tracks, in its order, read whole when it holds more than the player has. */
-async function queueTracks(): Promise<string[]> {
-  const info = music.queue;
-  if (!info) return [];
-  let ids = music.items.flatMap((item) => (item.track ? [item.track.id] : []));
-  if (info.length > music.items.length) {
-    const PAGE = 200;
-    const read: string[] = [];
-    for (let offset = 0; offset < info.length; offset += PAGE) {
-      const data: any = await request(MUSIC_QUEUE_PAGE, { id: info.id, offset, first: PAGE });
-      const items = data.playQueue?.items ?? [];
-      read.push(...items.flatMap((item: any) => (item.track ? [item.track.id] : [])));
-      if (items.length < PAGE) break;
-    }
-    ids = read;
-  }
-  // A playlist holds a track once.
-  return [...new Set(ids)];
-}
-
 /**
- * Keep what's queued as a new playlist named `title`, returning its id. One
- * call, so a server mutation that does it whole can take its place.
+ * Keep what's queued as a new playlist named `title`, returning its id: the
+ * server writes every track the queue holds, past what's loaded here, in
+ * order and each once.
  */
 export async function saveQueueAsPlaylist(title: string): Promise<string> {
-  const tracks = await queueTracks();
-  if (!tracks.length) throw new Error("There’s nothing in the queue to keep.");
-  const id = await createPlaylist(title);
-  await setEntries(id, tracks.map((track) => ({ id: track, kind: "WORK" })));
-  return id;
+  const info = music.queue;
+  if (!info?.id || !info.length) throw new Error("There’s nothing in the queue to keep.");
+  const data = await request(SAVE_MUSIC_QUEUE_AS_PLAYLIST, { id: info.id, title });
+  return data.savePlayQueueAsPlaylist.id;
 }

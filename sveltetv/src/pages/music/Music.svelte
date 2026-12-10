@@ -9,7 +9,7 @@
   import { untrack } from "svelte";
   import { Column, Row } from "svelte-tv-native";
   import { useNavigate } from "svelte-tv-native/primitives/router";
-  import { radioChoices, recentAlbumIds } from "$music/browse";
+  import { radioChoicesFromFacets, recentAlbumIds } from "$music/browse";
   import { showActions } from "$lib/actionSheet.svelte.js";
   import { MUSIC_ALBUMS, MUSIC_ALBUMS_BY_ID, MUSIC_ARTISTS, MUSIC_HOME, MUSIC_PLAYLISTS, MUSIC_RADIO_CHOICES, MUSIC_TRACK_SEARCH, MUSIC_TRACKS, MY_PLAY_QUEUES } from "$lib/graphql/documents.js";
   import { createQuery, request } from "$lib/graphql.svelte.js";
@@ -110,7 +110,7 @@
   // ---- radios, Sonic Adventure and Sonic Sage ----------------------------------------
 
   const choices = createQuery(MUSIC_RADIO_CHOICES, () => (view === "home" ? {} as never : null));
-  const offered = $derived(radioChoices((choices.data()?.works.nodes ?? []) as never));
+  const offered = $derived(radioChoicesFromFacets(choices.data()?.workFacets ?? []));
 
   function radioMenu() {
     const groups: { value: string; label: string; hint?: string; more?: boolean }[] = [{ value: "library", label: "Library radio", hint: "What’s played and rated most, and what you haven’t heard in a while" }];
@@ -118,7 +118,7 @@
     if (offered.mood.length) groups.push({ value: "mood", label: "Mood radio", more: true });
     if (offered.style.length) groups.push({ value: "style", label: "Style radio", more: true });
     if (offered.decades.length) groups.push({ value: "decade", label: "Decade radio", more: true });
-    if (offered.earliest) groups.push({ value: "time", label: "Time travel", hint: `From ${offered.earliest} to now, year by year` });
+    if (offered.earliest) groups.push({ value: "time", label: "Time travel", hint: `From the ${offered.earliest}s to now, year by year` });
     showActions({ title: "Radio", subtitle: "A station that keeps going", choices: groups, pick: (value) => {
       if (value === "library") void startRadio({ kind: "LIBRARY" });
       else if (value === "time") void startRadio({ kind: "TIME_TRAVEL", value: String(offered.earliest) });
@@ -126,7 +126,7 @@
       else {
         const kind = value.toUpperCase() as RadioKind;
         const list = offered[value as "genre" | "mood" | "style"];
-        pickFrom(`${value[0]!.toUpperCase()}${value.slice(1)} radio`, list.slice(0, 40).map((choice) => ({ value: choice.value, label: choice.label, hint: `${choice.count} ${choice.count === 1 ? "album" : "albums"}` })),
+        pickFrom(`${value[0]!.toUpperCase()}${value.slice(1)} radio`, list.slice(0, 40).map((choice) => ({ value: choice.value, label: choice.label, hint: `${choice.count} ${choice.count === 1 ? "track" : "tracks"}` })),
           (picked) => void startRadio({ kind, value: picked }));
       }
     } });

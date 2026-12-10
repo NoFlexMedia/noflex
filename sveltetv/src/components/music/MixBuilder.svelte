@@ -3,8 +3,9 @@
   import { onDestroy } from "svelte";
   import { Column, Row, View, type ElementNode } from "svelte-tv-native";
   import { FocusScope } from "svelte-tv-native/primitives";
-  import { MUSIC_SEED_SEARCH } from "$lib/graphql/documents.js";
-  import { request } from "$lib/graphql.svelte.js";
+  import { MUSIC_RADIO_CHOICES, MUSIC_SEED_SEARCH } from "$lib/graphql/documents.js";
+  import { createQuery, request } from "$lib/graphql.svelte.js";
+  import { mixNarrowings, mixValue, radioChoicesFromFacets, type MixNarrowing } from "$music/browse";
   import { pickImage, sized } from "$lib/images.js";
   import { coverOf, music, readAlbumCovers } from "$lib/music/engine.svelte.js";
   import { addToMix, clearMix, dropPreview, MAX_SEEDS, mix, playMix, previewCurrent, previewMix, removeSeed, type Seed } from "$lib/music/mix.svelte.js";
@@ -15,6 +16,7 @@
   import TextField from "$components/keyboard/TextField.svelte";
   import VoiceButton, { VOICE_SIZE } from "$components/keyboard/VoiceButton.svelte";
   import ScriptText from "$components/ScriptText.svelte";
+  import Sheet from "$components/Sheet.svelte";
   import Spinner from "$components/Spinner.svelte";
   import { chip, color, GUTTER, motion, radius, richMotion, SCREEN, type, weight } from "$theme";
   import TrackRow, { ROW_HEIGHT } from "./TrackRow.svelte";
@@ -24,7 +26,9 @@
    * microphone on the left search artists, albums and tracks; OK on a result
    * picks it as a seed, a chip with its art, and OK on a chip removes it.
    * Preview makes the station and lists its first tracks, Play plays exactly
-   * that. Back closes it; the seeds stay, and an unplayed preview goes.
+   * that. Keep it to holds the blend to one mood, genre, style or decade
+   * the library's tracks carry, picked kind first, then value. Back closes
+   * it; the seeds stay, and an unplayed preview goes.
    */
   const LEFT = GUTTER + 48;
   const RIGHT = LEFT + KEYBOARD_WIDTH + 80;
@@ -68,6 +72,20 @@
     }, 300);
     return () => { current = false; clearTimeout(timer); };
   });
+
+  // What a mix can keep to: the moods, genres, styles and decades the library's tracks carry.
+  const choices = createQuery(MUSIC_RADIO_CHOICES, () => ({}) as never);
+  const narrowings = $derived(mixNarrowings(radioChoicesFromFacets(choices.data()?.workFacets ?? [])));
+  /** The Keep it to sheet: its kinds, then one kind's values. */
+  let keeping = $state<"kinds" | MixNarrowing["facet"] | null>(null);
+  const keepChoices = $derived(keeping === "kinds"
+    ? [{ value: "", label: "Anything", hint: "Whatever sounds like the picks" }, ...narrowings.map((group) => ({ value: group.facet, label: group.title, more: true }))]
+    : (narrowings.find((group) => group.facet === keeping)?.items ?? []).map((item) => ({ value: mixValue(item)!, label: item.label })));
+  function keep(value: string) {
+    if (keeping === "kinds" && value) { keeping = value as MixNarrowing["facet"]; return; }
+    mix.narrow = narrowings.flatMap((group) => group.items).find((item) => mixValue(item) === value) ?? null;
+    keeping = null;
+  }
 
   const picked = $derived(new Set(mix.seeds.map((seed) => seed.id)));
   const full = $derived(mix.seeds.length >= MAX_SEEDS);
@@ -158,7 +176,10 @@
         <Button id="mix-play" label={playing ? "Starting…" : "Play mix"} icon="play" primary disabled={!mix.seeds.length || playing} onPress={() => void play()} />
         <Button id="mix-preview" label={mix.previewing ? "Making the preview…" : "Preview"} icon="eye" disabled={!mix.seeds.length || mix.previewing || current}
           onPress={() => void previewMix()} />
-        <Button id="mix-clear" label="Clear" quiet disabled={!mix.seeds.length} onPress={clearMix} />
+        {#if narrowings.length}
+          <Button id="mix-keep" label={mix.narrow ? `Keep to ${mix.narrow.label}` : "Keep it to…"} icon="funnel-simple" quiet onPress={() => { keeping = "kinds"; }} />
+        {/if}
+        <Button id="mix-clear" label="Clear" quiet disabled={!mix.seeds.length && !mix.narrow} onPress={clearMix} />
       </Row>
       <View width={RIGHT_WIDTH} height={LIST_HEIGHT - 100} clipping forwardFocus={0} skipFocus={showing === "none" || (showing === "results" && !results.length)}>
         {#if showing === "results"}
@@ -213,3 +234,10 @@
     </Column>
   </View>
 </FocusScope>
+
+{#if keeping}
+  <Sheet title={keeping === "kinds" ? "Keep the mix to" : narrowings.find((group) => group.facet === keeping)?.title ?? ""}
+    subtitle={keeping === "kinds" ? "One mood, genre, style or decade" : undefined} page={keeping}
+    value={keeping === "kinds" ? mix.narrow?.facet ?? "" : mixValue(mix.narrow) ?? ""} choices={keepChoices}
+    onPick={keep} onDismiss={() => { keeping = keeping === "kinds" ? null : "kinds"; }} />
+{/if}

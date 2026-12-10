@@ -137,7 +137,7 @@
   // A mix being built is the viewer's: the next one starts with none.
   $effect(() => {
     const viewer = app.phase === "app" ? app.viewer?.id : undefined;
-    return () => { if (viewer) { mix.open = false; mix.seeds = []; } };
+    return () => { if (viewer) { mix.open = false; mix.seeds = []; mix.narrow = null; } };
   });
 
   $effect(() => {

@@ -7,12 +7,13 @@
 //
 // A preview is the station itself: its queue is made and its first tracks
 // listed, and Play picks that same queue up, so what was previewed is what
-// plays. A preview left unplayed is deleted. MIX takes `RadioInput.value` as
-// `mood:…`, `style:…`, `genre:…` or `decade:YYYY` to narrow a mix by.
+// plays. A preview left unplayed is deleted. A mix can be kept to one mood,
+// style, genre or decade (`narrow`), sent as the MIX's `value`.
 
 import { CREATE_PLAY_QUEUE, DELETE_PLAY_QUEUE } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.svelte.js";
 import { toast } from "$lib/ui.svelte.js";
+import { mixValue, type MixNarrowing } from "$music/browse";
 import { loadQueue, music, readAlbumCovers, startRadio } from "./engine.svelte.js";
 import type { QueueTrack, RadioInput } from "./types.js";
 
@@ -33,13 +34,16 @@ const PREVIEW = 20;
 export const mix = $state<{
   open: boolean;
   seeds: Seed[];
+  /** The one mood, style, genre or decade the mix keeps to; null for anything. */
+  narrow: MixNarrowing | null;
   /** The previewed station: its queue, title, first tracks, and the seeds it's of. */
   preview: { id: string; title: string; tracks: QueueTrack[]; seeds: string } | null;
   previewing: boolean;
-}>({ open: false, seeds: [], preview: null, previewing: false });
+}>({ open: false, seeds: [], narrow: null, preview: null, previewing: false });
 
-export const seedKey = (): string => mix.seeds.map((seed) => seed.id).join(",");
-export const mixInput = (): RadioInput => ({ kind: "MIX", seeds: mix.seeds.map((seed) => seed.id) });
+/** What the mix is made of, as a preview is keyed: its seeds and what it keeps to. */
+export const seedKey = (): string => `${mix.seeds.map((seed) => seed.id).join(",")}|${mixValue(mix.narrow) ?? ""}`;
+export const mixInput = (): RadioInput => ({ kind: "MIX", seeds: mix.seeds.map((seed) => seed.id), value: mixValue(mix.narrow) });
 /** The preview is of the seeds as they are now. */
 export const previewCurrent = (): boolean => !!mix.preview && mix.preview.seeds === seedKey();
 
@@ -70,6 +74,7 @@ export function removeSeed(id: string): void {
 
 export function clearMix(): void {
   mix.seeds = [];
+  mix.narrow = null;
   void dropPreview();
 }
 

@@ -60,10 +60,12 @@ class WaveformBar extends StatefulWidget {
 
 class _WaveformBarState extends State<WaveformBar>
     with TickerProviderStateMixin {
-  /// 0 while plain, 1 once the waveform has grown out of the bar.
+  /// 0 while plain, 1 once the waveform has grown out of the bar; linear,
+  /// as each column eases on its own.
   late final _reveal = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 900),
+    // Long enough to read as a wave crossing the bar rather than a pop.
+    duration: const Duration(milliseconds: 1100),
     value: widget.waveform == null ? 0 : 1,
   );
 
@@ -190,7 +192,7 @@ class _WaveformBarState extends State<WaveformBar>
                 builder: (context, _) => CustomPaint(
                   painter: WaveformPainter(
                     waveform: widget.waveform,
-                    reveal: NfMotion.easeOut.transform(_reveal.value),
+                    reveal: _reveal.value,
                     playedMs: scrub ?? widget.positionMs,
                     bufferedMs: widget.bufferedMs,
                     durationMs: length,
@@ -398,9 +400,11 @@ class WaveformPainter extends CustomPainter {
     final floor = plain / 2;
     final gap = (size.width - count * _pitch) / 2;
     for (var c = 0; c < count; c++) {
-      // Each column grows a little after the one to its left.
+      // Each column grows a little after the one to its left, easing out.
       final at = c / count;
-      final grown = ((reveal * 1.5 - at * 0.5)).clamp(0.0, 1.0);
+      final grown = Curves.easeOutCubic.transform(
+        (reveal * 1.6 - at * 0.6).clamp(0.0, 1.0),
+      );
       if (grown <= 0) continue;
       final x = gap + c * _pitch + _pitch / 2;
       final peak = math.max(floor, cols.peaks[c] * reach - _barWidth / 2);

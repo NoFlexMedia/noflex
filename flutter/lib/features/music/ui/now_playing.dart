@@ -31,6 +31,7 @@ import '../../../widgets/nf_button.dart';
 import '../../../widgets/nf_chip.dart';
 import '../../../widgets/nf_overlays.dart';
 import '../../connect/connect_service.dart';
+import '../album_covers.dart';
 import '../music_format.dart';
 import '../music_models.dart';
 import '../music_service.dart';
@@ -124,7 +125,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         final music = getIt<MusicService>();
         final track = music.currentTrack.value;
         if (track == null) return const SizedBox.shrink();
-        final art = pickImage(track.work.images, ArtKind.poster);
+        // A track's art is its album's.
+        final cover = getIt<AlbumCovers>().coverOf(track.work);
+        final art = pickImage(cover.images, ArtKind.poster);
         // Read here, not in the LayoutBuilder below: its builder runs at
         // layout, outside this builder's tracking.
         final pane = _pane.value;
@@ -139,14 +142,25 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               duration: MediaQuery.disableAnimationsOf(context)
                   ? Duration.zero
                   : NfMotion.slow,
-              child: Opacity(
-                key: ValueKey(track.albumId ?? track.id),
-                opacity: 0.45,
-                child: ImageFiltered(
-                  imageFilter: ui.ImageFilter.blur(sigmaX: 60, sigmaY: 60),
-                  child: Artwork(work: track.work, radius: 0),
-                ),
+              // Both copies fill the window, as the art did on its own.
+              layoutBuilder: (current, previous) => Stack(
+                fit: StackFit.expand,
+                children: [...previous, ?current],
               ),
+              // Without art there's nothing to blur.
+              child: art == null
+                  ? const SizedBox.shrink()
+                  : Opacity(
+                      key: ValueKey(art),
+                      opacity: 0.45,
+                      child: ImageFiltered(
+                        imageFilter: ui.ImageFilter.blur(
+                          sigmaX: 60,
+                          sigmaY: 60,
+                        ),
+                        child: Artwork(work: cover, radius: 0),
+                      ),
+                    ),
             ),
             ArtWash(url: art),
             SafeArea(
@@ -309,7 +323,7 @@ class _Player extends StatelessWidget {
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 520),
                   child: BreathingArt(
-                    playing: music.playing.value,
+                    playing: music.playing,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(NfRadii.l),

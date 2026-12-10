@@ -24,6 +24,7 @@ import '../../../services/graphql.dart';
 import '../../../services/nav_service.dart';
 import '../../../services/toast_service.dart';
 import '../../../theme.dart';
+import '../../../utils/images.dart';
 import '../../../widgets/nf_button.dart';
 import '../../../widgets/nf_chip.dart';
 import '../../../widgets/nf_field.dart';
@@ -175,6 +176,10 @@ class _MixBuilderPageState extends State<MixBuilderPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: const NfPageBar(title: 'Mix builder'),
+    // The shell's bars already sit under this page, and the keyboard covers
+    // them; resizing for the keyboard too would hide the results beneath
+    // the search, so the list scrolls clear of it instead.
+    resizeToAvoidBottomInset: false,
     body: SignalBuilder(
       builder: (context) {
         final gutter = context.gutter;
@@ -189,7 +194,12 @@ class _MixBuilderPageState extends State<MixBuilderPage> {
         }
         final found = _found.value;
         return ListView(
-          padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 120),
+          padding: EdgeInsets.fromLTRB(
+            gutter,
+            8,
+            gutter,
+            120 + MediaQuery.viewInsetsOf(context).bottom,
+          ),
           children: [
             Text(
               'Pick artists, albums and tracks to blend. The mix plays them '
@@ -280,7 +290,9 @@ class _Seeds extends StatelessWidget {
                       key: ValueKey(seed.id),
                       size: NfChipSize.regular,
                       fullLabel: 'Remove ${seed.title}',
-                      leading: _SeedArt(work: seed),
+                      // Without art of its own, a kind's icon says what it is.
+                      icon: _hasArt(seed) ? null : _kindIcon(seed),
+                      leading: _hasArt(seed) ? _SeedArt(work: seed) : null,
                       onRemove: () => toggleSeed(seed),
                     ),
                 ],
@@ -289,6 +301,17 @@ class _Seeds extends StatelessWidget {
     },
   );
 }
+
+/// A track's art is its album's, which [MusicArt] finds.
+bool _hasArt(WorkSummary work) =>
+    work.kind == GWorkKind.TRACK.name ||
+    pickImage(work.images, ArtKind.poster) != null;
+
+IconData _kindIcon(WorkSummary work) => switch (work.kind) {
+  'ARTIST' => PhosphorIconsRegular.user,
+  'ALBUM' => PhosphorIconsRegular.vinylRecord,
+  _ => PhosphorIconsRegular.musicNote,
+};
 
 /// A seed's cover (an artist's portrait, round) at the chip's line height,
 /// so the chip stays its size.

@@ -6,6 +6,7 @@
 // music's own shapes while a page loads. Each holds still under reduced
 // motion.
 
+import 'dart:async';
 import 'dart:ui' show lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
@@ -70,20 +71,59 @@ class MusicArtHero extends StatelessWidget {
 }
 
 /// Now playing's art at rest while it plays, settling back a little while
-/// paused, on the spring.
-class BreathingArt extends StatelessWidget {
+/// paused, on the spring. The moment between two tracks isn't a pause, so
+/// it settles only once the music has stayed stopped for [_settleAfter].
+class BreathingArt extends StatefulWidget {
   const BreathingArt({super.key, required this.playing, required this.child});
-  final bool playing;
+
+  /// Followed here, as the art's page may not rebuild when it changes.
+  final ReadonlySignal<bool> playing;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => AnimatedScale(
-    scale: playing ? 1 : 0.92,
-    duration: MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : NfMotion.slow,
-    curve: NfMotion.spring,
-    child: child,
+  State<BreathingArt> createState() => _BreathingArtState();
+}
+
+const _settleAfter = Duration(milliseconds: 350);
+
+class _BreathingArtState extends State<BreathingArt> {
+  late final _resting = signal(!widget.playing.peek());
+  late final void Function() _stop;
+  Timer? _settle;
+
+  @override
+  void initState() {
+    super.initState();
+    _stop = effect(() {
+      final playing = widget.playing.value;
+      untracked(() {
+        _settle?.cancel();
+        if (playing) {
+          _resting.value = false;
+        } else {
+          _settle = Timer(_settleAfter, () => _resting.value = true);
+        }
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    _settle?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) => AnimatedScale(
+      scale: _resting.value ? 0.92 : 1,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : NfMotion.slow,
+      curve: NfMotion.spring,
+      child: widget.child,
+    ),
   );
 }
 
@@ -374,51 +414,79 @@ class TrackRowsSkeleton extends StatelessWidget {
   );
 }
 
-/// An album's or artist's page still loading: the art (round for an
-/// artist), the name, the actions and the first tracks.
+/// An album's or artist's page still loading, laid out as it will be: an
+/// album's art and words beside its tracks once there's room, an artist's
+/// round portrait centred over them.
 class MusicPageSkeleton extends StatelessWidget {
   const MusicPageSkeleton({super.key, this.artist = false});
   final bool artist;
 
+  /// Where an album page puts its tracks beside its head.
+  static const _sideBySide = 860.0;
+
   @override
   Widget build(BuildContext context) {
     final gutter = context.gutter;
-    return SingleChildScrollView(
-      physics: const NeverScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(
-        gutter,
-        MediaQuery.paddingOf(context).top + kToolbarHeight,
-        gutter,
-        32,
-      ),
-      child: Column(
-        crossAxisAlignment: artist
-            ? CrossAxisAlignment.center
-            : CrossAxisAlignment.start,
-        children: [
-          Center(
-            // An artist's portrait is a circle: half its side.
-            child: artist
-                ? const NfSkeleton(width: 180, height: 180, radius: 90)
-                : const NfSkeleton(width: 240, height: 240, radius: NfRadii.l),
+    final top = MediaQuery.paddingOf(context).top + kToolbarHeight;
+    final head = Column(
+      crossAxisAlignment: artist
+          ? CrossAxisAlignment.center
+          : CrossAxisAlignment.start,
+      children: [
+        if (artist)
+          // An artist's portrait is a circle: half its side.
+          const NfSkeleton(width: 180, height: 180, radius: 90)
+        else
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: const AspectRatio(
+              aspectRatio: 1,
+              child: NfSkeleton(radius: NfRadii.l),
+            ),
           ),
-          const SizedBox(height: 18),
-          const NfSkeleton(width: 220, height: 22, radius: NfRadii.xs),
-          const SizedBox(height: 10),
-          const NfSkeleton(width: 150, height: 14, radius: NfRadii.xs),
-          const SizedBox(height: 18),
-          const Row(
-            mainAxisSize: MainAxisSize.min,
+        const SizedBox(height: 18),
+        const NfSkeleton(width: 220, height: 22, radius: NfRadii.xs),
+        const SizedBox(height: 10),
+        const NfSkeleton(width: 150, height: 14, radius: NfRadii.xs),
+        const SizedBox(height: 18),
+        const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            NfSkeleton(width: 96, height: 40, radius: NfRadii.pill),
+            SizedBox(width: 10),
+            NfSkeleton(width: 96, height: 40, radius: NfRadii.pill),
+          ],
+        ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (!artist && constraints.maxWidth >= _sideBySide) {
+          return Padding(
+            padding: EdgeInsets.fromLTRB(gutter, top, gutter, 32),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(flex: 38, child: head),
+                SizedBox(width: gutter),
+                const Expanded(flex: 62, child: TrackRowsSkeleton(count: 10)),
+              ],
+            ),
+          );
+        }
+        return SingleChildScrollView(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(gutter, top, gutter, 32),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              NfSkeleton(width: 96, height: 40, radius: NfRadii.pill),
-              SizedBox(width: 10),
-              NfSkeleton(width: 96, height: 40, radius: NfRadii.pill),
+              head,
+              const SizedBox(height: 18),
+              TrackRowsSkeleton(count: artist ? 5 : 10, art: artist),
             ],
           ),
-          const SizedBox(height: 18),
-          TrackRowsSkeleton(count: artist ? 5 : 10, art: artist),
-        ],
-      ),
+        );
+      },
     );
   }
 }

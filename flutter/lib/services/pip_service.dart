@@ -130,7 +130,13 @@ class PipService {
     final key = args.toString();
     if (key == _sent) return;
     _sent = key;
-    unawaited(_channel.invokeMethod<void>('update', args));
+    unawaited(
+      _channel.invokeMethod<void>('update', args).catchError((Object _) {
+        // No activity yet: Android Auto or the media notification started
+        // the app without one. It's told again once there's one to tell.
+        _sent = null;
+      }, test: (error) => error is MissingPluginException),
+    );
   }
 
   /// iOS carries the position on itself, so it's told only what it couldn't

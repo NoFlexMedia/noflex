@@ -22,7 +22,14 @@ const _channel = MethodChannel('dev.noflex.app/share');
 final _shared = signal<List<String>>(const []);
 
 Future<void> _take() async {
-  final paths = await _channel.invokeListMethod<String>('take') ?? const [];
+  final List<String> paths;
+  try {
+    paths = await _channel.invokeListMethod<String>('take') ?? const [];
+  } on MissingPluginException {
+    // Started without the activity (Android Auto, the media notification):
+    // nothing was shared, and the activity says so when something is.
+    return;
+  }
   if (paths.isNotEmpty) _shared.value = [..._shared.value, ...paths];
 }
 

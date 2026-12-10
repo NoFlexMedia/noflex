@@ -259,9 +259,9 @@ async fn loads_real_musicbrainz_plugin() {
     );
 }
 
-/// The book providers load together, say which kinds they serve and
-/// whether they fill in, and pass over an id in a namespace they don't know
-/// with `not-found` and no request, as the host asks each in turn with every
+/// The book providers, and Wikipedia, which fills in music, load together,
+/// say which kinds they serve and whether they fill in, and pass over an id
+/// in a namespace they don't know with `not-found` and no request, as the host asks each in turn with every
 /// id a work carries.
 #[tokio::test]
 async fn the_book_providers_load_together_and_pass_over_unknown_ids() {
@@ -294,6 +294,7 @@ async fn the_book_providers_load_together_and_pass_over_unknown_ids() {
         ("noflex-metadata-wikidata", "wikidata", true, true, true),
         ("noflex-metadata-bookbrainz", "bookbrainz", true, true, true),
         ("noflex-metadata-isfdb", "isfdb", true, true, true),
+        ("noflex-metadata-wikipedia", "wikipedia", false, false, true),
     ];
     let mut wasms = Vec::new();
     for (krate, id, ..) in providers {

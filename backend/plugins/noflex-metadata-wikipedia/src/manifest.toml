@@ -1,0 +1,35 @@
+manifest_version = 1
+plugin_id = "wikipedia"
+display_name = "Wikipedia"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["metadata"]
+capabilities = ["http.egress"]
+# Wikidata finds an artist's or album's article by the MusicBrainz id it
+# carries; each language's Wikipedia serves its own articles.
+http_egress_hosts = ["www.wikidata.org", "*.wikipedia.org"]
+license = "AGPL-3.0-only"
+homepage = "https://www.wikipedia.org"
+# Wikipedia never matches anything: it fills in an artist's biography and an
+# album's description where the matching provider has none.
+enrich = true
+
+# A fetch makes up to three requests at one a second, and may queue behind
+# other calls' for up to 20 s.
+[deadlines_secs]
+metadata = 45
+
+[priority]
+metadata = 30
+
+[[settings]]
+key = "language"
+label = "Language"
+description = "The Wikipedia articles are read from, as a code like de or fr. English fills in where it has none."
+kind = "text"
+default = "en"
+
+[[id_namespaces]]
+namespace = "wikidata"
+label = "Wikidata"
+link = "https://www.wikidata.org/wiki/{value}"

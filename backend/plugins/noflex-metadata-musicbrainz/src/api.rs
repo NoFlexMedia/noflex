@@ -348,7 +348,6 @@ struct ArtistResponse {
     name: String,
     #[serde(rename = "sort-name")]
     sort_name: Option<String>,
-    disambiguation: Option<String>,
     #[serde(rename = "life-span", default)]
     life_span: LifeSpan,
     #[serde(default)]
@@ -445,7 +444,9 @@ pub fn parse_fetch(kind: EntityKind, body: &[u8]) -> Result<Payload, String> {
                 sort_title: item.sort_name,
                 year: item.life_span.begin.as_deref().and_then(year_from_date),
                 release_date: item.life_span.begin,
-                overview: item.disambiguation.filter(|value| !value.is_empty()),
+                // A disambiguation ("UK rock band") tells namesakes apart;
+                // it's no biography, and would keep one from filling in.
+                overview: None,
                 runtime_ms: None,
                 genres: genre_names(item.genres),
                 people: Vec::new(),
@@ -606,7 +607,7 @@ mod tests {
         let a = parse_fetch(EntityKind::Artist, artist.as_bytes()).unwrap();
         assert_eq!(a.external_id_kind, IdKind::Artist);
         assert_eq!(a.sort_title.as_deref(), Some("Davis, Miles"));
-        assert_eq!(a.overview.as_deref(), Some("American jazz trumpeter"));
+        assert_eq!(a.overview, None, "a disambiguation isn't a biography");
         let a = parse_fetch(EntityKind::Album, album.as_bytes()).unwrap();
         assert_eq!(a.external_id_kind, IdKind::ReleaseGroup);
         assert_eq!(a.people[0].role.as_deref(), Some("Artist"));

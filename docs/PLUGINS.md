@@ -34,6 +34,7 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
 | `noflex-metadata-bookbrainz/`     | `bookbrainz`    | BookBrainz: works and editions by BookBrainz ids, for the other catalogues' ids they link |
 | `noflex-metadata-isfdb/`          | `isfdb`         | ISFDB: science fiction, fantasy and horror titles, series and their order, by ISBN or ISFDB id |
 | `noflex-opensubsonic/`            | `opensubsonic`  | The OpenSubsonic API at `/rest/`, for Subsonic music apps signed in with API keys |
+| `noflex-metadata-wikipedia/`      | `wikipedia`     | Wikipedia: artists' biographies and albums' descriptions, credited under CC BY-SA |
 
 `noflex-embeddings-local`, `noflex-webhook` and `noflex-subtitles-opensubtitles` have READMEs with setup steps. NoFlex ships no shared OpenSubtitles or Google Books key, so those plugins answer `unavailable`, without a request, until an administrator sets one; the NixOS module leaves Google Books off until it's turned on.
 
@@ -601,7 +602,7 @@ A provider that knows one thing well (a book's series and its place in it) rarel
 - **It replaces only its own earlier contributions.** The matching provider's next answer takes back any field or namespace it now has; an `enrich` provider that no longer knows any of the work's ids has what it filled taken back; one that fails or is rate-limited keeps it, and the work waits.
 - Everything it filled is credited to it in the work's attributions.
 
-Answer an id you can't resolve with `not-found` without a request, and a timeout or outage as `unavailable`, never `not-found`, so what you filled before stays. Only book providers say `enrich` so far; a film or music provider may, as nothing in the host is particular to books.
+Answer an id you can't resolve with `not-found` without a request, and a timeout or outage as `unavailable`, never `not-found`, so what you filled before stays. Book providers say `enrich`, and `wikipedia` for music; nothing in the host is particular to either.
 
 ## Artwork and people
 
@@ -747,6 +748,7 @@ fn attribution() -> Option<metadata::ProviderAttribution> {
 - The host reads it once per load and stores it, so titles stay credited after the plugin is removed.
 - A title is credited to the plugin that supplied its fields, then any plugin whose artwork it shows, then those whose ratings it has. Clients read `Work.attributions`; `providerAttributions` lists every credit by plugin id.
 - Logos are served from `/attributions/<plugin-id>/logo` without a credential, sandboxed by a content security policy.
+- **Text quoted under a license that asks for credit where it shows** (an encyclopedia article under CC BY-SA) also says where it's from: a payload's `overview-source` names the source, the page and the license, and the host keeps it with the overview it came with, dropping it when another overview replaces it or an administrator edits it. Clients show it under the text as `Work.overviewSource`.
 - Check the provider's terms before shipping its logo, and keep a `NOTICE.md` beside it naming its source and license: your plugin's license doesn't cover it.
 
 ## Concurrency, deadlines, and backpressure

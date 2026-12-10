@@ -1000,6 +1000,7 @@ void main() {
             ..username = 'vera'
             ..hasPin = false
             ..isAdmin = false
+            ..canBrowsePeople = false
             ..role = GUserRole.USER
             ..createdAt = DateTime.utc(2026),
         );

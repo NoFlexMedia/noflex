@@ -979,6 +979,9 @@ class _AccessSheet extends StatefulWidget {
 class _AccessSheetState extends State<_AccessSheet> {
   late final Signal<GUserRole> _role;
   late final Signal<Set<String>> _granted;
+  // An administrator always can, so what's stored for one shows only as their
+  // role changes.
+  late final Signal<bool> _browses;
   final _saving = signal(false);
 
   @override
@@ -986,6 +989,9 @@ class _AccessSheetState extends State<_AccessSheet> {
     super.initState();
     _role = signal(widget.user.role);
     _granted = signal(widget.user.libraryAccess.toSet());
+    _browses = signal(
+      widget.user.role != GUserRole.ADMIN && widget.user.canBrowsePeople,
+    );
   }
 
   Future<void> _save() async {
@@ -996,7 +1002,10 @@ class _AccessSheetState extends State<_AccessSheet> {
           (b) => b.vars
             ..id = widget.user.id
             ..role = _role.value
-            ..libraries.replace(_granted.value),
+            ..libraries.replace(_granted.value)
+            ..canBrowsePeople = _role.value == GUserRole.ADMIN
+                ? null
+                : _browses.value,
         ),
       ),
       success: 'Access updated for ${widget.user.name}',
@@ -1009,7 +1018,9 @@ class _AccessSheetState extends State<_AccessSheet> {
   @override
   Widget build(BuildContext context) => AdminSheet(
     title: 'Access for ${widget.user.name}',
-    description: 'Choose a role and which libraries they can browse.',
+    description:
+        'Choose a role, which libraries they can browse, and whether they '
+        'see who’s here when sharing.',
     footer: [
       NfButton(
         label: 'Cancel',
@@ -1075,6 +1086,22 @@ class _AccessSheetState extends State<_AccessSheet> {
                   ),
                 ],
               ),
+            const SizedBox(height: 4),
+            const FormHeading('Sharing'),
+            AdminCheck(
+              label: 'Can see other people’s names when sharing',
+              value: _role.value == GUserRole.ADMIN || _browses.value,
+              onChanged: _role.value == GUserRole.ADMIN
+                  ? null
+                  : (value) => _browses.value = value,
+            ),
+            Text(
+              _role.value == GUserRole.ADMIN
+                  ? 'Administrators always can.'
+                  : 'Lists everyone on this server to pick from when they '
+                        'share a playlist. Otherwise they type an exact username.',
+              style: NfType.small,
+            ),
           ],
         );
       },

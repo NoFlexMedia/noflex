@@ -110,6 +110,7 @@ void main() {
           ..username = 'ada'
           ..hasPin = false
           ..isAdmin = true
+          ..canBrowsePeople = true
           ..role = GUserRole.ADMIN
           ..createdAt = DateTime.utc(2026),
       );

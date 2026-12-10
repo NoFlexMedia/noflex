@@ -8,4 +8,5 @@ fragment UserFields on User {
   isAdmin
   role
   createdAt
+  canBrowsePeople
 }

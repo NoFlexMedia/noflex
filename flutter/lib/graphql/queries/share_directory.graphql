@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Everyone on the server matching what's typed, for a viewer an administrator
+# lets see who's on it (viewer.canBrowsePeople); anyone else is refused.
+query ShareDirectory($text: String!) {
+  shareDirectory(text: $text, first: 8) { id name username avatarUrl }
+}

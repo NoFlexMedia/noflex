@@ -8,4 +8,5 @@ fragment AdminUserFields on User {
   role
   createdAt
   libraryAccess
+  canBrowsePeople
 }

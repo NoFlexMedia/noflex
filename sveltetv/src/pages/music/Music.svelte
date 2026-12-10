@@ -122,7 +122,11 @@
   const offered = $derived(radioChoicesFromFacets(choices.data()?.workFacets ?? []));
 
   function radioMenu() {
-    const groups: { value: string; label: string; hint?: string; more?: boolean }[] = [{ value: "library", label: "Library radio", hint: "What’s played and rated most, and what you haven’t heard in a while" }];
+    const groups: { value: string; label: string; hint?: string; more?: boolean }[] = [
+      { value: "library", label: "Library radio", hint: "What’s played and rated most, and what you haven’t heard in a while" },
+      { value: "deep", label: "Deep cuts", hint: "The less-heard tracks of the artists you love" },
+      { value: "albums", label: "Random albums", hint: "Whole albums picked at random, back to back" },
+    ];
     if (offered.genre.length) groups.push({ value: "genre", label: "Genre radio", more: true });
     if (offered.mood.length) groups.push({ value: "mood", label: "Mood radio", more: true });
     if (offered.style.length) groups.push({ value: "style", label: "Style radio", more: true });
@@ -130,6 +134,8 @@
     if (offered.earliest) groups.push({ value: "time", label: "Time travel", hint: `From the ${offered.earliest}s to now, year by year` });
     showActions({ title: "Radio", subtitle: "A station that keeps going", choices: groups, pick: (value) => {
       if (value === "library") void startRadio({ kind: "LIBRARY" });
+      else if (value === "deep") void startRadio({ kind: "DEEP_CUTS" });
+      else if (value === "albums") void startRadio({ kind: "RANDOM_ALBUM" });
       else if (value === "time") void startRadio({ kind: "TIME_TRAVEL", value: String(offered.earliest) });
       else if (value === "decade") pickFrom("Decade radio", offered.decades.map((decade) => ({ value: String(decade), label: `${decade}s` })), (picked) => void startRadio({ kind: "DECADE", value: picked }));
       else {

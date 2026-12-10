@@ -30,6 +30,7 @@ import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
+import '../../widgets/people_picker.dart';
 import '../account/account_widgets.dart';
 import 'albums_page.dart';
 import 'photo_actions.dart' as act;
@@ -244,8 +245,8 @@ Widget _avatar(String? name) => Container(
   ),
 );
 
-/// Who [album] is shared with; its owner invites people on this server by
-/// username, which they have to know: nobody's account is listed.
+/// Who [album] is shared with; its owner adds people on this server through
+/// [PeoplePicker].
 Future<void> openMembersSheet(
   AlbumPageData album, {
   required String? me,
@@ -265,7 +266,6 @@ class _MembersSheet extends StatefulWidget {
 }
 
 class _MembersSheetState extends State<_MembersSheet> {
-  final _username = TextEditingController();
   final _role = signal(GAlbumRole.VIEWER);
   final _busy = signal(false);
   late final _members = signal(widget.album.members.toList());
@@ -292,31 +292,23 @@ class _MembersSheetState extends State<_MembersSheet> {
     widget.onChanged();
   }
 
-  @override
-  void dispose() {
-    _username.dispose();
-    super.dispose();
-  }
-
-  Future<void> _invite() async {
-    final username = _username.text.trim();
-    if (username.isEmpty) return;
+  Future<bool> _invite(PickedPerson who) async {
     _busy.value = true;
     final added = await getIt<ToastService>().attempt(
       () => getIt<GraphqlService>().run(
         GAddPhotoAlbumMemberReq(
           (b) => b.vars
             ..id = widget.album.id
-            ..username = username
+            ..username = who.username
+            ..userId = who.userId
             ..role = _role.value,
         ),
       ),
     );
-    if (!mounted) return;
+    if (!mounted) return false;
     _busy.value = false;
-    if (added == null) return;
+    if (added == null) return false;
     final member = added.addPhotoAlbumMember;
-    _username.clear();
     _members.value = [
       for (final each in _members.value)
         if (each.userId != member.userId) each,
@@ -330,6 +322,7 @@ class _MembersSheetState extends State<_MembersSheet> {
       ),
     ];
     widget.onChanged();
+    return true;
   }
 
   Future<void> _setRole(GPhotoAlbumPageData_photoAlbum_members member) async {
@@ -414,38 +407,30 @@ class _MembersSheetState extends State<_MembersSheet> {
                 style: NfType.small,
               ),
               const SizedBox(height: 16),
-              NfField(
-                controller: _username,
-                label: 'Username',
-                hint: 'Their username on this server',
-                autocorrect: false,
-                onSubmitted: (_) => unawaited(_invite()),
-              ),
-              const SizedBox(height: 10),
-              Row(
+              Wrap(
+                spacing: 6,
                 children: [
                   for (final role in [
                     GAlbumRole.VIEWER,
                     GAlbumRole.CONTRIBUTOR,
                   ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: NfChip(
-                        _roleLabel(role),
-                        selected: _role.value == role,
-                        onTap: () => _role.value = role,
-                        size: NfChipSize.regular,
-                      ),
+                    NfChip(
+                      _roleLabel(role),
+                      selected: _role.value == role,
+                      onTap: () => _role.value = role,
+                      size: NfChipSize.regular,
                     ),
-                  const Spacer(),
-                  NfButton(
-                    label: 'Add',
-                    style: NfButtonStyle.primary,
-                    busy: _busy.value,
-                    icon: const Icon(PhosphorIconsRegular.userPlus),
-                    onPressed: () => unawaited(_invite()),
-                  ),
                 ],
+              ),
+              const SizedBox(height: 10),
+              PeoplePicker(
+                action: 'Add',
+                busy: _busy.value,
+                exclude: {
+                  ?widget.album.owner?.id,
+                  for (final member in members) member.userId,
+                },
+                onPick: _invite,
               ),
             ],
             const SizedBox(height: 16),

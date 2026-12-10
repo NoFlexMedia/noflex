@@ -14,6 +14,7 @@ mod device_series_subscriptions;
 mod discover_titles;
 mod music;
 mod photo_edits;
+mod playlist_files;
 
 use crate::{
     RequestUser,
@@ -94,6 +95,7 @@ where
     plugin_kv::run(store).await;
     plugin_analysis::run(store).await;
     music::run(store).await;
+    playlist_files::run(store).await;
     music_sonic::run(store).await;
     waveform::run(store).await;
     plugin_events::run(store).await;

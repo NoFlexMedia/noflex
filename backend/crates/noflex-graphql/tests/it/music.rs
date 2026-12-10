@@ -558,6 +558,67 @@ async fn a_queue_saves_as_a_playlist_in_the_order_it_plays() {
 }
 
 #[tokio::test]
+async fn a_playlist_file_imports_and_exports_by_path() {
+    use base64::Engine as _;
+    let f = fixture().await;
+    let encode = |text: &str| base64::engine::general_purpose::STANDARD.encode(text);
+    // A Windows path the library doesn't share falls back to its #EXTINF; a
+    // bare file name matches ignoring case; a file elsewhere matches nothing.
+    let file = "#EXTM3U\r\n#EXTINF:201,Hit - Hit\r\nC:\\Music\\Hit.flac\r\n\
+                opener.FLAC\r\n#EXTINF:-1,Nobody - Nothing\r\n/elsewhere/nothing.mp3\r\n";
+    let import = "mutation($file: String!, $title: String) {
+        importPlaylist(file: $file, title: $title) {
+            playlist { id title items(first: 10) { nodes { work { title } } } }
+            matched unmatched unmatchedEntries
+        }
+    }";
+    let imported = run(
+        &f,
+        import,
+        json!({ "file": encode(file), "title": "Mixed" }),
+    )
+    .await["importPlaylist"]
+        .clone();
+    assert_eq!(imported["matched"], json!(2));
+    assert_eq!(imported["unmatched"], json!(1));
+    assert_eq!(
+        imported["unmatchedEntries"],
+        json!(["/elsewhere/nothing.mp3"])
+    );
+    assert_eq!(imported["playlist"]["title"], json!("Mixed"));
+    assert_eq!(
+        imported["playlist"]["items"]["nodes"],
+        json!([{ "work": { "title": "Hit" } }, { "work": { "title": "Opener" } }])
+    );
+
+    let id = imported["playlist"]["id"].clone();
+    let export = "query($id: ID!) { playlistM3u(id: $id) }";
+    let exported = run(&f, export, json!({ "id": id })).await["playlistM3u"].clone();
+    let exported = exported.as_str().unwrap();
+    assert_eq!(
+        exported,
+        "#EXTM3U\n#PLAYLIST:Mixed\n#EXTINF:200,Hit - Hit\nHit.flac\n\
+         #EXTINF:200,Opener - Opener\nOpener.flac\n",
+        "paths relative to the library's root"
+    );
+    assert!(
+        fails(&f, UserId::new(), export, json!({ "id": id }))
+            .await
+            .contains("not found"),
+        "someone it isn't shared with can't export it"
+    );
+
+    // Nothing matched makes nothing.
+    let none =
+        run(&f, import, json!({ "file": encode("/elsewhere/a.mp3\n") })).await["importPlaylist"]
+            .clone();
+    assert_eq!(
+        none,
+        json!({ "playlist": null, "matched": 0, "unmatched": 1, "unmatchedEntries": ["/elsewhere/a.mp3"] })
+    );
+}
+
+#[tokio::test]
 async fn a_smart_playlist_holds_the_tracks_its_rules_match() {
     let f = fixture().await;
     let created = run(

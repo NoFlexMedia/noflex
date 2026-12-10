@@ -1,8 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What a shared playlist's edits keep that the editor can't see.
+//! What a shared playlist's edits keep that the editor can't see, and the
+//! track files a playlist file is matched against and written from.
 
 use std::{collections::HashSet, hash::Hash};
+
+use noflex_core::{LibraryId, WorkId};
+
+/// One file of a music track, with what a playlist file names it by: its
+/// path, and the artist, title and length an `#EXTINF` line gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackFile {
+    pub track: WorkId,
+    pub library: LibraryId,
+    /// As stored: absolute, in the server's own separators.
+    pub path: String,
+    /// Its place among its edition's parts, from 0.
+    pub part: u32,
+    pub title: String,
+    /// The performers as the tags credit them; `None` without a music row.
+    pub artist_credit: Option<String>,
+    pub runtime_ms: Option<i64>,
+}
 
 /// `edited` (deduplicated, first kept) with every entry of `original` that
 /// isn't in `seen` put back after the entry it followed in `original`,

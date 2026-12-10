@@ -4578,6 +4578,14 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::playlists::items(&conn, id, principal, limit, cursor).await
     }
+    async fn track_files(
+        &self,
+        user: UserId,
+        tracks: Option<&[WorkId]>,
+    ) -> StorageResult<Vec<noflex_storage::playlists::TrackFile>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::playlists::track_files(&conn, user, tracks).await
+    }
     async fn append_playlist_items(
         &self,
         id: PlaylistId,

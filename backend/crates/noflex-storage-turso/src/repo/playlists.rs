@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use noflex_core::{EditionId, PlayTarget, PlaylistId, UserId, WorkId};
+use noflex_core::{EditionId, LibraryId, PlayTarget, PlaylistId, UserId, WorkId};
 use noflex_storage::{
     RequestUser,
     domain::{Playlist, PlaylistAccess, PlaylistShare},
     error::{StorageError, StorageResult},
+    playlists::TrackFile,
     query::{ITEM_PAGE_MAX, ItemPage, PageCursor},
 };
 use turso::{Connection, Value};
@@ -636,6 +637,56 @@ pub(crate) async fn items(
         end_cursor,
         has_next,
     })
+}
+
+/// Every file of the tracks `user` can see, or of those of `tracks` they
+/// can, as [`noflex_storage::Storage::track_files`] says.
+pub(crate) async fn track_files(
+    conn: &Connection,
+    user: UserId,
+    tracks: Option<&[WorkId]>,
+) -> StorageResult<Vec<TrackFile>> {
+    let mut out = Vec::new();
+    let chunks: Vec<Option<&[WorkId]>> = match tracks {
+        None => vec![None],
+        Some([]) => return Ok(out),
+        // Bounded so one statement's parameters stay well inside the engine's limit.
+        Some(ids) => ids.chunks(500).map(Some).collect(),
+    };
+    for chunk in chunks {
+        let mut params = vec![Value::Blob(uuid_to_blob(user.into_uuid()))];
+        let mut sql = format!(
+            "SELECT works.id, works.library_id, mf.path, mf.part_index, works.title, \
+             mt.artist_credit, e.runtime_ms \
+             FROM works JOIN editions e ON e.work_id = works.id \
+             JOIN media_files mf ON mf.edition_id = e.id \
+             LEFT JOIN music_tracks mt ON mt.work_id = works.id \
+             WHERE works.kind = 'track' AND {}",
+            crate::repo::restrictions::accessible_work_predicate("works", 1)
+        );
+        if let Some(ids) = chunk {
+            let placeholders: Vec<String> = (0..ids.len()).map(|i| format!("?{}", i + 2)).collect();
+            sql.push_str(&format!(" AND works.id IN ({})", placeholders.join(",")));
+            params.extend(
+                ids.iter()
+                    .map(|id| Value::Blob(uuid_to_blob(id.into_uuid()))),
+            );
+        }
+        let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            let get = |i| row.get_value(i).map_err(map_turso);
+            out.push(TrackFile {
+                track: WorkId::from_uuid(blob_to_uuid(col_blob(&get(0)?)?)?),
+                library: LibraryId::from_uuid(blob_to_uuid(col_blob(&get(1)?)?)?),
+                path: col_text(&get(2)?)?.to_string(),
+                part: u32::try_from(col_int(&get(3)?)?).unwrap_or(0),
+                title: col_text(&get(4)?)?.to_string(),
+                artist_credit: col_text_opt(&get(5)?)?,
+                runtime_ms: col_int_opt(&get(6)?)?,
+            });
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) async fn append_items(

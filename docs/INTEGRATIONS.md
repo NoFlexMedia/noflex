@@ -176,3 +176,11 @@ Things to know:
 - **Seeking before an encode is made.** An app that asks for an encode from a time (OpenSubsonic's `transcodeOffset`) gets one starting there; the file as stored is always sent whole, to seek in by bytes.
 - **Scanning.** Apps see whether a scan is running, and an administrator's app can start one of every music library.
 - Playback on the server itself ("jukebox"), podcasts, internet radio, bookmarks, shares and managing users aren't offered: apps asking find each empty.
+
+## Playlist files (M3U)
+
+Playlists move between NoFlex and other players as `.m3u` and `.m3u8` files.
+
+- **Import** (Music → Playlists → Import, on the web and in the app) makes a new playlist of the file. Each entry is matched to a track you can play: first by its path, relative to any music library's folder (absolute paths, relative ones, Windows backslashes, `file://` and percent-encoded paths all work, and case is ignored where nothing matches exactly), then by its `#EXTINF` line's artist, title and length. The file may be UTF-8 or Latin-1. What matched nothing is listed when the import ends; a file where nothing matched makes no playlist.
+- **Export** (a playlist's page on the web, its ⋯ menu in the app) saves an M3U8: `#EXTINF` with each track's length, artist and title, then its path relative to its library's folder, with forward slashes. Saved in that folder, it plays in another player reading the same disks, and it imports back into NoFlex from anywhere. It never holds the server's absolute paths or stream links. A smart playlist exports the tracks its rules find now; albums and artists added to a playlist are left out.
+- Playlist files found in a library's folders aren't imported by a scan.

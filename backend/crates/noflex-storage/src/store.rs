@@ -3432,6 +3432,15 @@ pub trait Storage: Send + Sync + 'static {
         items: &[PlayTarget],
     ) -> StorageResult<()>;
 
+    /// Every file of the music tracks `user` can see: all of them with
+    /// `tracks` `None`, else only those of `tracks`. In no order; a track
+    /// with several files (editions, parts) has a row for each.
+    async fn track_files(
+        &self,
+        user: UserId,
+        tracks: Option<&[WorkId]>,
+    ) -> StorageResult<Vec<crate::playlists::TrackFile>>;
+
     /// What `user` may do with playlist `id`: own it, or edit or listen to
     /// it as shared with them. `None` for anyone else, administrators too.
     async fn playlist_access(

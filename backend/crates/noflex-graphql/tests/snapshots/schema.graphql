@@ -6197,6 +6197,17 @@ type Mutation {
 	"""
 	setTrackHidden(id: ID!, hidden: Boolean!): UserData!
 	"""
+	Make a playlist of the caller's from an `.m3u` or `.m3u8` file
+	(base64, at most 4 MiB, 20,000 entries), UTF-8 or Latin-1. Each
+	entry is matched to a track the caller can see by its path, relative
+	to any library's root (absolute, relative, Windows separators,
+	`file://` and percent-encoded paths all do; case is ignored where
+	nothing matches exactly), then by its `#EXTINF` artist, title and
+	length. Named `title`, else the file's `#PLAYLIST:`, else "Imported
+	playlist".
+	"""
+	importPlaylist(file: String!, title: String): PlaylistImport!
+	"""
 	Share a playlist of the caller's with someone, to edit its items or
 	only to listen, or change how it's shared with them. Name them by
 	their exact `username`, or by `userId` when they're among
@@ -8736,6 +8747,29 @@ type PlaylistEdge {
 }
 
 """
+What importing a playlist file made of it.
+"""
+type PlaylistImport {
+	"""
+	The new playlist, holding the matched tracks in the file's order;
+	null when none matched, and nothing was made.
+	"""
+	playlist: Playlist
+	"""
+	Entries matched to a track.
+	"""
+	matched: Int!
+	"""
+	Entries matched to nothing.
+	"""
+	unmatched: Int!
+	"""
+	The first 500 unmatched entries' lines, as the file wrote them.
+	"""
+	unmatchedEntries: [String!]!
+}
+
+"""
 One resolved playlist entry. Exactly one of `work` / `edition` is
 set; `kind` says which, so clients don't have to probe both.
 Items live as bare play targets in storage; this is the hydrated
@@ -10621,6 +10655,16 @@ type Query {
 	library's own radio. Read when Music's home opens.
 	"""
 	musicMixes: [MusicMix!]!
+	"""
+	The playlist as an M3U8 file: `#EXTM3U`, `#PLAYLIST:` with its
+	title, then for each track `#EXTINF:<seconds>,<artist> - <title>`
+	and its file's path relative to its library's root, with forward
+	slashes. Saved at that root, another player reading the same disks
+	plays it; it imports back with `importPlaylist` from anywhere.
+	Entries that aren't tracks (an album, a film) are left out, as are
+	tracks past the first 20,000. Anyone it's shared with may export it.
+	"""
+	playlistM3u(id: ID!): String!
 	"""
 	Playlists others have shared with the caller, ordered by title.
 	`first` defaults to 50, max 100.

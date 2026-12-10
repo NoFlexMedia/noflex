@@ -81,6 +81,7 @@ mod play_queue;
 mod playback;
 mod playback_preferences;
 mod playback_session;
+mod playlist_files;
 mod playlist_sharing;
 mod plugin_analysis;
 mod plugin_grants;
@@ -201,6 +202,7 @@ pub struct Query(
     music::MusicQuery,
     play_queue::PlayQueueQuery,
     mixes::MixesQuery,
+    playlist_files::PlaylistFilesQuery,
     playlist_sharing::PlaylistSharingQuery,
 );
 
@@ -261,6 +263,7 @@ pub struct Mutation(
     photo_analysis::PhotoAnalysisMutation,
     play_queue::PlayQueueMutation,
     music::MusicMutation,
+    playlist_files::PlaylistFilesMutation,
     playlist_sharing::PlaylistSharingMutation,
 );
 

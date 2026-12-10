@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import CaretRight from "phosphor-svelte/lib/CaretRight";
+  import ChartBar from "phosphor-svelte/lib/ChartBar";
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import { MusicAlbumsByIdStore } from "$houdini";
   import { failure, fetchQuery, refetch } from "$lib/graphql.js";
@@ -56,6 +58,11 @@
         </MusicRail>
       {/if}
       <RadioLaunchers />
+      <a class="listening" href="/music/listening">
+        <span class="glyph"><ChartBar size={20} /></span>
+        <span class="what"><strong>Your listening</strong><small>How long you listened, and what you played most</small></span>
+        <CaretRight size={18} />
+      </a>
       {#if recent.length}<MusicRail title="Recently played" items={recent} />{/if}
       {#if added.length}<MusicRail title="Recently added" items={added} href="/music/albums" />{/if}
     </div>
@@ -65,6 +72,13 @@
 <style>
   .home { display: grid; gap: 34px; min-width: 0; }
   .rails { display: grid; gap: 38px; min-width: 0; }
+  .listening { display: flex; align-items: center; gap: 14px; justify-self: start; max-width: 100%; padding: 12px 16px 12px 12px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); transition: background var(--t), border-color var(--t); }
+  .listening:hover { background: var(--surface-2); border-color: var(--line-strong); }
+  .listening .glyph { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
+  .listening .what { display: grid; gap: 2px; min-width: 0; }
+  .listening strong { font-weight: 650; }
+  .listening small { color: var(--text-3); font-size: 0.84rem; }
+  .listening :global(svg:last-child) { color: var(--text-3); flex: none; }
   .heading { width: 200px; height: 22px; border-radius: 8px; margin-bottom: 16px; }
   .cards { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(132px, 14vw, 184px); gap: 16px; overflow: hidden; }
 </style>

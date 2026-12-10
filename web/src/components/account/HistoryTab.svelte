@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { kindLabel } from "$lib/books.js";
+  import ChartBar from "phosphor-svelte/lib/ChartBar";
   import Check from "phosphor-svelte/lib/Check";
   import ClockCounterClockwise from "phosphor-svelte/lib/ClockCounterClockwise";
   import { graphql } from "$houdini";
@@ -8,6 +9,7 @@
   import { date } from "$lib/format.js";
   import { failure, fetchQuery, nextPage, refetch } from "$lib/graphql.js";
   import { subtitleFor } from "$lib/playback.svelte.js";
+  import { app } from "$lib/session.svelte.js";
   import { attempt } from "$lib/ui.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import State from "$components/State.svelte";
@@ -66,6 +68,7 @@
     if (row.data.playCount > 1) parts.push(`played ${row.data.playCount}×`);
     return parts.join(" · ") || "Started";
   }
+  let music = $derived(app.categories.some((row) => row.category === "MUSIC"));
   const meta = (work) => [work.kind === "EPISODE" ? subtitleFor(work) : work.year, kindLabel(work.kind)].filter(Boolean).join(" · ");
 </script>
 
@@ -82,6 +85,7 @@
   </State>
 {:else}
   <div class="history">
+    {#if music}<a class="btn sm outline listening" href="/music/listening"><ChartBar size={16} />Your listening in Music</a>{/if}
     {#each groups as group, index (`${group.key}\0${index}`)}
       <section>
         <h2 class="eyebrow">{group.label}</h2>
@@ -116,6 +120,7 @@
 
 <style>
   .history { display: grid; gap: 28px; max-width: 860px; }
+  .listening { justify-self: start; }
   .day-skel { height: 14px; width: 120px; border-radius: 5px; }
   .row-skel { display: flex; gap: 14px; align-items: center; }
   .row-skel .thumb { width: 48px; height: 72px; border-radius: 8px; flex: none; }

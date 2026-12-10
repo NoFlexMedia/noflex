@@ -158,3 +158,17 @@ query MusicSeedSearch($text: String!) @dedupe(cancelFirst: true, match: Operatio
     edges { node { id work { ...MusicTrackRow musicAlbum { artistCredit } } } }
   }
 }
+
+# ---- your listening ---------------------------------------------------------------------
+
+query MyListening($period: StatsRange!, $offset: Int) {
+  myListeningStats(period: $period, utcOffsetMinutes: $offset, top: 10) {
+    listens
+    listenedMs
+    days { start listens listenedMs }
+    topArtists { listens listenedMs work { ...WorkCard } }
+    topAlbums { listens listenedMs work { ...MusicAlbumCard } }
+    topTracks { listens listenedMs work { ...MusicTrackRow } }
+    topGenres { listens listenedMs tag { id slug display } }
+  }
+}

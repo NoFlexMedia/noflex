@@ -5,9 +5,11 @@
   /**
    * Single-series column chart over time buckets. `points`: [{ start,
    * plays, watchedMs }] oldest first; `metric` picks the measure. One
-   * series, so no legend: the panel title names it.
+   * series, so no legend: the panel title names it. `noun` names a play
+   * ("listen" for music) and `timeLabel` the time column.
    */
-  let { points = [], metric = "plays", bucket = "DAY", label = "" } = $props();
+  let { points = [], metric = "plays", bucket = "DAY", label = "", noun = "play", timeLabel = "Watched" } = $props();
+  const count = (n) => `${n} ${n === 1 ? noun : `${noun}s`}`;
 
   const value = (point) => (metric === "plays" ? point.plays : point.watchedMs / 3_600_000);
   const show = (v) => (metric === "plays" ? `${compact(v)}` : `${v < 10 && v > 0 ? v.toFixed(1) : compact(Math.round(v))}`);
@@ -28,7 +30,7 @@
   let axisWidth = $state(0);
   let every = $derived(Math.max(1, Math.ceil(points.length / Math.min(8, Math.max(2, Math.floor(axisWidth / 56) || 8)))));
   let hovered = $state(null);
-  let unit = $derived(metric === "plays" ? "plays" : "hours");
+  let unit = $derived(metric === "plays" ? `${noun}s` : "hours");
 </script>
 
 <figure class="chart" aria-label={label}>
@@ -44,7 +46,7 @@
           class:on={hovered === index}
           style:--h="{(v / top) * 100}%"
           role="listitem"
-          aria-label="{bucketLabel(point.start, bucket, true)}: {point.plays} plays, {hours(point.watchedMs)}"
+          aria-label="{bucketLabel(point.start, bucket, true)}: {count(point.plays)}, {hours(point.watchedMs)}"
           onpointerenter={() => (hovered = index)}
           onpointerleave={() => (hovered = null)}
         >
@@ -52,7 +54,7 @@
           {#if hovered === index}
             <span class="tip" class:left={index > points.length * 0.7} class:right={index < points.length * 0.3}>
               <strong>{bucketLabel(point.start, bucket, true)}</strong>
-              <span>{point.plays} {point.plays === 1 ? "play" : "plays"} · {hours(point.watchedMs)}</span>
+              <span>{count(point.plays)} · {hours(point.watchedMs)}</span>
             </span>
           {/if}
         </div>
@@ -66,7 +68,7 @@
   </div>
   <table class="sr-only">
     <caption>{label} ({unit})</caption>
-    <thead><tr><th>Period</th><th>Plays</th><th>Watched</th></tr></thead>
+    <thead><tr><th>Period</th><th>{noun[0].toUpperCase()}{noun.slice(1)}s</th><th>{timeLabel}</th></tr></thead>
     <tbody>{#each points as point}<tr><td>{bucketLabel(point.start, bucket, true)}</td><td>{point.plays}</td><td>{hours(point.watchedMs)}</td></tr>{/each}</tbody>
   </table>
 </figure>

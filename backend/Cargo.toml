@@ -106,7 +106,7 @@ turso = "=0.9.0-pre.9"
 figment = { version = "0.10", features = ["toml", "env"] }
 
 # Filesystem / scanning
-walkdir = "2"
+walkdir = "3"
 notify = "9"
 regex = "1"
 libc = "0.2"

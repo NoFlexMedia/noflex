@@ -1554,6 +1554,10 @@ class _SubtitleTiming extends StatefulWidget {
 class _SubtitleTimingState extends State<_SubtitleTiming> {
   Timer? _hold;
 
+  /// The held press already stepped by repeating, so letting go isn't
+  /// another step.
+  bool _repeated = false;
+
   @override
   void dispose() {
     _hold?.cancel();
@@ -1562,17 +1566,21 @@ class _SubtitleTimingState extends State<_SubtitleTiming> {
 
   void _startHold(int steps) {
     _hold?.cancel();
+    _repeated = false;
     _hold = Timer(const Duration(milliseconds: 400), () {
-      _hold = Timer.periodic(
-        const Duration(milliseconds: 90),
-        (_) => widget.player.nudgeSubtitles(steps),
-      );
+      _hold = Timer.periodic(const Duration(milliseconds: 90), (_) {
+        _repeated = true;
+        widget.player.nudgeSubtitles(steps);
+      });
     });
   }
 
   void _endHold() {
     _hold?.cancel();
     _hold = null;
+    // The button's press lands later in this same pointer-up; a key press
+    // afterwards steps as usual.
+    scheduleMicrotask(() => _repeated = false);
   }
 
   Widget _step(String label, IconData icon, int steps) => Listener(
@@ -1582,7 +1590,9 @@ class _SubtitleTimingState extends State<_SubtitleTiming> {
     child: NfButton(
       label: label,
       icon: Icon(icon, size: 15),
-      onPressed: () => widget.player.nudgeSubtitles(steps),
+      onPressed: () {
+        if (!_repeated) widget.player.nudgeSubtitles(steps);
+      },
     ),
   );
 

@@ -709,9 +709,11 @@ class PlaybackService {
       for (final edition in candidates)
         _graphql
             .run(
+              // From the network: the viewer's subtitle shifts may have
+              // moved since the page cached these, here or on another device.
               GMediaFilesReq(
                 (b) => b
-                  ..fetchPolicy = FetchPolicy.CacheFirst
+                  ..fetchPolicy = FetchPolicy.NetworkOnly
                   ..vars.edition = edition.id,
               ),
               server: server,

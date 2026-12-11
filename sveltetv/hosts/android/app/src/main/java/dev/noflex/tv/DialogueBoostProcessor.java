@@ -15,10 +15,13 @@ import java.nio.ByteBuffer;
 final class DialogueBoostProcessor extends BaseAudioProcessor {
     private volatile boolean enabled;
     /**
-     * Configured for PCM in one or two channels, which come out in the same shape
-     * whether shaped or not, so switching needs no new sink.
+     * Playing PCM that comes out in the shape it went in, so switching needs no new
+     * sink. Taken from the active formats at a flush, not from {@link #onConfigure},
+     * which describes the next ones while the old audio still drains.
      */
     private volatile boolean switchable;
+    /** The same for the format configured but not yet flushed in. */
+    private volatile boolean pendingSwitchable;
     private DialogueBoost shaper;
     private boolean shaping;
     private float[] in = new float[0];
@@ -34,7 +37,7 @@ final class DialogueBoostProcessor extends BaseAudioProcessor {
      */
     boolean setEnabled(boolean on) {
         if (on == enabled) return true;
-        if (!switchable) return false;
+        if (!switchable || !pendingSwitchable) return false;
         enabled = on;
         return true;
     }
@@ -42,16 +45,17 @@ final class DialogueBoostProcessor extends BaseAudioProcessor {
     @Override
     protected AudioFormat onConfigure(AudioFormat input) {
         boolean pcm = input.encoding == C.ENCODING_PCM_16BIT || input.encoding == C.ENCODING_PCM_FLOAT;
-        switchable = pcm && input.channelCount <= 2;
-        if (!pcm || (!enabled && !switchable)) return AudioFormat.NOT_SET;
-        return new AudioFormat(input.sampleRate, switchable ? input.channelCount : 2, input.encoding);
+        pendingSwitchable = pcm && input.channelCount <= 2;
+        if (!pcm || (!enabled && !pendingSwitchable)) return AudioFormat.NOT_SET;
+        return new AudioFormat(input.sampleRate, pendingSwitchable ? input.channelCount : 2, input.encoding);
     }
 
     @Override
     public void queueInput(ByteBuffer input) {
         int frames = input.remaining() / inputAudioFormat.bytesPerFrame;
         ByteBuffer output = replaceOutputBuffer(frames * outputAudioFormat.bytesPerFrame);
-        boolean on = enabled;
+        // Turned off while the next format was pending, it keeps shaping what can't pass as it is.
+        boolean on = enabled || !switchable;
         if (!on) {
             output.put(input);
         } else {
@@ -75,6 +79,9 @@ final class DialogueBoostProcessor extends BaseAudioProcessor {
 
     @Override
     protected void onFlush() {
+        switchable = isActive()
+                && inputAudioFormat.channelCount == outputAudioFormat.channelCount
+                && inputAudioFormat.encoding == outputAudioFormat.encoding;
         if (!isActive()) return;
         shaper = new DialogueBoost(outputAudioFormat.sampleRate);
         shaping = true;
@@ -84,5 +91,6 @@ final class DialogueBoostProcessor extends BaseAudioProcessor {
     protected void onReset() {
         shaper = null;
         switchable = false;
+        pendingSwitchable = false;
     }
 }

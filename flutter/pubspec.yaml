@@ -12,7 +12,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  cupertino_ui: ^1.1.6
+  cupertino_ui: ^1.1.8
   material_ui: ^1.13.0
 
   # Reactivity. The whole app's state model; see AGENTS.md "Reactivity".

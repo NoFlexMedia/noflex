@@ -164,7 +164,7 @@
   let restarting = $state(null);
   /** The ladder step hls.js is playing, when there's a ladder. */
   let level = $state(null);
-  let switching = false;
+  let switching = $state(false);
 
   let mini = $derived(player.mini);
 
@@ -974,8 +974,16 @@
       toast("The subtitle timing couldn’t be saved", "error");
       return;
     }
-    if (restart && burned === unsaved.index && playback.mediaFileId === unsaved.file) changeStream({});
+    if (restart) reburn = { file: unsaved.file, index: unsaved.index };
   }
+  /** A burned track whose saved shift a new session draws, once no other restart is under way to carry the old one. */
+  let reburn = $state(null);
+  $effect(() => {
+    if (!reburn || switching || restarting != null) return;
+    const { file, index } = reburn;
+    reburn = null;
+    untrack(() => { if (burned === index && playback.mediaFileId === file) changeStream({}); });
+  });
 
   // A text track's cues move by the shift themselves, so its active cues, and
   // picture-in-picture's own drawing, follow it with nothing fetched again.
@@ -1054,10 +1062,16 @@
   }
   // Where the sound can't be shaped here the server filters the stream, and
   // switching that takes a new session; so does AirPlay, which sends the
-  // stream itself to the target, unshaped.
+  // stream itself to the target, unshaped. A restart under way carries the
+  // old choice, so this waits for it to land and compares again; and it asks
+  // each session once, so a refused restart isn't asked for over and over.
+  let boostAskedOf = null;
   $effect(() => {
     const wanted = boostOnServer(airplay.active);
-    untrack(() => { if (wanted !== !!playback.dialogueBoost) changeStream({ dialogueBoost: wanted }); });
+    if (wanted === !!playback.dialogueBoost) { boostAskedOf = null; return; }
+    if (switching || restarting != null || boostAskedOf === playback) return;
+    boostAskedOf = playback;
+    untrack(() => changeStream({ dialogueBoost: wanted }));
   });
   // Auto moves between the original and the ladder; along the ladder, hls.js adapts.
   $effect(() => {

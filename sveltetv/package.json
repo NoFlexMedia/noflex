@@ -40,7 +40,7 @@
     "jsdom": "31.0.1",
     "msdf-bmfont-xml": "2.8.0",
     "parse5": "8.1.1",
-    "simple-icons": "16.39.0",
+    "simple-icons": "16.40.0",
     "svelte-check": "4.7.9",
     "terser": "5.51.4",
     "typescript": "6.0.3",

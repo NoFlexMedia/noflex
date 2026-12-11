@@ -49,6 +49,13 @@
   const HEARTBEAT_MS = 15_000;
   const SCRUB_COMMIT_MS = 600;
   const RESTART_COMMIT_MS = 350;
+  // Playing without moving for this long, a stream is stuck, and starts again where it
+  // was. An encode can be held 45 s for a segment, and its engine retries for longer.
+  const STALL_MS = 30_000;
+  const ENCODE_STALL_MS = 90_000;
+  /** Restarts of a stuck or failed stream before the viewer is told. */
+  const RECOVERIES = 3;
+  const RECOVER_DELAY_MS = 1000;
   // A run of timing steps is saved once it settles, and a burned track is drawn
   // shifted only by a session started after that.
   const SHIFT_SAVE_MS = 600;
@@ -112,6 +119,13 @@
   let shiftTimer: ReturnType<typeof setTimeout> | undefined;
   let unsavedShift: { file: string; index: number; value: number } | null = null;
   let countdownTimer: ReturnType<typeof setInterval> | undefined;
+  let recoverTimer: ReturnType<typeof setTimeout> | undefined;
+  let recoveries = 0;
+  let lastProgress = 0;
+  /** The viewer has sought from the seekbar, so OK plays from there. */
+  let sought = false;
+  /** Paused from the seekbar in view, so the viewer stays on it. */
+  let holdBar = false;
 
   const owner = untrack(sessionOwner);
   const isViewer = () => app.phase === "app" && owner?.() === true;
@@ -227,6 +241,7 @@
 
   function hideChrome() {
     clearTimeout(chromeTimer);
+    sought = false;
     if (controlsFocused) root?.setFocus();
     controlsFocused = false;
     chrome = false;
@@ -261,6 +276,7 @@
   function clearPlaybackTimers() {
     clearTimeout(scrubTimer);
     clearTimeout(restartTimer);
+    clearTimeout(recoverTimer);
     cancelCountdown();
   }
 
@@ -323,6 +339,8 @@
     if (!previous || previous.finished || previous.source.mediaFileId !== source.mediaFileId || previous.source.workId !== source.workId) {
       auto = new AutoQuality();
       autoSkipped.clear();
+      recoveries = 0;
+      sought = false;
       declinedNext = false;
       frame = null;
       subtitleIndex = source.subtitleIndex ?? null;
@@ -358,6 +376,8 @@
     cueIndex = 0;
     tracks = [];
     audioTrack = -1;
+    clearTimeout(recoverTimer);
+    lastProgress = performance.now();
     auto.settle();
     if (closing) return;
     let disposed = false;
@@ -368,7 +388,7 @@
       return engine.load({
         url: source.url, hls: source.route !== "DIRECT", audioStream: source.audioStream,
         startSeconds: Math.max(0, active.position - active.offset), bandwidthBps: measured.bandwidthBps,
-        dialogueBoost: active.boost,
+        dialogueBoost: active.boost, encodes: encodes(source),
       });
     }).catch(() => {
       if (!disposed) { error = "This device has no way to play this stream."; waiting = false; restarting = null; }
@@ -390,6 +410,7 @@
         engine.setRate(rate);
         break;
       case "playing": {
+        holdBar = false;
         const { width, height } = engine.stats();
         if (width && height) frame = { width, height };
         restarting = null;
@@ -410,8 +431,9 @@
         clearInterval(active.heartbeat);
         void report(active, "PAUSED");
         reportNow();
-        if (!menu && countdown == null && !skipping && activeElement() === root) focusControls();
+        if (!menu && countdown == null && !skipping && !holdBar && activeElement() === root) focusControls();
         else showChrome();
+        holdBar = false;
         break;
       case "waiting":
         waiting = true;
@@ -426,7 +448,12 @@
         break;
       case "time": {
         if (restarting != null) break;
-        position = active.position = active.offset + engine.position();
+        const at = active.offset + engine.position();
+        if (at !== position) {
+          lastProgress = performance.now();
+          recoveries = 0;
+        }
+        position = active.position = at;
         if (!frame && !waiting) {
           const { width, height } = engine.stats();
           if (width && height) frame = { width, height };
@@ -455,6 +482,7 @@
         break;
       case "error":
         clearInterval(active.heartbeat);
+        if (recover(active)) break;
         error = event.message;
         waiting = false;
         restarting = null;
@@ -466,6 +494,47 @@
     const source = playback;
     if (source) return untrack(() => openStream(source));
   });
+
+  /** The server encodes the picture as it's asked for it, and may hold a request until it has. */
+  function encodes(source: Playback) {
+    return source.route === "TRANSCODE" && !["REMUX", "TRANSCODE_AUDIO"].includes(source.decision?.plan ?? "");
+  }
+
+  /**
+   * Starts a stuck or failed stream again where it was, in a new session, since the
+   * old one may be what failed. False once that has been tried enough.
+   */
+  function recover(active: Stream): boolean {
+    if (recoveries >= RECOVERIES || closing || advancing || active.finished) return false;
+    recoveries += 1;
+    waiting = true;
+    lastProgress = performance.now();
+    clearTimeout(recoverTimer);
+    recoverTimer = setTimeout(() => {
+      if (stream !== active || destroyed) return;
+      void changeStream(active.source.burnedSubtitle ?? null, positionMs()).then((changed) => {
+        // Still stuck: the watchdog below tries again.
+        if (!changed && stream === active && !destroyed) waiting = true;
+      });
+    }, RECOVER_DELAY_MS * recoveries);
+    return true;
+  }
+
+  // A network that drops can leave a stream waiting with no error to show for it.
+  $effect(() => poll(() => {
+    const active = stream;
+    const engine = active?.engine;
+    const now = performance.now();
+    if (!active || !engine || engine.paused() || error || changing || restarting != null || closing || advancing || active.finished) {
+      lastProgress = now;
+      return;
+    }
+    if (now - lastProgress < (encodes(active.source) ? ENCODE_STALL_MS : STALL_MS)) return;
+    if (!recover(active)) {
+      error = "This stream stopped and couldn’t be started again.";
+      waiting = false;
+    }
+  }, 1000));
 
   const work = $derived(playback?.work);
   $effect(() => {
@@ -610,7 +679,11 @@
 
   function toggle() {
     const engine = stream?.engine;
-    if (engine?.paused()) engine.play(); else engine?.pause();
+    if (engine?.paused()) engine.play();
+    else {
+      holdBar = chrome && activeElement() === root;
+      engine?.pause();
+    }
     showChrome();
   }
 
@@ -628,6 +701,7 @@
       if (restartTimer !== undefined) { restarting = null; waiting = false; }
       restartTimer = undefined;
       position = active.position = target;
+      lastProgress = performance.now();
       engine.seek(Math.max(0, local));
     } else {
       restarting = target;
@@ -659,6 +733,7 @@
     const step = heldSeek(direction, repeat, performance.now(), settings.skipStep);
     if (!step) return true;
     countSkip(step);
+    sought = true;
     scrub = Math.max(0, Math.min(length || Infinity, (scrub ?? restarting ?? position) + step));
     clearTimeout(scrubTimer);
     scrubTimer = setTimeout(() => {
@@ -672,7 +747,7 @@
 
   function onBack() {
     if (chaptersOpen) closeChapters();
-    else if (scrub != null) { clearTimeout(scrubTimer); scrub = null; showChrome(); }
+    else if (scrub != null) { clearTimeout(scrubTimer); scrub = null; sought = false; showChrome(); }
     else if (countdown != null) { declinedNext = true; cancelCountdown(); }
     else if (info) info = false;
     else if (chrome && !error && !paused && controlsFocused) hideChrome();
@@ -720,11 +795,23 @@
 
   function onEnter(event?: KeyboardEvent) {
     if (event?.repeat) return true;
-    if (skipping) seekTo(skipping.segment.endMs / 1000);
+    // OK after seeking plays from there, as other TV players do, rather than pausing.
+    if (scrub != null) {
+      clearTimeout(scrubTimer);
+      seekTo(scrub);
+      scrub = null;
+      resume();
+    } else if (skipping) seekTo(skipping.segment.endMs / 1000);
     else if (countdown != null) void playNext();
     else if (!chrome) focusControls();
+    else if (sought) resume();
     else toggle();
     return true;
+  }
+
+  function resume() {
+    stream?.engine?.play();
+    hideChrome();
   }
 
   function mediaKey(event: KeyboardEvent, key?: string) {
@@ -984,7 +1071,7 @@
           <view x={GUTTER} y={TRANSPORT_Y} width={BAR_WIDTH} height={TRANSPORT_HEIGHT} onLeft={() => true} onRight={() => true}>
             <Row
               ref={(node) => { controls = node; }} width={BAR_WIDTH} height={TRANSPORT_HEIGHT} gap={TRANSPORT_GAP} scroll="none"
-              onFocusChanged={(has) => { controlsFocused = has; if (has) showChrome(); }}
+              onFocusChanged={(has) => { controlsFocused = has; if (has) { sought = false; showChrome(); } }}
               onLeft={() => { showChrome(); }} onRight={() => { showChrome(); }}
             >
               <TransportButton id="transport-play" primary icon={paused ? "play" : "pause"} label={paused ? "Play" : "Pause"} onPress={toggle} />

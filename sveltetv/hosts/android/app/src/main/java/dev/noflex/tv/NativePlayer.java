@@ -43,6 +43,7 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.DecoderReuseEvaluation;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
@@ -75,9 +76,16 @@ final class NativePlayer {
     }
 
     private static final String TAG = "NoFlexPlayer";
-    // The server holds a request for up to 45 s while it encodes.
-    private static final int READ_TIMEOUT_MS = 60_000;
+    // The server holds a request for up to 45 s while it encodes. Anything else answers
+    // at once, so a read that long without a byte is a connection the network dropped,
+    // and a new one is asked for while the buffer still covers it.
+    private static final int ENCODE_READ_TIMEOUT_MS = 60_000;
+    private static final int READ_TIMEOUT_MS = 20_000;
     private static final int CONNECT_TIMEOUT_MS = 15_000;
+    // Up to two minutes ahead, to ride out a network that drops for a while. Media3's
+    // byte budget (about 140 MB) still bounds it, so a 4K stream holds less than this
+    // and memory peaks no higher than at its default.
+    private static final int BUFFER_MS = 120_000;
     // How often the page hears where playback is, as a <video>'s timeupdate.
     private static final int TICK_MS = 250;
     // Times a stream that failed on the network is opened again before the page hears.
@@ -141,6 +149,11 @@ final class NativePlayer {
         player = new ExoPlayer.Builder(context, new Renderers(context, shaper, boost).setEnableDecoderFallback(true))
                 .setBandwidthMeter(meter)
                 .setTrackSelector(selector)
+                .setLoadControl(new DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(BUFFER_MS, BUFFER_MS,
+                                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
+                                DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
+                        .build())
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA)
                         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -157,7 +170,7 @@ final class NativePlayer {
 
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
-                .setReadTimeoutMs(READ_TIMEOUT_MS)
+                .setReadTimeoutMs(source.optBoolean("encodes") ? ENCODE_READ_TIMEOUT_MS : READ_TIMEOUT_MS)
                 .setAllowCrossProtocolRedirects(true)
                 .setUserAgent("NoFlex TV");
         MediaItem item = MediaItem.fromUri(Uri.parse(source.optString("url")));

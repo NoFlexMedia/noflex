@@ -19,6 +19,8 @@ export interface VideoSource {
   bandwidthBps?: number | null;
   /** Shape the sound for dialogue boost, in an engine that does (`Host.shapesDialogue`). */
   dialogueBoost?: boolean;
+  /** The server encodes it as it's asked, and may hold a request up to 45 s before answering. */
+  encodes?: boolean;
 }
 
 export interface AudioTrack { id: number; label: string }

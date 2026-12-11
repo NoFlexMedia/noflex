@@ -309,6 +309,9 @@
   $effect(() => {
     const url = playback.url;
     if (!video || !url) return;
+    // Web Audio can't give an element back once it has its sound, and hears a
+    // file the element fetches from another origin as silence.
+    if (foreign && untrack(() => shaper)) { untrack(releaseSound); return; }
     finalized = false;
     error = "";
     waiting = true;
@@ -1032,7 +1035,10 @@
   let boost = $derived(!!app.playbackPrefs.dialogueBoost);
   /** Shapes the sound here, made the first time boost is on: a media element can be connected only once. */
   let shaper = $state.raw(null);
-  let shapeHere = $derived(boost && !playback.dialogueBoost);
+  /** Changing it swaps in a fresh `<video>`, whose sound Web Audio doesn't have. */
+  let element = $state(0);
+  let foreign = $derived(!!playback.url && new URL(playback.url, location.href).origin !== location.origin);
+  let shapeHere = $derived(boost && !playback.dialogueBoost && !foreign);
   let audioChannels = $derived(playback.decision?.target?.audioChannels ?? playback.decision?.source?.audioChannels ?? 2);
   $effect(() => {
     if (!video || !shapeHere || shaper) return;
@@ -1041,6 +1047,11 @@
     return () => stop.abort();
   });
   $effect(() => { shaper?.set(shapeHere, audioChannels); });
+  function releaseSound() {
+    shaper.close();
+    shaper = null;
+    element += 1;
+  }
   // Where the sound can't be shaped here the server filters the stream, and
   // switching that takes a new session; so does AirPlay, which sends the
   // stream itself to the target, unshaped.
@@ -1465,30 +1476,32 @@
   <div class="stage" bind:this={stage} bind:clientWidth={boxWidth} bind:clientHeight={boxHeight}>
     {#if playback.work && backdrop}<div class="poster-bg" aria-hidden="true"><Artwork work={playback.work} kind="backdrop" width={1280} rounded={false} /></div>{/if}
 
-    <!-- svelte-ignore a11y_media_has_caption -->
-    <video
-      bind:this={video}
-      playsinline
-      preload="auto"
-      onpointerdown={(event) => (pointerKind = event.pointerType)}
-      onclick={surfaceClick}
-      ondblclick={() => { if (pointerKind !== "touch") toggleFullscreen(); }}
-      onloadedmetadata={onLoaded}
-      onresize={() => (frame = video.videoWidth ? { width: video.videoWidth, height: video.videoHeight } : null)}
-      onenterpictureinpicture={() => (pip = true)}
-      onleavepictureinpicture={() => (pip = false)}
-      ondurationchange={() => (duration = timeline() || duration)}
-      ontimeupdate={onTime}
-      onratechange={() => (speed = video.playbackRate)}
-      onplaying={onPlaying}
-      onpause={onPause}
-      onwaiting={() => { waiting = true; reportSoon(); if (!video.seeking) auto.stalled(); }}
-      onseeking={() => auto.settle()}
-      oncanplay={() => (waiting = false)}
-      onseeked={() => { if (restarting == null) roomSend(video.paused ? "PAUSE" : "SEEK"); }}
-      onended={onEnded}
-      onerror={() => { if (video?.error) error = "Your browser couldn’t decode this stream."; }}
-    >{#each delivered as track (track.url)}<track kind="subtitles" src={track.url} srclang={track.language ?? ""} label={trackLabel(track)} data-index={track.index} />{/each}</video>
+    {#key element}
+      <!-- svelte-ignore a11y_media_has_caption -->
+      <video
+        bind:this={video}
+        playsinline
+        preload="auto"
+        onpointerdown={(event) => (pointerKind = event.pointerType)}
+        onclick={surfaceClick}
+        ondblclick={() => { if (pointerKind !== "touch") toggleFullscreen(); }}
+        onloadedmetadata={onLoaded}
+        onresize={() => (frame = video.videoWidth ? { width: video.videoWidth, height: video.videoHeight } : null)}
+        onenterpictureinpicture={() => (pip = true)}
+        onleavepictureinpicture={() => (pip = false)}
+        ondurationchange={() => (duration = timeline() || duration)}
+        ontimeupdate={onTime}
+        onratechange={() => (speed = video.playbackRate)}
+        onplaying={onPlaying}
+        onpause={onPause}
+        onwaiting={() => { waiting = true; reportSoon(); if (!video.seeking) auto.stalled(); }}
+        onseeking={() => auto.settle()}
+        oncanplay={() => (waiting = false)}
+        onseeked={() => { if (restarting == null) roomSend(video.paused ? "PAUSE" : "SEEK"); }}
+        onended={onEnded}
+        onerror={() => { if (video?.error) error = "Your browser couldn’t decode this stream."; }}
+      >{#each delivered as track (track.url)}<track kind="subtitles" src={track.url} srclang={track.language ?? ""} label={trackLabel(track)} data-index={track.index} />{/each}</video>
+    {/key}
 
     {#if cues.length}
       <div class="cues" bind:clientHeight={cueHeight} style:bottom="{cueBottom}px" style:translate="0 {-cueLift}px" style:font-size="{cueSize}px">

@@ -1104,5 +1104,58 @@ void main() {
         ]);
       },
     );
+
+    test('a shift the server can no longer place stops being resent', () async {
+      const messages = {
+        0: 'subtitle track not found',
+        1: 'storage error',
+        2: 'media file not found',
+      };
+      await (OfflineStore('vera')
+            ..items = [
+              OfflineItem(
+                accountId: 'vera',
+                work: item('work-film').work,
+                partIndex: 0,
+                origin: OfflineOrigin.manual,
+                status: OfflineStatus.complete,
+                sizeBytes: 1,
+                fileName: 'film.mkv',
+                directory: '${directory.path}/film',
+                mediaId: 'film-file',
+                addedAt: DateTime(2026),
+                subtitles: [
+                  for (final index in messages.keys)
+                    OfflineSubtitle(
+                      index: index,
+                      fileName: '$index.vtt',
+                      offsetMs: 2000,
+                      shiftUnsaved: true,
+                    ),
+                ],
+              ),
+            ])
+          .save();
+      respond = (request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        final index = (body['variables'] as Map)['index'] as int;
+        return http.Response(
+          jsonEncode({
+            'errors': [
+              {'message': messages[index]},
+            ],
+          }),
+          200,
+        );
+      };
+      await downloads.useAccount('vera');
+      await downloads.flushReports();
+
+      final subtitles = downloads.items.value.single.subtitles;
+      expect(
+        [for (final s in subtitles) (s.index, s.offsetMs, s.shiftUnsaved)],
+        [(0, 2000, false), (1, 2000, true), (2, 2000, false)],
+      );
+    });
   });
 }

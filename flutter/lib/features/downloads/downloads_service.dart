@@ -2096,6 +2096,11 @@ class DownloadsService {
     );
   }
 
+  static const _lostShiftTargets = {
+    'media file not found',
+    'subtitle track not found',
+  };
+
   Future<void> flushReports() async {
     final store = _store;
     final pending = store.reports;
@@ -2182,6 +2187,13 @@ class DownloadsService {
               ),
               server: server,
             );
+          } on ApiError catch (error) {
+            // setSubtitleOffset's refusals for a file or track this download
+            // still has but the server no longer does: asking again won't help.
+            if (error.codes.isNotEmpty ||
+                !_lostShiftTargets.contains(error.message)) {
+              continue;
+            }
           } on Exception {
             continue;
           }

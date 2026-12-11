@@ -26,27 +26,43 @@ pub fn shift_on_grid(offset_ms: i64) -> Option<i64> {
 
 /// `vtt` with every cue `offset_ms` later (earlier when negative). A cue
 /// that would end before the start is dropped, and one that would start
-/// before it starts at zero. Blocks that aren't cues are kept as they are.
+/// before it starts at zero. Every other line is kept as it is.
+///
+/// Cues are found line by line rather than by splitting on `"\n\n"`: SubRip
+/// files separate cues with extra or whitespace-only blank lines, and CRLF
+/// endings, which `srt_to_vtt` and a WebVTT passthrough keep.
 pub fn shift_webvtt(vtt: &str, offset_ms: i64) -> String {
-    let mut out = String::with_capacity(vtt.len());
-    for block in vtt.split("\n\n") {
-        let mut lines: Vec<String> = block.lines().map(str::to_string).collect();
-        if let Some(timing) = lines.iter_mut().take(2).find(|line| line.contains("-->")) {
-            match shift_timing(timing, offset_ms) {
-                Some(Some(shifted)) => *timing = shifted,
-                Some(None) => continue,
-                None => {}
+    let lines: Vec<&str> = vtt.split('\n').collect();
+    let blank = |line: &str| line.trim().is_empty();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let (text, cr) = line
+            .strip_suffix('\r')
+            .map_or((line, ""), |text| (text, "\r"));
+        match shift_timing(text, offset_ms) {
+            Some(Some(shifted)) => out.push(format!("{shifted}{cr}")),
+            Some(None) => {
+                // Drop the cue whole: its identifier, when the line before
+                // starts the block, its text, and the blank lines after it.
+                if i > 0 && !blank(lines[i - 1]) && (i == 1 || blank(lines[i - 2])) {
+                    out.pop();
+                }
+                i += 1;
+                while i < lines.len() && !blank(lines[i]) {
+                    i += 1;
+                }
+                while i + 1 < lines.len() && blank(lines[i]) {
+                    i += 1;
+                }
+                continue;
             }
+            None => out.push(line.to_string()),
         }
-        if !out.is_empty() {
-            out.push_str("\n\n");
-        }
-        out.push_str(&lines.join("\n"));
+        i += 1;
     }
-    if vtt.ends_with('\n') && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out
+    out.join("\n")
 }
 
 /// A cue timing line shifted by `offset_ms`, its settings kept: `None` when
@@ -387,6 +403,36 @@ mod tests {
         assert_eq!(
             shift_webvtt("WEBVTT\n\n00:01.000 --> 00:02.000\nhi\n", 2_000),
             "WEBVTT\n\n00:00:03.000 --> 00:00:04.000\nhi\n"
+        );
+    }
+
+    #[test]
+    fn shifting_finds_cues_after_extra_blank_lines() {
+        let srt = "1\n00:00:01,000 --> 00:00:02,000\nfirst\n\n\n\
+                   2\n00:00:03,000 --> 00:00:04,000\nsecond\n\n\n\n\
+                   3\n00:00:05,000 --> 00:00:06,000\nthird\n";
+        let Some(vtt) = to_webvtt(SubtitleCodec::Srt, srt) else {
+            panic!("SubRip converts");
+        };
+        assert_eq!(
+            shift_webvtt(&vtt, 1_000),
+            "WEBVTT\n\n1\n00:00:02.000 --> 00:00:03.000\nfirst\n\n\n\
+             2\n00:00:04.000 --> 00:00:05.000\nsecond\n\n\n\n\
+             3\n00:00:06.000 --> 00:00:07.000\nthird\n"
+        );
+    }
+
+    #[test]
+    fn shifting_splits_cues_on_whitespace_only_lines_and_keeps_crlf() {
+        let vtt = "WEBVTT\r\n\r\n\
+                   1\r\n00:00.500 --> 00:01.000\r\ngone\r\n \r\n\
+                   2\r\n00:02.000 --> 00:03.000 align:start\r\nkept\r\n\t\r\n\
+                   3\r\n00:04.000 --> 00:05.000\r\nalso kept\r\n";
+        assert_eq!(
+            shift_webvtt(vtt, -1_000),
+            "WEBVTT\r\n\r\n\
+             2\r\n00:00:01.000 --> 00:00:02.000 align:start\r\nkept\r\n\t\r\n\
+             3\r\n00:00:03.000 --> 00:00:04.000\r\nalso kept\r\n"
         );
     }
 

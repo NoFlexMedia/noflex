@@ -18,7 +18,7 @@ noflex-plugin-sdk = { path = "../../crates/noflex-plugin-sdk" }
 wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async", "async-spawn"] }
 
 # A DOM over the per-book RDF, which nests what it says a few levels deep.
-roxmltree = "0.20"
+roxmltree = "0.21"
 
 # Keep debug info in the released `.wasm` so trap backtraces include
 # source-level function names.

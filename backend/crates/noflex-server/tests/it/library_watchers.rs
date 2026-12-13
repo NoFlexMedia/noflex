@@ -100,3 +100,41 @@ async fn watcher_follows_library_mutations() {
     .await;
     assert_eq!(state(id), WatcherState::NotStarted, "deleted stops it");
 }
+
+#[tokio::test]
+async fn watcher_starts_once_its_folder_appears() {
+    let store = TursoStore::open_temp().await.expect("store");
+    store.migrate().await.expect("migrate");
+    let storage: Arc<dyn Storage> = Arc::new(store);
+    let recorder = Recorder::spawn(
+        &LifecycleBus::default(),
+        &DomainEventBus::default(),
+        storage.clone(),
+        Arc::new(LogBuffer::default()),
+        Metrics::new(),
+    );
+    let watchers = LibraryWatchers::new(
+        storage.clone(),
+        Arc::new(FilesystemScanner::new(storage.clone())),
+        recorder.clone(),
+    );
+    // A drive that mounts after the server starts.
+    let mount = tempfile::tempdir().expect("mount");
+    let root = mount.path().join("Movies");
+    let library = noflex_storage::domain::Library {
+        id: LibraryId::new(),
+        name: "Films".to_string(),
+        kind: noflex_storage::domain::LibraryKind::Movies,
+        paths: vec![root.display().to_string()],
+        config: noflex_storage::domain::LibraryConfig::default(),
+    };
+    storage.upsert_library(&library).await.expect("library");
+    let state = |id: LibraryId| recorder.library(id).2.state;
+
+    watchers.start_all().await;
+    assert_ne!(state(library.id), WatcherState::Active);
+
+    std::fs::create_dir(&root).expect("mounted");
+    watchers.retry_failed().await;
+    assert_eq!(state(library.id), WatcherState::Active);
+}

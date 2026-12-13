@@ -460,6 +460,7 @@ async fn run(
         status_recorder.clone(),
     ));
     library_watchers.start_all().await;
+    let _watcher_retries = library_watchers.spawn_retries();
     let _scan_scheduler = noflex_server::scan_scheduler::spawn(
         storage.clone(),
         scan_registry.clone(),

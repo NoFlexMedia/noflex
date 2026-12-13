@@ -62,7 +62,7 @@
   .links a:hover, .links a[aria-current="page"] { color: var(--text); background: var(--surface-2); }
   .actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
   .menu { display: none; }
-  .sheet { display: grid; gap: 2px; padding: 8px var(--gutter) 20px; }
+  .sheet { display: grid; max-height: calc(100dvh - var(--topbar-h)); overflow-y: auto; gap: 2px; padding: 8px var(--gutter) 20px; }
   .sheet li { animation: fade-up 420ms var(--ease-out) both; animation-delay: calc(var(--i) * 35ms); }
   .sheet a { display: flex; align-items: center; justify-content: space-between; height: 52px; padding: 0 4px; border-bottom: 1px solid var(--line); font-size: 1.1rem; font-weight: 600; }
   .sheet a :global(svg) { color: var(--text-3); }

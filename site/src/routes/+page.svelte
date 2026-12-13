@@ -352,7 +352,7 @@
   @keyframes slide { to { transform: translateX(-50%); } }
 
   @media (max-width: 899px) {
-    .split { grid-template-columns: 1fr; }
+    .split { grid-template-columns: minmax(0, 1fr); }
     .split.reverse > :first-child { order: 0; }
     .apps { grid-template-columns: 1fr; }
   }

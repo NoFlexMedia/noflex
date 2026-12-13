@@ -40,7 +40,7 @@
   .search span { color: var(--text); font-size: 0.95rem; }
   .others { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
   .others .chip { height: 24px; font-size: 0.74rem; }
-  .people { display: flex; gap: 12px; margin-bottom: 6px; overflow: hidden; }
+  .people { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 6px; }
   .people li { display: grid; justify-items: center; gap: 6px; }
   .face { width: 62px; height: 62px; border-radius: 50%; }
   .people small { display: inline-flex; align-items: center; gap: 3px; color: var(--text-2); font-size: 0.76rem; font-weight: 550; }
@@ -48,5 +48,5 @@
   .places li { position: relative; aspect-ratio: 4 / 3; border-radius: 9px; overflow: hidden; }
   .places span { position: absolute; inset: auto 0 0; display: flex; align-items: center; gap: 4px; padding: 18px 9px 7px; background: linear-gradient(transparent, rgb(0 0 0 / 0.6)); color: #fff; font-size: 0.78rem; font-weight: 600; }
   .places small { margin-left: auto; opacity: 0.75; font-weight: 500; }
-  @media (max-width: 420px) { .face { width: 50px; height: 50px; } }
+  @media (max-width: 440px) { .face { width: 50px; height: 50px; } }
 </style>

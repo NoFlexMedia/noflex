@@ -49,7 +49,7 @@
   .stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.08); transition: opacity 1.4s var(--ease-in-out), transform 9s linear; }
   .stage img.active { opacity: 0.55; transform: scale(1); }
   .shade { position: absolute; inset: 0; z-index: -1; background: radial-gradient(ellipse 80% 70% at 20% 60%, rgb(var(--ambient) / 0.25), transparent 70%), linear-gradient(90deg, rgb(7 8 11 / 0.95), rgb(7 8 11 / 0.7) 45%, rgb(7 8 11 / 0.3)), linear-gradient(0deg, var(--bg), transparent 40%); transition: background 1.4s; }
-  .content { display: grid; justify-items: start; gap: 22px; }
+  .content { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 22px; }
   .content > * { animation: fade-up 900ms var(--ease-out) both; }
   .content > :nth-child(2) { animation-delay: 80ms; }
   .content > :nth-child(3) { animation-delay: 160ms; }

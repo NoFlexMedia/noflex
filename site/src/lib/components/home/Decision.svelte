@@ -78,7 +78,7 @@
   .grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; }
   .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .tabs { width: 300px; max-width: 100%; }
-  .tabs button { flex: 1; justify-content: center; padding: 0 8px; height: 30px; font-size: 0.8rem; }
+  .tabs button { flex: 1; justify-content: center; padding: 0 2px; height: 30px; font-size: 0.8rem; }
   .tabs .indicator { left: 4px; }
   .body { display: grid; gap: 18px; margin-top: 22px; animation: fade-up 480ms var(--ease-out) both; }
   .flow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 14px; color: var(--text-3); }
@@ -101,6 +101,6 @@
   .hw { display: grid; gap: 10px; }
   .hw > span { display: inline-flex; align-items: center; gap: 7px; font-size: 0.8rem; color: var(--text-3); font-weight: 550; }
   .hw ul { display: flex; flex-wrap: wrap; gap: 6px; }
-  @media (max-width: 899px) { .grid { grid-template-columns: 1fr; } }
+  @media (max-width: 899px) { .grid { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 520px) { .flow { grid-template-columns: 1fr; } .flow > :global(svg) { transform: rotate(90deg); justify-self: center; } }
 </style>

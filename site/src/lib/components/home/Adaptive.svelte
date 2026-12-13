@@ -69,7 +69,7 @@
   .menu li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 12px; padding: 9px 12px; border-radius: var(--r-s); border: 1px solid transparent; transition: background var(--t) var(--ease-out), border-color var(--t) var(--ease-out); }
   .menu li small { color: var(--text-3); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
   .menu li strong { font-weight: 550; }
-  .menu li.auto { grid-template-columns: auto minmax(0, 1fr) auto; margin-bottom: 6px; background: var(--surface-2); }
+  .menu li.auto { grid-template-columns: auto 1fr auto; margin-bottom: 6px; background: var(--surface-2); }
   .menu li.auto :global(svg) { color: var(--accent); align-self: center; }
   .menu li.here { background: var(--accent-soft); border-color: rgb(212 255 90 / 0.4); }
   .menu li.here strong { color: var(--accent); }

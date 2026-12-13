@@ -15,7 +15,7 @@ function describeRule(rule: RuleNode, names: Names): string {
   const label = field.label;
   const values = rule.inputs.map((value) => valueLabel(field, value, names(rule.facet, value)));
   switch (operator.input) {
-    case "none": return `is${operator.match === "NONE" ? "n’t" : ""} a favorite`;
+    case "none": return operator.label;
     case "pick":
       if (operator.match === "ALL") return `${label} includes ${list(values, "and")}`;
       return `${label} ${operator.match === "NONE" ? "isn’t" : "is"} ${list(values, "or")}`;

@@ -34,6 +34,8 @@ export interface Field {
   label_of?: (value: string) => string;
   /** Always offered in the simple filters, rather than under "More". */
   quick?: boolean;
+  /** Offered in the simple filters to administrators, who can fix what it finds. */
+  admin?: boolean;
   /** Short name for its pill, when the field's reads long there. */
   pill?: string;
 }
@@ -125,11 +127,14 @@ export const FIELDS: Field[] = [
   },
   {
     facet: "MATCH_STATUS",
-    label: "Metadata match",
+    label: "Unconfirmed match",
     section: "About the title",
-    hint: "Unmatched titles are the ones no metadata provider has confirmed yet.",
-    operators: [{ ...ANY, label: "is" }],
-    fixed: [{ value: "unmatched", label: "Unmatched" }, { value: "matched", label: "Matched" }],
+    admin: true,
+    hint: "Titles no metadata provider has matched yet. Identify one from its page’s menu.",
+    operators: [
+      { id: "yes", label: "is an unconfirmed match", match: "ANY", input: "none", encode: () => ["unmatched"] },
+      { id: "no", label: "isn’t an unconfirmed match", match: "NONE", input: "none", encode: () => ["unmatched"] },
+    ],
   },
 
   { facet: "DIRECTOR", label: "Director", section: "People", operators: MANY },

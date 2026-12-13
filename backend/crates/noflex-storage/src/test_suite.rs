@@ -9037,6 +9037,13 @@ async fn list_works_rules<S: Storage + ?Sized>(store: &S) {
         "matched",
     )
     .await;
+    check(
+        vec![rule(MatchStatus, Any, &["unmatched"])],
+        All,
+        &[gamma, started, finished],
+        "unmatched",
+    )
+    .await;
 
     // The viewer's own state, rolled up through a series.
     check(

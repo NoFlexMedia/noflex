@@ -70,7 +70,9 @@
   // ---- Simple filters ----
   let added = $state([]);
   let openPill = $state("");
-  let pills = $derived(FIELDS.filter((field) => field.quick || added.includes(field.facet) || (meant?.items ?? []).some((item) => item.facet === field.facet)));
+  // A linked server's titles aren't this administrator's to fix.
+  let manageable = $derived(app.viewer?.isAdmin && !servers.active);
+  let pills = $derived(FIELDS.filter((field) => field.quick || (field.admin && manageable) || added.includes(field.facet) || (meant?.items ?? []).some((item) => item.facet === field.facet)));
   let moreFields = $derived(FIELDS.filter((field) => !pills.includes(field)));
   let moreOpen = $state(false);
   // Follows the thumb; the rule only changes where it lands, not on every step of the way.

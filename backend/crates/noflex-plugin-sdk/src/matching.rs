@@ -14,10 +14,12 @@
 //!   apostrophes, leading articles, Roman numerals) doesn't count against
 //!   a match. A file that adds a subtitle to the provider's title ("Belle -
 //!   The Dragon and the Freckled Princess" for "Belle") scores
-//!   [`MAIN_TITLE`], so an exact title among the results still wins. Not
-//!   the other way round: "Hamilton" isn't "Hamilton: History Has Its Eyes
-//!   On You". Anything else scores the Dice coefficient of the two word
-//!   sets.
+//!   [`MAIN_TITLE`], so an exact title among the results still wins. The
+//!   other way round only in the year the file names: "The Lion King 2
+//!   (1998)" is "The Lion King II: Simba's Pride", but "Hamilton" isn't
+//!   "Hamilton: History Has Its Eyes On You". Anything else scores the Dice
+//!   coefficient of the two word sets, a word that differs by a plural `s`
+//!   ("Meets" for "Meet") counting half.
 //! - **Year**: a different release year scales the score down, one year
 //!   off (a festival premiere, a regional release) only slightly.
 //! - **Prominence**: among results that match at least as well, one with
@@ -64,12 +66,24 @@ pub fn confidences(query: &str, query_year: Option<i32>, candidates: &[Candidate
         .iter()
         .map(|c| {
             let (title, named_year) = disambiguated(c.title);
+            let year = named_year.or(c.year);
+            // A subtitle the file leaves out names another work as often as
+            // not, so only a year that agrees says this is the one.
+            let same_year = query_year.is_some() && query_year == year;
+            let similarity = |name: &str| {
+                let s = query.similarity(name);
+                if same_year && query.heads(name) {
+                    s.max(MAIN_TITLE)
+                } else {
+                    s
+                }
+            };
             let similarity = c
                 .aliases
                 .iter()
-                .map(|name| query.similarity(disambiguated(name).0))
-                .fold(query.similarity(title), f32::max);
-            similarity * year_factor(query_year, named_year.or(c.year))
+                .map(|name| similarity(disambiguated(name).0))
+                .fold(similarity(title), f32::max);
+            similarity * year_factor(query_year, year)
         })
         .collect();
     candidates
@@ -242,6 +256,11 @@ impl Title {
         within(a, b) || within(b, a)
     }
 
+    /// Whether `title` is this one with a subtitle added.
+    fn heads(&self, title: &str) -> bool {
+        main_title(title).is_some_and(|head| normalize(head) == self.words)
+    }
+
     fn similarity(&self, title: &str) -> f32 {
         let (a, b) = (&self.words, &normalize(title));
         if a.is_empty() || b.is_empty() {
@@ -253,8 +272,23 @@ impl Title {
         if self.main.as_ref() == Some(b) {
             return MAIN_TITLE;
         }
-        let shared = a.iter().filter(|w| b.contains(w)).count();
-        (2 * shared) as f32 / (a.len() + b.len()) as f32
+        // A plural `s` counts half a word, costing a long title less than a
+        // short one: "Aliens" is still not "Alien".
+        let plural =
+            |w: &str, v: &str| w.strip_suffix('s') == Some(v) || v.strip_suffix('s') == Some(w);
+        let shared: f32 = a
+            .iter()
+            .map(|w| {
+                if b.contains(w) {
+                    1.0
+                } else if b.iter().any(|v| plural(w, v)) {
+                    0.5
+                } else {
+                    0.0
+                }
+            })
+            .sum();
+        2.0 * shared / (a.len() + b.len()) as f32
     }
 }
 
@@ -414,6 +448,58 @@ mod tests {
         ];
         let scores = confidences("Alien - Romulus", None, &results);
         assert_eq!(auto_match(&scores), Some(1));
+    }
+
+    #[test]
+    fn a_subtitle_the_file_leaves_out_matches_in_the_year_it_names() {
+        // TVDB's listing, whose aliases carry the subtitle too.
+        let pride = [Candidate {
+            title: "The Lion King II: Simba's Pride",
+            aliases: vec!["Król Lew II", "The Lion King 2: Simba's Pride"],
+            year: Some(1998),
+            votes: None,
+        }];
+        assert_eq!(
+            auto_match(&confidences("The Lion King 2", Some(1998), &pride)),
+            Some(0)
+        );
+        assert_eq!(
+            auto_match(&confidences("The Lion King 2", Some(1999), &pride)),
+            None
+        );
+        assert_eq!(
+            auto_match(&confidences("The Lion King 2", None, &pride)),
+            None
+        );
+        // The work the file names exactly still wins, however well known
+        // the other.
+        let results = [
+            movie("Hamilton: History Has Its Eyes On You", 2020, 5000),
+            movie("Hamilton", 2020, 50),
+        ];
+        assert_eq!(
+            auto_match(&confidences("Hamilton", Some(2020), &results)),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_plural_s_costs_half_a_word() {
+        // TVDB's title; TMDb finds nothing for the file's.
+        let sherlock = [Candidate {
+            title: "Tom and Jerry Meet Sherlock Holmes",
+            year: Some(2010),
+            ..Candidate::default()
+        }];
+        let query = "Tom and Jerry Meets Sherlock Holmes";
+        assert_eq!(
+            auto_match(&confidences(query, Some(2010), &sherlock)),
+            Some(0)
+        );
+        // In a short title it's another work.
+        let results = [movie("Alien", 1979, 17263), movie("Aliens", 1986, 10000)];
+        assert_eq!(auto_match(&confidences("Aliens", None, &results)), Some(1));
+        assert!(title_similarity("Alien", "Aliens") < CONFIDENT);
     }
 
     #[test]

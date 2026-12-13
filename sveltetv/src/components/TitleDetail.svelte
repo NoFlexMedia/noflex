@@ -38,6 +38,7 @@
   import { missingLine, requestMissingLabel, seasonEntries, toRequest } from "$lib/seasons.js";
   import type { DiscoverTitle } from "$lib/types.js";
   import { openReport, REPORTABLE, reporting } from "$lib/reports.svelte.js";
+  import { revealSection } from "$lib/reveal.js";
   import { chip, color, GUTTER, motion, PAGE_WIDTH, PAGE_X, radius, richMotion, SCREEN, type, weight } from "../theme.js";
 
   let { work, editions, refetch }: { work: Work; editions: Edition[]; refetch: () => Promise<void> } = $props();
@@ -241,7 +242,9 @@
 {/snippet}
 
 <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
-  <Column id="title-content" width={PAGE_WIDTH} height={SCREEN.height} scroll="always" gap={8}>
+  <!-- The details stay in view while the focused card below them is on screen. -->
+  <Column id="title-content" width={PAGE_WIDTH} height={SCREEN.height} scroll="always" gap={8}
+    onSelectedChanged={(index, column, section) => index > 0 && revealSection(column, section)}>
     <view width={PAGE_WIDTH} height={heroHeight} forwardFocus={0}>
       <view x={INFO_X - ACTION_LIFT} y={ACTIONS_Y - ACTION_LIFT} width={INFO_WIDTH + ACTION_LIFT} height={actionsHeight + 2 * ACTION_LIFT} clipping forwardFocus={0}>
         <Column x={ACTION_LIFT} y={ACTION_LIFT} width={INFO_WIDTH} height={actionsHeight} gap={ROW_GAP} scroll="none">

@@ -2,14 +2,15 @@
 //
 // Library search surface: mode dispatch (lexical / vector / hybrid),
 // the no-embedder degrade paths, and kinds/limit handling. Reads are
-// use an authenticated admin request. No PluginRegistry is wired
-// into the schema here — that is exactly the embedder-absent
-// environment the degrade paths exist for.
+// use an authenticated admin request. Most tests wire no PluginRegistry
+// into the schema — that is exactly the embedder-absent environment the
+// degrade paths exist for.
 
 use std::sync::Arc;
 
-use noflex_core::{LibraryId, UserId, WorkId, WorkKind};
+use noflex_core::{EmbeddingTarget, LibraryId, UserId, WorkId, WorkKind};
 use noflex_graphql::{SchemaContext, build_schema};
+use noflex_plugin_host::{EngineConfig, PluginRegistry, RemoteEmbedder, build_engine};
 use noflex_storage::{
     RequestUser,
     domain::{Library, LibraryConfig, LibraryKind, User, Work},
@@ -49,14 +50,23 @@ fn seed_work(library: LibraryId, kind: WorkKind, title: &str) -> Work {
 struct Seeded {
     schema: noflex_graphql::NoflexSchema,
     request_user: RequestUser,
+    store: Arc<TursoStore>,
     dune: Work,
     dune_prophecy: Work,
+    alien: Work,
 }
 
 async fn seeded() -> Seeded {
+    seeded_with(None).await
+}
+
+async fn seeded_with(plugins: Option<Arc<PluginRegistry>>) -> Seeded {
     let store = Arc::new(TursoStore::open_temp().await.expect("temp store"));
     store.migrate().await.expect("migrate");
-    let schema = build_schema(SchemaContext::new(store.clone()));
+    let schema = build_schema(SchemaContext {
+        plugins,
+        ..SchemaContext::new(store.clone())
+    });
     let user = User {
         id: UserId::new(),
         username: "search-admin".to_string(),
@@ -80,8 +90,8 @@ async fn seeded() -> Seeded {
     store.upsert_library(&lib).await.expect("library");
     let dune = seed_work(lib.id, WorkKind::Movie, "Dune");
     let dune_prophecy = seed_work(lib.id, WorkKind::Series, "Dune: Prophecy");
-    let unrelated = seed_work(lib.id, WorkKind::Movie, "Alien");
-    for w in [&dune, &dune_prophecy, &unrelated] {
+    let alien = seed_work(lib.id, WorkKind::Movie, "Alien");
+    for w in [&dune, &dune_prophecy, &alien] {
         store.upsert_work(w).await.expect("work");
     }
 
@@ -91,8 +101,10 @@ async fn seeded() -> Seeded {
             user_id: user.id,
             is_admin: true,
         },
+        store,
         dune,
         dune_prophecy,
+        alien,
     }
 }
 
@@ -190,6 +202,82 @@ async fn vector_mode_without_embedder_errors() {
         "unexpected error: {}",
         resp.errors[0].message
     );
+}
+
+/// An embedder whose every vector is zeros, as one misbehaving on its
+/// hardware can return.
+async fn zero_embedder() -> Arc<RemoteEmbedder> {
+    use axum::{Json, routing::post};
+
+    let app = axum::Router::new().route(
+        "/v1/embeddings",
+        post(|Json(body): Json<serde_json::Value>| async move {
+            let data = (0..body["input"].as_array().expect("input").len())
+                .map(|index| serde_json::json!({ "index": index, "embedding": [0.0, 0.0, 0.0] }))
+                .collect::<Vec<_>>();
+            Json(serde_json::json!({ "data": data }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    Arc::new(
+        RemoteEmbedder::new(noflex_storage::domain::EmbeddingEndpoint {
+            url: format!("http://{address}/v1"),
+            api_key: None,
+            model: "zeros".to_string(),
+            dimensions: 3,
+            request_dimensions: None,
+            query_prefix: String::new(),
+            document_prefix: String::new(),
+        })
+        .expect("client"),
+    )
+}
+
+#[tokio::test]
+async fn zero_query_vector_ranks_nothing_by_meaning() {
+    let embedder = zero_embedder().await;
+    let claim = embedder.claim().clone();
+    let registry = Arc::new(
+        PluginRegistry::new(build_engine(&EngineConfig::default()).expect("engine"))
+            .expect("registry"),
+    );
+    registry.set_remote_embedder(Some(embedder));
+    let s = seeded_with(Some(registry)).await;
+    // A zero query is equally far from every real vector and right on top of
+    // a zero one, so had it been used, Alien would come back as a match.
+    for (work, vector) in [(&s.dune, [1.0, 0.0, 0.0]), (&s.alien, [0.0; 3])] {
+        s.store
+            .upsert_embedding(
+                EmbeddingTarget::Work(work.id),
+                &claim.namespace,
+                &claim.model_id,
+                &vector,
+            )
+            .await
+            .expect("embedding");
+    }
+
+    let resp = s
+        .schema
+        .execute(s.request(r#"{ search(text: "dune") { nodes { id } } }"#))
+        .await;
+    assert!(resp.errors.is_empty(), "hybrid: {:?}", resp.errors);
+    let data = resp.data.into_json().unwrap();
+    let mut hybrid_ids = hit_ids(&data);
+    hybrid_ids.sort_unstable();
+    let mut expected = vec![s.dune.id.to_string(), s.dune_prophecy.id.to_string()];
+    expected.sort_unstable();
+    assert_eq!(hybrid_ids, expected, "hybrid falls back to lexical");
+
+    let resp = s
+        .schema
+        .execute(s.request(r#"{ search(text: "dune", mode: VECTOR) { nodes { id } } }"#))
+        .await;
+    assert_eq!(resp.errors.len(), 1, "vector mode reports it: {resp:?}");
 }
 
 #[tokio::test]

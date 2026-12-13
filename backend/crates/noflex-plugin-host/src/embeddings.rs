@@ -23,6 +23,7 @@ use noflex_core::{
 use noflex_storage::{
     Storage,
     domain::{EmbeddingModel, TagAssignment, Work},
+    search::is_usable_embedding,
 };
 use tokio::{
     sync::{Notify, broadcast::error::RecvError},
@@ -338,6 +339,11 @@ async fn embed_and_persist(
     // embed_inputs validates one-vector-per-input against the claim, so
     // the zip is total.
     for (work, vector) in works.iter().zip(&outcome.vectors) {
+        // Left missing, it is tried again on the next pass.
+        if !is_usable_embedding(vector) {
+            tracing::warn!(work = %work.id, "embedding: embedder returned an unusable vector");
+            continue;
+        }
         if let Err(e) = storage
             .upsert_embedding(
                 EmbeddingTarget::Work(work.id),

@@ -177,6 +177,13 @@ pub const MATCHED_CREDITS: &str = "credits";
 /// [`SearchHit::matched_fields`] entry for a match on embedding similarity.
 pub const MATCHED_MEANING: &str = "meaning";
 
+/// Whether `vector` can be compared by cosine: finite, and not all zeros. A
+/// zero vector is equally far from everything, so as a query it would tie
+/// every work, and stored it would sit next to every zero query.
+pub fn is_usable_embedding(vector: &[f32]) -> bool {
+    vector.iter().all(|v| v.is_finite()) && vector.iter().any(|v| *v != 0.0)
+}
+
 /// Whole titles answer a lookup even without an embedding. Other name matches
 /// stay above descriptions, where fusion can reward agreement between channels.
 pub fn hybrid_order(a: &SearchHit, b: &SearchHit) -> std::cmp::Ordering {

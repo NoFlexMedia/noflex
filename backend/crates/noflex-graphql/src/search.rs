@@ -13,7 +13,8 @@ use async_graphql::{Context, InputObject, Object, connection::Connection};
 use noflex_core::{LibraryId, WorkKind};
 use noflex_plugin_host::{EmbedInput, PluginRegistry, embed_inputs};
 use noflex_storage::{
-    HybridQuery, SearchFilters, SearchHit, SearchMode, Storage, search::MATCHED_MEANING,
+    HybridQuery, SearchFilters, SearchHit, SearchMode, Storage,
+    search::{MATCHED_MEANING, is_usable_embedding},
 };
 
 use crate::error::gql_err;
@@ -149,7 +150,8 @@ struct EmbeddedQuery {
 
 /// Embed one query text with the highest-priority embedder plugin.
 /// `Ok(None)` covers both "no registry in the schema context" and
-/// "no embedder loaded"; `Err` is a failing plugin call.
+/// "no embedder loaded"; `Err` is a failing plugin call or a vector no work
+/// could be ranked against.
 async fn embed_query(
     ctx: &Context<'_>,
     text: &str,
@@ -160,10 +162,18 @@ async fn embed_query(
     let outcome = embed_inputs(registry, vec![EmbedInput::Query(text.to_string())])
         .await
         .map_err(gql_err)?;
-    Ok(outcome.and_then(|o| {
+    let Some(embedded) = outcome.and_then(|o| {
         o.vectors.into_iter().next().map(|vector| EmbeddedQuery {
             namespace: o.namespace,
             vector,
         })
-    }))
+    }) else {
+        return Ok(None);
+    };
+    if !is_usable_embedding(&embedded.vector) {
+        return Err(async_graphql::Error::new(
+            "the embedder returned an unusable vector",
+        ));
+    }
+    Ok(Some(embedded))
 }

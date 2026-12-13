@@ -394,3 +394,73 @@ async fn changing_the_model_reindexes_everything_and_prunes_the_old_vectors() {
         "each work embedded once per model"
     );
 }
+
+#[tokio::test]
+async fn zero_vectors_are_left_for_the_next_pass() {
+    use axum::{Json, routing::post};
+
+    let h = setup(false).await.expect("needs no plugin");
+    let lib = library();
+    h.storage.upsert_library(&lib).await.expect("library");
+    for title in ["Alien", "Blank", "Heat"] {
+        h.storage
+            .upsert_work(&work(lib.id, title, None, None))
+            .await
+            .expect("work");
+    }
+    // Answers zeros for one text in the batch, as an embedder misbehaving on
+    // its hardware can.
+    let app = axum::Router::new().route(
+        "/v1/embeddings",
+        post(|Json(body): Json<serde_json::Value>| async move {
+            let data = body["input"]
+                .as_array()
+                .expect("input")
+                .iter()
+                .enumerate()
+                .map(|(index, text)| {
+                    let value = if text.as_str().is_some_and(|t| t.contains("Blank")) {
+                        0.0
+                    } else {
+                        1.0
+                    };
+                    serde_json::json!({ "index": index, "embedding": [value, 0.0, 0.0] })
+                })
+                .collect::<Vec<_>>();
+            Json(serde_json::json!({ "data": data }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let embedder = endpoint(&format!("http://{address}/v1"), "zeros");
+    let namespace = embedder.claim().namespace.clone();
+    h.registry.set_remote_embedder(Some(embedder));
+    let _worker =
+        spawn_embedding_worker(h.registry.clone(), h.storage.clone(), &h.bus, unthrottled());
+
+    poll_until("the usable vectors were stored", || async {
+        let hits = h
+            .storage
+            .search_vector(
+                &namespace,
+                &[1.0, 0.0, 0.0],
+                &SearchFilters::default(),
+                None,
+                10,
+            )
+            .await
+            .expect("search");
+        (hits.len() == 2).then_some(())
+    })
+    .await;
+    let missing = h
+        .storage
+        .works_missing_embedding(&namespace, 10, None)
+        .await
+        .expect("missing");
+    let titles: Vec<_> = missing.items.iter().map(|w| w.title.as_str()).collect();
+    assert_eq!(titles, ["Blank"]);
+}

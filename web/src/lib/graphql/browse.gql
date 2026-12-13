@@ -26,15 +26,20 @@ query LibraryWorks($library: ID!, $filter: WorkFilterInput, $sort: SortOrder) {
   }
 }
 
+# What a title's page draws of its work. A match returns all of it: a list
+# written with fewer fields than the page reads, like externalIds without
+# label, reads back as no work at all.
+fragment WorkPage on Work {
+  ...WorkFull
+  externalIds { namespace value label url }
+  credits { personId name role character photo { kind url } }
+  tags(namespaces: ["parental", "genre"]) { id namespace display }
+  ratings { source name display outOf normalized votes }
+  attributions { provider name text url logoUrl }
+}
+
 query WorkDetail($id: ID!) {
-  work(id: $id) {
-    ...WorkFull
-    externalIds { namespace value label url }
-    credits { personId name role character photo { kind url } }
-    tags(namespaces: ["parental", "genre"]) { id namespace display }
-    ratings { source name display outOf normalized votes }
-    attributions { provider name text url logoUrl }
-  }
+  work(id: $id) { ...WorkPage }
   editions(workId: $id) { ...EditionFull }
 }
 

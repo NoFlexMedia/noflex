@@ -40,7 +40,7 @@ npm run build   # writes build/, which the next noflex-server build embeds
 ## GraphQL and the cache
 
 - Documents validate against the committed SDL snapshot `backend/crates/noflex-graphql/tests/snapshots/schema.graphql`; regenerate it first after a schema change.
-- Home lists 24 `WorkFull`s, so every field there costs 24 times. Fields only the title page draws go on `WorkDetail`.
+- Home lists 24 `WorkFull`s, so every field there costs 24 times. Fields only the title page draws go on `WorkPage`, which its query and the mutations that rematch a title share.
 - Wrap user-triggered mutations in `attempt(...)` so failures surface as toasts.
 - **Removals are declarative**: select `id @Session_delete` (or `...Preferences_remove` for a type keyed on something else) and tag the query's field with `@list` (`edges { node }` for a connection). Refetch only where a row leaving mid-action has side effects.
 - A list a mutation returns never updates a query (Houdini stores it under the mutation's key), and `cache.get(...).delete()` repaints no list without `@list`.

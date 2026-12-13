@@ -45,18 +45,12 @@
   `);
   const identifyWork = graphql(`
     mutation IdentifyWork($id: ID!, $provider: String!, $externalId: ExternalIdInput!) {
-      identifyWork(workId: $id, provider: $provider, externalId: $externalId) {
-        ...WorkFull
-        attributions { provider name text url logoUrl }
-      }
+      identifyWork(workId: $id, provider: $provider, externalId: $externalId) { ...WorkPage }
     }
   `);
   const refreshMetadata = graphql(`
     mutation RefreshMetadata($id: ID!, $force: Boolean!) {
-      refreshMetadata(workId: $id, force: $force) {
-        ...WorkFull
-        attributions { provider name text url logoUrl }
-      }
+      refreshMetadata(workId: $id, force: $force) { ...WorkPage }
     }
   `);
   const updateWork = graphql(`

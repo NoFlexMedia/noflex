@@ -451,6 +451,7 @@ impl InferenceNeeds {
         noflex_inference::Needs {
             gpu_only: self.gpu_only,
             min_memory: u64::from(self.min_memory_gb.unwrap_or(0)) * noflex_inference::GIB,
+            full_precision: false,
         }
     }
 }

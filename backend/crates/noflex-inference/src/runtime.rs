@@ -264,12 +264,14 @@ impl Runtime {
     }
 
     /// The providers to try for `device`, best first; empty for the CPU.
-    /// `gpu_only` drops everything but GPUs, as a GPU-only workload needs.
+    /// `gpu_only` drops everything but GPUs, as a GPU-only workload needs;
+    /// `full_precision` is [`Needs::full_precision`](crate::Needs::full_precision).
     pub fn candidates(
         &'static self,
         packs: &PackStore,
         device: InferenceDevice,
         gpu_only: bool,
+        full_precision: bool,
         cache_dir: Option<&Path>,
     ) -> Vec<Candidate> {
         let scanned = hardware::scan();
@@ -329,7 +331,7 @@ impl Runtime {
             before
                 .into_iter()
                 .map(|(.., c)| c)
-                .chain(builtin_gpus(&scanned))
+                .chain(builtin_gpus(&scanned, full_precision))
                 .chain(after.into_iter().map(|(.., c)| c))
                 .collect::<Vec<_>>()
         };
@@ -579,7 +581,15 @@ fn first_gpu(scanned: &[Hardware], vendor: Vendor) -> MemoryPool {
         })
 }
 
-fn builtin_gpus(scanned: &[Hardware]) -> Vec<Candidate> {
+fn builtin_gpus(scanned: &[Hardware], full_precision: bool) -> Vec<Candidate> {
+    let openvino = ep::OpenVINO::default().with_device_type("GPU");
+    // ACCURACY keeps the graph's own types, and on an Arc A380 runs
+    // EmbeddingGemma faster than FP32 does: 232ms for 8 documents, not 310ms.
+    let openvino = if full_precision {
+        openvino.with_precision("ACCURACY")
+    } else {
+        openvino
+    };
     vec![
         builtin(
             "CUDA",
@@ -599,12 +609,7 @@ fn builtin_gpus(scanned: &[Hardware]) -> Vec<Candidate> {
             None,
             MemoryPool::Unknown,
         ),
-        builtin(
-            "OpenVINO",
-            ep::OpenVINO::default().with_device_type("GPU").build(),
-            None,
-            MemoryPool::Unknown,
-        ),
+        builtin("OpenVINO", openvino.build(), None, MemoryPool::Unknown),
         // Apple's GPU shares the system's memory.
         builtin(
             "Core ML",

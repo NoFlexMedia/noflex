@@ -30,6 +30,10 @@ pub struct Needs {
     /// the system's RAM for the CPU, an integrated GPU and an NPU, which share
     /// it. 0 asks for nothing.
     pub min_memory: u64,
+    /// The precision the model was exported in, where a provider would lower
+    /// it for speed: OpenVINO's built-in provider runs a GPU at f16 unless
+    /// asked not to.
+    pub full_precision: bool,
 }
 
 pub const GIB: u64 = 1 << 30;
@@ -39,12 +43,14 @@ impl Needs {
     pub const ANY: Needs = Needs {
         gpu_only: false,
         min_memory: 0,
+        full_precision: false,
     };
 
     /// Runs only on a GPU.
     pub const GPU: Needs = Needs {
         gpu_only: true,
         min_memory: 0,
+        full_precision: false,
     };
 
     /// These needs, and at least `gib` GiB free where it runs.
@@ -60,6 +66,7 @@ impl Needs {
         Needs {
             gpu_only: self.gpu_only || other.gpu_only,
             min_memory: self.min_memory.max(other.min_memory),
+            full_precision: self.full_precision || other.full_precision,
         }
     }
 
@@ -152,8 +159,12 @@ mod tests {
     #[test]
     fn needs_combine_to_the_stricter_and_memory_must_fit() {
         let eight = Needs::ANY.with_min_memory_gib(8);
-        let both = eight.and(Needs::GPU.with_min_memory_gib(4));
-        assert!(both.gpu_only);
+        let precise = Needs {
+            full_precision: true,
+            ..Needs::GPU.with_min_memory_gib(4)
+        };
+        let both = eight.and(precise);
+        assert!(both.gpu_only && both.full_precision);
         assert_eq!(both.min_memory, 8 * GIB);
         assert!(eight.fits(Some(8 * GIB)));
         assert!(!eight.fits(Some(8 * GIB - 1)));

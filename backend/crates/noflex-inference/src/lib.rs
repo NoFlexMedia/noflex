@@ -494,7 +494,8 @@ impl Inference {
     /// `model`: an ONNX graph taking `input_ids`, `attention_mask` and perhaps
     /// `token_type_ids`, read out by `pooling`. Vectors aren't normalized. Loads
     /// the model on first use, where `workload` is set to run and on hardware
-    /// that meets `needs` as well as the workload's own. Must be called within a
+    /// that meets `needs` as well as the workload's own, at the precision it was
+    /// exported in ([`Needs::full_precision`]). Must be called within a
     /// tokio runtime; waits for a native slot before starting a blocking worker.
     /// Dropping the waiter requests termination if a run is in progress.
     ///
@@ -532,6 +533,12 @@ impl Inference {
             return Ok(Vec::new());
         }
         Batch::validate(&tokens)?;
+        // Text models' activations overflow f16: at OpenVINO's default on an
+        // Arc A380, EmbeddingGemma embeds every short text as all zeros.
+        let needs = Needs {
+            full_precision: true,
+            ..needs
+        };
         let model = model.to_path_buf();
         let workload = workload.to_string();
         // Search and the embedding sweep bound their own batches; only
@@ -773,6 +780,7 @@ impl Inference {
             &self.packs,
             status.device,
             gpu_only,
+            needs.full_precision,
             self.config.cache_dir.as_deref(),
         );
         for candidate in candidates {

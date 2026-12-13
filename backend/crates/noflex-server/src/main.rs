@@ -1521,10 +1521,10 @@ async fn graphql_handler(
     if let Some(session) = principal.session_id {
         request = request.data(noflex_storage::CallerSession(session));
     }
-    if is_subscription_request(&request) {
+    let Some(deadline) = request_deadline(&request) else {
         return state.schema.execute(request).await.into();
-    }
-    execute_with_deadline(state.schema.execute(request), Duration::from_secs(10))
+    };
+    execute_with_deadline(state.schema.execute(request), deadline)
         .await
         .into()
 }
@@ -1542,21 +1542,40 @@ where
     }
 }
 
-fn is_subscription_request(request: &async_graphql::Request) -> bool {
+/// How long a request may run: subscriptions without end, and a search
+/// long enough for an idle embedding model to load again. A search only
+/// reads, so cutting it short later leaves nothing half done.
+fn request_deadline(request: &async_graphql::Request) -> Option<Duration> {
+    use async_graphql::parser::types::{OperationType, Selection};
+
+    const DEADLINE: Duration = Duration::from_secs(10);
     let Ok(document) = async_graphql::parser::parse_query(&request.query) else {
-        return false;
+        return Some(DEADLINE);
     };
-    document
-        .operations
-        .iter()
-        .find(|(name, _)| match (&request.operation_name, name) {
-            (Some(requested), Some(name)) => requested == name.as_str(),
-            (None, None) => true,
-            _ => false,
-        })
-        .is_some_and(|(_, operation)| {
-            operation.node.ty == async_graphql::parser::types::OperationType::Subscription
-        })
+    let mut operations = document.operations.iter();
+    let operation = match &request.operation_name {
+        Some(requested) => {
+            operations.find(|(name, _)| name.is_some_and(|name| name.as_str() == requested))
+        }
+        // Unnamed, the request runs its document's only operation.
+        None => operations.next().filter(|_| operations.next().is_none()),
+    };
+    let Some((_, operation)) = operation else {
+        return Some(DEADLINE);
+    };
+    let operation = &operation.node;
+    match operation.ty {
+        OperationType::Subscription => None,
+        OperationType::Query
+            if operation.selection_set.node.items.iter().all(|item| {
+                matches!(&item.node, Selection::Field(field)
+                    if matches!(field.node.name.node.as_str(), "search" | "__typename"))
+            }) =>
+        {
+            Some(Duration::from_secs(30))
+        }
+        _ => Some(DEADLINE),
+    }
 }
 
 async fn graphql_ws(
@@ -1618,15 +1637,26 @@ mod tests {
     }
 
     #[test]
-    fn subscription_detection_respects_operation_name() {
+    fn deadline_follows_the_operation_run() {
         let request = async_graphql::Request::new(
             "query Read { serverInfo { name } } subscription Events { exportEvents { id } }",
         )
         .operation_name("Events");
-        assert!(is_subscription_request(&request));
+        assert_eq!(request_deadline(&request), None);
 
         let request = async_graphql::Request::new("{ serverInfo { name } }");
-        assert!(!is_subscription_request(&request));
+        assert_eq!(request_deadline(&request), Some(Duration::from_secs(10)));
+
+        let request = async_graphql::Request::new(
+            r#"query Search { search(text: "dune") { nodes { id } } }"#,
+        );
+        assert_eq!(request_deadline(&request), Some(Duration::from_secs(30)));
+
+        // Riding along with a search doesn't buy anything else more time.
+        let request = async_graphql::Request::new(
+            r#"{ search(text: "dune") { nodes { id } } serverInfo { name } }"#,
+        );
+        assert_eq!(request_deadline(&request), Some(Duration::from_secs(10)));
     }
 
     #[tokio::test]

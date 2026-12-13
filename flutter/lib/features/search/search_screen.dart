@@ -230,7 +230,8 @@ class _SearchScreenState extends State<SearchScreen>
         }
       }),
       server: server,
-      timeout: Duration(seconds: server == null ? 30 : 20),
+      // A server gives a search 30 s, for an idle embedding model to load.
+      timeout: const Duration(seconds: 35),
     );
 
     List<_Hit> hits(GSearchData data, ServerRef? server) => [

@@ -117,8 +117,9 @@
   let hasMore = $derived(current && answers.some((answer) => answer.after));
   // A page of duplicates can advance a cursor without adding any visible cards.
   let position = $derived(JSON.stringify(answers.map(({ order, after }) => [order, after])));
-  // An idle linked server can take seconds to reload its embedding model.
-  const SERVER_DEADLINE_MS = 20000;
+  // An idle linked server can take seconds to reload its embedding model, and
+  // gives a search 30 s for it.
+  const SERVER_DEADLINE_MS = 35000;
   const messageOf = (cause) => cause instanceof Error ? cause.message : String(cause);
 
   async function serverPage(source, variables) {

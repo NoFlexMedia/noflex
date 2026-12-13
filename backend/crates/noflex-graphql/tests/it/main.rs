@@ -15,6 +15,7 @@ mod background_priority;
 mod books;
 mod canonical_identity;
 mod client_contract;
+mod client_operations;
 mod collections;
 mod connect;
 mod database_encryption;

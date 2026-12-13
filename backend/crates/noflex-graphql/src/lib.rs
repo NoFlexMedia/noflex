@@ -122,8 +122,9 @@ pub use watch::{WatchRoomAction, WatchRoomBus, WatchRoomEvent};
 
 pub type NoflexSchema = Schema<Query, Mutation, Subscription>;
 
-/// Per-operation complexity ceiling.
-const MAX_COMPLEXITY: usize = 4000;
+/// Per-operation complexity ceiling. The heaviest client screens (a page of
+/// collections with their first cards) cost a little over 4000.
+const MAX_COMPLEXITY: usize = 8000;
 /// Cost of one credential-checking field: two fit in an operation.
 const CREDENTIAL_COMPLEXITY: usize = MAX_COMPLEXITY / 2;
 

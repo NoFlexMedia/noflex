@@ -47,11 +47,14 @@ jobs:
               - .github/actions/**
             schema: &schema
               - backend/crates/noflex-graphql/tests/snapshots/schema.graphql
-            # The server embeds web/ and its tests read web/'s routes.
+            # The server embeds web/ and its tests read web/'s routes and
+            # every client's GraphQL operations.
             cargo:
               - *ci
               - backend/**
               - web/**
+              - sveltetv/src/**
+              - flutter/lib/graphql/queries/**
               - packaging/**
             nix:
               - *ci

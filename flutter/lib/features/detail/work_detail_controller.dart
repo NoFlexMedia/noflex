@@ -106,7 +106,11 @@ class WorkDetailController {
   bool _editionPicked = false;
   bool _versionPicked = false;
 
-  final upNext = signal<UpNext?>(null);
+  /// Every episode of the show or season, season by season.
+  final _allEpisodes = signal<List<WorkSummary>>(const []);
+
+  /// Follows watch state, so an episode marked from its menu moves Play on.
+  late final upNext = computed(() => upNextIn(_allEpisodes.value));
   final seasons = signal<List<WorkSummary>>(const []);
   final selectedSeason = signal<WorkSummary?>(null);
   final episodes = signal<List<WorkSummary>>(const []);
@@ -424,7 +428,7 @@ class WorkDetailController {
         episodes.value = seasonList.isEmpty
             ? top
             : groups[focusIndex < 0 ? 0 : focusIndex];
-        upNext.value = up;
+        _allEpisodes.value = all;
       });
     } on Exception {
       // The rest of the page still works.

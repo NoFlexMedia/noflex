@@ -1397,6 +1397,18 @@ class _EpisodeRow extends SignalWidget {
                   color: NfColors.success,
                 ),
               ),
+            // In sight on touch too: a long press is there, but nothing says so.
+            Transform.translate(
+              offset: const Offset(6, -8),
+              child: NfIconButton(
+                icon: PhosphorIconsBold.dotsThreeVertical,
+                label: 'More actions',
+                size: 40,
+                iconSize: 18,
+                color: NfColors.text2,
+                onPressed: () => openWorkMenu(work),
+              ),
+            ),
           ],
         ),
       ),

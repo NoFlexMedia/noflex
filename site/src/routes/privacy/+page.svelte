@@ -35,8 +35,8 @@
   </ul>
 
   <h2 id="scope">What this covers</h2>
-  <p>This policy covers the NoFlex apps for phones, tablets, computers and TVs, the web client built into the server, the NoFlex server software, and this website, noflex.dev. NoFlex is made by Christopher Tam (“we”, “us”), who maintains the project.</p>
-  <p>We maintain the software. Your server operator manages the server. We can’t view, change or delete the data on it.</p>
+  <p>This policy covers the NoFlex server, its built-in web client, the apps for phones, tablets, computers and TVs, and this website, noflex.dev.</p>
+  <p>“We” and “us” refer to the maintainers of the <a href={links.repo}>NoFlex open source project on GitHub</a>. Your server operator manages your server. We can’t view, change or delete the data on it.</p>
 
   <h2 id="us">What we collect</h2>
   <h3>Through the apps and the server</h3>
@@ -133,5 +133,5 @@
   <p>We'll post any change to this policy on this page with a new date, and note significant changes in the release notes.</p>
 
   <h2 id="contact">Contact</h2>
-  <p>Christopher Tam maintains NoFlex. Ask about this policy in <a href={links.discussions}>GitHub Discussions</a>, and report a security issue privately through <a href={links.advisories}>GitHub's security advisories</a>.</p>
+  <p>Ask the maintainers about this policy in <a href={links.discussions}>GitHub Discussions</a>. Report security issues privately through <a href={links.advisories}>GitHub's security advisories</a>.</p>
 </Doc>

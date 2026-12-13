@@ -18,8 +18,6 @@
 </svelte:head>
 
 <Doc eyebrow="Help" title="Delete your account" lede="You can delete your account in the NoFlex app or in a browser. If you’re the last administrator, deleting your account resets the entire server." {toc}>
-  <p>This page is for the NoFlex apps by Christopher Tam, on every platform.</p>
-
   <h2 id="steps">Delete your account</h2>
   <h3>In the app</h3>
   <ol class="steps">

@@ -23,7 +23,7 @@
 <Doc eyebrow="Legal" title="Terms of use" lede="These terms cover the NoFlex apps, server and website. The GNU AGPL v3 governs the source code." updated="12 December 2026" {toc}>
   <h2 id="software">The software</h2>
   <p>NoFlex is free software under the <a href={links.license}>GNU Affero General Public License, version 3</a>. You can run, study, modify and share the code under that license. If you run a modified version, its users must be able to get the corresponding source code. Plugins may use any license. See <a href={links.pluginLicensing}>Plugin licensing</a> for details.</p>
-  <p>Christopher Tam (“we”, “us”) maintains NoFlex and holds its copyright. Contributors sign the project’s <a href={links.cla}>contributor license agreement</a>.</p>
+  <p>“We” and “us” refer to the maintainers of the <a href={links.repo}>NoFlex open source project on GitHub</a>. Contributors sign the project’s <a href={links.cla}>contributor license agreement</a>.</p>
 
   <h2 id="content">Your content</h2>
   <p>NoFlex doesn't come with or provide any films, shows, music or other media. It plays what you add to your own server. You're responsible for having the right to the media you add, stream and share, and for complying with the law where you live. Don't use NoFlex to infringe anyone's copyright.</p>

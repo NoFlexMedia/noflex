@@ -28,7 +28,7 @@
       {/each}
     </div>
     <div class="bottom">
-      <p>© {new Date().getFullYear()} Christopher Tam. NoFlex is free software under the <a href={links.license}>GNU AGPL v3</a>.</p>
+      <p>NoFlex is free software under the <a href={links.license}>GNU AGPL v3</a>.</p>
       <p>Artwork from <a href="/credits#artwork">Blender Studio's open movies</a>, CC BY.</p>
     </div>
   </div>

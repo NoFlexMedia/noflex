@@ -7,8 +7,8 @@
   import { scene } from "$lib/scenes";
 
   const GRACE = 30;
-  // docs/IMAGE_ENCODING.md, "Optimized photos": the default copy averages 35% of the JPEG.
-  const COPY = 0.35;
+  // docs/IMAGE_ENCODING.md, "Optimized photos": the default AVIF copy averages 39% of the original.
+  const COPY = 0.39;
 
   // Prerendered, and with reduced motion, the grace period is over.
   let day = $state(GRACE);
@@ -32,19 +32,19 @@
   <div class="files">
     <div class="file" class:gone>
       <span class="thumb" style:background={scene("harbor", 4 / 3)}></span>
-      <span class="name"><strong>Original</strong><small>{gone ? "Let go after the grace period" : "Kept while you decide"}</small></span>
+      <span class="name"><strong>Original</strong><small>{gone ? `Deleted after ${GRACE} days` : `Kept for ${GRACE} days`}</small></span>
       <span class="bar"><span style:width={gone ? "0%" : "100%"}></span></span>
     </div>
     <div class="file">
       <span class="thumb" style:background={scene("harbor", 4 / 3)}></span>
-      <span class="name"><strong>AVIF copy</strong><small>Checked by decoding it whole</small></span>
+      <span class="name"><strong>AVIF copy</strong><small>Verified by decoding</small></span>
       <span class="bar copy"><span style:width="{COPY * 100}%"></span></span>
     </div>
   </div>
-  <ul class="kept" aria-label="Carried into the copy">
+  <ul class="kept" aria-label="Details preserved in the copy">
     <li><Check size={12} weight="bold" />Date and camera</li>
     <li><Check size={12} weight="bold" />Location</li>
-    <li><Check size={12} weight="bold" />Colour profile</li>
+    <li><Check size={12} weight="bold" />Color profile</li>
     <li><Check size={12} weight="bold" />HDR gain map</li>
   </ul>
   <div class="track" role="img" aria-label="Day {day} of a {GRACE}-day grace period">
@@ -53,8 +53,8 @@
     <span class="label end" class:on={gone}>Day {GRACE}</span>
   </div>
   <div class="rules">
-    <p><Star size={15} weight="fill" /><span><strong>Full fidelity</strong> keeps the original, for a photo, an album or the whole library.</span></p>
-    <p><ShieldCheck size={15} weight="fill" /><span><strong>RAW files</strong> always keep theirs.</span></p>
+    <p><Star size={15} weight="fill" /><span>Choose <strong>Full fidelity</strong> for a photo, an album or your whole library to keep the originals.</span></p>
+    <p><ShieldCheck size={15} weight="fill" /><span>NoFlex always keeps <strong>RAW files</strong>.</span></p>
   </div>
 </div>
 

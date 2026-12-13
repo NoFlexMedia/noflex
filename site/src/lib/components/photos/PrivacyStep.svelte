@@ -23,7 +23,7 @@
         <span><strong>{option.title}</strong><small>{option.detail}</small></span>
       </div>
     {/each}
-    <p class="note">Nothing is re-encoded: only the files' details are rewritten.</p>
+    <p class="note">Removing metadata doesn’t change image quality.</p>
     <div class="actions"><span class="btn ghost sm">Cancel</span><span class="btn primary sm">Download</span></div>
   </div>
   <div class="locked panel" role="img" aria-label="A Locked Folder asking for its passphrase">

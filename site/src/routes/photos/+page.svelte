@@ -36,43 +36,43 @@
   import { links } from "$lib/site";
 
   const backup = [
-    { icon: DeviceMobile, title: "Camera-roll backup", text: "The NoFlex app backs up the albums you pick in the background, on Wi-Fi only unless you say otherwise, and can wait for a charger." },
-    { icon: ArrowsClockwise, title: "Resumable, never twice", text: "Each file is checked against the library by its checksum before it's sent, and an interrupted upload carries on from the last byte the server has." },
-    { icon: Broom, title: "Free up space", text: "Remove the phone's copies of what's backed up. Just before anything goes, the server is asked again whether it holds each file's exact bytes." },
-    { icon: UploadSimple, title: "Drag and drop", text: "Drop photos and videos onto the web client, or pick a whole folder. Android's share sheet sends them from any app." },
-    { icon: FileZip, title: "Google Takeout", text: "Bring your archives in as they are. When each photo was taken, where, its description and whether it was a favorite come from Takeout's sidecar files, and album folders become albums." },
-    { icon: FolderOpen, title: "Folders on the server", text: "An administrator can attach a folder already on the server to your library. It's only read, never changed, and importing it again takes only what's new." },
+    { icon: DeviceMobile, title: "Phone backup", text: "Pick the albums to back up in the background. The app uses Wi-Fi by default and can wait until you plug in your phone." },
+    { icon: ArrowsClockwise, title: "Interrupted uploads", text: "The app skips files that are already on the server. If the connection drops, the upload resumes where it stopped." },
+    { icon: Broom, title: "Free up space", text: "Before deleting a file from your phone, the app checks again that the server has an exact copy." },
+    { icon: UploadSimple, title: "Drag and drop", text: "Drop photos and videos into your browser or select a whole folder. On Android, you can also share files to NoFlex from other apps." },
+    { icon: FileZip, title: "Google Takeout", text: "Import your archives with their albums, dates, locations, descriptions and favorites. NoFlex reads the extra details from the files Google includes with each photo." },
+    { icon: FolderOpen, title: "Server folders", text: "An administrator can add an existing folder to your library. NoFlex leaves the files untouched and skips them on the next import." },
   ];
 
   const sharing = [
-    { icon: ImagesSquare, title: "Albums", text: "Your own albums, and shared ones where each member is a viewer or a contributor who adds photos of their own. Likes and comments keep the conversation beside the photos." },
-    { icon: UsersThree, title: "Partner sharing", text: "Share your whole library with one person, from a date you choose or only the photos with certain people in them. They choose whether it joins their own timeline." },
-    { icon: Link, title: "Public links", text: "A link to an album or a few photos for anyone, with an expiry date and a password if you want them, and downloads only if you allow it. Originals are never offered." },
-    { icon: Heart, title: "Favorites, archive and trash", text: "Favorite what you love, archive what you'd rather not see in the timeline, and get back anything deleted for 30 days." },
-    { icon: Export, title: "Take it with you", text: "Export the whole library as one zip laid out like a Google Takeout, with albums, edits and favorites in its sidecars, which reads back into NoFlex and elsewhere." },
+    { icon: ImagesSquare, title: "Shared albums", text: "Choose who can view an album and who can add photos. Members can like and comment on individual pictures." },
+    { icon: UsersThree, title: "Partner sharing", text: "Share your library with one person. Limit it to photos taken after a date or photos of specific people. Your partner decides whether to include them in their timeline." },
+    { icon: Link, title: "Public links", text: "Send a link to an album or a few photos. You can set a password, add an expiration date and allow downloads. Public links never include originals." },
+    { icon: Heart, title: "Favorites, archive and trash", text: "Mark favorites, hide archived photos from the timeline and restore deleted photos for 30 days." },
+    { icon: Export, title: "Library export", text: "Download a ZIP in Google Takeout format. It includes your albums, edits and favorites so you can import them again." },
   ];
 
   const smart = [
-    { icon: MagnifyingGlass, title: "Search by what's in it", text: "Describe a photo in any language. Search also weighs the text in it, where it was taken, who's in it, the month or year and the camera." },
-    { icon: UserCircle, title: "People and pets", text: "Faces and animals are grouped into people and individual pets to name. Face recognition starts only once an administrator accepts its model's terms." },
-    { icon: MapTrifold, title: "Places", text: "Every photo with a location is named from an offline gazetteer. The map is off until an administrator turns it on; its tiles then come through your server, which keeps them, so your device never contacts the map's host." },
-    { icon: TextT, title: "Text in photos", text: "Signs, receipts and screenshots are read on the server, so you can find a photo by the words in it." },
-    { icon: CopySimple, title: "Duplicates", text: "Near-identical shots are gathered for review: keep the best of each group and the rest go to the trash." },
-    { icon: CalendarHeart, title: "Memories", text: "On this day in years past, and recent highlights, picked from your own library." },
+    { icon: MagnifyingGlass, title: "Photo search", text: "Describe a scene in your own language, or search by person, place, month, year or camera." },
+    { icon: UserCircle, title: "People and pets", text: "Give names to people and pets that NoFlex groups together. Face recognition requires an administrator to accept the model’s terms first." },
+    { icon: MapTrifold, title: "Places", text: "NoFlex looks up place names offline. If an administrator enables the map, your server downloads and caches the map tiles for you." },
+    { icon: TextT, title: "Text in photos", text: "Search for the name of a store on a receipt or a phrase in a screenshot." },
+    { icon: CopySimple, title: "Duplicates", text: "Review similar shots side by side. Pick the ones to keep and move the rest to the trash." },
+    { icon: CalendarHeart, title: "Memories", text: "See photos from this day in past years alongside recent highlights." },
   ];
 
   const captures = [
-    { icon: Crop, title: "A non-destructive editor", text: "Crop, straighten, rotate and flip, adjust light and colour, add a filter or trim a video. The original stays as it was, and an edit can be undone at any time." },
-    { icon: Aperture, title: "Live and Motion Photos", text: "Apple's Live Photos, Google's and Samsung's Motion Photos play their clip, and Top Shot's other frames can stand in for the photo." },
-    { icon: Stack, title: "Bursts and RAW+JPEG", text: "A burst is one photo with its frames behind it, and a RAW shot alongside a JPEG is kept with it as one." },
-    { icon: Panorama, title: "360° panoramas", text: "Photo spheres open in a viewer you can look around in." },
-    { icon: Sun, title: "HEIC, HEVC and HDR", text: "Photos and videos come in as phones make them. HEVC videos become AV1 that browsers play, on the server's graphics card or processor as you choose, and an HDR photo's gain map is kept in its copy." },
+    { icon: Crop, title: "Reversible edits", text: "Crop, rotate, adjust lighting and color, apply filters or trim video. You can undo edits at any time." },
+    { icon: Aperture, title: "Live and Motion Photos", text: "Play the clip in an Apple Live Photo or a Google or Samsung Motion Photo. With Top Shot, you can pick a different frame as the still." },
+    { icon: Stack, title: "Bursts and RAW+JPEG", text: "Browse a burst as one item and open it to see each frame. RAW files stay paired with their JPEGs." },
+    { icon: Panorama, title: "360° panoramas", text: "Drag to look around a photo sphere." },
+    { icon: Sun, title: "HEIC, HEVC and HDR", text: "Import HEIC photos and HEVC videos directly. The server can convert HEVC to AV1 for browser playback and preserves HDR gain maps in photo copies." },
   ];
 </script>
 
 <svelte:head>
   <title>Photos · NoFlex</title>
-  <meta name="description" content="A private Photos library on your own NoFlex server: phone backup, a storage saver, encryption on disk, albums and sharing, and search, people and places worked out on the server." />
+  <meta name="description" content="Back up photos and videos to your NoFlex server. Search by person, pet, place or text and share albums with friends and family." />
 </svelte:head>
 
 <section class="intro">
@@ -80,11 +80,11 @@
     <header>
       <p class="eyebrow">NoFlex Photos</p>
       <h1>Your photos,<br /><span>your server.</span></h1>
-      <p class="lede">Anyone you allow on your server can keep a private Photos library: backed up from their phone, kept small by a storage saver, and searchable by what's in each picture. All of it runs on the server, in the same NoFlex you watch on.</p>
-      <p class="note"><span class="dot warn"></span>NoFlex is pre-alpha. Keep another copy of any photo that matters.</p>
+      <p class="lede">Back up photos and videos from your phone to the server you already use for movies. Each person gets a separate library. Search and face recognition run on the server.</p>
+      <p class="note"><span class="dot warn"></span>NoFlex is pre-alpha. Keep a separate backup of your originals.</p>
       <div class="ctas">
         <a class="btn primary lg" href="/download">Get NoFlex<ArrowRight class="arrow" size={18} weight="bold" /></a>
-        <a class="btn ghost lg" href="{links.deployment}#photos">Setting it up<ArrowUpRight size={16} /></a>
+        <a class="btn ghost lg" href="{links.deployment}#photos">Setup guide<ArrowUpRight size={16} /></a>
       </div>
     </header>
     <div class="fade-up"><Timeline /></div>
@@ -95,8 +95,7 @@
   <div class="wrap">
     <header class="section-head" use:reveal>
       <p class="eyebrow">Backup and import</p>
-      <h2>Every photo, from wherever it is now.</h2>
-      <p>Turn on backup in the NoFlex app and your camera roll goes to your server. Bring the rest from the web, from a folder, or from a Google Takeout.</p>
+      <h2>How to add photos and videos</h2>
     </header>
     <FeatureGrid items={backup} />
   </div>
@@ -106,12 +105,12 @@
   <div class="wrap split">
     <header class="section-head" use:reveal>
       <p class="eyebrow">Storage saver</p>
-      <h2>Smaller copies that look the same.</h2>
-      <p>Each photo gets a very high quality AVIF copy that carries its details along. After a grace period, 30 days by default, the copy takes the original's place. In our tests on 10–16 MP photos, the copy averaged about a third of the JPEG's size.</p>
+      <h2>What happens to the originals?</h2>
+      <p>Storage saver creates a compressed copy and deletes the original after a grace period. The default is 30 days. In our test of 26 photos, AVIF copies averaged 39% of the original file size.</p>
       <ul class="points">
-        <li>AVIF by default, or JPEG if you'd rather, at a size limit you choose that's generous by default</li>
-        <li>A photo whose copy wouldn't save space keeps its original, and so does every RAW file</li>
-        <li>Videos and motion clips get AV1 copies; keep anything at full fidelity where your administrator allows originals</li>
+        <li>Choose AVIF or JPEG and a resolution limit. The default is 50 megapixels.</li>
+        <li>NoFlex always keeps RAW files. It also keeps the original if the copy wouldn’t save space.</li>
+        <li>Videos and motion clips use AV1. If your server allows it, choose Full fidelity to keep originals.</li>
       </ul>
     </header>
     <div use:reveal><Saver /></div>
@@ -121,13 +120,13 @@
 <section class="section" id="private">
   <div class="wrap split reverse">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">Private by design</p>
-      <h2>Yours, even on a shared server.</h2>
-      <p>Your library is yours alone. Administrators decide who gets one, how much space it has and whether originals may be kept; in NoFlex they can see how much space yours takes, never what's in it.</p>
+      <p class="eyebrow">Privacy</p>
+      <h2>Who can see your photos?</h2>
+      <p>In NoFlex, administrators can see how much space you use, but they can’t browse your library. Someone with access to the server itself can still read photos outside the Locked Folder.</p>
       <ul class="facts">
-        <li><Key size={18} /><span><strong>Encrypted on disk.</strong> Every file in a library, thumbnails included, is sealed with XChaCha20-Poly1305 under a key of its own, unless its owner turns that off. The server decrypts them to show and search them, so only the Locked Folder keeps photos from whoever runs it.</span></li>
-        <li><LockKey size={18} /><span><strong>A Locked Folder.</strong> Photos sealed under your passphrase, left out of the timeline, search and every listing. The server can open them only while you have the folder open.</span></li>
-        <li><ShareNetwork size={18} /><span><strong>A privacy step.</strong> Downloads leave out where photos were taken unless you keep it. Shared albums and partners see a location only if you choose, and public links never show one.</span></li>
+        <li><Key size={18} /><span><strong>Disk encryption.</strong> By default, NoFlex encrypts each file, including thumbnails, with a separate key. The server decrypts files for viewing and search.</span></li>
+        <li><LockKey size={18} /><span><strong>Locked Folder.</strong> These photos stay out of search and your timeline. Your passphrase unlocks them. The server can read them while the folder is open.</span></li>
+        <li><ShareNetwork size={18} /><span><strong>Location.</strong> Downloads, shared albums and partner sharing leave out GPS coordinates unless you include them. Public links always hide location data.</span></li>
       </ul>
       <a class="btn ghost more-link" href="/privacy#photos">What the server keeps<ArrowRight class="arrow" size={15} /></a>
     </header>
@@ -138,9 +137,8 @@
 <section class="section" id="sharing">
   <div class="wrap">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">Organize and share</p>
-      <h2>Share the trip, not where you live.</h2>
-      <p>Albums, a partner's library and public links, each showing exactly what you chose. Photos you share stay in your library and count against your space alone.</p>
+      <h2>Share a few photos or a whole library</h2>
+      <p>Photos you share count against your storage limit, not the recipient’s.</p>
     </header>
     <FeatureGrid items={sharing} />
   </div>
@@ -149,9 +147,9 @@
 <section class="section" id="smart">
   <div class="wrap split">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">Smart, on your server</p>
-      <h2>Find a photo from half a memory.</h2>
-      <p>People, pets, places, the text in each picture and what it shows are worked out by models on your server, on its CPU or GPU. They download once, the first time Photos needs them, and no photo leaves the server to be read.</p>
+      <p class="eyebrow">Local search</p>
+      <h2>Search for “the ferry at sunset”</h2>
+      <p>You don’t need to remember the date or add tags. NoFlex downloads the search models the first time it needs them and analyzes your pictures on your server’s CPU or GPU.</p>
     </header>
     <div use:reveal><Smart /></div>
   </div>
@@ -161,9 +159,7 @@
 <section class="section" id="captures">
   <div class="wrap">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">Every kind of capture</p>
-      <h2>More than one picture, kept together.</h2>
-      <p>Phones capture motion, bursts and depth alongside a photo. NoFlex keeps each capture whole and edits without touching what you took.</p>
+      <h2>Photo formats and editing</h2>
     </header>
     <FeatureGrid items={captures} />
   </div>
@@ -172,13 +168,12 @@
 <section class="section built-in" id="built-in">
   <div class="wrap">
     <header class="section-head center" use:reveal>
-      <p class="eyebrow">Built in</p>
-      <h2>Part of NoFlex, not another app.</h2>
-      <p>Photos sits beside your films and shows on the web and in the NoFlex app, with one search across both and its settings under your account. There's no second server to run and no second sign-in.</p>
+      <h2>Where to find Photos</h2>
+      <p>Open Photos in the NoFlex app or in your browser. You can search photos and movies together and manage backups from your account.</p>
     </header>
     <div class="ctas center" use:reveal>
       <a class="btn primary lg" href="/download">Get NoFlex<ArrowRight class="arrow" size={18} weight="bold" /></a>
-      <a class="btn glass lg" href="/#features">See the rest of NoFlex</a>
+      <a class="btn glass lg" href="/#features">Media server features</a>
     </div>
   </div>
 </section>

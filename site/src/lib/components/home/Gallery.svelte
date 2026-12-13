@@ -3,12 +3,12 @@
   import { prefersReducedMotion, reveal, tilt } from "$lib/actions";
 
   const shots = [
-    { id: "detail", label: "Title page", src: "/shots/web-detail.webp", w: 1600, h: 1000, alt: "Sintel's title page in the web client: poster, logo, rating, codec badges, Play, and cast", caption: "Every title page leads with its artwork, and tints itself to match." },
-    { id: "player", label: "Player", src: "/shots/web-player.webp", w: 1600, h: 1000, alt: "The web player paused on Sintel at 5:18, with its controls showing", caption: "Scrub with thumbnails, skip the intro, pick a track. It plays the original whenever it can." },
-    { id: "together", label: "Watch together", src: "/shots/web-watch-together.webp", w: 1600, h: 1000, alt: "A watch-together room for Sintel, waiting to start, with its member list", caption: "Open a room, send the link, and press play together. Pauses and seeks stay in sync." },
-    { id: "palette", label: "Jump to anything", src: "/shots/web-command-palette.webp", w: 1600, h: 1000, alt: "The command palette open over the library, listing matching titles", caption: "Ctrl K finds any title, person or page from anywhere." },
-    { id: "tv", label: "On the TV", src: "/shots/tv-detail.webp", w: 1920, h: 1080, alt: "Sintel's title page in the TV app, with Play focused", caption: "Built for a remote: big targets, quick focus, and native video under the interface." },
-    { id: "signin", label: "Sign in by code", src: "/shots/tv-signin.webp", w: 1920, h: 1080, alt: "The TV's sign-in screen showing a six-letter code and a QR code", caption: "No typing passwords with a remote. Scan the code and approve it from your phone." },
+    { id: "detail", label: "Title page", src: "/shots/web-detail.webp", w: 1600, h: 1000, alt: "Sintel's title page in the web client: poster, logo, rating, codec badges, Play, and cast", caption: "The background color comes from the movie’s artwork." },
+    { id: "player", label: "Player", src: "/shots/web-player.webp", w: 1600, h: 1000, alt: "The web player paused on Sintel at 5:18, with its controls showing", caption: "Drag along the timeline to preview a scene before you jump to it." },
+    { id: "together", label: "Watch together", src: "/shots/web-watch-together.webp", w: 1600, h: 1000, alt: "A watch-together room for Sintel, waiting to start, with its member list", caption: "Share a room link to watch together. Anyone in the room can pause or skip ahead." },
+    { id: "palette", label: "Search", src: "/shots/web-command-palette.webp", w: 1600, h: 1000, alt: "The command palette open over the library, listing matching titles", caption: "Press Ctrl K to search for a title, person or page." },
+    { id: "tv", label: "On the TV", src: "/shots/tv-detail.webp", w: 1920, h: 1080, alt: "Sintel's title page in the TV app, with Play focused", caption: "Use the arrow keys on your remote to browse. Press OK to play." },
+    { id: "signin", label: "Sign in by code", src: "/shots/tv-signin.webp", w: 1920, h: 1080, alt: "The TV's sign-in screen showing a six-letter code and a QR code", caption: "Scan the QR code with your phone to approve the TV sign-in." },
   ];
 
   let active = $state(0);

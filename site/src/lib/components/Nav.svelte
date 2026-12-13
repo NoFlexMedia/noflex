@@ -34,7 +34,7 @@
     </ul>
     <div class="actions">
       <a class="icon-btn" href={links.repo} aria-label="NoFlex on GitHub"><GithubLogo size={21} weight="fill" /></a>
-      <a class="btn primary sm demo" href="/demo">Try the demo<ArrowRight class="arrow" size={14} weight="bold" /></a>
+      <a class="btn primary sm demo" href="/demo">Run the demo<ArrowRight class="arrow" size={14} weight="bold" /></a>
       <button class="icon-btn menu" aria-expanded={open} aria-controls="mobile-menu" aria-label={open ? "Close menu" : "Open menu"} onclick={() => (open = !open)}>
         {#if open}<X size={22} />{:else}<List size={22} />{/if}
       </button>

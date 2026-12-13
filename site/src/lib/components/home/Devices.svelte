@@ -3,9 +3,9 @@
   import { scrollProgress } from "$lib/actions";
 
   const views = [
-    { id: "web", label: "Browser", caption: "The web client, built into the server: nothing to install." },
-    { id: "phone", label: "Phone", caption: "The app for Android and iOS, with Smart Downloads for the commute." },
-    { id: "tv", label: "TV", caption: "One TV app for Android TV and LG webOS, drawn on the GPU." },
+    { id: "web", label: "Browser", caption: "Open your server’s address in a browser. There’s no separate web app to install." },
+    { id: "phone", label: "Phone", caption: "Smart Downloads can save the next episode to your phone over Wi-Fi." },
+    { id: "tv", label: "TV", caption: "Sideload the TV preview on Android TV, LG webOS or Samsung Tizen." },
   ];
   let active = $state("web");
   let stage = $state();

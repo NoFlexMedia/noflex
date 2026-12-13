@@ -86,7 +86,7 @@
     <DeviceMobile size={18} />
     <div>
       <strong>Camera backup</strong>
-      <small><WifiHigh size={12} /> Pixel 9 · on Wi-Fi · only what's new is sent</small>
+      <small><WifiHigh size={12} /> Pixel 9 · Wi-Fi · New files only</small>
     </div>
   </div>
 </div>

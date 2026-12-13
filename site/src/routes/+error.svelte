@@ -15,8 +15,8 @@
     {#each stills.slice(0, 3) as item, i}<img src={poster(item.slug)} alt="" width="480" height="720" style:--i={i} />{/each}
   </div>
   <p class="eyebrow">{page.status}</p>
-  <h1>{missing ? "This page wandered off." : "Something went wrong."}</h1>
-  <p class="lede">{missing ? "It may have moved, or the link was mistyped. Everything else is where you left it." : "Try again in a moment. If it keeps happening, let us know."}</p>
+  <h1>{missing ? "Page not found" : "Something went wrong."}</h1>
+  <p class="lede">{missing ? "Check the address or go back to the home page." : "Try again in a moment. If it keeps happening, let us know."}</p>
   <div class="ctas">
     <a class="btn light lg" href="/"><ArrowLeft size={18} />Back home</a>
     <a class="btn glass lg" href="/support"><Lifebuoy size={18} />Support</a>

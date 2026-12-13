@@ -7,14 +7,14 @@
 
   // Reasons are the server's own wording (noflex-transcoder/src/reasons.rs).
   const cases = [
-    { device: "Pixel 9", source: ["Sintel", "AV1 10-bit", "Opus 5.1", "MKV"], plan: "Direct play", reason: null, detail: "Decodes AV1 in hardware, so the file plays as stored." },
-    { device: "Chrome on a laptop", source: ["Big Buck Bunny", "H.264", "AAC", "MKV"], plan: "Remux", reason: "container not supported for direct play", detail: "Both streams copied into HLS. Nothing is re-encoded." },
-    { device: "Living room TV", source: ["Tears of Steel", "HEVC HDR10", "TrueHD 7.1", "MKV"], plan: "Transcode", reason: "HDR / Dolby Vision range not supported", detail: "Tone-mapped to SDR on the GPU, encoded to AV1 with NVENC." },
+    { device: "Pixel 9", source: ["Sintel", "AV1 10-bit", "Opus 5.1", "MKV"], plan: "Direct play", reason: null, detail: "The Pixel can decode AV1 in hardware and play this file directly." },
+    { device: "Chrome on a laptop", source: ["Big Buck Bunny", "H.264", "AAC", "MKV"], plan: "Remux", reason: "container not supported for direct play", detail: "NoFlex copies the video and audio into an HLS stream without re-encoding either track." },
+    { device: "Living room TV", source: ["Tears of Steel", "HEVC HDR10", "TrueHD 7.1", "MKV"], plan: "Transcode", reason: "HDR / Dolby Vision range not supported", detail: "The GPU converts HDR to SDR and encodes the video in AV1 using NVENC." },
   ];
   const ladder = [
-    { codec: "AV1", note: "Tried first, for any device that decodes it" },
-    { codec: "HEVC", note: "Next, where AV1 won't play" },
-    { codec: "H.264", note: "Plays everywhere else" },
+    { codec: "AV1", note: "First choice if the device supports it" },
+    { codec: "HEVC", note: "If the device can’t play AV1" },
+    { codec: "H.264", note: "For older devices" },
   ];
   const backends = ["VAAPI", "NVENC", "Quick Sync", "AMF", "VideoToolbox", "Media Foundation"];
 
@@ -55,20 +55,20 @@
             <span class="plan" class:direct={!current.reason}>{current.plan}</span>
           </div>
         </div>
-        <p class="why"><Info size={16} /><span>{#if current.reason}<em>Why: {current.reason}.</em> {/if}{current.detail}</span></p>
+        <p class="why"><Info size={16} /><span>{#if current.reason}<em>Why: {current.reason}.</em>{" "}{/if}{current.detail}</span></p>
       </div>
     {/key}
   </div>
 
   <div class="panel ladder">
-    <span class="eyebrow">Encoder ladder</span>
+    <span class="eyebrow">Video codec preference</span>
     <ol>
       {#each ladder as rung, i}
         <li style:--i={i}><strong>{rung.codec}</strong><small>{rung.note}</small></li>
       {/each}
     </ol>
     <div class="hw">
-      <span><Cpu size={15} />Hardware encoding on</span>
+      <span><Cpu size={15} />Hardware encoders</span>
       <ul>{#each backends as name}<li class="chip">{name}</li>{/each}</ul>
     </div>
   </div>

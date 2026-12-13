@@ -38,37 +38,37 @@
   import { backdrop, links, stills } from "$lib/site";
 
   const more = [
-    { icon: Broadcast, title: "NoFlex Connect", text: "Send a title to the TV and steer it from your phone. The TV picks the version it plays best. Google Cast and AirPlay from the browser are in testing." },
-    { icon: UsersThree, title: "Who's watching?", text: "A shared TV keeps a profile for each person who signs in, and a PIN locks one on the server itself, not just on screen." },
-    { icon: QrCode, title: "Sign in with a code", text: "No typing passwords with a remote. Scan the code on the TV and approve it from your phone." },
-    { icon: Sun, title: "HDR, handled", text: "HDR10, HDR10+, HLG and Dolby Vision, tone-mapped on the GPU for screens that can't show them." },
-    { icon: Subtitles, title: "Subtitles and audio", text: "Text subtitles stay text, image ones are burned in only when needed, and picking a language only transcodes if it must." },
-    { icon: FastForward, title: "Skip the intro", text: "Intros and credits are found from the audio a show's episodes share, credits in films too from the picture, and recaps from chapter titles. Skip with a button, or let intros skip themselves; Up Next waits for a scene after the credits." },
-    { icon: FilmStrip, title: "Trickplay and chapters", text: "Scrub with thumbnails and jump by chapter." },
-    { icon: DownloadSimple, title: "Offline copies", text: "Keep the original as one file, or let Smart Downloads pick for you within the space you give it." },
-    { icon: ShieldCheck, title: "Parental controls", text: "Allowed ratings, library access, and bitrate limits for each person." },
-    { icon: Key, title: "Your own sign-in", text: "OpenID Connect with Authentik, Keycloak and the rest on the web, a code approved there for the apps and TVs, and API keys for your scripts." },
-    { icon: ChartLine, title: "A status page worth opening", text: "Live CPU, memory and network, who's streaming and why it transcodes, and what's been played." },
-    { icon: MusicNotes, title: "Music too", text: "Artists, albums and tracks beside your films. More for music is on the way." },
+    { icon: Broadcast, title: "NoFlex Connect", text: "Start a movie on the TV and control playback from your phone. Google Cast and AirPlay from the browser are still in testing." },
+    { icon: UsersThree, title: "Shared TVs", text: "Each person who signs in on the TV can lock their profile with a PIN. The server checks the PIN when you switch profiles." },
+    { icon: QrCode, title: "TV sign-in", text: "Scan the QR code on the TV with your phone to sign in without typing a password on the remote." },
+    { icon: Sun, title: "HDR playback", text: "For SDR screens, NoFlex can tone-map HDR10, HDR10+, HLG and Dolby Vision on the GPU." },
+    { icon: Subtitles, title: "Subtitles and audio", text: "Switch languages without re-encoding the video when your device supports the track. NoFlex burns in image subtitles only when necessary." },
+    { icon: FastForward, title: "Skip intros and credits", text: "Skip an intro with one tap or set it to skip automatically. If there’s a scene after the credits, Up Next waits for it." },
+    { icon: FilmStrip, title: "Chapters and previews", text: "Jump to a chapter or drag the playhead to preview a scene." },
+    { icon: DownloadSimple, title: "Offline viewing", text: "Download the original file or set a storage limit and let Smart Downloads choose what to keep." },
+    { icon: ShieldCheck, title: "Parental controls", text: "Choose which libraries and ratings each person can watch. You can also set a bitrate limit per person." },
+    { icon: Key, title: "Single sign-on", text: "Use Authentik, Keycloak or another OpenID Connect provider on the web. Approve app sign-ins there and use API keys for scripts." },
+    { icon: ChartLine, title: "Server activity", text: "See who’s streaming, which videos need transcoding and how much CPU, memory and bandwidth the server is using." },
+    { icon: MusicNotes, title: "Music", text: "Browse your music by artist, album or track." },
   ];
 
   const apps = [
-    { group: "Watch", items: [
-      { name: "Web", detail: "Built into the server, phone width included", status: "ready" },
-      { name: "Android", detail: "Phones, tablets and foldables; release APKs build today", status: "preview" },
+    { group: "Web and apps", items: [
+      { name: "Web", detail: "Included with the server", status: "ready" },
+      { name: "Android", detail: "Build an APK for phones, tablets or foldables", status: "preview" },
       { name: "Linux desktop", detail: "Runs on Ubuntu 24.04 and Fedora 43", status: "preview" },
-      { name: "iPhone, iPad and Mac", detail: "Same app, not yet run on Apple hardware", status: "dev" },
-      { name: "Windows", detail: "Same app, not yet run on Windows", status: "dev" },
+      { name: "iPhone, iPad and Mac", detail: "Untested on Apple hardware", status: "dev" },
+      { name: "Windows", detail: "Untested on Windows", status: "dev" },
     ] },
     { group: "TV", items: [
-      { name: "Android TV", detail: "Debug-signed APK for sideloading", status: "preview" },
-      { name: "LG webOS", detail: "Developer Mode package; playback on physical TVs is unverified", status: "dev" },
-      { name: "Browser build", detail: "For development, not a TV package", status: "dev" },
+      { name: "Android TV", detail: "Sideload the debug-signed APK", status: "preview" },
+      { name: "LG webOS", detail: "Install in Developer Mode. Playback unverified on hardware.", status: "preview" },
+      { name: "Samsung Tizen", detail: "Install with Tizen Studio. Playback unverified on hardware.", status: "preview" },
     ] },
     { group: "Server", items: [
-      { name: "Linux (x86-64)", detail: "One bundle with our ffmpeg and the search model; published with the first release", status: "preview" },
-      { name: "NixOS", detail: "A hardened module with backups", status: "ready" },
-      { name: "macOS (Apple silicon)", detail: "Has a CI recipe; not yet run on a Mac", status: "dev" },
+      { name: "Linux (x86-64 and ARM64)", detail: "Bundles planned for the first release", status: "preview" },
+      { name: "NixOS", detail: "Module with scheduled backups", status: "ready" },
+      { name: "macOS (Apple silicon)", detail: "Tested only on a GitHub runner", status: "dev" },
     ] },
   ];
   const statusLabel = { ready: "Works today", preview: "Preview", dev: "In development" };
@@ -83,7 +83,7 @@
     { icon: siNixos, name: "Nix" },
   ];
 
-  const promises = ["No account with us.", "No relay in the middle.", "No telemetry. No ads."];
+  const promises = ["Accounts stay on your server.", "Streams go directly to you.", "No ads or telemetry."];
   let spoken = $state(0);
   function speak() {
     for (let i = 1; i <= promises.length; i++) setTimeout(() => (spoken = i), i * 380);
@@ -100,9 +100,8 @@
 <section class="section" id="tour">
   <div class="wrap">
     <header class="section-head center" use:reveal>
-      <p class="eyebrow">One product, every screen</p>
-      <h2>Pick up on any screen you own.</h2>
-      <p>A browser, a phone, a foldable, a laptop, the TV across the room. NoFlex is one design on all of them, shaped to the screen and to whatever is in your hand.</p>
+      <h2>Start a movie on the TV. Finish it on your phone.</h2>
+      <p>NoFlex saves your place on the server. Everyone who signs in has their own watch history.</p>
     </header>
     <Devices />
   </div>
@@ -112,19 +111,19 @@
   <div class="glow" aria-hidden="true"></div>
   <div class="wrap">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">Ready before you ask</p>
-      <h2>The next episode is already waiting.</h2>
-      <p>NoFlex works out what each person is likely to watch next and prepares it for each of their devices while the server is quiet, then syncs it to their phone on Wi-Fi. It keeps under a CPU cap, steps aside the moment anyone presses play, and stays within the space you give it.</p>
+      <p class="eyebrow">Smart transcoding</p>
+      <h2>Prepare the next episode while the server is idle</h2>
+      <p>NoFlex converts upcoming episodes for each of your devices. It pauses the job when someone presses play. You set the CPU and storage limits. Turn on Smart Downloads to copy episodes to your phone over Wi-Fi.</p>
     </header>
     <div use:reveal><ReadyQueue /></div>
     <header class="section-head sub" use:reveal>
-      <h3>AV1 first, and it tells you why.</h3>
-      <p>Encodes try AV1 first for any device that decodes it, on whichever GPU you have. When something does have to transcode, every app can show you why, in plain words.</p>
+      <h3>Why is this movie transcoding?</h3>
+      <p>Open playback info to see what your device can play and what the server needs to convert. When it has to encode video, NoFlex tries AV1 first, then HEVC and H.264.</p>
     </header>
     <div use:reveal><Decision /></div>
     <header class="section-head sub" use:reveal>
-      <h3>The original, until the connection says otherwise.</h3>
-      <p>A title plays as stored whenever the device can. Pick a quality yourself, or turn on Auto: when the original stalls, NoFlex reopens it at the same second as a ladder of qualities, encoded piece by piece as the player asks, and the player moves along it as the connection changes. Once there's room again, it goes back to the original. Every transcode covers the whole title from the start, so you can jump anywhere in it.</p>
+      <h3>When the connection slows down</h3>
+      <p>Auto starts with the original file if your device can play it. If playback stalls, NoFlex switches to a lower bitrate at the same point in the movie. It returns to the original when the connection recovers. You can also pick a quality yourself.</p>
     </header>
     <div use:reveal><Adaptive /></div>
   </div>
@@ -133,9 +132,9 @@
 <section class="section" id="friends">
   <div class="wrap">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">Better with friends</p>
-      <h2>Your friends' libraries, right beside yours.</h2>
-      <p>Link a friend's server and their films show up next to your own. Browse, search, stream and download, and what you've watched follows you between them. Then open a room and watch together, in sync.</p>
+      <p class="eyebrow">Linked servers</p>
+      <h2>Search a friend’s library alongside yours</h2>
+      <p>Link a friend’s server to stream or download the movies they share with you. To watch together, open a room and send them the link. Pauses and skips stay in sync.</p>
     </header>
     <div use:reveal><Friends /></div>
   </div>
@@ -144,15 +143,15 @@
 <section class="section" id="photos">
   <div class="wrap split reverse">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">Photos, built in</p>
-      <h2>Your phone's photos, on your own server.</h2>
-      <p>Anyone you allow on your server can keep a private Photos library, backed up from their phone, kept small by a storage saver, and encrypted on disk. People, pets, places and the words in each picture are found by models running on your server, not in a cloud.</p>
+      <p class="eyebrow">NoFlex Photos</p>
+      <h2>Back up your camera roll</h2>
+      <p>Each person you give access to Photos gets a private library on the same server as your movies. Your server indexes the pictures so you can search by person, place or even the words on a sign.</p>
       <ul class="points">
-        <li>Backs up in the background, picks up after a dropped connection, and never sends a photo twice</li>
-        <li>A very high quality AVIF copy takes each original's place after a grace period, unless you keep it at full fidelity</li>
-        <li>Shared albums, partner sharing and public links, and where a photo was taken stays with you unless you choose to share it</li>
+        <li>Resume interrupted uploads and skip files you’ve already backed up.</li>
+        <li>Choose smaller AVIF copies or keep originals if your server allows it.</li>
+        <li>Share an album without sharing where you took the photos.</li>
       </ul>
-      <a class="btn ghost more-link" href="/photos">Everything Photos does<ArrowRight class="arrow" size={15} /></a>
+      <a class="btn ghost more-link" href="/photos">How Photos works<ArrowRight class="arrow" size={15} /></a>
     </header>
     <div use:reveal><Timeline /></div>
   </div>
@@ -161,13 +160,13 @@
 <section class="section" id="search">
   <div class="wrap split">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">Smart, and private</p>
-      <h2>Search for what it's about.</h2>
-      <p>NoFlex reads every synopsis with a language model that runs on your own server, on its CPU, GPU or NPU. Search blends meaning with exact words, and recommendations come from what you've watched. None of it goes to a cloud.</p>
+      <p class="eyebrow">Library search</p>
+      <h2>Remember the plot but not the title?</h2>
+      <p>Search for “the one where a girl raises a dragon” and you’ll find <em>Sintel</em>. NoFlex compares your description with movie and episode summaries as well as looking for exact matches.</p>
       <ul class="points">
-        <li>Indexes while the server is idle, and waits while it's busy</li>
-        <li>Recommendations that weigh what you watched lately</li>
-        <li>Finds a title from half a memory, or a name from part of a word</li>
+        <li>By default, the search model runs on your server’s CPU, GPU or NPU.</li>
+        <li>NoFlex builds the index when the server is idle.</li>
+        <li>Recommendations take your recent watch history into account.</li>
       </ul>
     </header>
     <div use:reveal><SmartSearch /></div>
@@ -177,9 +176,9 @@
 <section class="section" id="plugins">
   <div class="wrap">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">Extensible, safely</p>
-      <h2>Every integration is a sandboxed plugin.</h2>
-      <p>Metadata, sign-in, scrobbling, notifications and search are all WebAssembly plugins, ours included. Each one declares up front what it needs, reaches only the hosts it names, never touches the database, and has every call written to the audit log.</p>
+      <p class="eyebrow">WebAssembly plugins</p>
+      <h2>What can a plugin access?</h2>
+      <p>Choose a plugin to see its permissions and a sample audit log. Even the plugins that ship with NoFlex can only contact the hosts they list. They can’t access the database directly.</p>
     </header>
     <div use:reveal><Plugins /></div>
     <p class="aside" use:reveal><PuzzlePiece size={16} />Plugins can use any license. <a href={links.plugins}>Write your own<ArrowUpRight size={14} /></a></p>
@@ -189,9 +188,9 @@
 <section class="section" id="library">
   <div class="wrap split reverse">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">Bring your library as it is</p>
-      <h2>No renaming weekend required.</h2>
-      <p>Tidy Plex-style folders work, and so do release names, edition tags, and one show split across 1080p and 4K season folders. Local artwork, sidecar subtitles and multi-part films are picked up as they are.</p>
+      <p class="eyebrow">Library scanner</p>
+      <h2>Keep your filenames</h2>
+      <p>NoFlex reads Plex-style folders, release names and edition tags. It groups 1080p and 4K copies of a season under the same show and picks up artwork and subtitle files next to your videos.</p>
     </header>
     <div use:reveal><Parser /></div>
   </div>
@@ -200,9 +199,7 @@
 <section class="section" id="gallery">
   <div class="wrap">
     <header class="section-head center" use:reveal>
-      <p class="eyebrow">Everything answers</p>
-      <h2>Made to feel instant.</h2>
-      <p>Pages paint from cache, posters carry into their title pages, and every control responds the moment you touch it.</p>
+      <h2>NoFlex on the web and TV</h2>
     </header>
     <Gallery />
   </div>
@@ -211,8 +208,7 @@
 <section class="section" id="more">
   <div class="wrap">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">And the rest</p>
-      <h2>Everything else you'd want from a media server.</h2>
+      <h2>Playback and server settings</h2>
     </header>
     <FeatureGrid items={more} />
   </div>
@@ -221,9 +217,8 @@
 <section class="section" id="apps">
   <div class="wrap">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">Apps</p>
-      <h2>On the screens you already have.</h2>
-      <p>One app for phones, tablets, foldables and desktops, one for TVs, and a web client built into the server. Nothing is in an app store yet. Here's where each one stands.</p>
+      <h2>Which platforms can I use?</h2>
+      <p>The web player comes with the server. The apps aren’t in stores yet. You can build the previews from source.</p>
     </header>
     <div class="apps">
       {#each apps as group, g}
@@ -245,13 +240,13 @@
 
 <section class="section promises" id="privacy" use:reveal={speak}>
   <div class="wrap">
-    <p class="eyebrow">Self-hosted, end to end</p>
+    <p class="eyebrow">Privacy</p>
     <ul>
       {#each promises as line, i}
         <li class:on={spoken > i}>{line}</li>
       {/each}
     </ul>
-    <p class="lede">By default, the only outside services NoFlex talks to are TMDB, TheTVDB and MusicBrainz, to name what's in your library. Everything else stays between your server and your screens.</p>
+    <p class="lede">NoFlex uses TMDB, TheTVDB and MusicBrainz to identify titles and fetch artwork. It doesn’t send them your media or watch history.</p>
     <a class="btn ghost" href="/privacy">Read the privacy policy<ArrowRight class="arrow" size={15} /></a>
   </div>
 </section>
@@ -259,19 +254,18 @@
 <section class="section" id="open-source">
   <div class="wrap split">
     <header class="section-head" use:reveal>
-      <p class="eyebrow">Open source</p>
-      <h2>Free software, built in the open.</h2>
-      <p>NoFlex is written from scratch in Rust and licensed under the AGPL. Read every line, run it anywhere, and help shape where it goes next.</p>
+      <h2>Run NoFlex from source</h2>
+      <p>The Rust server and all NoFlex apps are free software under the GNU AGPL v3. To run the demo with Blender Studio’s open movies, install Git and Nix first.</p>
       <ul class="stack" aria-label="Built with">
         {#each stack as item}<li><SimpleIcon icon={item.icon} size={15} />{item.name}</li>{/each}
       </ul>
     </header>
     <div class="source" use:reveal>
-      <Terminal title="Try it from source" lines={["git clone https://github.com/NoFlexMedia/noflex", "cd noflex && nix develop", "just demo up"]} note="Starts a throwaway server with Blender's open movies, at http://127.0.0.1:28793." />
+      <Terminal title="Local demo" lines={["git clone https://github.com/NoFlexMedia/noflex", "cd noflex && nix develop", "just demo up"]} note="The first run downloads about 2 GB of movies. Open http://127.0.0.1:28793 when the server starts." />
       <div class="cards">
         <a class="card" href={links.repo} use:tilt={4}><GithubLogo size={20} weight="fill" /><strong>Source code</strong><small>NoFlexMedia/noflex</small></a>
         <a class="card" href={links.gettingStarted} use:tilt={4}><BookOpen size={20} /><strong>Documentation</strong><small>Build, configure, deploy</small></a>
-        <a class="card" href={links.contributing} use:tilt={4}><GitPullRequest size={20} /><strong>Contributing</strong><small>How changes land</small></a>
+        <a class="card" href={links.contributing} use:tilt={4}><GitPullRequest size={20} /><strong>Contributing</strong><small>How to submit a patch</small></a>
         <a class="card" href={links.deployment} use:tilt={4}><Snowflake size={20} /><strong>Deployment</strong><small>NixOS, remote access, GPUs</small></a>
       </div>
     </div>
@@ -283,11 +277,11 @@
     {#each [...stills, ...stills] as item}<img src={backdrop(item.slug)} alt="" width="1600" height="900" loading="lazy" decoding="async" />{/each}
   </div>
   <div class="wrap" use:reveal>
-    <h2>Take it for a spin.</h2>
-    <p>Browse a real library in the demo, or read the code that runs it.</p>
+    <h2>Try NoFlex with a sample library</h2>
+    <p>Run the demo on your computer before adding your own files.</p>
     <div class="ctas">
-      <a class="btn primary lg" href="/demo">Try the demo<ArrowRight class="arrow" size={18} weight="bold" /></a>
-      <a class="btn glass lg" href={links.repo}><GithubLogo size={19} weight="fill" />Star on GitHub</a>
+      <a class="btn primary lg" href="/demo">Demo instructions<ArrowRight class="arrow" size={18} weight="bold" /></a>
+      <a class="btn glass lg" href={links.repo}><GithubLogo size={19} weight="fill" />View on GitHub</a>
     </div>
   </div>
 </section>

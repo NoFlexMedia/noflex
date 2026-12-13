@@ -20,12 +20,12 @@
 
 <svelte:head>
   <title>Credits and licenses · NoFlex</title>
-  <meta name="description" content="The films, data, typefaces, icons and software NoFlex and this site are built with, and their licenses." />
+  <meta name="description" content="Credits and licenses for the artwork, data, fonts, icons and software used by NoFlex." />
 </svelte:head>
 
-<Doc eyebrow="Legal" title="Credits and licenses" lede="NoFlex stands on a lot of generous work. Here's whose, and under what terms." {toc}>
+<Doc eyebrow="Legal" title="Credits and licenses" lede="These credits cover the NoFlex apps, server and website." {toc}>
   <h2 id="artwork">Artwork</h2>
-  <p>The library on this site and in the screenshots is <a href={links.blender}>Blender Studio's open movies</a>, made with Blender and released under Creative Commons. The posters and stills are scaled and cropped. Tears of Steel's footage may not be used to advertise, so only its poster appears here.</p>
+  <p>The screenshots and demo library feature <a href={links.blender}>Blender Studio’s open movies</a>, released under Creative Commons licenses. We scaled and cropped the posters and stills. Only the poster appears for <em>Tears of Steel</em> because its footage can’t be used in advertising.</p>
   <ul class="films">
     {#each films as film}
       <li>
@@ -51,7 +51,7 @@
   </ul>
 
   <h2 id="software">Software</h2>
-  <p>This site is built with <a href="https://svelte.dev/">SvelteKit</a>, under the MIT License. The apps and the server list every third-party component they ship, with its license, under About in each app and in the notices that come with each release. The <a href={links.repo}>source repository</a> has the whole picture.</p>
+  <p>This site uses <a href="https://svelte.dev/">SvelteKit</a> under the MIT License. For third-party components and their licenses, see About in each app, the notices included with each release or the <a href={links.repo}>source repository</a>.</p>
 
   <h2 id="trademarks">Trademarks</h2>
   <p>Plex is a trademark of Plex, Inc. NoFlex reads folders laid out the way Plex names them, and isn't affiliated with or endorsed by Plex. Other product names and marks on this site belong to their owners and are used only to say what NoFlex works with.</p>

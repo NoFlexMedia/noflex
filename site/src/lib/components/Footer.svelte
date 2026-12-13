@@ -17,7 +17,7 @@
     <div class="top">
       <div class="intro">
         <a class="brand" href="/"><BrandMark size={30} /><span>NoFlex</span></a>
-        <p>Your media, your server. Free software for the screens you already own.</p>
+        <p>A free, self-hosted media server for movies, shows, music and photos.</p>
         <a class="btn sm" href={links.repo}><GithubLogo size={16} weight="fill" />NoFlexMedia/noflex</a>
       </div>
       {#each groups as group}

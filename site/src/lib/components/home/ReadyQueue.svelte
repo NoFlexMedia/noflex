@@ -13,7 +13,7 @@
   const rows = [
     { slug: "caminandes", title: "Caminandes", sub: "S1 · E2 · Gran Dillama", why: "Next episode", device: "Living room TV", spec: "AV1 · 1080p" },
     { slug: "caminandes", title: "Caminandes", sub: "S1 · E3 · Llamigos", why: "Next episode", device: "Living room TV", spec: "AV1 · 1080p" },
-    { slug: "sprite-fright", title: "Sprite Fright", sub: "41 minutes left", why: "Continue watching", device: "Pixel 9", spec: "AV1 · 720p" },
+    { slug: "sprite-fright", title: "Sprite Fright", sub: "4 minutes left", why: "Continue watching", device: "Pixel 9", spec: "AV1 · 720p" },
     { slug: "elephants-dream", title: "Elephants Dream", sub: "2006 · Movie", why: "Marked by you", device: "Pixel 9", spec: "HEVC · 720p" },
     { slug: "sintel", title: "Sintel", sub: "2010 · Movie", why: "Recommended", device: "Living room TV", spec: "AV1 · 4K HDR10" },
   ];
@@ -48,10 +48,10 @@
   <div class="head">
     <div>
       <p class="eyebrow">Smart transcoding</p>
-      <h3>Getting ready for tonight</h3>
+      <h3>Transcoding queue</h3>
     </div>
     <span class="state" class:paused>
-      {#if paused}<Pause size={13} weight="fill" />Paused, someone's watching{:else}<span class="dot on"></span>Working below 50% CPU{/if}
+      {#if paused}<Pause size={13} weight="fill" />Paused during playback{:else}<span class="dot on"></span>CPU limit: 50%{/if}
     </span>
   </div>
   <ul>

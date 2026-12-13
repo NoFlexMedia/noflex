@@ -60,7 +60,7 @@
         </div>
       {/each}
     </div>
-    <p class="note"><span class="dot on"></span>Your app talks to each server directly. The servers never talk to each other, and nothing passes through us.</p>
+    <p class="note"><span class="dot on"></span>Your app connects directly to each server. The servers don’t connect to each other.</p>
   </div>
 
   <div class="stack">
@@ -74,7 +74,7 @@
           </li>
         {/each}
       </ul>
-      <p class="sync"><ArrowsClockwise size={14} />Finish it on Sam's, and it's marked watched on yours.</p>
+      <p class="sync"><ArrowsClockwise size={14} />Finish a movie on Sam’s server and it’s marked as watched on yours.</p>
     </div>
 
     <div class="panel room">

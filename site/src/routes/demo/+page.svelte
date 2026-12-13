@@ -19,7 +19,7 @@
 
 <svelte:head>
   <title>Demo · NoFlex</title>
-  <meta name="description" content="A public NoFlex demo is on its way. Until then, run one yourself in a minute." />
+  <meta name="description" content="Run a local NoFlex server with a sample library of Blender Studio’s open movies. Requires Git and Nix." />
 </svelte:head>
 
 <section class="demo" style:--ambient={current.ambient}>
@@ -30,15 +30,15 @@
   </div>
   <div class="shade" aria-hidden="true"></div>
   <div class="wrap content">
-    <p class="eyebrow">Live demo</p>
-    <h1>Coming soon.</h1>
-    <p class="lede">We're putting up a public server you can sign in to and click around, with Blender's open movies on it. Until it's ready, you can run the same demo on your own machine.</p>
+    <p class="eyebrow">Local demo</p>
+    <h1>Run NoFlex on your computer</h1>
+    <p class="lede">There’s no public demo yet. If you have Git and Nix installed, run these commands to build the server and download about 2 GB of Blender Studio’s open movies.</p>
     <div class="ctas">
-      <a class="btn primary lg" href={links.releases}><GithubLogo size={19} weight="fill" />Watch for releases</a>
+      <a class="btn primary lg" href={links.releases}><GithubLogo size={19} weight="fill" />GitHub releases</a>
       <a class="btn glass lg" href="/download">Get NoFlex<ArrowRight class="arrow" size={18} weight="bold" /></a>
     </div>
     <div class="terminal">
-      <Terminal title="Run the demo yourself" lines={["git clone https://github.com/NoFlexMedia/noflex", "cd noflex && nix develop", "just demo up"]} note="Then open http://127.0.0.1:28793 and sign in as admin, with the password it prints." />
+      <Terminal title="Start the demo" lines={["git clone https://github.com/NoFlexMedia/noflex", "cd noflex && nix develop", "just demo up"]} note="Open http://127.0.0.1:28793 and sign in as admin with the password printed in your terminal." />
     </div>
   </div>
 </section>

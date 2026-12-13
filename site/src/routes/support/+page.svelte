@@ -9,20 +9,20 @@
   import { links } from "$lib/site";
 
   const channels = [
-    { icon: BookOpen, title: "Read the docs", text: "Installing, configuring, remote access and hardware transcoding.", href: links.gettingStarted, cta: "Getting started" },
-    { icon: ChatsCircle, title: "Ask a question", text: "Setup help, ideas, and showing off your setup.", href: links.discussions, cta: "GitHub Discussions" },
-    { icon: Bug, title: "Report a bug", text: "Something broken? Tell us what you did, what you expected, and what happened.", href: links.newIssue, cta: "Open an issue" },
-    { icon: ShieldWarning, title: "Report a vulnerability", text: "Privately, through GitHub, so it isn't public before there's a fix.", href: links.advisories, cta: "Security advisories" },
+    { icon: BookOpen, title: "Read the docs", text: "Set up your server, remote access and hardware transcoding.", href: links.gettingStarted, cta: "Getting started" },
+    { icon: ChatsCircle, title: "Ask a question", text: "Ask for help or compare setups with other NoFlex users.", href: links.discussions, cta: "GitHub Discussions" },
+    { icon: Bug, title: "Report a bug", text: "Include the steps to reproduce the problem, what you expected and what happened.", href: links.newIssue, cta: "Open an issue" },
+    { icon: ShieldWarning, title: "Report a vulnerability", text: "Send a private report to the maintainers instead of opening a public issue.", href: links.advisories, cta: "Security advisories" },
   ];
 
   const faq = [
-    ["Is NoFlex free?", "Yes. The server and the apps are free software under the AGPL. There's no subscription, no premium tier and no account with us."],
-    ["Is it ready to hold my library?", "Not yet. NoFlex is pre-alpha: it works, but it changes quickly and may lose your watch history between versions. Try the demo, or run it alongside the server you use today."],
-    ["Do I need an account with you?", "No. Accounts live on your own server. The apps never talk to us."],
-    ["I forgot my password.", "NoFlex can't reset a forgotten password yet. If you're still signed in on a device, change it from your account there; otherwise ask whoever runs your server."],
-    ["Can I watch away from home?", "Yes, through a VPN such as Tailscale or WireGuard, or a reverse proxy. NoFlex has no relay of its own; the deployment guide walks through each option."],
-    ["Which devices can I watch on?", "Any modern browser today, with apps for Android, iPhone and iPad, Mac, Windows, Linux and TVs in progress. The apps section on the home page shows where each one stands."],
-    ["Why is a video transcoding?", "Open Info in the player. Every app shows how a title is playing and, when it transcodes, exactly why: a codec the device can't decode, HDR on a screen that can't show it, a bitrate limit, and so on."],
+    ["Is NoFlex free?", "Yes. The server and apps are free software under the GNU AGPL v3. There’s no subscription or paid tier."],
+    ["Should I move my library to NoFlex?", "Not yet. NoFlex is pre-alpha, and updates can erase your watch history. Try the demo or run NoFlex alongside your current media server. Keep a separate backup of your files."],
+    ["Do I need an account with you?", "No. You sign in to the server you use. We don’t have access to your account."],
+    ["I forgot my password. How do I reset it?", "Ask a server administrator to reset it under Administration → Users. This signs you out on all devices. If no administrator can sign in, the deployment guide covers offline password recovery."],
+    ["Can I watch away from home?", "Yes. Use a VPN such as Tailscale or WireGuard, or set up a reverse proxy. NoFlex doesn’t relay your traffic."],
+    ["Which devices can I watch on?", "The web player works in modern desktop and mobile browsers. Check the platform list on the home page for app and TV previews."],
+    ["Why is my video transcoding?", "Open Info in the player to see the reason. Common causes include an unsupported codec, an HDR video on an SDR screen or a bitrate limit."],
   ];
 </script>
 
@@ -33,9 +33,8 @@
 
 <div class="support wrap">
   <header>
-    <p class="eyebrow">Support</p>
-    <h1>How can we help?</h1>
-    <p class="lede">NoFlex is built in the open, and so is its support: everything happens on GitHub. Start with the docs, ask in Discussions, or tell us what broke.</p>
+    <h1>NoFlex support</h1>
+    <p class="lede">For setup and recovery instructions, see the <a href={links.deployment}>deployment guide</a>. For questions and bug reports, contact us on GitHub.</p>
   </header>
 
   <ul class="channels">
@@ -53,7 +52,7 @@
   </ul>
 
   <section class="faq" use:reveal>
-    <h2>Questions people ask</h2>
+    <h2>Common questions</h2>
     <div class="items">
       {#each faq as [question, answer]}
         <details>
@@ -107,6 +106,6 @@
   .security .icon { background: rgb(255 193 100 / 0.14); color: var(--warning); margin: 0; }
   .security h2 { font-size: 1.3rem; margin-bottom: 8px; }
   .security p { color: var(--text-2); max-width: 72ch; }
-  .security a { color: var(--text); text-decoration: underline; text-decoration-color: rgb(212 255 90 / 0.5); text-underline-offset: 3px; }
+  .lede a, .security a { color: var(--text); text-decoration: underline; text-decoration-color: rgb(212 255 90 / 0.5); text-underline-offset: 3px; }
   @media (max-width: 759px) { .faq { grid-template-columns: 1fr; } .security { grid-template-columns: 1fr; } }
 </style>

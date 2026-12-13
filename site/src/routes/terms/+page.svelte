@@ -20,16 +20,16 @@
   <meta name="description" content="The terms for using NoFlex's apps, server software and website." />
 </svelte:head>
 
-<Doc eyebrow="Legal" title="Terms of use" lede="NoFlex is free software. These terms cover using the apps, the server and this website, alongside the license the code comes under." updated="11 November 2026" {toc}>
+<Doc eyebrow="Legal" title="Terms of use" lede="These terms cover the NoFlex apps, server and website. The GNU AGPL v3 governs the source code." updated="12 December 2026" {toc}>
   <h2 id="software">The software</h2>
-  <p>NoFlex's source code is licensed under the <a href={links.license}>GNU Affero General Public License, version 3</a>. That license, not these terms, says what you may do with the code: run, study, change and share it, as long as people who use a changed version you run can get its source. Plugins may use any license; <a href={links.pluginLicensing}>Plugin licensing</a> explains how.</p>
-  <p>NoFlex is made by Christopher Tam (“we”, “us”), who maintains the project and holds its copyright, with contributions made under the project's <a href={links.cla}>contributor license agreement</a>.</p>
+  <p>NoFlex is free software under the <a href={links.license}>GNU Affero General Public License, version 3</a>. You can run, study, modify and share the code under that license. If you run a modified version, its users must be able to get the corresponding source code. Plugins may use any license. See <a href={links.pluginLicensing}>Plugin licensing</a> for details.</p>
+  <p>Christopher Tam (“we”, “us”) maintains NoFlex and holds its copyright. Contributors sign the project’s <a href={links.cla}>contributor license agreement</a>.</p>
 
   <h2 id="content">Your content</h2>
   <p>NoFlex doesn't come with or provide any films, shows, music or other media. It plays what you add to your own server. You're responsible for having the right to the media you add, stream and share, and for complying with the law where you live. Don't use NoFlex to infringe anyone's copyright.</p>
 
   <h2 id="servers">Running a server</h2>
-  <p>If you run a NoFlex server for other people, you're responsible for it: who you invite, what you share with them, how you secure it, and the personal data it keeps about them. Our <a href="/privacy">privacy policy</a> describes what the server stores, to help you tell your users.</p>
+  <p>If you run a server for others, you’re responsible for who you invite, what you share, server security and the personal data the server stores. See our <a href="/privacy">privacy policy</a> for details you can share with your users.</p>
 
   <h2 id="providers">Metadata providers</h2>
   <p>A server identifies titles using TMDB, TheTVDB and MusicBrainz, whose own terms apply to their data and artwork. NoFlex ships shared keys for TMDB and TheTVDB for personal, non-commercial use. If you use NoFlex commercially, use your own keys under those providers' terms.</p>

@@ -15,10 +15,10 @@
   // What Auto does as the connection changes (lib/ts/quality.ts).
   const moments = [
     { speed: 25, connection: "25 Mb/s", step: 0, playing: "Original", note: "The file plays as stored." },
-    { speed: 6, connection: "6 Mb/s", step: 0, playing: "Original, stalling", note: "Two stalls in a minute: the stream reopens at the same second, as a ladder encoded on demand.", warn: true },
-    { speed: 6, connection: "6 Mb/s", step: 2, playing: "720p", note: "The player picks the step the connection holds." },
-    { speed: 1.6, connection: "1.6 Mb/s", step: 4, playing: "360p", note: "It steps down again without a pause." },
-    { speed: 30, connection: "30 Mb/s for a minute", step: 0, playing: "Original", note: "Room again, so it's back to the original." },
+    { speed: 6, connection: "6 Mb/s", step: 0, playing: "Original, stalling", note: "After two stalls in a minute, the server starts encoding lower bitrates on demand.", warn: true },
+    { speed: 6, connection: "6 Mb/s", step: 2, playing: "720p", note: "At 6 Mb/s, the connection can handle the 4 Mb/s stream." },
+    { speed: 1.6, connection: "1.6 Mb/s", step: 4, playing: "360p", note: "The player switches to 360p as bandwidth drops." },
+    { speed: 30, connection: "30 Mb/s for a minute", step: 0, playing: "Original", note: "The connection has been stable for a minute. The player switches back to the original." },
   ];
 
   let index = $state(0);
@@ -43,7 +43,7 @@
   </div>
 
   <div class="panel story">
-    <span class="eyebrow">Auto, as it happens</span>
+    <span class="eyebrow">Playback over time</span>
     <div class="meter" aria-hidden="true"><span style:width="{Math.min(100, (now.speed / 30) * 100)}%" class:low={now.speed < 10}></span></div>
     {#key index}
       <dl>

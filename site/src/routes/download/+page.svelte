@@ -36,15 +36,14 @@ services.noflex = {
 
 <svelte:head>
   <title>Get NoFlex</title>
-  <meta name="description" content="Install the NoFlex server on Linux, Windows or NixOS, as a container or a package, and find the NoFlex apps for your devices." />
+  <meta name="description" content="Set up NoFlex with NixOS or build it from source. Connect from a browser or sideload a TV preview." />
 </svelte:head>
 
 <div class="download wrap">
   <header>
-    <p class="eyebrow">Get NoFlex</p>
-    <h1>Two pieces, both yours.</h1>
-    <p class="lede">Run the server on a machine you own, a home server, a NAS or an old laptop. Then watch from a browser or the apps.</p>
-    <p class="note"><span class="dot warn"></span>NoFlex is pre-alpha. It works, but expect rough edges, and don't trust it with the only copy of anything.</p>
+    <h1>Get NoFlex</h1>
+    <p class="lede">Run the server on your own hardware, then open it in a browser. For now, use the NixOS module or build from source.</p>
+    <p class="note"><span class="dot warn"></span>NoFlex is pre-alpha. Keep a separate backup of your library.</p>
   </header>
 
   <section use:reveal>
@@ -52,24 +51,24 @@ services.noflex = {
     <div class="servers">
       <div class="panel">
         <div class="head"><SimpleIcon icon={siNixos} size={20} /><h3>NixOS</h3><span class="chip accent">Recommended</span></div>
-        <p>A hardened service: read-only access to your media, backups on a schedule, and hardware transcoding set up for you.</p>
+        <p>The NixOS module gives NoFlex read-only access to your media and sets up scheduled backups and hardware transcoding.</p>
         <pre class="code"><code>{nix}</code></pre>
         <a class="more" href={links.deployment}>Deployment guide<ArrowUpRight size={14} /></a>
       </div>
       <div class="stack">
         <div class="panel">
           <div class="head"><Package size={20} /><h3>Containers and Linux</h3><span class="chip">First release</span></div>
-          <p>An image for Docker, Podman and NAS app stores, a .deb and an .rpm, and a bundle that unpacks and runs on any Linux, for x86 and ARM. Each brings the plugins, our own ffmpeg build and the search model.</p>
+          <p>We plan to publish a container image, .deb and .rpm packages, and Linux bundles for x86-64 and ARM64. They’ll include the plugins, FFmpeg and the search model.</p>
           <a class="more" href={links.releases}>Releases<ArrowUpRight size={14} /></a>
         </div>
         <div class="panel">
           <div class="head"><WindowsLogo size={20} weight="fill" /><h3>Windows</h3><span class="chip">First release</span></div>
-          <p>An installer that runs NoFlex as a service, starting with Windows, with hardware transcoding on Nvidia, Intel and AMD graphics.</p>
+          <p>The planned installer will run NoFlex as a Windows service. Hardware transcoding supports Nvidia, Intel and AMD graphics.</p>
           <a class="more" href={links.deployment}>Deployment guide<ArrowUpRight size={14} /></a>
         </div>
         <div class="panel">
           <div class="head"><Browser size={20} /><h3>From source</h3></div>
-          <p>Everything builds from one Nix dev shell. The demo starts a server with a real library in one command.</p>
+          <p>With Git and Nix installed, run these commands to build NoFlex and start a demo server. The first run downloads about 2 GB of movies.</p>
           <Terminal title="Shell" lines={["git clone https://github.com/NoFlexMedia/noflex", "cd noflex && nix develop", "just demo up"]} />
           <a class="more" href={links.gettingStarted}>Getting started<ArrowUpRight size={14} /></a>
         </div>
@@ -78,14 +77,14 @@ services.noflex = {
   </section>
 
   <section use:reveal>
-    <h2><span class="step">2</span>Watch anywhere</h2>
+    <h2><span class="step">2</span>Connect to your server</h2>
     <div class="panel web">
       <Browser size={22} />
-      <p><strong>The web client is already there.</strong> Open your server's address, such as <code>http://your-server:28793</code>, in any modern browser, phones included.</p>
+      <p><strong>In a browser</strong>, open your server’s address, for example <code>http://your-server:28793</code>. This works on phones too.</p>
     </div>
     <div class="panel web">
       <Television size={22} />
-      <p><strong>The TV app is for sideloading.</strong> Build a debug-signed Android TV APK or an LG webOS package from source. See <a href={links.gettingStarted + "#run-the-tv-app"}>Getting started</a>.</p>
+      <p><strong>On a TV</strong>, build and sideload the preview for Android TV, LG webOS or Samsung Tizen. See the <a href={links.gettingStarted + "#run-the-tv-app"}>TV setup instructions</a>.</p>
     </div>
     <ul class="stores">
       {#each stores as store, i}
@@ -93,7 +92,7 @@ services.noflex = {
         <li style:--i={i}>
           <Icon size={24} weight={store.fill ? "fill" : "regular"} />
           <span><strong>{store.name}</strong><small>{store.detail}</small></span>
-          <span class="soon">Coming soon</span>
+          <span class="soon">Not yet released</span>
         </li>
       {/each}
     </ul>

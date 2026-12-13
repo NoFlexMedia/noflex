@@ -25,14 +25,14 @@
   <PosterWall />
   <div class="shade" aria-hidden="true"></div>
   <div class="wrap content">
-    <a class="status" href="#open-source"><span class="dot warn"></span>Pre-alpha<span class="sep"></span><span class="faint">Open source, in active development</span><ArrowRight size={13} weight="bold" /></a>
+    <a class="status" href="#open-source"><span class="dot warn"></span>Pre-alpha<span class="sep"></span><span class="faint">Open source</span><ArrowRight size={13} weight="bold" /></a>
     <h1>Your media,<br /><span>your server.</span></h1>
-    <p class="lede">NoFlex is a self-hosted media server for your movies, shows, music and photos. It gets the next episode ready before you ask, plays it on every screen you own, and answers to no one but you.</p>
+    <p class="lede">NoFlex is a free, self-hosted media server for movies, shows, music and photos. Point it at your files and start watching in your browser.</p>
     <div class="ctas">
-      <a class="btn primary lg" href="/demo">Try the demo<ArrowRight class="arrow" size={18} weight="bold" /></a>
+      <a class="btn primary lg" href="/demo">Run the demo<ArrowRight class="arrow" size={18} weight="bold" /></a>
       <a class="btn glass lg" href={links.repo}><GithubLogo size={19} weight="fill" />View on GitHub</a>
     </div>
-    <ul class="platforms" aria-label="Apps for">
+    <ul class="platforms" aria-label="Platforms, including apps in development">
       {#each platforms as { icon: Icon, label, fill }, i}
         <li style:--i={i}><Icon size={17} weight={fill ? "fill" : "regular"} />{label}</li>
       {/each}

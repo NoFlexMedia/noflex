@@ -2,13 +2,15 @@
 <script>
   import Check from "phosphor-svelte/lib/Check";
   import CheckCircle from "phosphor-svelte/lib/CheckCircle";
+  import DotsThreeVertical from "phosphor-svelte/lib/DotsThreeVertical";
   import ListBullets from "phosphor-svelte/lib/ListBullets";
   import Play from "phosphor-svelte/lib/Play";
   import SquaresFour from "phosphor-svelte/lib/SquaresFour";
   import { SeasonEpisodesStore, WorkChildrenStore } from "$houdini";
   import { runtime, timecode } from "$format";
   import { failure, fetchQuery, nextPage } from "$lib/graphql.js";
-  import { byIndex, player, playWork } from "$lib/playback.svelte.js";
+  import { byIndex, player, playWork, subtitleFor } from "$lib/playback.svelte.js";
+  import { openWorkMenu, pointAnchor, workMenu } from "$lib/workMenu.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import PosterSkeleton from "$components/PosterSkeleton.svelte";
   import WorkCard from "$components/WorkCard.svelte";
@@ -75,12 +77,31 @@
     try { await onmarkseason(current, !seasonWatched); } finally { marking = false; }
   }
 
+  // An episode opens the menu every card does: its kebab, which touch screens see too, or a right click.
+  const menuOpenFor = (item) => workMenu.open && workMenu.request?.work.id === item.id;
+  function episodeMenu(item, anchor, returnTo) {
+    openWorkMenu({ work: item, heading: item.title, line: subtitleFor(item), key: null, card: null, anchor, returnTo, sheet: false });
+  }
+  function episodeContextMenu(event, item) {
+    // A long press on touch keeps the system's own menu; the kebab is in reach there.
+    if (matchMedia("(hover: none)").matches) return;
+    event.preventDefault();
+    const more = event.currentTarget.querySelector(".more");
+    // From the keyboard (the menu key, Shift+F10) there's no point to open at.
+    const keyboard = event.button !== 2 || (!event.clientX && !event.clientY);
+    episodeMenu(item, keyboard ? more : pointAnchor(event.clientX, event.clientY), more);
+  }
+
   function progress(item) {
     const data = item.userData;
     if (!data || data.played || !data.positionMs || !item.runtimeMs) return 0;
     return Math.min(1, data.positionMs / item.runtimeMs);
   }
 </script>
+
+{#snippet more(item)}
+  <button class="icon-btn sm more" aria-label="More for {item.title}" aria-haspopup="menu" aria-expanded={menuOpenFor(item)} onclick={(event) => episodeMenu(item, event.currentTarget, event.currentTarget)}><DotsThreeVertical size={18} weight="bold" /></button>
+{/snippet}
 
 <section class="section children">
   <div class="section-head">
@@ -153,7 +174,7 @@
       <ol class="tiles stagger">
         {#each rows as item, index (item.id)}
           <li style:--i={index}>
-            <article class="tile" class:watched={item.userData?.played} class:next={item.id === upNextId}>
+            <article class="tile" class:watched={item.userData?.played} class:next={item.id === upNextId} oncontextmenu={(event) => episodeContextMenu(event, item)}>
               <button class="thumb" onclick={() => playWork(item)} aria-label="Play {item.title}" disabled={player.preparing === item.id}>
                 <Artwork work={item} kind="thumb" width={300} fallback={art} />
                 <span class="play-overlay">{#if player.preparing === item.id}<span class="spinner"></span>{:else}<span class="play-disc"><Play size={18} weight="fill" /></span>{/if}</span>
@@ -163,7 +184,10 @@
                 {#if item.runtimeMs}<span class="at-dur"><Chip label={runtime(item.runtimeMs)} solid /></span>{/if}
                 {#if progress(item)}<span class="bar"><span style:width="{progress(item) * 100}%"></span></span>{/if}
               </button>
-              <a href="/works/{item.id}" class="tile-title" title={item.overview ?? item.title}>{item.title}</a>
+              <div class="title-row">
+                <a href="/works/{item.id}" class="tile-title" title={item.overview ?? item.title}>{item.title}</a>
+                {@render more(item)}
+              </div>
             </article>
           </li>
         {/each}
@@ -173,14 +197,17 @@
     <ol class="episodes stagger">
       {#each rows as item, index (item.id)}
         <li style:--i={index}>
-          <article class="episode" class:watched={item.userData?.played}>
+          <article class="episode" class:watched={item.userData?.played} oncontextmenu={(event) => episodeContextMenu(event, item)}>
             <button class="thumb" onclick={() => playWork(item)} aria-label="Play {item.title}" disabled={player.preparing === item.id}>
               <Artwork work={item} kind="thumb" width={260} fallback={art} />
               <span class="play-overlay">{#if player.preparing === item.id}<span class="spinner"></span>{:else}<Play size={22} weight="fill" />{/if}</span>
               {#if progress(item)}<span class="bar"><span style:width="{progress(item) * 100}%"></span></span>{/if}
             </button>
             <div class="text">
-              <a href="/works/{item.id}" class="title"><span class="ep tabular">{item.indexNumber ?? index + 1}</span>{item.title}</a>
+              <div class="title-row">
+                <a href="/works/{item.id}" class="title"><span class="ep tabular">{item.indexNumber ?? index + 1}</span>{item.title}</a>
+                {@render more(item)}
+              </div>
               <p class="sub">{[runtime(item.runtimeMs), item.year].filter(Boolean).join(" · ")}{#if item.userData?.played}<span class="seen"><Check size={13} weight="bold" />Watched</span>{/if}</p>
               {#if item.overview}<p class="clamp-2 desc">{item.overview}</p>{/if}
             </div>
@@ -234,6 +261,10 @@
   .seen-mark { position: absolute; top: 7px; right: 7px; display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
   .tile.next .seen-mark { display: none; }
   .tile .bar { bottom: 0; left: 0; right: 0; border-radius: 0; height: 3px; }
+  .title-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .title-row > a { flex: 1; min-width: 0; }
+  .more { flex: none; margin: -6px -6px -6px 0; color: var(--text-3); }
+  .more[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
   .tile-title { font-size: 0.88rem; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); transition: color var(--t-fast); }
   .tile-title:hover { color: var(--text); }
   .tile.watched .tile-title { color: var(--text-3); }

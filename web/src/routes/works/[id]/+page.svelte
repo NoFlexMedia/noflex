@@ -74,6 +74,7 @@
     toggleFavorite as flipFavorite,
     toggleSmartMark,
     upNextVerb,
+    watchMarks,
   } from "$lib/workActions.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import BookDetail from "$components/books/BookDetail.svelte";
@@ -242,10 +243,14 @@
   let workKind = $derived(work?.kind);
   // Set when this title's episodes were marked in bulk, to read them again past the cache.
   let bulkMarked = $state(null);
+  // An episode marked from its menu is in the cache already: count again, keeping what shows meanwhile.
+  let marksSeen = watchMarks.version;
   $effect(() => {
     const again = bulkMarked?.id === workId;
+    const remarked = watchMarks.version !== marksSeen;
+    marksSeen = watchMarks.version;
     const policy = again ? CachePolicy.NetworkOnly : CachePolicy.CacheAndNetwork;
-    if (!again) { upNext = null; seasonStats = {}; }
+    if (!again && !remarked) { upNext = null; seasonStats = {}; }
     if (!workId || !["SERIES", "SEASON"].includes(workKind)) return;
     let stale = false;
     findUpNext(libraryId, workId, policy).then((found) => {

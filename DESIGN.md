@@ -168,6 +168,7 @@ When a screen of posters first appears (a rail, a grid, a season's episodes, a t
 
 - A press sinks on a spring and springs back on release; a scroll taking over the gesture lifts it again.
 - On the web a hover lifts a card and reveals its menu (also a right click); on touch a long press opens that menu as a bottom sheet; on a TV focus lifts it, casting a soft shadow, and holding OK opens it.
+- An episode in a season's list opens the same menu from a ⋮ beside its title, shown at every width and on touch, since a row gives no hint that it can be held.
 - On the TV, **white means focused and nothing else**; the primary action rests in the accent.
 - Tabs and segmented controls move one indicator that springs to the new choice.
 

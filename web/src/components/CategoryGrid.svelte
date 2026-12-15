@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import { untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { CategoryWorksStore } from "$houdini";
   import { worksVariables } from "$lib/workFilters.js";
   import { askServers, connectedServers } from "$lib/servers.svelte.js";
+  import { app, sortKey } from "$lib/session.svelte.js";
   import Rail from "$components/Rail.svelte";
   import Segmented from "$components/ui/Segmented.svelte";
   import WorkBrowser from "$components/WorkBrowser.svelte";
@@ -18,7 +20,7 @@
   // A grid can't page through several servers at once, so each gets its own rail.
   let elsewhere = $state([]);
   $effect(() => {
-    const variables = { category: category.value, ...worksVariables(page.url.searchParams) };
+    const variables = { category: category.value, ...worksVariables(page.url.searchParams, untrack(() => app.sorts[sortKey({ category: category.value })])) };
     elsewhere = [];
     if (!connectedServers().length) return;
     let stale = false;

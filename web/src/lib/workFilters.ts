@@ -80,12 +80,15 @@ function groupInput(group: GroupNode): Record<string, unknown> {
   };
 }
 
-/** `works` arguments for a grid's URL parameters. */
-export function worksVariables(params: URLSearchParams) {
+/** The order a grid opens in when neither the URL nor the viewer names one. */
+export const DEFAULT_SORT = "DATE_ADDED_DESC";
+
+/** `works` arguments for a grid's URL parameters; `remembered` is the place's saved order, which a `sort` in the URL overrides. */
+export function worksVariables(params: URLSearchParams, remembered?: string | null) {
   const filter: Record<string, unknown> = { recursive: params.get("all") === "1" };
   const kind = params.get("kind");
   if (kind) { filter.kinds = [kind]; filter.recursive = true; }
   const rules = pruned(parseRules(params.get("rules")));
   if (rules) filter.rules = groupInput(rules);
-  return { filter, sort: (params.get("sort") ?? "DATE_ADDED_DESC") as never };
+  return { filter, sort: (params.get("sort") ?? remembered ?? DEFAULT_SORT) as never };
 }

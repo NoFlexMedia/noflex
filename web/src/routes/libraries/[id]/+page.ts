@@ -3,6 +3,7 @@
 import { LibraryWorksStore } from "$houdini";
 import { routeQuery } from "$lib/graphql.js";
 import { activateServer, connectedServers, deactivateServer, ensureLinkedServers, loadServerLibraries, servers } from "$lib/servers.svelte.js";
+import { app, sortKey } from "$lib/session.svelte.js";
 import { hasSession } from "$lib/tokens.js";
 import { worksVariables } from "$lib/workFilters.js";
 
@@ -23,5 +24,5 @@ export async function load(event) {
   }
   let store = stores.get(id);
   if (!store) stores.set(id, (store = new LibraryWorksStore()));
-  return { id, serverId, works: await routeQuery(event, store, { library: id, ...worksVariables(event.url.searchParams) }) };
+  return { id, serverId, works: await routeQuery(event, store, { library: id, ...worksVariables(event.url.searchParams, app.sorts[sortKey({ library: id })]) }) };
 }

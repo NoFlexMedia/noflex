@@ -26,6 +26,20 @@ query LibraryWorks($library: ID!, $filter: WorkFilterInput, $sort: SortOrder) {
   }
 }
 
+# A library's or category's listing in the parts a jump rail names, with a
+# cursor to each part's first work.
+query WorkSections($library: ID, $category: ContentCategory, $filter: WorkFilterInput, $sort: SortOrder) {
+  workSections(libraryId: $library, category: $category, filter: $filter, sort: $sort) { key label count after }
+}
+
+# One page of that listing from a section's cursor.
+query SectionWorks($library: ID, $category: ContentCategory, $filter: WorkFilterInput, $sort: SortOrder, $first: Int!, $after: String) {
+  works(libraryId: $library, category: $category, filter: $filter, sort: $sort, first: $first, after: $after) {
+    edges { node { ...WorkCard } }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+
 # What a title's page draws of its work. A match returns all of it: a list
 # written with fewer fields than the page reads, like externalIds without
 # label, reads back as no work at all.

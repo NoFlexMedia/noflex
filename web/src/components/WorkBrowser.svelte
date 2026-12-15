@@ -1,13 +1,19 @@
 <script>
+  import { untrack } from "svelte";
   import FunnelSimple from "phosphor-svelte/lib/FunnelSimple";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import { graphql } from "$houdini";
   import { inview } from "$lib/actions/index.js";
   import { titleCase } from "$format";
   import { attempt } from "$lib/ui.svelte.js";
   import { failure, nextPage, refetch } from "$lib/graphql.js";
+  import { app, sortKey } from "$lib/session.svelte.js";
+  import { DEFAULT_SORT } from "$lib/workFilters.js";
+  import { SECTIONED_SORTS, SectionedListing } from "$lib/workSections.svelte.js";
   import FilterBar from "$components/filters/FilterBar.svelte";
   import PosterSkeleton from "$components/PosterSkeleton.svelte";
+  import SectionedGrid from "$components/SectionedGrid.svelte";
   import State from "$components/State.svelte";
   import WorkCard from "$components/WorkCard.svelte";
   import Select from "$components/ui/Select.svelte";
@@ -19,7 +25,8 @@
    * `allowRecursive` offers listing episodes and tracks as well;
    * `toolbar` renders beside the sort control; `missing` replaces the grid
    * when the thing being browsed doesn't exist. `scope` is `{ library }` or
-   * `{ category }`, whose values the filters offer. `above` renders before the title.
+   * `{ category }`, whose values the filters offer and whose order the viewer's
+   * account remembers. `above` renders before the title.
    */
   let { works, title, eyebrow, kinds = [], allowRecursive = true, emptyTitle, emptyMessage, toolbar, missing, scope, above = null } = $props();
 
@@ -33,7 +40,9 @@
     { value: "RANDOM", label: "Shuffle" },
   ];
   let params = $derived(page.url.searchParams);
-  let sort = $derived(params.get("sort") ?? "DATE_ADDED_DESC");
+  let place = $derived(sortKey(scope));
+  // A link naming an order opens in it; otherwise the place opens in the one last picked here.
+  let sort = $derived(params.get("sort") ?? app.sorts[place] ?? DEFAULT_SORT);
   let kind = $derived(params.get("kind") ?? "");
   let includeAll = $derived(params.get("all") === "1");
 
@@ -57,6 +66,46 @@
     more = false;
   }
 
+  const saveSort = graphql(`
+    mutation SaveBrowseSort($key: String!, $value: JSON!) { setPreference(key: $key, value: $value) { key } }
+  `);
+  function pickSort(value) {
+    app.sorts[place] = value;
+    void attempt(() => saveSort.mutate({ key: place, value }, { metadata: { ownServer: true } }));
+    update({ sort: value === DEFAULT_SORT ? "" : value });
+  }
+
+  // A page opened before the viewer's preferences were read (a reload) asked
+  // for the default order: ask again in theirs, showing placeholders meanwhile.
+  let reordering = $state(false);
+  $effect(() => untrack(() => {
+    const asked = $works.variables;
+    if (!asked?.sort || asked.sort === sort) return;
+    reordering = true;
+    void works.fetch({ variables: { ...asked, sort } }).finally(() => (reordering = false));
+  }));
+
+  // The grid's own arguments, without the paging Houdini adds.
+  let listingKey = $derived.by(() => {
+    const asked = $works.variables;
+    return asked ? JSON.stringify({ library: asked.library, category: asked.category, filter: asked.filter, sort: asked.sort }) : "";
+  });
+  // An order with sections is laid out whole once they're read; until then
+  // the first page stands in, and a server that can't say leaves a plain list.
+  let sectioned = $state({ listing: null, plain: true });
+  $effect(() => {
+    const variables = listingKey ? JSON.parse(listingKey) : null;
+    if (!variables || !SECTIONED_SORTS.has(variables.sort)) {
+      sectioned = { listing: null, plain: true };
+      return;
+    }
+    const listing = new SectionedListing(variables);
+    sectioned = { listing: null, plain: false };
+    let stale = false;
+    listing.read().then((ok) => { if (!stale) sectioned = { listing: ok ? listing : null, plain: !ok }; });
+    return () => { stale = true; };
+  });
+
   let filtered = $derived(!!params.get("rules") || !!kind || includeAll);
   const clearAll = () => update({ rules: "", kind: "", all: "" });
 </script>
@@ -70,7 +119,7 @@
     </div>
     <div class="actions">
       {@render toolbar?.()}
-      <Select pill value={sort} items={SORTS} label="Sort" onchange={(value) => update({ sort: value === "DATE_ADDED_DESC" ? "" : value })} />
+      <Select pill value={sort} items={SORTS} label="Sort" onchange={pickSort} />
     </div>
   </header>
 
@@ -89,12 +138,14 @@
     {@render missing()}
   {:else if error && !items.length}
     <State kind="error" title="Couldn’t open this page" message={error} action={() => refetch(works)} />
-  {:else if loading && !items.length}
+  {:else if (loading && !items.length) || reordering}
     <div class="poster-grid" aria-busy="true"><PosterSkeleton count={18} /></div>
   {:else if !items.length}
     <State icon={FunnelSimple} title={filtered ? "Nothing matches these filters" : emptyTitle} message={filtered ? "Loosen a filter or two." : emptyMessage}>
       {#if filtered}<button class="btn sm" onclick={clearAll}>Clear filters</button>{/if}
     </State>
+  {:else if !sectioned.plain}
+    <SectionedGrid listing={sectioned.listing} {items} refreshing={loading} descending={sort === "TITLE_DESC"} railLabel={sort.startsWith("TITLE") ? "Jump to a letter" : "Jump to a decade"} />
   {:else}
     <div class="poster-grid stagger" class:refreshing={loading}>
       {#each items as work, index (work.id)}<div style:--i={index % 24}><WorkCard {work} key="grid:{work.id}" /></div>{/each}

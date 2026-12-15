@@ -34,6 +34,10 @@ export const SAVED_FILTERS_KEY = "browse.savedFilters";
 
 export interface SavedFilter { name: string; rules: string }
 
+/** Preference key: the order a library's grid or a category's Browse All was last put in. */
+export const sortKey = (scope: { library?: string; category?: string }) => (scope.library ? `browse.sort.library.${scope.library}` : `browse.sort.category.${scope.category}`);
+const SORT_KEY_PREFIX = "browse.sort.";
+
 /** Preference key: how far an administrator has come through the setup guide (`$lib/setup.svelte.ts`). */
 export const SETUP_GUIDE_KEY = "admin.setupGuide";
 
@@ -55,6 +59,8 @@ export const app = $state({
   categories: [] as { category: string; workCount: number }[],
   showLibraries: false,
   savedFilters: [] as SavedFilter[],
+  /** Each place's remembered `SortOrder`, by its `sortKey`. */
+  sorts: {} as Record<string, string>,
   /**
    * The viewer's own Photos library, or null with whether they may create
    * one, and whether anyone shares photos with them; Photos shows in the
@@ -87,6 +93,7 @@ function signedOut(authError: string): void {
   app.photos = { libraryId: null, canCreate: false, shared: false };
   app.showLibraries = false;
   app.savedFilters = [];
+  app.sorts = {};
   deactivateServer();
   setLinkedServers([]);
   app.authError = authError;
@@ -234,6 +241,7 @@ export async function bootstrap(): Promise<void> {
           return true;
         })
       : [];
+    app.sorts = Object.fromEntries(data.preferences.flatMap((item: { key: string; value: unknown }) => (item.key.startsWith(SORT_KEY_PREFIX) && typeof item.value === "string" ? [[item.key, item.value]] : [])));
     const setup = data.preferences.find((item: { key: string; value: unknown }) => item.key === SETUP_GUIDE_KEY)?.value as { seen?: unknown; finished?: unknown } | undefined;
     app.setup = { seen: Array.isArray(setup?.seen) ? setup.seen.filter((key): key is string => typeof key === "string") : [], finished: setup?.finished === true };
     app.playbackPrefs = data.playbackPreferences;

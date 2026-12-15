@@ -23,6 +23,7 @@ const CAPSULES = {
     ".tabs button, .tabs a": "tabs",
     ".nf-select.round": "a select's trigger, an input that opens a list",
   },
+  "components/JumpRail.svelte": { ".bubble": "the jump rail's readout of the section under the pointer, a tooltip that follows it" },
   "components/Topbar.svelte": { ".search": "opens the search palette: an input's stand-in" },
   "components/admin/status/diag.css": { ".search-input": "a search field" },
   "components/books/AudiobookPlayer.svelte": {

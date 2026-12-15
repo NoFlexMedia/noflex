@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use async_graphql::{Context, Enum, ID, InputObject, Object, connection::Connection};
+use async_graphql::{Context, Enum, ID, InputObject, Object, SimpleObject, connection::Connection};
 use noflex_core::{EditionId, LibraryId, TagId, UserId, WorkId, WorkKind};
 use noflex_storage::{
     BookGrouping, BookGroupsQuery, ListTagsQuery, ListWorksQuery, MatchMode, SortOrder, Storage,
@@ -25,6 +25,88 @@ use crate::{access, error::gql_err, paging, parse_id};
 const MAX_WORKS_BY_ID: usize = 60;
 /// The most books a shelf's group shows of itself.
 const MAX_GROUP_SAMPLES: i32 = 12;
+
+/// What `works` and `workSections` list for their shared arguments, with no
+/// page asked for yet. Another viewer's favorites or watch state are
+/// administrators' to filter by.
+fn works_query(
+    ctx: &Context<'_>,
+    library_id: Option<LibraryId>,
+    category: Option<ContentCategory>,
+    filter: Option<WorkFilterInput>,
+    sort: Option<SortOrder>,
+) -> async_graphql::Result<ListWorksQuery> {
+    let request_user = access::request_user(ctx)?;
+    let filter = filter.unwrap_or_default();
+    let watched = filter.watched.map(|w| WatchedFilter {
+        user_id: w.user_id,
+        watched: w.watched.unwrap_or(true),
+    });
+    if !request_user.is_admin
+        && filter
+            .favorite_for
+            .iter()
+            .chain(watched.iter().map(|filter| &filter.user_id))
+            .any(|user| *user != request_user.user_id)
+    {
+        return Err(async_graphql::Error::new("not found"));
+    }
+    Ok(ListWorksQuery {
+        access_user_id: request_user.access_user_id(),
+        library: library_id,
+        category,
+        parent: filter.parent_id,
+        tag: filter.tag,
+        kinds: filter.kinds.unwrap_or_default(),
+        year_min: filter.year_min,
+        year_max: filter.year_max,
+        favorite_for: filter.favorite_for,
+        watched,
+        rating_min: filter.rating_min,
+        rating_max: filter.rating_max,
+        added_after: filter.added_after,
+        added_before: filter.added_before,
+        rules: filter.rules.map(WorkRules::from),
+        viewer: Some(request_user.user_id),
+        recursive: filter.recursive.unwrap_or(true),
+        sort: sort.unwrap_or_default(),
+        limit: 0,
+        cursor: None,
+    })
+}
+
+/// Works next to each other in a listing that share a first letter or a
+/// decade: somewhere a jump control can take the viewer.
+#[derive(SimpleObject)]
+pub struct WorkSection {
+    /// `A` to `Z` by a title's first letter after a leading article, `#`
+    /// for what sorts before them (digits and symbols), `…` for what sorts
+    /// after (other scripts); a decade's first year (`1990`); empty for
+    /// works without a year.
+    key: String,
+    /// What a jump control shows for it: the letter, `1990s`, or `No year`.
+    label: String,
+    count: i32,
+    /// Ask `works`, with the same arguments, for a page `after` this and it
+    /// starts at the section's first work. Null for the first section.
+    after: Option<String>,
+}
+
+impl From<noflex_storage::WorkSection> for WorkSection {
+    fn from(section: noflex_storage::WorkSection) -> Self {
+        let label = match section.key.as_str() {
+            "" => "No year".to_string(),
+            key if key.starts_with(|c: char| c.is_ascii_digit()) => format!("{key}s"),
+            key => key.to_string(),
+        };
+        Self {
+            key: section.key,
+            label,
+            count: i32::try_from(section.count).unwrap_or(i32::MAX),
+            after: section.after.map(|cursor| cursor.0),
+        }
+    }
+}
 
 #[derive(InputObject, Default)]
 pub struct WorkFilterInput {
@@ -161,48 +243,39 @@ impl BrowseQuery {
         let storage = ctx
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
-        let request_user = access::request_user(ctx)?;
-        let filter = filter.unwrap_or_default();
-        let watched = filter.watched.map(|w| WatchedFilter {
-            user_id: w.user_id,
-            watched: w.watched.unwrap_or(true),
-        });
-        if !request_user.is_admin
-            && filter
-                .favorite_for
-                .iter()
-                .chain(watched.iter().map(|filter| &filter.user_id))
-                .any(|user| *user != request_user.user_id)
-        {
-            return Err(async_graphql::Error::new("not found"));
-        }
         let resumed = window.after.is_some();
         let page = storage
             .list_works(&ListWorksQuery {
-                access_user_id: request_user.access_user_id(),
-                library: library_id,
-                category,
-                parent: filter.parent_id,
-                tag: filter.tag,
-                kinds: filter.kinds.unwrap_or_default(),
-                year_min: filter.year_min,
-                year_max: filter.year_max,
-                favorite_for: filter.favorite_for,
-                watched,
-                rating_min: filter.rating_min,
-                rating_max: filter.rating_max,
-                added_after: filter.added_after,
-                added_before: filter.added_before,
-                rules: filter.rules.map(WorkRules::from),
-                viewer: Some(request_user.user_id),
-                recursive: filter.recursive.unwrap_or(true),
-                sort: sort.unwrap_or_default(),
                 limit: window.first,
                 cursor: window.after,
+                ..works_query(ctx, library_id, category, filter, sort)?
             })
             .await
             .map_err(gql_err)?;
         Ok(paging::from_item_page(page, resumed))
+    }
+
+    /// The listing `works` gives for the same arguments, divided into the
+    /// sections a viewer can jump between, in its order: by first letter
+    /// for `TITLE_ASC` and `TITLE_DESC`, by decade for `YEAR_ASC`,
+    /// `YEAR_DESC` and `DATE_RELEASED_DESC`, and none for any other sort.
+    /// Their counts add up to every work the listing holds.
+    async fn work_sections(
+        &self,
+        ctx: &Context<'_>,
+        library_id: Option<LibraryId>,
+        category: Option<ContentCategory>,
+        filter: Option<WorkFilterInput>,
+        sort: Option<SortOrder>,
+    ) -> async_graphql::Result<Vec<WorkSection>> {
+        let storage = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        let sections = storage
+            .work_sections(&works_query(ctx, library_id, category, filter, sort)?)
+            .await
+            .map_err(gql_err)?;
+        Ok(sections.into_iter().map(WorkSection::from).collect())
     }
 
     /// The authors or series holding books the caller can see, in one library

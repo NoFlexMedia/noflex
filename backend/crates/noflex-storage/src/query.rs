@@ -137,6 +137,37 @@ pub enum SortOrder {
     SeriesAsc,
 }
 
+/// Works of a listing that share a first letter or a decade, in the
+/// listing's order: where a jump control can take the viewer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkSection {
+    /// `A` to `Z` by a title's first letter after a leading article, `#`
+    /// for what sorts before them (digits and symbols) and `…` for what
+    /// sorts after (other scripts); a decade's first year (`1990`) by
+    /// release; empty for works without a year.
+    pub key: String,
+    pub count: u32,
+    /// The cursor to ask a page `after` for it to start at the section's
+    /// first work: the cursor of the work before it. `None` for the first.
+    pub after: Option<PageCursor>,
+}
+
+impl SortOrder {
+    /// Whether [`Storage::work_sections`](crate::Storage::work_sections)
+    /// divides a listing in this order: by letter for titles, by decade
+    /// for years and release dates.
+    pub fn sectioned(self) -> bool {
+        matches!(
+            self,
+            Self::TitleAsc
+                | Self::TitleDesc
+                | Self::YearAsc
+                | Self::YearDesc
+                | Self::DateReleasedDesc
+        )
+    }
+}
+
 /// Per-user watched-state filter. `watched = false` selects works the
 /// user has NOT completed: that includes never-played works (no
 /// `user_data` row at all) and works carrying only saved progress.

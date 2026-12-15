@@ -56,7 +56,7 @@ use crate::{
     },
     query::{
         BookGroupsQuery, HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor,
-        PlaySessionQuery, SearchFilters, TagQuery, WorkFacetValues, WorkFacetsQuery,
+        PlaySessionQuery, SearchFilters, TagQuery, WorkFacetValues, WorkFacetsQuery, WorkSection,
     },
     reports::{FiledReport, ProblemCategory, ProblemReport, ReportEntry, ReportFilter},
     requests::{
@@ -109,6 +109,11 @@ pub trait Storage: Send + Sync + 'static {
     /// Keyset page of works matching `q`. A `Random` sort ignores
     /// `q.cursor` and never reports `has_next`.
     async fn list_works(&self, q: &ListWorksQuery) -> StorageResult<ItemPage<Work>>;
+
+    /// The [`WorkSection`]s of `q`'s listing, in its order, together
+    /// counting every work it lists; none for an order that isn't
+    /// [`SortOrder::sectioned`]. `q.limit` and `q.cursor` are ignored.
+    async fn work_sections(&self, q: &ListWorksQuery) -> StorageResult<Vec<WorkSection>>;
 
     /// Keyset page of the authors or series holding books `q` selects, in
     /// [`BookGroup::sort_name`] order, each with its count and first

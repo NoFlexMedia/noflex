@@ -310,6 +310,13 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::list_works::list(&conn, q).await
     }
+    async fn work_sections(
+        &self,
+        q: &ListWorksQuery,
+    ) -> StorageResult<Vec<noflex_storage::WorkSection>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::list_works::sections(&conn, q).await
+    }
     async fn list_book_groups(
         &self,
         q: &noflex_storage::BookGroupsQuery,

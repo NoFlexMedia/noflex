@@ -6,7 +6,7 @@ use noflex_core::{TagId, UserId, WorkId, WorkKind};
 use noflex_storage::{
     domain::{ContentCategory, ContentCategoryCount, Work, WorkFeatures},
     error::StorageResult,
-    query::{ItemPage, ListWorksQuery, PageCursor, SortOrder},
+    query::{ItemPage, ListWorksQuery, PageCursor, SortOrder, WorkSection},
 };
 use turso::{Connection, Value};
 
@@ -70,81 +70,7 @@ pub(crate) async fn list(conn: &Connection, q: &ListWorksQuery) -> StorageResult
         _ => {}
     }
 
-    let matcher = match &q.rules {
-        Some(rules) => work_filters::compile(conn, rules, q.viewer).await?,
-        None => None,
-    };
-    if let Some(user) = q.access_user_id {
-        push_access_filter(&mut where_clauses, &mut params, user);
-    }
-    match q.library {
-        Some(lib) => {
-            where_clauses.push(format!("library_id = ?{}", params.len() + 1));
-            params.push(Value::Blob(uuid_to_blob(lib.into_uuid())));
-        }
-        None => where_clauses.push(outside_photo_libraries("works")),
-    }
-    if let Some(category) = q.category {
-        push_category_filter(&mut where_clauses, &mut params, category);
-    }
-    if let Some(parent) = q.parent {
-        where_clauses.push(format!("parent_id = ?{}", params.len() + 1));
-        params.push(Value::Blob(uuid_to_blob(parent.into_uuid())));
-    }
-    if let Some(tag) = q.tag {
-        where_clauses.push(format!(
-            "EXISTS (SELECT 1 FROM tag_assignments WHERE tag_id = ?{} \
-             AND target_kind = 'work' AND target_id = works.id)",
-            params.len() + 1
-        ));
-        params.push(Value::Blob(uuid_to_blob(tag.into_uuid())));
-    }
-    push_kind_filter(&mut where_clauses, &mut params, &q.kinds);
-    if let Some(ymin) = q.year_min {
-        where_clauses.push(format!("year >= ?{}", params.len() + 1));
-        params.push(Value::Integer(ymin as i64));
-    }
-    if let Some(ymax) = q.year_max {
-        where_clauses.push(format!("year <= ?{}", params.len() + 1));
-        params.push(Value::Integer(ymax as i64));
-    }
-    if let Some(user) = q.favorite_for {
-        where_clauses.push(format!(
-            "id IN (SELECT target_id FROM user_data WHERE user_id = ?{} AND target_kind = 'work' AND favorite = 1)",
-            params.len() + 1
-        ));
-        params.push(Value::Blob(uuid_to_blob(user.into_uuid())));
-    }
-    if let Some(watched) = q.watched {
-        // NOT IN covers works with no user_data row and progress-only
-        // rows alike: both count as unwatched.
-        let op = if watched.watched { "IN" } else { "NOT IN" };
-        where_clauses.push(format!(
-            "id {op} (SELECT target_id FROM user_data WHERE user_id = ?{} AND target_kind = 'work' AND played = 1)",
-            params.len() + 1
-        ));
-        params.push(Value::Blob(uuid_to_blob(watched.user_id.into_uuid())));
-    }
-    if let Some(rmin) = q.rating_min {
-        // `NULL >= x` is never true, so unrated works drop out on their own.
-        where_clauses.push(format!("community_rating >= ?{}", params.len() + 1));
-        params.push(Value::Real(rmin));
-    }
-    if let Some(rmax) = q.rating_max {
-        where_clauses.push(format!("community_rating <= ?{}", params.len() + 1));
-        params.push(Value::Real(rmax));
-    }
-    if let Some(after) = q.added_after {
-        where_clauses.push(format!("added_at >= ?{}", params.len() + 1));
-        params.push(Value::Text(dt_to_text(after)?));
-    }
-    if let Some(before) = q.added_before {
-        where_clauses.push(format!("added_at <= ?{}", params.len() + 1));
-        params.push(Value::Text(dt_to_text(before)?));
-    }
-    if !q.recursive && q.parent.is_none() {
-        where_clauses.push("parent_id IS NULL".to_string());
-    }
+    let matcher = push_conditions(conn, q, &mut where_clauses, &mut params).await?;
     if let Some(cursor) = &q.cursor
         && let Some(keyset) = parse_cursor(cursor, q.sort)
     {
@@ -216,6 +142,167 @@ pub(crate) async fn list(conn: &Connection, q: &ListWorksQuery) -> StorageResult
         // honors an incoming cursor, so it never promises a next page.
         has_next: has_more && q.sort != SortOrder::Random,
     })
+}
+
+/// `q`'s listing divided into sections in its order (see [`WorkSection`]),
+/// read from the order's key alone. Each section starts after the cursor
+/// `list` mints for the work before it, so a page asked from there begins
+/// with its first work.
+pub(crate) async fn sections(
+    conn: &Connection,
+    q: &ListWorksQuery,
+) -> StorageResult<Vec<WorkSection>> {
+    let key_column = match q.sort {
+        SortOrder::TitleAsc | SortOrder::TitleDesc => "title_key",
+        SortOrder::YearAsc | SortOrder::YearDesc => "year",
+        SortOrder::DateReleasedDesc => "release_date",
+        _ => return Ok(Vec::new()),
+    };
+    let mut where_clauses: Vec<String> = Vec::new();
+    let mut params: Vec<Value> = Vec::new();
+    let matcher = push_conditions(conn, q, &mut where_clauses, &mut params).await?;
+    let mut sql = format!("SELECT id, {key_column} FROM works");
+    if !where_clauses.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&where_clauses.join(" AND "));
+    }
+    sql.push_str(order_by_clause(q.sort));
+    let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+    let mut sections: Vec<WorkSection> = Vec::new();
+    // Minted only where a section starts: most rows never need one.
+    let mut previous: Option<(Option<String>, WorkId)> = None;
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let id = row.get_value(0).map_err(map_turso)?;
+        let id = col_blob(&id)?;
+        if matcher.as_ref().is_some_and(|matcher| !matcher.matches(id)) {
+            continue;
+        }
+        let id = WorkId::from_uuid(blob_to_uuid(id)?);
+        let key = match row.get_value(1).map_err(map_turso)? {
+            Value::Null => None,
+            Value::Integer(year) => Some(year.to_string()),
+            value => Some(col_text(&value)?.to_string()),
+        };
+        let section = section_key(q.sort, key.as_deref());
+        match sections.last_mut() {
+            Some(current) if current.key == section => current.count += 1,
+            _ => sections.push(WorkSection {
+                key: section,
+                count: 1,
+                after: previous
+                    .as_ref()
+                    .map(|(key, id)| mint_cursor(q.sort, key.as_deref(), *id)),
+            }),
+        }
+        previous = Some((key, id));
+    }
+    Ok(sections)
+}
+
+/// The [`WorkSection::key`] of a work whose sort key is `key`. Title keys
+/// are folded to lower case, so their order keeps each section in one run.
+fn section_key(sort: SortOrder, key: Option<&str>) -> String {
+    match sort {
+        SortOrder::TitleAsc | SortOrder::TitleDesc => {
+            match key.and_then(|key| key.chars().next()) {
+                Some(letter @ 'a'..='z') => letter.to_ascii_uppercase().to_string(),
+                Some(other) if other > 'z' => "…".to_string(),
+                _ => "#".to_string(),
+            }
+        }
+        // A year, or a release date that starts with one.
+        _ => key
+            .and_then(|key| key.get(..4).unwrap_or(key).parse::<i32>().ok())
+            .map(|year| (year.div_euclid(10) * 10).to_string())
+            .unwrap_or_default(),
+    }
+}
+
+/// Narrows `works` to what `q` selects, but for its cursor and anything its
+/// order adds. Rules SQL can't say come back as a matcher each row's id must
+/// pass.
+async fn push_conditions(
+    conn: &Connection,
+    q: &ListWorksQuery,
+    clauses: &mut Vec<String>,
+    params: &mut Vec<Value>,
+) -> StorageResult<Option<work_filters::Matcher>> {
+    let matcher = match &q.rules {
+        Some(rules) => work_filters::compile(conn, rules, q.viewer).await?,
+        None => None,
+    };
+    if let Some(user) = q.access_user_id {
+        push_access_filter(clauses, params, user);
+    }
+    match q.library {
+        Some(lib) => {
+            clauses.push(format!("library_id = ?{}", params.len() + 1));
+            params.push(Value::Blob(uuid_to_blob(lib.into_uuid())));
+        }
+        None => clauses.push(outside_photo_libraries("works")),
+    }
+    if let Some(category) = q.category {
+        push_category_filter(clauses, params, category);
+    }
+    if let Some(parent) = q.parent {
+        clauses.push(format!("parent_id = ?{}", params.len() + 1));
+        params.push(Value::Blob(uuid_to_blob(parent.into_uuid())));
+    }
+    if let Some(tag) = q.tag {
+        clauses.push(format!(
+            "EXISTS (SELECT 1 FROM tag_assignments WHERE tag_id = ?{} \
+             AND target_kind = 'work' AND target_id = works.id)",
+            params.len() + 1
+        ));
+        params.push(Value::Blob(uuid_to_blob(tag.into_uuid())));
+    }
+    push_kind_filter(clauses, params, &q.kinds);
+    if let Some(ymin) = q.year_min {
+        clauses.push(format!("year >= ?{}", params.len() + 1));
+        params.push(Value::Integer(ymin as i64));
+    }
+    if let Some(ymax) = q.year_max {
+        clauses.push(format!("year <= ?{}", params.len() + 1));
+        params.push(Value::Integer(ymax as i64));
+    }
+    if let Some(user) = q.favorite_for {
+        clauses.push(format!(
+            "id IN (SELECT target_id FROM user_data WHERE user_id = ?{} AND target_kind = 'work' AND favorite = 1)",
+            params.len() + 1
+        ));
+        params.push(Value::Blob(uuid_to_blob(user.into_uuid())));
+    }
+    if let Some(watched) = q.watched {
+        // NOT IN covers works with no user_data row and progress-only
+        // rows alike: both count as unwatched.
+        let op = if watched.watched { "IN" } else { "NOT IN" };
+        clauses.push(format!(
+            "id {op} (SELECT target_id FROM user_data WHERE user_id = ?{} AND target_kind = 'work' AND played = 1)",
+            params.len() + 1
+        ));
+        params.push(Value::Blob(uuid_to_blob(watched.user_id.into_uuid())));
+    }
+    if let Some(rmin) = q.rating_min {
+        // `NULL >= x` is never true, so unrated works drop out on their own.
+        clauses.push(format!("community_rating >= ?{}", params.len() + 1));
+        params.push(Value::Real(rmin));
+    }
+    if let Some(rmax) = q.rating_max {
+        clauses.push(format!("community_rating <= ?{}", params.len() + 1));
+        params.push(Value::Real(rmax));
+    }
+    if let Some(after) = q.added_after {
+        clauses.push(format!("added_at >= ?{}", params.len() + 1));
+        params.push(Value::Text(dt_to_text(after)?));
+    }
+    if let Some(before) = q.added_before {
+        clauses.push(format!("added_at <= ?{}", params.len() + 1));
+        params.push(Value::Text(dt_to_text(before)?));
+    }
+    if !q.recursive && q.parent.is_none() {
+        clauses.push("parent_id IS NULL".to_string());
+    }
+    Ok(matcher)
 }
 
 pub(crate) fn push_kind_filter(

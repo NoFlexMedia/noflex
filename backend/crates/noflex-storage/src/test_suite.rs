@@ -203,6 +203,7 @@ where
     list_works_title_sort_pagination(store).await;
     list_works_title_sort_ignores_leading_articles(store).await;
     list_works_year_sort_pagination_with_nulls(store).await;
+    work_sections_start_where_their_pages_do(store).await;
     list_works_random_sort_mints_no_cursor(store).await;
     list_works_item_cursors_resume_after_each_item(store).await;
     library_config_round_trip(store).await;
@@ -9954,6 +9955,141 @@ async fn list_works_year_sort_pagination_with_nulls<S: Storage + ?Sized>(store: 
     assert_eq!(years.len(), 5);
     assert_eq!(&years[..2], &[None, None], "NULL years sort first in ASC");
     assert_eq!(&years[2..], &[Some(1999), Some(2001), Some(2010)]);
+
+    for w in &works {
+        store.delete_work(w.id).await.ok();
+    }
+    store.delete_library(lib.id).await.ok();
+}
+
+/// A listing's sections run in its order, by letter for titles and by
+/// decade for years, and a page asked after a section's cursor starts with
+/// its first work, whichever way the listing runs.
+async fn work_sections_start_where_their_pages_do<S: Storage + ?Sized>(store: &S) {
+    use crate::query::{ListWorksQuery, SortOrder};
+
+    let lib = test_library("Sections Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let now = OffsetDateTime::now_utc();
+    let mut works = Vec::new();
+    for (title, year) in [
+        ("Alien", Some(1979)),
+        ("Aliens", Some(1986)),
+        ("The Abyss", Some(1989)),
+        ("Brazil", Some(1985)),
+        ("2001: A Space Odyssey", Some(1968)),
+        ("Ψ", None),
+        ("Dune", Some(2021)),
+    ] {
+        let mut w = make_work(lib.id, title, now);
+        w.year = year;
+        store.upsert_work(&w).await.expect("work");
+        works.push(w);
+    }
+    let query = |sort| ListWorksQuery {
+        library: Some(lib.id),
+        recursive: true,
+        limit: 1,
+        sort,
+        ..Default::default()
+    };
+    let shape = |sections: &[crate::WorkSection]| {
+        sections
+            .iter()
+            .map(|s| (s.key.clone(), s.count))
+            .collect::<Vec<_>>()
+    };
+
+    let asc = store
+        .work_sections(&query(SortOrder::TitleAsc))
+        .await
+        .expect("asc");
+    assert_eq!(
+        shape(&asc),
+        [
+            ("#".into(), 1),
+            ("A".into(), 3),
+            ("B".into(), 1),
+            ("D".into(), 1),
+            ("…".into(), 1)
+        ],
+        "a leading article is passed over, and what isn't a letter sorts either side"
+    );
+    let desc = store
+        .work_sections(&query(SortOrder::TitleDesc))
+        .await
+        .expect("desc");
+    assert_eq!(
+        shape(&desc),
+        shape(&asc).into_iter().rev().collect::<Vec<_>>()
+    );
+    for (sort, sections, firsts) in [
+        (
+            SortOrder::TitleAsc,
+            &asc,
+            ["2001: A Space Odyssey", "The Abyss", "Brazil", "Dune", "Ψ"],
+        ),
+        (
+            SortOrder::TitleDesc,
+            &desc,
+            ["Ψ", "Dune", "Brazil", "Aliens", "2001: A Space Odyssey"],
+        ),
+    ] {
+        assert_eq!(
+            sections[0].after, None,
+            "the first section starts the listing"
+        );
+        for (section, first) in sections.iter().zip(firsts) {
+            let page = store
+                .list_works(&ListWorksQuery {
+                    cursor: section.after.clone(),
+                    ..query(sort)
+                })
+                .await
+                .expect("page");
+            assert_eq!(
+                page.items[0].title, first,
+                "{sort:?} section {}",
+                section.key
+            );
+        }
+    }
+
+    let years = store
+        .work_sections(&query(SortOrder::YearDesc))
+        .await
+        .expect("years");
+    assert_eq!(
+        shape(&years),
+        [
+            ("2020".into(), 1),
+            ("1980".into(), 3),
+            ("1970".into(), 1),
+            ("1960".into(), 1),
+            ("".into(), 1)
+        ]
+    );
+    let page = store
+        .list_works(&ListWorksQuery {
+            cursor: years[4].after.clone(),
+            ..query(SortOrder::YearDesc)
+        })
+        .await
+        .expect("page");
+    assert_eq!(
+        page.items[0].title, "Ψ",
+        "works without a year are a section of their own"
+    );
+
+    for sort in [SortOrder::DateAddedDesc, SortOrder::Random] {
+        assert!(
+            store
+                .work_sections(&query(sort))
+                .await
+                .expect("plain")
+                .is_empty()
+        );
+    }
 
     for w in &works {
         store.delete_work(w.id).await.ok();

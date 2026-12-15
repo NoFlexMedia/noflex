@@ -8772,6 +8772,14 @@ type Query {
 	"""
 	works(libraryId: ID, category: ContentCategory, filter: WorkFilterInput, sort: SortOrder, first: Int, after: String): WorkConnection!
 	"""
+	The listing `works` gives for the same arguments, divided into the
+	sections a viewer can jump between, in its order: by first letter
+	for `TITLE_ASC` and `TITLE_DESC`, by decade for `YEAR_ASC`,
+	`YEAR_DESC` and `DATE_RELEASED_DESC`, and none for any other sort.
+	Their counts add up to every work the listing holds.
+	"""
+	workSections(libraryId: ID, category: ContentCategory, filter: WorkFilterInput, sort: SortOrder): [WorkSection!]!
+	"""
 	The authors or series holding books the caller can see, in one library
 	or one category (`BOOKS`, `AUDIOBOOKS`), ordered as a shelf heads them:
 	authors by surname, series by name without a leading article. Each
@@ -12619,6 +12627,30 @@ input WorkRuleInput {
 	Defaults to `ANY`.
 	"""
 	match: MatchMode
+}
+
+"""
+Works next to each other in a listing that share a first letter or a
+decade: somewhere a jump control can take the viewer.
+"""
+type WorkSection {
+	"""
+	`A` to `Z` by a title's first letter after a leading article, `#`
+	for what sorts before them (digits and symbols), `…` for what sorts
+	after (other scripts); a decade's first year (`1990`); empty for
+	works without a year.
+	"""
+	key: String!
+	"""
+	What a jump control shows for it: the letter, `1990s`, or `No year`.
+	"""
+	label: String!
+	count: Int!
+	"""
+	Ask `works`, with the same arguments, for a page `after` this and it
+	starts at the section's first work. Null for the first section.
+	"""
+	after: String
 }
 
 """

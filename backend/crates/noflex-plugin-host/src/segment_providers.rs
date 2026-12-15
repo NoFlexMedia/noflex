@@ -35,7 +35,7 @@ pub enum LocalDetection {
     #[default]
     Always,
     /// Only for what no provider has markers for, once providers have
-    /// answered; like [`Self::Always`] while none is loaded.
+    /// answered; as `ALWAYS` while none is loaded.
     Fallback,
     Off,
 }

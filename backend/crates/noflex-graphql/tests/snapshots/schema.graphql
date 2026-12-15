@@ -3304,7 +3304,8 @@ enum LocalDetection {
 	"""
 	ALWAYS
 	"""
-	Only for editions no provider has markers for.
+	Only for what no provider has markers for, once providers have
+	answered; as `ALWAYS` while none is loaded.
 	"""
 	FALLBACK
 	OFF

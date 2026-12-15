@@ -3392,14 +3392,25 @@ impl Work {
 
     /// The effective image of each kind attached to this work (posters,
     /// backdrops, logos, …) under its library's artwork preference,
-    /// ordered by kind.
+    /// ordered by kind. A season or an episode with no poster of its own
+    /// has the nearest one above it, its season's or its series', so a card
+    /// for it is a poster like any other title's; an episode's own still is
+    /// its `THUMB`.
     #[graphql(complexity = 2)]
     async fn images(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<Vec<Image>> {
         crate::access::request_user(ctx)?;
-        Ok(WorkCardLoader::from_context(ctx)?
+        let loader = WorkCardLoader::from_context(ctx)?;
+        let mut images = loader
             .load_one(WorkImagesKey(self.id))
             .await?
-            .unwrap_or_default())
+            .unwrap_or_default();
+        if !images.iter().any(|image| image.kind == ImageKind::Primary)
+            && let Some(poster) = self.poster_above(loader).await?
+        {
+            let at = images.partition_point(|image| image.kind.as_str() < poster.kind.as_str());
+            images.insert(at, poster);
+        }
+        Ok(images)
     }
 
     /// The requesting user's play state for this work itself (not its
@@ -3575,6 +3586,34 @@ impl Work {
                     | WorkKind::AudioBook
                     | WorkKind::Book
             )
+    }
+
+    /// The poster of a season's series, or of an episode's season, or its
+    /// series' where the season has none.
+    async fn poster_above(
+        &self,
+        loader: &async_graphql::dataloader::DataLoader<WorkCardLoader>,
+    ) -> async_graphql::Result<Option<Image>> {
+        if !matches!(self.kind, WorkKind::Season | WorkKind::Episode) {
+            return Ok(None);
+        }
+        let mut above = self.parent_id;
+        while let Some(id) = above {
+            let images = loader.load_one(WorkImagesKey(id)).await?;
+            if let Some(poster) = images
+                .into_iter()
+                .flatten()
+                .find(|image| image.kind == ImageKind::Primary)
+            {
+                return Ok(Some(poster));
+            }
+            above = loader
+                .load_one(WorkAncestorKey(id))
+                .await?
+                .filter(|parent| parent.kind == WorkKind::Season)
+                .and_then(|season| season.parent_id);
+        }
+        Ok(None)
     }
 
     /// The immediate parent of an episode, whether it has a season or not.

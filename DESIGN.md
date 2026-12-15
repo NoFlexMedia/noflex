@@ -15,6 +15,7 @@ NoFlex has one design language across the web client, the app (phones, tablets, 
 - **Dark only, one accent.** Posters, backdrops and video carry the colour; the interface around them is near-black and quiet. The accent (lime) marks the primary action and what's selected, and little else.
 - **Tint from the artwork, nothing invented.** A page takes its ambient tint from its title's artwork (`--ambient`), so colour always comes from the content.
 - **Clean.** Every element earns its place: few borders, no decorative bars, no ornament for its own sake. Hierarchy comes from type, spacing and the artwork.
+- **An episode is its season's poster.** Listed among other titles (search, a grid, a rail, a collection), an episode shows its season's poster, or its show's where the season has none, never a frame from the episode. Its 16:9 still belongs to Continue watching, and to where the episode sits among its own season (the season's episodes, its own page, the player), since there the still is what tells one from the next. The server lends the poster (`Work.images`), so every client draws the same card.
 
 ### Not generic
 

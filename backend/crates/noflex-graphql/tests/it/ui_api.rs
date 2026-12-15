@@ -367,6 +367,79 @@ async fn catalog_work_cards_have_bounded_statement_growth() {
     assert_bounded_statement_growth(counts);
 }
 
+// A busy test runner shouldn't split batches by expiring their dispatch timers early.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn episodes_and_seasons_show_the_poster_above_them() {
+    let f = fixture_with_library_kind(LibraryKind::Shows).await;
+    let art = |id: WorkId, kind: ImageKind| Image {
+        target: ImageTarget::Work(id),
+        kind,
+        source: noflex_storage::domain::ImageSource::Local,
+        path: format!("/srv/{id}/{}.jpg", kind.as_str()),
+        width: None,
+        height: None,
+        language: None,
+        provider: None,
+    };
+    let query = "{ works(first: 32, filter: { kinds: [EPISODE, SEASON] }) { nodes {
+        id images { kind url }
+    } } }";
+    // Each work, and the work whose poster it should show.
+    let mut expected = HashMap::new();
+    let mut counts = [0; 2];
+    for (size, count) in [1, 16].into_iter().zip(&mut counts) {
+        for i in expected.len() / 2..size {
+            let (series, season) = f.season(i).await;
+            let episode = f.episode(&season, 1).await;
+            f.storage
+                .upsert_image(&art(series.id, ImageKind::Primary))
+                .await
+                .expect("series poster");
+            f.storage
+                .upsert_image(&art(episode, ImageKind::Thumb))
+                .await
+                .expect("still");
+            // Every other season has a poster of its own.
+            let poster = if i % 2 == 0 {
+                f.storage
+                    .upsert_image(&art(season.id, ImageKind::Primary))
+                    .await
+                    .expect("season poster");
+                season.id
+            } else {
+                series.id
+            };
+            expected.insert(season.id.to_string(), (poster, None));
+            expected.insert(episode.to_string(), (poster, Some(episode)));
+        }
+
+        let (json, statements) = f.execute_counting_statements(query).await;
+        *count = statements;
+        let rows = json["works"]["nodes"].as_array().expect("rows");
+        assert_eq!(rows.len(), size * 2);
+        for row in rows {
+            let (poster, still) = expected[row["id"].as_str().expect("work id")];
+            let images = row["images"].as_array().expect("images");
+            let url = |kind: &str| {
+                images
+                    .iter()
+                    .find(|image| image["kind"] == kind)
+                    .and_then(|image| image["url"].as_str())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            assert!(url("PRIMARY").starts_with(&format!("/images/work/{poster}/primary")));
+            match still {
+                Some(episode) => {
+                    assert!(url("THUMB").starts_with(&format!("/images/work/{episode}/thumb")));
+                }
+                None => assert_eq!(images.len(), 1),
+            }
+        }
+    }
+    assert_bounded_statement_growth(counts);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn continue_watching_has_bounded_statement_growth() {
     let f = fixture_with_library_kind(LibraryKind::Shows).await;

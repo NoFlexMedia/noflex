@@ -12260,7 +12260,10 @@ type Work {
 	"""
 	The effective image of each kind attached to this work (posters,
 	backdrops, logos, …) under its library's artwork preference,
-	ordered by kind.
+	ordered by kind. A season or an episode with no poster of its own
+	has the nearest one above it, its season's or its series', so a card
+	for it is a poster like any other title's; an episode's own still is
+	its `THUMB`.
 	"""
 	images: [Image!]!
 	"""

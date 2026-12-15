@@ -32,6 +32,7 @@ import '../graphql/queries/__generated__/logout.req.gql.dart';
 import '../graphql/queries/__generated__/redeem_invite.req.gql.dart';
 import '../graphql/queries/__generated__/register_device.req.gql.dart';
 import '../graphql/queries/__generated__/remembered_profiles.req.gql.dart';
+import '../graphql/queries/__generated__/set_preference.req.gql.dart';
 import '../graphql/queries/fragments/__generated__/device_fields.data.gql.dart';
 import '../graphql/queries/fragments/__generated__/library_fields.data.gql.dart';
 import '../graphql/queries/fragments/__generated__/linked_server_fields.data.gql.dart';
@@ -67,6 +68,13 @@ const _resetPoll = Duration(seconds: 2);
 
 /// Preference key: list libraries in the navigation alongside content types.
 const showLibrariesKey = 'browse.showLibraries';
+
+/// Preference keys: the order a library or a category was last browsed in,
+/// as the `SortOrder` name, so every device opens it that way.
+String librarySortKey(String libraryId) => 'browse.sort.library.$libraryId';
+String categorySortKey(GContentCategory category) =>
+    'browse.sort.category.${category.name}';
+const _sortKeyPrefix = 'browse.sort.';
 
 /// The viewer's arrangement of the navigation, as `navigationPreferences`
 /// holds it; `features/shell/navigation.dart` reads it.
@@ -124,6 +132,9 @@ class SessionService {
   final playbackPrefs = signal(const PlaybackPrefs());
   final navigation = signal<NavArrangement>((order: [], hidden: []));
   final showLibraries = signal(false);
+
+  /// The remembered orders, by [librarySortKey] or [categorySortKey].
+  final browseSorts = signal<Map<String, GSortOrder>>(const {});
 
   /// How far this administrator has come through the setup guide.
   final setupProgress = signal(const SetupProgress());
@@ -267,6 +278,13 @@ class SessionService {
             data.photoPartners.incoming.isNotEmpty ||
             data.photoAlbums.any((album) => album.access != GAlbumAccess.OWNER);
         showLibraries.value = _preference(data, showLibrariesKey) == true;
+        browseSorts.value = {
+          for (final preference in data.preferences)
+            if (preference.key.startsWith(_sortKeyPrefix))
+              preference.key: ?_sortNamed(
+                (preference.value as JsonObject?)?.value,
+              ),
+        };
         setupProgress.value = SetupProgress.fromJson(
           _preference(data, setupGuideKey),
         );
@@ -324,6 +342,26 @@ class SessionService {
       return;
     }
   }
+
+  /// Remembers [sort] for the place [key] names. A failed save costs only
+  /// the next visit's order, not worth interrupting the browsing for.
+  Future<void> rememberSort(String key, GSortOrder sort) async {
+    browseSorts.value = {...browseSorts.value, key: sort};
+    try {
+      await graphql.run(
+        GSetPreferenceReq(
+          (b) => b.vars
+            ..key = key
+            ..value = JsonObject(sort.name),
+        ),
+      );
+    } on Exception {
+      return;
+    }
+  }
+
+  static GSortOrder? _sortNamed(Object? name) =>
+      GSortOrder.values.where((sort) => sort.name == name).firstOrNull;
 
   static Object? _preference(GBootstrapData data, String key) {
     for (final preference in data.preferences) {

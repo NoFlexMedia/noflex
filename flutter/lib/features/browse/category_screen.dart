@@ -10,10 +10,13 @@ import '../../graphql/queries/__generated__/category_shelves.data.gql.dart';
 import '../../graphql/queries/__generated__/category_shelves.req.gql.dart';
 import '../../graphql/queries/__generated__/category_shelves.var.gql.dart';
 import '../../graphql/queries/__generated__/category_works.req.gql.dart';
+import '../../graphql/queries/__generated__/work_sections.data.gql.dart';
+import '../../graphql/queries/__generated__/work_sections.req.gql.dart';
 import '../../graphql/query.dart';
 import '../../layout/window.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
+import '../../services/session.dart';
 import '../../utils/categories.dart';
 import '../../widgets/nf_chip.dart';
 import '../../widgets/nf_state.dart';
@@ -67,6 +70,22 @@ class _CategoryScreenState extends State<CategoryScreen> {
     );
   }
 
+  Future<Iterable<GWorkSectionsData_workSections>> _sections(
+    GWorkFilterInput? filter,
+    GSortOrder sort,
+  ) async {
+    final data = await getIt<GraphqlService>().run(
+      GWorkSectionsReq(
+        (b) => b
+          ..fetchPolicy = FetchPolicy.NetworkOnly
+          ..vars.category = widget.category.value
+          ..vars.sort = sort
+          ..vars.filter = filter?.toBuilder(),
+      ),
+    );
+    return data.workSections;
+  }
+
   @override
   void dispose() {
     _shelves?.dispose();
@@ -110,7 +129,11 @@ class _CategoryScreenState extends State<CategoryScreen> {
               ),
             Expanded(
               child: all
-                  ? WorkBrowser(page: _page)
+                  ? WorkBrowser(
+                      page: _page,
+                      sections: _sections,
+                      sortKey: categorySortKey(widget.category.value),
+                    )
                   : _Shelves(
                       query: _shelves!,
                       onShowAll: () => _showAll.value = true,

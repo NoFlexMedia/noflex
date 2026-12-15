@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/library_works.req.gql.dart';
+import '../../graphql/queries/__generated__/work_sections.data.gql.dart';
+import '../../graphql/queries/__generated__/work_sections.req.gql.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
 import '../../services/session.dart';
@@ -55,6 +57,25 @@ class LibraryScreen extends StatelessWidget {
     );
   }
 
+  Future<Iterable<GWorkSectionsData_workSections>> _sections(
+    GWorkFilterInput? filter,
+    GSortOrder sort,
+  ) async {
+    final data = await getIt<GraphqlService>().run(
+      GWorkSectionsReq(
+        (b) => b
+          ..fetchPolicy = FetchPolicy.NetworkOnly
+          ..vars.library = libraryId
+          ..vars.sort = sort
+          ..vars.filter = (filter ?? GWorkFilterInput())
+              .rebuild((f) => f.recursive = false)
+              .toBuilder(),
+      ),
+      server: server,
+    );
+    return data.workSections;
+  }
+
   @override
   Widget build(BuildContext context) {
     // A Books or Audiobooks library opens on the book shelf.
@@ -70,7 +91,11 @@ class LibraryScreen extends StatelessWidget {
     }
     return Scaffold(
       appBar: NfPageBar(title: title),
-      body: WorkBrowser(page: _page),
+      body: WorkBrowser(
+        page: _page,
+        sections: _sections,
+        sortKey: librarySortKey(libraryId),
+      ),
     );
   }
 }

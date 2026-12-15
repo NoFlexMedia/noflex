@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+query WorkSections($library: ID, $category: ContentCategory, $filter: WorkFilterInput, $sort: SortOrder) {
+  workSections(libraryId: $library, category: $category, filter: $filter, sort: $sort) { key label count after }
+}

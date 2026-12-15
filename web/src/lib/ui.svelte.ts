@@ -18,6 +18,12 @@ export function toast(message: string, kind: ToastKind = "info", action?: Toast[
   setTimeout(() => dismissToast(id), kind === "error" ? 7000 : 4200);
 }
 
+/**
+ * How far a page's own bar reaches up from the bottom edge (the setup guide's
+ * footer). Toasts rise above it, so one never covers the buttons there.
+ */
+export const toastClearance = $state({ px: 0 });
+
 export function dismissToast(id: number): void {
   const index = toasts.findIndex((item) => item.id === id);
   if (index !== -1) toasts.splice(index, 1);

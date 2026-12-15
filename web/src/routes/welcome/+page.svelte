@@ -14,7 +14,7 @@
   import { ScanWatch } from "$lib/scans.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { CHAPTERS, finish, markSeen, StepNav, STEPS, stepIndex } from "$lib/setup.svelte.js";
-  import { motionMs, toast } from "$lib/ui.svelte.js";
+  import { motionMs, toast, toastClearance } from "$lib/ui.svelte.js";
   import BrandMark from "$components/BrandMark.svelte";
   import ArtWall from "$components/onboarding/ArtWall.svelte";
   import "$components/setup/setup.css";
@@ -105,6 +105,16 @@
     goto("/");
   }
 
+  // Toasts rise above the footer, so one never lands on Back, Skip or Continue.
+  function clearToasts(foot) {
+    const observer = new ResizeObserver(() => (toastClearance.px = foot.offsetHeight));
+    observer.observe(foot);
+    return () => {
+      observer.disconnect();
+      toastClearance.px = 0;
+    };
+  }
+
   const chapterOf = (key) => STEPS.filter((each) => each.chapter === key);
   const seen = (key) => app.setup.seen.includes(key);
   let progress = $derived((index / (STEPS.length - 1)) * 100);
@@ -164,7 +174,7 @@
     </div>
 
     {#if step !== "done"}
-      <footer class="foot">
+      <footer class="foot" {@attach clearToasts}>
         <button class="btn ghost" onclick={back} disabled={index === 0}><ArrowLeft size={16} />Back</button>
         <span class="spacer"></span>
         {#if nav.skip && index > 0}<button class="btn ghost" onclick={skip}>Skip for now</button>{/if}

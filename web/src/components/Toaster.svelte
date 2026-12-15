@@ -7,12 +7,12 @@
   import { flip } from "svelte/animate";
   import { fly } from "svelte/transition";
   import { backOut, expoOut } from "svelte/easing";
-  import { dismissToast, motionMs, toasts } from "$lib/ui.svelte.js";
+  import { dismissToast, motionMs, toastClearance, toasts } from "$lib/ui.svelte.js";
 
   const ICON = { info: Info, success: CheckCircle, error: WarningCircle };
 </script>
 
-<section class="toaster" aria-live="polite" aria-label="Notifications">
+<section class="toaster" style:--clearance="{toastClearance.px}px" aria-live="polite" aria-label="Notifications">
   {#each toasts as item (item.id)}
     {@const Glyph = ICON[item.kind]}
     <div class="toast {item.kind}" role={item.kind === "error" ? "alert" : "status"} animate:flip={{ duration: motionMs(260), easing: expoOut }} in:fly={{ y: 24, duration: motionMs(380), easing: backOut }} out:fly={{ y: 10, duration: motionMs(180), easing: expoOut, opacity: 0 }}>
@@ -26,7 +26,7 @@
 </section>
 
 <style>
-  .toaster { position: fixed; z-index: 100; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); translate: -50% 0; display: grid; gap: 8px; width: min(440px, calc(100vw - 24px)); pointer-events: none; }
+  .toaster { position: fixed; z-index: 100; left: 50%; bottom: max(20px, env(safe-area-inset-bottom), calc(var(--clearance) + 12px)); translate: -50% 0; display: grid; gap: 8px; width: min(440px, calc(100vw - 24px)); pointer-events: none; }
   .toast { position: relative; overflow: hidden; display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 16px; border-radius: 16px; background: rgb(26 28 34 / 0.9); backdrop-filter: blur(20px) saturate(1.6); border: 1px solid var(--line-strong); box-shadow: var(--shadow-3); pointer-events: auto; }
   .toast > :global(svg) { flex: none; color: var(--text-2); }
   .success > :global(svg) { color: var(--success); }
@@ -36,5 +36,5 @@
   .error .timer { animation-duration: 7s; }
   .toast:hover .timer { animation-play-state: paused; }
   @keyframes drain { to { transform: scaleX(0); } }
-  @media (max-width: 760px) { .toaster { bottom: calc(76px + env(safe-area-inset-bottom)); } }
+  @media (max-width: 760px) { .toaster { bottom: max(calc(76px + env(safe-area-inset-bottom)), calc(var(--clearance) + 12px)); } }
 </style>

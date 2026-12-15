@@ -19,6 +19,8 @@ import { setLinkedServers, syncWatchState } from "$lib/sync.svelte.js";
 
 /** Preference key: list libraries in the navigation alongside content types. */
 const SHOW_LIBRARIES_KEY = "browse.showLibraries";
+/** Preference keys under this hold the order a library (`library.<id>`) or category (`category.<CATEGORY>`) is browsed in. */
+export const BROWSE_SORT_KEY = "browse.sort.";
 
 export type Phase = "boot" | "connect" | "error" | "setup" | "profiles" | "auth" | "app";
 
@@ -30,6 +32,8 @@ class AppState {
   libraries = $state.raw<Library[]>([]);
   categories = $state.raw<{ category: string; workCount: number }[]>([]);
   showLibraries = $state(false);
+  /** The `SortOrder` each place was last browsed in, by preference key. */
+  browseSorts = $state.raw<Readonly<Record<string, string>>>({});
   /** The viewer's arrangement of the navigation (`navigation.svelte.ts`). */
   navigation = $state.raw<{ order: readonly string[]; hidden: readonly string[] }>({ order: [], hidden: [] });
   /** Everyone signed in on this TV, for "Who's watching?". */
@@ -83,6 +87,7 @@ function dropViewerState(): void {
   app.libraries = [];
   app.categories = [];
   app.showLibraries = false;
+  app.browseSorts = {};
   app.navigation = { order: [], hidden: [] };
 }
 
@@ -133,6 +138,12 @@ export async function setShowLibraries(show: boolean): Promise<void> {
   app.showLibraries = show;
 }
 
+/** Remember the order a place is browsed in. It applies at once, so a failed save still leaves this visit in it. */
+export async function saveBrowseSort(key: string, sort: string): Promise<void> {
+  app.browseSorts = { ...app.browseSorts, [key]: sort };
+  await request(SET_PREFERENCE, { key, value: sort });
+}
+
 async function bootstrap(): Promise<void> {
   const account = activeAccount();
   try {
@@ -144,6 +155,8 @@ async function bootstrap(): Promise<void> {
     app.libraries = data.libraries;
     app.categories = data.contentCategories;
     app.showLibraries = data.preferences.some((item: { key: string; value: unknown }) => item.key === SHOW_LIBRARIES_KEY && item.value === true);
+    app.browseSorts = Object.fromEntries(data.preferences.flatMap((item: { key: string; value: unknown }) =>
+      item.key.startsWith(BROWSE_SORT_KEY) && typeof item.value === "string" ? [[item.key, item.value]] : []));
     app.playbackPrefs = data.playbackPreferences;
     app.navigation = data.navigationPreferences;
     setLinkedServers(data.linkedServers);

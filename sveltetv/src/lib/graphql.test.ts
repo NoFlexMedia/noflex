@@ -61,6 +61,7 @@ describe("documents", () => {
       CategoryShelves: CachePolicy.CacheAndNetwork,
       CategoryWorks: CachePolicy.CacheAndNetwork,
       LibraryWorks: CachePolicy.CacheAndNetwork,
+      WorkSections: CachePolicy.CacheAndNetwork,
       Collections: CachePolicy.CacheAndNetwork,
       Search: CachePolicy.NoCache,
       WorkDetail: CachePolicy.CacheAndNetwork,

@@ -49,8 +49,8 @@ query CategoryShelves($category: ContentCategory!) @cache(policy: CacheAndNetwor
   }
 }
 
-query CategoryWorks($category: ContentCategory!, $after: String) @cache(policy: CacheAndNetwork) {
-  works(category: $category, sort: TITLE_ASC, first: 48, after: $after) {
+query CategoryWorks($category: ContentCategory!, $sort: SortOrder = TITLE_ASC, $first: Int = 48, $after: String) @cache(policy: CacheAndNetwork) {
+  works(category: $category, sort: $sort, first: $first, after: $after) {
     nodes {
       ...WorkCard
     }
@@ -61,8 +61,8 @@ query CategoryWorks($category: ContentCategory!, $after: String) @cache(policy: 
   }
 }
 
-query LibraryWorks($library: ID!, $after: String) @cache(policy: CacheAndNetwork) {
-  works(libraryId: $library, sort: TITLE_ASC, first: 48, after: $after) {
+query LibraryWorks($library: ID!, $sort: SortOrder = TITLE_ASC, $first: Int = 48, $after: String) @cache(policy: CacheAndNetwork) {
+  works(libraryId: $library, sort: $sort, first: $first, after: $after) {
     nodes {
       ...WorkCard
     }
@@ -70,6 +70,16 @@ query LibraryWorks($library: ID!, $after: String) @cache(policy: CacheAndNetwork
       hasNextPage
       endCursor
     }
+  }
+}
+
+# Where each of an order's sections starts in CategoryWorks or LibraryWorks, for jumping; none for an order without them.
+query WorkSections($library: ID, $category: ContentCategory, $sort: SortOrder!) @cache(policy: CacheAndNetwork) {
+  workSections(libraryId: $library, category: $category, sort: $sort) {
+    key
+    label
+    count
+    after
   }
 }
 

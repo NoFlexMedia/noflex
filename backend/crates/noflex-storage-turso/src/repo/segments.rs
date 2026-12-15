@@ -2,7 +2,9 @@
 
 use noflex_core::{EditionId, MediaFileId, Segment, SegmentSource, WorkId};
 use noflex_storage::{
-    domain::{AudioPrints, Edition, EpisodeAudioPrints, SegmentFetch, VideoScan},
+    domain::{
+        AudioPrints, Edition, EpisodeAudioPrints, SegmentFetch, SeriesEpisodeEdition, VideoScan,
+    },
     error::{StorageError, StorageResult},
     query::{Page, PageCursor},
 };
@@ -286,6 +288,43 @@ pub(crate) async fn for_series(
                 runtime_ms: int(8)?,
                 printed_at: text_to_dt(col_text(&row.get_value(9).map_err(map_turso)?)?)?,
             },
+        });
+    }
+    Ok(out)
+}
+
+pub(crate) async fn series_episodes(
+    conn: &Connection,
+    series: WorkId,
+) -> StorageResult<Vec<SeriesEpisodeEdition>> {
+    let sql = format!(
+        "SELECT e.id, e.work_id, e.name, e.runtime_ms, e.chapters_json, e.chapters_source, \
+         w.parent_index, w.index_number, p.media_file_id IS NOT NULL AND {CURRENT} \
+         FROM works season \
+         JOIN works w ON w.parent_id = season.id AND w.kind = 'episode' \
+         JOIN editions e ON e.work_id = w.id \
+         JOIN media_files m ON {FIRST_PART} \
+         LEFT JOIN audio_prints p ON p.media_file_id = m.id \
+         WHERE season.parent_id = ?1 \
+         ORDER BY w.parent_index, w.index_number, e.id"
+    );
+    let mut rows = conn
+        .query(&sql, vec![Value::Blob(uuid_to_blob(series.into_uuid()))])
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let int_or_zero = |i| -> StorageResult<i64> {
+            match row.get_value(i).map_err(map_turso)? {
+                Value::Null => Ok(0),
+                v => col_int(&v),
+            }
+        };
+        out.push(SeriesEpisodeEdition {
+            edition: row_to_edition(&row)?,
+            season: int_or_zero(6)? as i32,
+            episode: int_or_zero(7)? as i32,
+            printed: int_or_zero(8)? != 0,
         });
     }
     Ok(out)

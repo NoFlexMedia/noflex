@@ -34,7 +34,8 @@ pub enum LocalDetection {
     /// Always; a provider's markers outrank what it finds.
     #[default]
     Always,
-    /// Only for editions no provider has markers for.
+    /// Only for what no provider has markers for, once providers have
+    /// answered; like [`Self::Always`] while none is loaded.
     Fallback,
     Off,
 }
@@ -95,6 +96,8 @@ pub enum SegmentFetchError {
     NotFound,
     #[error("only films and episodes with a known runtime have markers")]
     NotTimeable,
+    #[error("its title is still being matched")]
+    Matching,
     #[error(transparent)]
     Storage(#[from] StorageError),
 }
@@ -127,7 +130,11 @@ impl SegmentProviders {
     ///
     /// # Errors
     /// [`SegmentFetchError::NotTimeable`] for anything but a film or an
-    /// episode with a runtime; storage failing.
+    /// episode with a runtime; [`SegmentFetchError::Matching`], recording
+    /// nothing, while its work is being added or matched
+    /// ([`IndexingProgress::stage`](noflex_storage::indexing::IndexingProgress::stage)),
+    /// as providers know it only by the ids matching gives it; storage
+    /// failing.
     pub async fn fetch(
         &self,
         edition: EditionId,
@@ -265,6 +272,9 @@ impl SegmentProviders {
         let runtime_ms = edition.runtime_ms.ok_or(SegmentFetchError::NotTimeable)?;
         if !matches!(work.kind, WorkKind::Movie | WorkKind::Episode) {
             return Err(SegmentFetchError::NotTimeable);
+        }
+        if self.metadata.indexing().stage(&work).is_some() {
+            return Err(SegmentFetchError::Matching);
         }
         let mut series_ids: Vec<ExternalId> = Vec::new();
         let (mut season, mut episode) = (None, None);

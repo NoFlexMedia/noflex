@@ -25,7 +25,7 @@ use noflex_plugin_host::{
             Availability, season_availability, season_target, season_targets, series_availability,
         },
     },
-    segment_providers::{SegmentProviders, SegmentSettings},
+    segment_providers::{SegmentFetchError, SegmentProviders, SegmentSettings},
 };
 use noflex_storage::{
     Storage,
@@ -802,6 +802,51 @@ async fn markers_come_from_whichever_provider_knows_the_ids() {
         .expect("fetch");
     assert_eq!(fetched.provider.as_deref(), Some(CATALOGUE));
     assert_eq!(fetched.provider_name.as_deref(), Some("Example Catalogue"));
+}
+
+#[tokio::test]
+async fn markers_wait_for_a_new_title_to_be_matched() {
+    let Some(w) = world().await else {
+        eprintln!("skipping: could not build the fixture plugins");
+        return;
+    };
+    let indexing = w.metadata.indexing().clone();
+    indexing.scan_started(w.library, OffsetDateTime::now_utc());
+    let (_, episode) = w.nested(vec![cat("show/rings")]).await;
+    let edition = w
+        .storage
+        .upsert_edition(&Edition {
+            id: noflex_core::EditionId::new(),
+            work_id: episode.id,
+            name: "Default".into(),
+            runtime_ms: Some(1_500_000),
+            chapters: vec![],
+            chapters_source: Default::default(),
+        })
+        .await
+        .expect("edition");
+    let providers = SegmentProviders::new(w.storage.clone(), w.metadata.clone());
+
+    // Still being added, it isn't asked about, and stays due.
+    let waiting = providers.fetch(edition, &SegmentSettings::default()).await;
+    assert!(
+        matches!(waiting, Err(SegmentFetchError::Matching)),
+        "{waiting:?}"
+    );
+    assert_eq!(w.storage.segment_fetch(edition).await.expect("fetch"), None);
+    let due = w
+        .storage
+        .editions_due_for_segment_fetch(OffsetDateTime::now_utc(), 100)
+        .await
+        .expect("due");
+    assert!(due.contains(&edition));
+
+    indexing.scan_finished(w.library);
+    let fetched = providers
+        .fetch(edition, &SegmentSettings::default())
+        .await
+        .expect("fetch");
+    assert_eq!(fetched.provider.as_deref(), Some(CATALOGUE));
 }
 
 #[tokio::test]

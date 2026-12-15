@@ -497,6 +497,17 @@ pub struct EpisodeAudioPrints {
     pub prints: AudioPrints,
 }
 
+/// An episode edition placed in its series, and whether its first part has
+/// a current [`AudioPrints`].
+#[derive(Debug, Clone)]
+pub struct SeriesEpisodeEdition {
+    pub edition: Edition,
+    /// Season number; `0` for specials.
+    pub season: i32,
+    pub episode: i32,
+    pub printed: bool,
+}
+
 /// Durable sprite manifest for one edition. Paths are server-internal;
 /// clients receive the authenticated serving URLs instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]

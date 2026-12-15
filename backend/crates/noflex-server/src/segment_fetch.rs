@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Asks marker providers about films and episodes as they arrive and again
-// when their answers are due, a page at a time and paced by host pressure.
-// The providers' own rate limits are theirs to keep; a provider out of
+// Asks marker providers about films and episodes once their titles are
+// matched, and again when their answers are due, a page at a time and paced
+// by host pressure. Providers know a title only by the ids matching gives it,
+// so an edition still being matched is left due and asked after the metadata
+// sweep. The providers' own rate limits are theirs to keep; a provider out of
 // requests answers `rate-limited` and its editions wait until it's due.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
-use noflex_core::{DomainEvent, DomainEventBus};
+use noflex_core::{DomainEvent, DomainEventBus, EditionId, events::BackgroundEventTask};
 use noflex_plugin_host::{
     BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
     pressure::Resource,
-    segment_providers::{SegmentProviders, SegmentSettings},
+    segment_providers::{LocalDetection, SegmentFetchError, SegmentProviders, SegmentSettings},
 };
-use noflex_storage::Storage;
+use noflex_storage::{Storage, domain::SegmentFetchOutcome};
 use time::OffsetDateTime;
 use tokio::{
     sync::{Notify, broadcast::error::RecvError},
@@ -34,6 +36,7 @@ pub struct SegmentFetchWorker {
     providers: Arc<SegmentProviders>,
     pressure: PressureHandle,
     task: BackgroundTaskHandle,
+    detector: Option<Arc<Notify>>,
 }
 
 impl SegmentFetchWorker {
@@ -43,6 +46,7 @@ impl SegmentFetchWorker {
             providers,
             pressure: PressureHandle::unmonitored(),
             task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::SegmentProviders),
+            detector: None,
         }
     }
 
@@ -58,8 +62,15 @@ impl SegmentFetchWorker {
         self
     }
 
-    /// Sweeps now, after every scan, when a plugin loads, whenever `wake` is
-    /// notified, and hourly.
+    /// Notify `wake`, the server's own detection, after a sweep records
+    /// answers while detection is the fallback, as it waits for them.
+    pub fn with_detector(mut self, wake: Arc<Notify>) -> Self {
+        self.detector = Some(wake);
+        self
+    }
+
+    /// Sweeps now, after every scan and metadata sweep, when a plugin
+    /// loads, whenever `wake` is notified, and hourly.
     pub fn spawn(self: Arc<Self>, events: &DomainEventBus, wake: Arc<Notify>) -> JoinHandle<()> {
         let bus = events.clone();
         tokio::spawn(async move {
@@ -69,9 +80,14 @@ impl SegmentFetchWorker {
             loop {
                 tokio::select! {
                     event = rx.recv() => match event {
-                        Ok(DomainEvent::ScanCompleted { .. } | DomainEvent::PluginLoaded { .. }) => {
-                            self.sweep().await;
-                        }
+                        Ok(
+                            DomainEvent::ScanCompleted { .. }
+                            | DomainEvent::PluginLoaded { .. }
+                            | DomainEvent::BackgroundCompleted {
+                                task: BackgroundEventTask::Metadata,
+                                ..
+                            },
+                        ) => self.sweep().await,
                         Ok(_) => {}
                         Err(RecvError::Lagged(_)) => self.sweep().await,
                         Err(RecvError::Closed) => break,
@@ -83,7 +99,8 @@ impl SegmentFetchWorker {
         })
     }
 
-    /// Ask about every edition due, up to [`SWEEP_LIMIT`].
+    /// Ask about every edition due, up to [`SWEEP_LIMIT`], but those still
+    /// being matched.
     pub async fn sweep(&self) {
         let settings = match SegmentSettings::load(self.storage.as_ref()).await {
             Ok(settings) => settings,
@@ -100,10 +117,15 @@ impl SegmentFetchWorker {
         let run = self.task.start();
         run.step(BackgroundStep::FetchingMarkers, None);
         let mut asked = 0usize;
+        // Editions still being matched stay due and are listed first again,
+        // so each page asks for that many more and passes over them.
+        let mut matching: HashSet<EditionId> = HashSet::new();
+        let mut answered = false;
         while asked < SWEEP_LIMIT {
+            let limit = PAGE.saturating_add(u32::try_from(matching.len()).unwrap_or(u32::MAX));
             let due = match self
                 .storage
-                .editions_due_for_segment_fetch(OffsetDateTime::now_utc(), PAGE)
+                .editions_due_for_segment_fetch(OffsetDateTime::now_utc(), limit)
                 .await
             {
                 Ok(due) => due,
@@ -112,14 +134,22 @@ impl SegmentFetchWorker {
                     break;
                 }
             };
+            let due: Vec<EditionId> = due.into_iter().filter(|e| !matching.contains(e)).collect();
             if due.is_empty() {
                 break;
             }
             for edition in due {
                 run.admit(&mut gate).await;
                 let fetched = self.providers.fetch(edition, &settings).await;
-                run.finished(fetched.is_ok());
                 asked += 1;
+                if let Err(SegmentFetchError::Matching) = fetched {
+                    matching.insert(edition);
+                    continue;
+                }
+                run.finished(fetched.is_ok());
+                answered |= fetched
+                    .as_ref()
+                    .is_ok_and(|f| f.outcome != SegmentFetchOutcome::Failed);
                 if let Err(error) = fetched {
                     // Recorded as failed by the service when providers fail;
                     // this is an edition that can't be asked about at all.
@@ -131,13 +161,19 @@ impl SegmentFetchWorker {
                         provider_url: None,
                         fetched_at: OffsetDateTime::now_utc(),
                         next_fetch_at: OffsetDateTime::now_utc() + time::Duration::days(30),
-                        outcome: noflex_storage::domain::SegmentFetchOutcome::Unknown,
+                        outcome: SegmentFetchOutcome::Unknown,
                         failures: 0,
                         message: Some(error.to_string()),
                     };
-                    let _ = self.storage.record_segment_fetch(&skip, None).await;
+                    answered |= self.storage.record_segment_fetch(&skip, None).await.is_ok();
                 }
             }
+        }
+        if answered
+            && settings.local_detection == LocalDetection::Fallback
+            && let Some(detector) = &self.detector
+        {
+            detector.notify_one();
         }
     }
 }

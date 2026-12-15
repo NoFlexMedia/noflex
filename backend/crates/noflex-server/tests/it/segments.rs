@@ -7,12 +7,14 @@ use std::{
 };
 
 use noflex_core::{
-    EditionId, LibraryId, MediaFileId, MetadataStatus, SegmentKind, SegmentSource, WorkId, WorkKind,
+    EditionId, LibraryId, MediaFileId, MetadataStatus, Segment, SegmentKind, SegmentSource, WorkId,
+    WorkKind,
 };
+use noflex_plugin_host::segment_providers::{LocalDetection, SegmentSettings};
 use noflex_server::segments::SegmentWorker;
 use noflex_storage::{
     Storage,
-    domain::{Edition, Library, LibraryKind, MediaFile, Work},
+    domain::{Edition, Library, LibraryKind, MediaFile, SegmentFetch, SegmentFetchOutcome, Work},
 };
 use noflex_storage_turso::TursoStore;
 use time::OffsetDateTime;
@@ -169,6 +171,78 @@ async fn season(dir: &Path) -> (Arc<dyn Storage>, Vec<EditionId>) {
     (Arc::new(store), editions)
 }
 
+/// Asserts `edition` has the intro and credits [`season`]'s episodes share,
+/// found from their audio.
+async fn assert_shared_found(storage: &dyn Storage, edition: EditionId) {
+    let near = |ms: i64, want: i64| (ms - want).abs() <= 1_000;
+    let segments: Vec<Segment> = storage
+        .edition_segments(edition)
+        .await
+        .expect("segments")
+        .into_iter()
+        .filter(|s| s.source == SegmentSource::Audio)
+        .collect();
+    let kinds: Vec<_> = segments.iter().map(|s| s.kind).collect();
+    assert_eq!(
+        kinds,
+        [SegmentKind::Intro, SegmentKind::Credits],
+        "{segments:?}"
+    );
+    let (intro, credits) = (segments[0], segments[1]);
+    assert!(
+        near(intro.start_ms, 20_000) && near(intro.end_ms, 60_000),
+        "{intro:?}"
+    );
+    // Credits end 2 s short of the end, so they run to it.
+    assert!(near(credits.start_ms, 260_000), "{credits:?}");
+    assert_eq!(credits.end_ms, RUNTIME_MS);
+}
+
+/// Detection set up as the fallback to marker providers.
+async fn fall_back(storage: &dyn Storage) {
+    SegmentSettings {
+        local_detection: LocalDetection::Fallback,
+        ..SegmentSettings::default()
+    }
+    .save(storage)
+    .await
+    .expect("settings");
+}
+
+/// Records a marker provider's answer for `edition`: `remote` as its
+/// segments, found or, when empty, unknown.
+async fn answer(storage: &dyn Storage, edition: EditionId, remote: &[(SegmentKind, i64, i64)]) {
+    let now = OffsetDateTime::now_utc();
+    let segments: Vec<Segment> = remote
+        .iter()
+        .map(|&(kind, start_ms, end_ms)| Segment {
+            kind,
+            source: SegmentSource::Remote,
+            start_ms,
+            end_ms,
+        })
+        .collect();
+    let fetch = SegmentFetch {
+        edition_id: edition,
+        provider: (!segments.is_empty()).then(|| "markers".to_string()),
+        provider_name: None,
+        provider_url: None,
+        fetched_at: now,
+        next_fetch_at: now + time::Duration::days(30),
+        outcome: if segments.is_empty() {
+            SegmentFetchOutcome::Unknown
+        } else {
+            SegmentFetchOutcome::Found
+        },
+        failures: 0,
+        message: None,
+    };
+    storage
+        .record_segment_fetch(&fetch, Some(&segments))
+        .await
+        .expect("answer");
+}
+
 #[tokio::test]
 async fn a_sweep_marks_the_intro_and_credits_episodes_share() {
     let temp = tempfile::tempdir().expect("temp");
@@ -176,24 +250,8 @@ async fn a_sweep_marks_the_intro_and_credits_episodes_share() {
     let worker = SegmentWorker::new(storage.clone(), fake_ffmpeg(temp.path()));
     worker.sweep().await;
 
-    let near = |ms: i64, want: i64| (ms - want).abs() <= 1_000;
     for &edition in &editions[1..] {
-        let segments = storage.edition_segments(edition).await.expect("segments");
-        assert!(segments.iter().all(|s| s.source == SegmentSource::Audio));
-        let kinds: Vec<_> = segments.iter().map(|s| s.kind).collect();
-        assert_eq!(
-            kinds,
-            [SegmentKind::Intro, SegmentKind::Credits],
-            "{segments:?}"
-        );
-        let (intro, credits) = (segments[0], segments[1]);
-        assert!(
-            near(intro.start_ms, 20_000) && near(intro.end_ms, 60_000),
-            "{intro:?}"
-        );
-        // Credits end 2 s short of the end, so they run to it.
-        assert!(near(credits.start_ms, 260_000), "{credits:?}");
-        assert_eq!(credits.end_ms, RUNTIME_MS);
+        assert_shared_found(storage.as_ref(), edition).await;
     }
     assert!(
         storage
@@ -303,4 +361,92 @@ async fn a_sweep_finds_a_films_credits_in_its_picture() {
             .is_empty(),
         "the film is searched once"
     );
+}
+
+#[tokio::test]
+async fn fallback_prints_an_uncovered_episodes_neighbours_to_find_its_intro() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (storage, editions) = season(temp.path()).await;
+    fall_back(storage.as_ref()).await;
+    let timed = [
+        (SegmentKind::Intro, 20_000, 60_000),
+        (SegmentKind::Credits, 260_000, RUNTIME_MS),
+    ];
+    for &edition in &editions[..3] {
+        answer(storage.as_ref(), edition, &timed).await;
+    }
+    answer(storage.as_ref(), editions[3], &[]).await;
+    let worker = SegmentWorker::new(storage.clone(), fake_ffmpeg(temp.path()))
+        .with_marker_providers(|| true);
+    worker.sweep().await;
+
+    assert_shared_found(storage.as_ref(), editions[3]).await;
+}
+
+#[tokio::test]
+async fn fallback_without_a_marker_provider_detects_everything() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (storage, editions) = season(temp.path()).await;
+    fall_back(storage.as_ref()).await;
+    let worker = SegmentWorker::new(storage.clone(), fake_ffmpeg(temp.path()));
+    worker.sweep().await;
+
+    for &edition in &editions[1..] {
+        assert_shared_found(storage.as_ref(), edition).await;
+    }
+}
+
+#[tokio::test]
+async fn fallback_searches_a_picture_only_for_credits_providers_lack() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (storage, edition) = film(temp.path()).await;
+    fall_back(storage.as_ref()).await;
+    let worker = SegmentWorker::new(storage.clone(), fake_ffmpeg(temp.path()))
+        .with_marker_providers(|| true);
+    let video = || async {
+        storage
+            .edition_segments(edition)
+            .await
+            .expect("segments")
+            .into_iter()
+            .filter(|s| s.source == SegmentSource::Video)
+            .map(|s| (s.start_ms, s.end_ms))
+            .collect::<Vec<_>>()
+    };
+    let unscanned = || async {
+        storage
+            .editions_missing_video_scans(10, None)
+            .await
+            .expect("missing")
+            .items
+            .iter()
+            .any(|e| e.id == edition)
+    };
+
+    // Unanswered, it waits for the providers.
+    worker.sweep().await;
+    assert!(unscanned().await);
+
+    // A provider says there are no credits, which is an answer.
+    answer(
+        storage.as_ref(),
+        edition,
+        &[
+            (SegmentKind::Intro, 0, 30_000),
+            (SegmentKind::Credits, 0, 0),
+        ],
+    )
+    .await;
+    worker.sweep().await;
+    assert!(unscanned().await);
+
+    answer(
+        storage.as_ref(),
+        edition,
+        &[(SegmentKind::Intro, 0, 30_000)],
+    )
+    .await;
+    worker.sweep().await;
+    assert!(!unscanned().await);
+    assert_eq!(video().await, [(560_000, 600_000)]);
 }

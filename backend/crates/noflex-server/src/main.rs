@@ -608,15 +608,6 @@ async fn run(
         .with_task(task(noflex_plugin_host::BackgroundTaskKind::Trickplay)),
     );
     let _trickplay_worker = trickplay_worker.spawn(&event_bus);
-    let segment_wake = Arc::new(tokio::sync::Notify::new());
-    let _segment_worker = Arc::new(
-        noflex_server::segments::SegmentWorker::new(storage.clone(), ffmpeg_path.clone())
-            .with_decoder(decoder.clone())
-            .with_pressure(pressure.clone())
-            .with_turns(media_turns.clone())
-            .with_task(task(noflex_plugin_host::BackgroundTaskKind::Segments)),
-    )
-    .spawn(&event_bus, segment_wake.clone());
     let _episode_thumb_worker = Arc::new(
         noflex_server::episode_thumbs::EpisodeThumbWorker::new(
             storage.clone(),
@@ -664,6 +655,19 @@ async fn run(
             metadata_service.clone(),
         ),
     );
+    let segment_wake = Arc::new(tokio::sync::Notify::new());
+    let _segment_worker = Arc::new(
+        noflex_server::segments::SegmentWorker::new(storage.clone(), ffmpeg_path.clone())
+            .with_decoder(decoder.clone())
+            .with_pressure(pressure.clone())
+            .with_turns(media_turns.clone())
+            .with_task(task(noflex_plugin_host::BackgroundTaskKind::Segments))
+            .with_marker_providers({
+                let providers = segment_providers.clone();
+                move || providers.any()
+            }),
+    )
+    .spawn(&event_bus, segment_wake.clone());
     let segment_fetch_wake = Arc::new(tokio::sync::Notify::new());
     let _segment_fetch_worker = Arc::new(
         noflex_server::segment_fetch::SegmentFetchWorker::new(
@@ -673,7 +677,8 @@ async fn run(
         .with_pressure(pressure.clone())
         .with_task(task(
             noflex_plugin_host::BackgroundTaskKind::SegmentProviders,
-        )),
+        ))
+        .with_detector(segment_wake.clone()),
     )
     .spawn(&event_bus, segment_fetch_wake.clone());
     // Titles outside the library, and viewers' requests for them.

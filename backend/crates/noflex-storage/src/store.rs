@@ -25,11 +25,11 @@ use crate::{
         OptimizedVersionStatus, PlaySession, Playlist, PluginCollectionSync, PluginDataRemoval,
         PluginKvApply, PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage, PluginOverrideRow,
         PluginSettingWrite, PluginTaskPayload, PluginTaskState, PluginWebhook, ProviderTag,
-        RefreshTokenLookup, ScanEvent, SegmentFetch, ServerReset, Session, SmartTranscodeMark,
-        SmartTranscodeOutcome, SmartTranscodingSettings, SourceTag, Tag, TagAssignment,
-        TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData, UserPluginSecret,
-        UserPreference, UserRestrictions, UserStateEntry, UserStateImport, VideoScan, WatchRoom,
-        WatchRoomMember, WatchRoomState, WatchedWork, Work, WorkFeatures,
+        RefreshTokenLookup, ScanEvent, SegmentFetch, SeriesEpisodeEdition, ServerReset, Session,
+        SmartTranscodeMark, SmartTranscodeOutcome, SmartTranscodingSettings, SourceTag, Tag,
+        TagAssignment, TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData,
+        UserPluginSecret, UserPreference, UserRestrictions, UserStateEntry, UserStateImport,
+        VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, WatchedWork, Work, WorkFeatures,
     },
     error::StorageResult,
     photo_edits::{EditRender, PhotoEdit, PhotoEditRecipe},
@@ -286,6 +286,13 @@ pub trait Storage: Send + Sync + 'static {
     /// [`AudioPrints`], in viewing order (season, then episode, specials
     /// first). An episode with several editions appears once per edition.
     async fn series_audio_prints(&self, series: WorkId) -> StorageResult<Vec<EpisodeAudioPrints>>;
+    /// Each episode edition of `series` with a media file, in the order of
+    /// [`series_audio_prints`](Self::series_audio_prints), and whether its
+    /// first part has current [`AudioPrints`].
+    async fn series_episode_editions(
+        &self,
+        series: WorkId,
+    ) -> StorageResult<Vec<SeriesEpisodeEdition>>;
     async fn upsert_video_scan(&self, scan: &VideoScan) -> StorageResult<()>;
     /// Forgets that `edition`'s media files were searched for credits, so
     /// they're searched again.

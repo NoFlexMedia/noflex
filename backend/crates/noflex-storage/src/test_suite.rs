@@ -10948,6 +10948,12 @@ async fn audio_prints_sweep_by_version_and_list_by_series<S: Storage + ?Sized>(s
             .await
             .contains(&movie_edition.id)
     );
+    let unprinted = store
+        .series_episode_editions(show.series)
+        .await
+        .expect("series episodes");
+    assert_eq!(unprinted.len(), 3);
+    assert!(unprinted.iter().all(|e| !e.printed));
 
     let prints_for = |media: &MediaFile| AudioPrints {
         media_file_id: media.id,
@@ -10990,6 +10996,14 @@ async fn audio_prints_sweep_by_version_and_list_by_series<S: Storage + ?Sized>(s
             .len(),
         2
     );
+    let placed: Vec<(i32, i32, bool)> = store
+        .series_episode_editions(show.series)
+        .await
+        .expect("series episodes")
+        .iter()
+        .map(|e| (e.season, e.episode, e.printed))
+        .collect();
+    assert_eq!(placed, [(0, 1, true), (1, 1, true), (1, 2, false)]);
 
     store
         .upsert_audio_prints(&prints_for(&media))

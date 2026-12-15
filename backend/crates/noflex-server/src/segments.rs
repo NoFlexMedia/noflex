@@ -7,6 +7,11 @@
 // a print is detected again from what's stored, so an episode arriving next
 // week costs one decode, not a season's. The picture needs no neighbours: each
 // version of a first part is searched once (`noflex_segments::video`).
+//
+// When detection is the fallback to marker providers, an edition waits for
+// their answer and gets only the passes that find what they lack. An episode
+// the audio pass is needed for gets its nearest neighbours printed too, as
+// those providers cover aren't printed for themselves.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -108,6 +113,9 @@ pub struct SegmentWorker {
     /// more.
     backoff: Mutex<HashMap<(Pass, EditionId), Instant>>,
     task: BackgroundTaskHandle,
+    /// Whether a marker provider is loaded, for fallback detection to wait
+    /// for.
+    providers_loaded: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl SegmentWorker {
@@ -120,6 +128,7 @@ impl SegmentWorker {
             turns: Turns::new(),
             backoff: Mutex::default(),
             task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::Segments),
+            providers_loaded: Arc::new(|| false),
         }
     }
 
@@ -148,6 +157,16 @@ impl SegmentWorker {
         self
     }
 
+    /// Ask `loaded` whether a marker provider is loaded. Until it says one
+    /// is, fallback detection runs as [`LocalDetection::Always`] does.
+    pub fn with_marker_providers(
+        mut self,
+        loaded: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.providers_loaded = Arc::new(loaded);
+        self
+    }
+
     /// Sweeps now, after every scan, whenever `wake` is notified, and hourly.
     pub fn spawn(self: Arc<Self>, events: &DomainEventBus, wake: Arc<Notify>) -> JoinHandle<()> {
         let (tx, rx) = mpsc::channel(1);
@@ -173,6 +192,11 @@ impl SegmentWorker {
     /// Prints every episode missing a current print, then detects each
     /// series that gained one, then searches every edition missing a current
     /// scan. Failures are logged and backed off.
+    ///
+    /// As the fallback to loaded marker providers, an edition they haven't
+    /// answered for, or failed to, waits; the audio pass skips an episode
+    /// whose intro and credits they time, and the video pass an edition
+    /// whose credits they time.
     pub async fn sweep(&self) {
         let settings = SegmentSettings::load(self.storage.as_ref())
             .await
@@ -180,11 +204,15 @@ impl SegmentWorker {
         if settings.local_detection == LocalDetection::Off {
             return;
         }
-        let fallback = settings.local_detection == LocalDetection::Fallback && settings.remote;
+        let fallback = settings.local_detection == LocalDetection::Fallback
+            && settings.remote
+            && (self.providers_loaded)();
         let mut gate = self.pressure.gate(&[Resource::Cpu, Resource::Disk]);
         let run = self.task.start();
         run.step(BackgroundStep::AudioPrints, None);
         let mut printed: HashSet<WorkId> = HashSet::new();
+        // Neighbours printed ahead of their place in a page listed before.
+        let mut ahead: HashSet<EditionId> = HashSet::new();
         let mut cursor = None;
         loop {
             let page = match self
@@ -199,24 +227,24 @@ impl SegmentWorker {
                 }
             };
             for edition in &page.items {
-                if self.backed_off(Pass::Audio, edition.id)
-                    || (fallback && self.provider_times(edition.id).await)
-                {
+                if self.backed_off(Pass::Audio, edition.id) || ahead.contains(&edition.id) {
                     continue;
                 }
-                let _turn = run.take_turn(&self.turns, &mut gate).await;
-                self.working_on(&run, edition.work_id).await;
-                let printing = self.print(edition).await;
-                run.working_on(None);
-                run.finished(printing.is_ok());
-                match printing {
-                    Ok(series) => {
-                        printed.insert(series);
+                if fallback {
+                    let timed = self.provider_kinds(edition.id).await;
+                    if timed.is_none_or(|k| {
+                        k.contains(&SegmentKind::Intro) && k.contains(&SegmentKind::Credits)
+                    }) {
+                        continue;
                     }
-                    Err(error) => {
-                        tracing::warn!(edition = %edition.id, %error, "segments: printing audio failed");
-                        self.back_off(Pass::Audio, edition.id);
-                    }
+                }
+                let Some(series) = self.print_in_turn(&run, &mut gate, edition).await else {
+                    continue;
+                };
+                printed.insert(series);
+                if fallback {
+                    self.print_neighbours(&run, &mut gate, edition, series, &mut ahead)
+                        .await;
                 }
             }
             match page.next_cursor {
@@ -241,13 +269,84 @@ impl SegmentWorker {
         self.scan_missing(&run, &mut gate, fallback).await;
     }
 
-    /// Whether a marker provider has, or may yet have, `edition`'s markers:
-    /// in fallback mode the server detects only what none of them knows.
-    async fn provider_times(&self, edition: EditionId) -> bool {
+    /// The kinds marker providers time for `edition`, a 0–0 "none" among
+    /// them; `None` while they may yet time anything, as before they answer
+    /// or when they last failed to.
+    async fn provider_kinds(&self, edition: EditionId) -> Option<HashSet<SegmentKind>> {
         match self.storage.segment_fetch(edition).await {
-            Ok(Some(fetch)) => fetch.outcome != SegmentFetchOutcome::Unknown,
-            Ok(None) => true,
-            Err(_) => false,
+            Ok(Some(fetch)) if fetch.outcome == SegmentFetchOutcome::Failed => None,
+            Ok(None) => None,
+            Ok(Some(_)) | Err(_) => Some(
+                self.storage
+                    .edition_segments(edition)
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|s| s.source == SegmentSource::Remote)
+                    .map(|s| s.kind)
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Prints `edition` in its turn, backing it off if that fails, and
+    /// returns the series to detect again.
+    async fn print_in_turn(
+        &self,
+        run: &RunGuard<'_>,
+        gate: &mut BackgroundGate,
+        edition: &Edition,
+    ) -> Option<WorkId> {
+        let _turn = run.take_turn(&self.turns, gate).await;
+        self.working_on(run, edition.work_id).await;
+        let printing = self.print(edition).await;
+        run.working_on(None);
+        run.finished(printing.is_ok());
+        match printing {
+            Ok(series) => Some(series),
+            Err(error) => {
+                tracing::warn!(edition = %edition.id, %error, "segments: printing audio failed");
+                self.back_off(Pass::Audio, edition.id);
+                None
+            }
+        }
+    }
+
+    /// Prints the episodes of `series` that [`detect_episodes`] would
+    /// compare `edition` with and that have no current print, adding each
+    /// to `printed`.
+    async fn print_neighbours(
+        &self,
+        run: &RunGuard<'_>,
+        gate: &mut BackgroundGate,
+        edition: &Edition,
+        series: WorkId,
+        printed: &mut HashSet<EditionId>,
+    ) {
+        let episodes = match self.storage.series_episode_editions(series).await {
+            Ok(episodes) => episodes,
+            Err(error) => {
+                tracing::warn!(%series, %error, "segments: listing a series' episodes failed");
+                return;
+            }
+        };
+        let Some(i) = episodes.iter().position(|e| e.edition.id == edition.id) else {
+            return;
+        };
+        let place = (episodes[i].season, episodes[i].episode);
+        let mut others: Vec<usize> = (0..episodes.len())
+            .filter(|&j| (episodes[j].season, episodes[j].episode) != place)
+            .collect();
+        others.sort_by_key(|&j| (j.abs_diff(i), j));
+        others.truncate(NEIGHBOURS);
+        for j in others {
+            let neighbour = &episodes[j].edition;
+            if !episodes[j].printed
+                && !self.backed_off(Pass::Audio, neighbour.id)
+                && self.print_in_turn(run, gate, neighbour).await.is_some()
+            {
+                printed.insert(neighbour.id);
+            }
         }
     }
 
@@ -273,8 +372,14 @@ impl SegmentWorker {
                 }
             };
             for edition in &page.items {
-                if self.backed_off(Pass::Video, edition.id)
-                    || (fallback && self.provider_times(edition.id).await)
+                if self.backed_off(Pass::Video, edition.id) {
+                    continue;
+                }
+                if fallback
+                    && self
+                        .provider_kinds(edition.id)
+                        .await
+                        .is_none_or(|k| k.contains(&SegmentKind::Credits))
                 {
                     continue;
                 }

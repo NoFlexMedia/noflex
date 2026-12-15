@@ -22,10 +22,10 @@ use noflex_storage::{
         MediaRemoval, Playlist, PluginCollectionSync, PluginDataRemoval, PluginKvApply,
         PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage, PluginOverrideRow,
         PluginSettingWrite, PluginTaskPayload, PluginTaskState, ProviderTag, RefreshTokenLookup,
-        ScanEvent, SegmentFetch, ServerReset, Session, SourceTag, Tag, TagAssignment,
-        TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData, UserPluginSecret,
-        UserPreference, UserRestrictions, UserStateEntry, UserStateImport, VideoScan, WatchRoom,
-        WatchRoomMember, WatchRoomState, Work,
+        ScanEvent, SegmentFetch, SeriesEpisodeEdition, ServerReset, Session, SourceTag, Tag,
+        TagAssignment, TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData,
+        UserPluginSecret, UserPreference, UserRestrictions, UserStateEntry, UserStateImport,
+        VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
     photo_edits::{EditRender, PhotoEdit, PhotoEditRecipe},
@@ -536,6 +536,13 @@ impl Storage for TursoStore {
     async fn series_audio_prints(&self, series: WorkId) -> StorageResult<Vec<EpisodeAudioPrints>> {
         let (_schema, conn) = self.reader().await?;
         repo::segments::for_series(&conn, series).await
+    }
+    async fn series_episode_editions(
+        &self,
+        series: WorkId,
+    ) -> StorageResult<Vec<SeriesEpisodeEdition>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::segments::series_episodes(&conn, series).await
     }
     async fn upsert_video_scan(&self, scan: &VideoScan) -> StorageResult<()> {
         transact!(self, Lane::Concurrent, |conn| repo::segments::upsert_scan(

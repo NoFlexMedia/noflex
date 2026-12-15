@@ -22,13 +22,13 @@
   <BackgroundPriority />
 
   <div class="s-grid">
-    <button type="button" class="s-card link" onclick={() => go("sources")}>
-      <div class="s-card-head"><span class="s-icon"><Stack size={19} /></span><div><h3>Which source wins</h3><small>For films, shows, music and books</small></div><ArrowRight size={16} /></div>
-      <p>Decided on Where details come from.</p>
+    <button type="button" class="link" onclick={() => go("sources")}>
+      <span class="s-card"><div class="s-card-head"><span class="s-icon"><Stack size={19} /></span><div><h3>Which source wins</h3><small>For films, shows, music and books</small></div><ArrowRight size={16} /></div>
+      <p>Decided on Where details come from.</p></span>
     </button>
-    <button type="button" class="s-card link" onclick={() => go("smart")}>
-      <div class="s-card-head"><span class="s-icon"><Brain size={19} /></span><div><h3>Where models run</h3><small>Processor or graphics hardware</small></div><ArrowRight size={16} /></div>
-      <p>Decided on Search and skipping.</p>
+    <button type="button" class="link" onclick={() => go("smart")}>
+      <span class="s-card"><div class="s-card-head"><span class="s-icon"><Brain size={19} /></span><div><h3>Where models run</h3><small>Processor or graphics hardware</small></div><ArrowRight size={16} /></div>
+      <p>Decided on Search and skipping.</p></span>
     </button>
   </div>
 
@@ -49,12 +49,14 @@
 </Step>
 
 <style>
-  .link { text-align: left; cursor: pointer; transition: border-color var(--t), background var(--t), transform var(--t-release) var(--ease-spring); }
-  .link:hover { border-color: var(--line-strong); background: var(--surface-2); transform: translateY(var(--lift)); }
-  .link:active { transform: scale(var(--press)); transition-duration: var(--t-press); }
+  /* The button is what's hit and never moves, so a release near its edge still lands; its card lifts and sinks. */
+  .link { display: grid; text-align: left; cursor: pointer; border-radius: var(--r-l); }
+  .link > .s-card { height: 100%; transition: border-color var(--t), background var(--t), transform var(--t-release) var(--ease-spring); }
+  .link:hover > .s-card { border-color: var(--line-strong); background: var(--surface-2); transform: translateY(var(--lift)); }
+  .link:active > .s-card { transform: scale(var(--press)); transition-duration: var(--t-press); }
   .link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-  .link :global(> .s-card-head > svg) { color: var(--text-3); transition: transform var(--t) var(--ease-out), color var(--t); }
-  .link:hover :global(> .s-card-head > svg) { transform: translateX(3px); color: var(--text); }
+  .link .s-card-head > :global(svg) { color: var(--text-3); transition: transform var(--t) var(--ease-out), color var(--t); }
+  .link:hover .s-card-head > :global(svg) { transform: translateX(3px); color: var(--text); }
   .signals { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0 2px; }
   .signals span { display: inline-flex; align-items: center; gap: 7px; padding: 7px 11px; border-radius: var(--r-s); background: var(--surface-2); color: var(--text-2); font-size: 0.8rem; font-weight: 550; }
   .signals .play { background: var(--accent-soft); color: var(--accent); }

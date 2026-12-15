@@ -22,24 +22,29 @@
     {@const Glyph = item.icon}
     <label class="choice" class:on={value === item.value} class:off={disabled || item.disabled} style:--i={index}>
       <input type="radio" {name} value={item.value} checked={value === item.value} disabled={disabled || item.disabled} onchange={() => pick(item.value)} />
-      <span class="top">
-        {#if Glyph}<span class="glyph"><Glyph size={20} /></span>{/if}
-        <span class="tick" aria-hidden="true"><Check size={12} weight="bold" /></span>
+      <span class="face">
+        <span class="top">
+          {#if Glyph}<span class="glyph"><Glyph size={20} /></span>{/if}
+          <span class="tick" aria-hidden="true"><Check size={12} weight="bold" /></span>
+        </span>
+        <strong>{item.title}{#if item.note}<span class="note">{item.note}</span>{/if}</strong>
+        <small>{item.body}</small>
       </span>
-      <strong>{item.title}{#if item.note}<span class="note">{item.note}</span>{/if}</strong>
-      <small>{item.body}</small>
     </label>
   {/each}
 </div>
 
 <style>
   .choices { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 10px; }
-  .choice { position: relative; display: grid; align-content: start; gap: 6px; padding: 16px; border-radius: var(--r); border: 1px solid var(--line); background: var(--surface); cursor: pointer; transition: border-color var(--t) var(--ease-out), background var(--t) var(--ease-out), transform var(--t-release) var(--ease-spring), box-shadow var(--t) var(--ease-out); }
-  .choice:hover { border-color: var(--line-strong); background: var(--surface-2); transform: translateY(-2px); }
-  .choice:active { transform: scale(var(--press)); transition-duration: var(--t-press); }
-  .choice.on { border-color: var(--accent); background: rgb(212 255 90 / 0.05); box-shadow: 0 0 0 1px var(--accent) inset; }
-  .choice.off { opacity: 0.5; cursor: not-allowed; transform: none; }
-  .choice:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
+  /* The label is what's hit and never moves, so a release near its edge still lands; its face lifts and sinks. */
+  .choice { position: relative; display: grid; cursor: pointer; }
+  .face { display: grid; align-content: start; gap: 6px; padding: 16px; border-radius: var(--r); border: 1px solid var(--line); background: var(--surface); transition: border-color var(--t) var(--ease-out), background var(--t) var(--ease-out), transform var(--t-release) var(--ease-spring), box-shadow var(--t) var(--ease-out); }
+  .choice:hover .face { border-color: var(--line-strong); background: var(--surface-2); transform: translateY(-2px); }
+  .choice:active .face { transform: scale(var(--press)); transition-duration: var(--t-press); }
+  .choice.on .face { border-color: var(--accent); background: rgb(212 255 90 / 0.05); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .choice.off { opacity: 0.5; cursor: not-allowed; }
+  .choice.off .face { transform: none; }
+  .choice:has(input:focus-visible) .face { outline: 2px solid var(--focus); outline-offset: 3px; }
   input { position: absolute; opacity: 0; pointer-events: none; }
   .top { display: flex; align-items: flex-start; justify-content: space-between; min-height: 22px; margin-bottom: 4px; }
   .glyph { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--surface-2); color: var(--text-2); transition: background var(--t), color var(--t); }

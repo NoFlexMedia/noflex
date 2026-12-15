@@ -167,6 +167,7 @@ When a screen of posters first appears (a rail, a grid, a season's episodes, a t
 ### Press, hover and focus
 
 - A press sinks on a spring and springs back on release; a scroll taking over the gesture lifts it again.
+- **A card sinks and lifts its face, never what's hit.** The element taking the press stays put and an inner face moves (`.hit` and `.frame` in a work card, `.face` in a choice), so a release near the edge still lands and a hover at the bottom edge doesn't flicker.
 - On the web a hover lifts a card and reveals its menu (also a right click); on touch a long press opens that menu as a bottom sheet; on a TV focus lifts it, casting a soft shadow, and holding OK opens it.
 - An episode in a season's list opens the same menu from a ⋮ beside its title, shown at every width and on touch, since a row gives no hint that it can be held.
 - On the TV, **white means focused and nothing else**; the primary action rests in the accent.

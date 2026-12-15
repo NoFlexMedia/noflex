@@ -153,9 +153,11 @@
       {#each KINDS as kind, index (kind.value)}
         {@const Glyph = kind.icon}
         <button type="button" class="kind" class:on={draft.kind?.value === kind.value} style:--i={index} onclick={() => choose(kind)}>
-          <span class="s-icon on"><Glyph size={22} /></span>
-          <strong>{kind.label}</strong>
-          <small>{kind.hint}</small>
+          <span class="face">
+            <span class="s-icon on"><Glyph size={22} /></span>
+            <strong>{kind.label}</strong>
+            <small>{kind.hint}</small>
+          </span>
         </button>
       {/each}
     </div>
@@ -199,11 +201,13 @@
   .tree { margin: 0; padding: 12px 14px; border-radius: var(--r); background: var(--bg); color: var(--text-3); font-size: 0.8rem; line-height: 1.6; overflow-x: auto; }
   .tree span { color: var(--accent); }
   .kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 10px; }
-  .kind { display: grid; justify-items: start; align-content: start; gap: 6px; padding: 18px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); text-align: left; animation: fade-up var(--t-slow) var(--ease-out) both; animation-delay: calc(var(--i) * 40ms); transition: border-color var(--t), background var(--t), transform var(--t-release) var(--ease-spring); }
-  .kind:hover, .kind:focus-visible { border-color: var(--line-strong); background: var(--surface-2); transform: translateY(var(--lift)); outline: none; }
-  .kind:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
-  .kind:active { transform: scale(var(--press)); transition-duration: var(--t-press); }
-  .kind.on { border-color: var(--accent); }
+  /* The button is what's hit and never moves, so a release near its edge still lands; its face lifts and sinks. */
+  .kind { display: grid; text-align: left; outline: none; animation: fade-up var(--t-slow) var(--ease-out) both; animation-delay: calc(var(--i) * 40ms); }
+  .kind .face { display: grid; justify-items: start; align-content: start; gap: 6px; padding: 18px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); transition: border-color var(--t), background var(--t), transform var(--t-release) var(--ease-spring); }
+  .kind:hover .face, .kind:focus-visible .face { border-color: var(--line-strong); background: var(--surface-2); transform: translateY(var(--lift)); }
+  .kind:focus-visible .face { box-shadow: 0 0 0 2px var(--focus); }
+  .kind:active .face { transform: scale(var(--press)); transition-duration: var(--t-press); }
+  .kind.on .face { border-color: var(--accent); }
   .kind .s-icon { margin-bottom: 8px; }
   .kind strong { font-size: 0.98rem; font-weight: 650; }
   .kind small { color: var(--text-3); font-size: 0.82rem; }

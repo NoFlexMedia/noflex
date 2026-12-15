@@ -207,6 +207,22 @@ A skip by the viewer's step (N) grows the playhead dot into a pill showing the r
 | TV | `Timeline.svelte`, the run and phases from `createSeekBubble` in `$player` |
 | Cast receiver | its own copy of the run in `receiver.js` |
 
+### Browsing a long list
+
+A library's grid and a category's Browse All are where a viewer looks for one title among thousands, so they keep the viewer's order and reach anywhere in it at once.
+
+- **Each place remembers its order.** Picking a sort saves it to the account, and that library or category opens in it on every device: the preference `browse.sort.library.<id>` or `browse.sort.category.<CATEGORY>`, whose value is the `SortOrder` name. A link that names an order (a rail's See all) opens in it without saving it.
+- **An order with sections is one continuous list.** For an order `workSections` divides (titles by letter, years and release dates by decade), the grid holds every title's place from the start, a section's count each, and loads a section's titles from its `after` cursor as it nears the screen, placeholders standing in until they arrive. The scrollbar spans the whole library, and scrolling up from a jump shows what comes before.
+- **The jump rail runs down the grid's right edge**, listing the list's sections in its order (`#`, `A` … `Z`, `…`; `2020s` … `No year`) and leaving out the ones it has nothing in. The section at the top of the grid is lit as it scrolls. A click or tap jumps to its first title; pressing and dragging scrubs, with a bubble beside the pointer naming the section under it and the grid following. More labels than fit fold into dots between the ones kept. On a phone the rail is a thumb's width, ticks a haptic per section while scrubbing, and shows its bubble left of the thumb. On the web, typing a letter while the grid has focus jumps to it.
+- **On the TV the rail is a column at the grid's right edge.** Right from the last column enters it at the section in view, Up and Down step between sections with the grid following, and OK or Left goes back into the grid at that section's first title. The order is a button above the grid that opens a sheet of orders.
+- Orders without sections (recently added, shuffle) are a plain list with no rail.
+
+| Client | Built by |
+| --- | --- |
+| Web | `SectionedGrid.svelte` and `JumpRail.svelte`, loading through `SectionedListing` in `$lib/workSections.svelte.ts` |
+| App | `work_sections.dart` and `jump_rail.dart` in `features/browse/`, chosen by `WorkBrowser` |
+| TV | `BrowseGrid.svelte` with `$lib/sections.ts`, `JumpRail.svelte`, and the order in `pages/WorkBrowser.svelte` |
+
 ### Arrivals and departures
 
 - Toasts rise in on the spring and drift out.

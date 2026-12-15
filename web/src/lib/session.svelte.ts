@@ -94,6 +94,9 @@ function signedOut(authError: string): void {
 }
 
 onSessionExpired((error) => {
+  // A server being set up has no accounts, so whatever session just ended
+  // was left from before, and the setup screen stands.
+  if (app.phase === "setup") return;
   signedOut(error.reason === "reused"
     ? `${error.message} Sign in again, and change your password if that wasn’t you.`
     : "Your session expired. Sign in again to continue.");
@@ -270,7 +273,14 @@ export async function start(): Promise<void> {
     const signedInTab = hasSession() ? null : findSignedInTab();
     app.server = await serverInfo();
     if (app.server.resetting) { await awaitReset(); return; }
-    if (!app.server.isConfigured) { app.phase = "setup"; return; }
+    if (!app.server.isConfigured) {
+      // Nobody can be signed in to a server with no accounts: a session this
+      // tab kept predates a reset, and a route loading with it would end it
+      // and turn setup into sign-in.
+      clearSession();
+      app.phase = "setup";
+      return;
+    }
     const callback = takeExternalCallback();
     if (callback?.kind === "login") {
       try {

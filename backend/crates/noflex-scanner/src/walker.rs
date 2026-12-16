@@ -3,13 +3,10 @@
 // Recursive walker that yields files supported by a library kind. Hidden
 // dot-paths, extras folders and non-whitelisted extensions are skipped.
 
-use std::{
-    fs::Metadata,
-    path::{Component, Path, PathBuf},
-};
+use std::path::{Component, Path, PathBuf};
 
 use noflex_storage::domain::LibraryKind;
-use walkdir::WalkDir;
+use walkdir::{Metadata, WalkDir};
 
 use crate::book_layout::{AUDIOBOOK_EXTS, EBOOK_EXTS, UNAMBIGUOUS_BOOK_EXTS};
 

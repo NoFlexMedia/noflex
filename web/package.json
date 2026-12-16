@@ -19,7 +19,7 @@
     "hls.js": "1.7.4",
     "houdini": "2.0.13",
     "houdini-svelte": "3.0.7",
-    "maplibre-gl": "6.18.0",
+    "maplibre-gl": "6.22.0",
     "pdfjs-dist": "6.5.438",
     "phosphor-svelte": "3.1.1",
     "simple-icons": "16.40.0",

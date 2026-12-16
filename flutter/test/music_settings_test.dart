@@ -127,9 +127,9 @@ void main() {
         ..codecs.add(GAudioCodec.AAC),
     );
     for (final (quality, opusRate, aacRate, mp3Rate) in const [
-      (GAudioQuality.MINIMUM, 32, 32, 32),
-      (GAudioQuality.LOW, 48, 48, 64),
-      (GAudioQuality.MEDIUM, 64, 64, 96),
+      (GAudioQuality.MINIMUM, 32, 48, 64),
+      (GAudioQuality.LOW, 48, 64, 80),
+      (GAudioQuality.MEDIUM, 64, 80, 96),
       (GAudioQuality.HIGH, 80, 96, 128),
       (GAudioQuality.OVERKILL, 96, 128, 160),
     ]) {

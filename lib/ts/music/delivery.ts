@@ -98,8 +98,8 @@ const CODEC_LABEL: Record<string, string> = { FLAC: "FLAC", ALAC: "ALAC", OPUS: 
 // container; a format the client can only play directly doesn't count.
 const TARGETS = [
   { codec: "OPUS", container: "OGG", rates: { MINIMUM: 32, LOW: 48, MEDIUM: 64, HIGH: 80, OVERKILL: 96 } },
-  { codec: "AAC", container: "M4A", rates: { MINIMUM: 32, LOW: 48, MEDIUM: 64, HIGH: 96, OVERKILL: 128 } },
-  { codec: "MP3", container: "MP3", rates: { MINIMUM: 32, LOW: 64, MEDIUM: 96, HIGH: 128, OVERKILL: 160 } },
+  { codec: "AAC", container: "M4A", rates: { MINIMUM: 48, LOW: 64, MEDIUM: 80, HIGH: 96, OVERKILL: 128 } },
+  { codec: "MP3", container: "MP3", rates: { MINIMUM: 64, LOW: 80, MEDIUM: 96, HIGH: 128, OVERKILL: 160 } },
 ];
 
 /** The target shown under a quality choice, not a claim about any one delivery. */

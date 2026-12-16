@@ -131,13 +131,13 @@ bitrate_kbps = 12000
 
 ### Music quality
 
-Music has its own settings on each device. **Original** asks for the file as stored. The other settings target these rates **per output channel** when the server needs to encode. It prefers Opus, then AAC, then MP3, depending on what the player supports.
+Music has its own settings on each device. **Original** asks for the file as stored. The other settings target these rates **per output channel** when the server needs to encode. It prefers Opus, then AAC, then MP3, depending on what the player supports. Each preset gives AAC and MP3 more bits to aim for similar sound quality across codecs.
 
 | Preset | Opus | AAC | MP3 |
 | --- | ---: | ---: | ---: |
-| Data saver | 32 kb/s | 32 kb/s | 32 kb/s |
-| Low | 48 kb/s | 48 kb/s | 64 kb/s |
-| Normal | 64 kb/s | 64 kb/s | 96 kb/s |
+| Data saver | 32 kb/s | 48 kb/s | 64 kb/s |
+| Low | 48 kb/s | 64 kb/s | 80 kb/s |
+| Normal | 64 kb/s | 80 kb/s | 96 kb/s |
 | Transparent | 80 kb/s | 96 kb/s | 128 kb/s |
 | Overkill | 96 kb/s | 128 kb/s | 160 kb/s |
 

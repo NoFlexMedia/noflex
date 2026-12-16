@@ -269,8 +269,8 @@ test("the named presets show the encoder’s per-channel target, never a bitrate
   ]);
   for (const [codec, label, rates] of [
     ["OPUS", "Opus", [32, 48, 64, 80, 96]],
-    ["AAC", "AAC", [32, 48, 64, 96, 128]],
-    ["MP3", "MP3", [32, 64, 96, 128, 160]],
+    ["AAC", "AAC", [48, 64, 80, 96, 128]],
+    ["MP3", "MP3", [64, 80, 96, 128, 160]],
   ]) {
     const formats = [{ container: "FMP4", codecs: [codec] }];
     rates.forEach((rate, i) => assert.equal(qualityDetail(QUALITIES[i].value, formats), `Target: ${label} · ${rate} kb/s per channel`));

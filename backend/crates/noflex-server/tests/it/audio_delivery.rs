@@ -403,7 +403,8 @@ async fn the_cache_distinguishes_the_bitrate_and_the_downmix() {
     let mut names = Vec::new();
     for (quality, channels, bps) in [
         (AudioQuality::Overkill, 2, 320_000),
-        (AudioQuality::Low, 2, 128_000),
+        (AudioQuality::Low, 2, 160_000),
+        (AudioQuality::Minimum, 2, 128_000),
         (AudioQuality::High, 1, 128_000),
     ] {
         let mut audio = options(quality, AudioContainer::Mp3, &[AudioCodec::Mp3]);

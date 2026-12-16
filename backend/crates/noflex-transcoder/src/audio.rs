@@ -29,11 +29,11 @@ pub enum AudioQuality {
     Overkill,
     /// Transparent: 80/96/128 kb/s per channel for Opus/AAC/MP3.
     High,
-    /// Normal: 64/64/96 kb/s per channel for Opus/AAC/MP3.
+    /// Normal: 64/80/96 kb/s per channel for Opus/AAC/MP3.
     Medium,
-    /// Low: 48/48/64 kb/s per channel for Opus/AAC/MP3.
+    /// Low: 48/64/80 kb/s per channel for Opus/AAC/MP3.
     Low,
-    /// Data saver: 32 kb/s per channel.
+    /// Data saver: 32/48/64 kb/s per channel for Opus/AAC/MP3.
     Minimum,
 }
 
@@ -57,8 +57,8 @@ impl AudioQuality {
 fn preset_bitrates(codec: AudioCodec, channels: u8) -> [u64; 5] {
     let per_channel = match codec {
         AudioCodec::Opus => [32, 48, 64, 80, 96],
-        AudioCodec::Mp3 => [32, 64, 96, 128, 160],
-        _ => [32, 48, 64, 96, 128],
+        AudioCodec::Mp3 => [64, 80, 96, 128, 160],
+        _ => [48, 64, 80, 96, 128],
     };
     per_channel.map(|kbps| kbps * 1000 * u64::from(channels))
 }
@@ -975,8 +975,8 @@ mod tests {
         ];
         for (codec, per_channel) in [
             (AudioCodec::Opus, [32, 48, 64, 80, 96]),
-            (AudioCodec::Aac, [32, 48, 64, 96, 128]),
-            (AudioCodec::Mp3, [32, 64, 96, 128, 160]),
+            (AudioCodec::Aac, [48, 64, 80, 96, 128]),
+            (AudioCodec::Mp3, [64, 80, 96, 128, 160]),
         ] {
             for (quality, kbps) in qualities.into_iter().zip(per_channel) {
                 for channels in [1, 2] {

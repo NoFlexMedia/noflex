@@ -912,15 +912,15 @@ enum AudioQuality {
 	"""
 	HIGH
 	"""
-	Normal: 64/64/96 kb/s per channel for Opus/AAC/MP3.
+	Normal: 64/80/96 kb/s per channel for Opus/AAC/MP3.
 	"""
 	MEDIUM
 	"""
-	Low: 48/48/64 kb/s per channel for Opus/AAC/MP3.
+	Low: 48/64/80 kb/s per channel for Opus/AAC/MP3.
 	"""
 	LOW
 	"""
-	Data saver: 32 kb/s per channel.
+	Data saver: 32/48/64 kb/s per channel for Opus/AAC/MP3.
 	"""
 	MINIMUM
 }

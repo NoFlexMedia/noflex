@@ -278,9 +278,9 @@ GAudioPlaybackOptions audioOptions(GAudioQuality quality) =>
 
 // AudioQuality's targets in kb/s per channel. Original follows the file.
 const _presets = {
-  GAudioQuality.MINIMUM: (label: 'Data saver', opus: 32, aac: 32, mp3: 32),
-  GAudioQuality.LOW: (label: 'Low', opus: 48, aac: 48, mp3: 64),
-  GAudioQuality.MEDIUM: (label: 'Normal', opus: 64, aac: 64, mp3: 96),
+  GAudioQuality.MINIMUM: (label: 'Data saver', opus: 32, aac: 48, mp3: 64),
+  GAudioQuality.LOW: (label: 'Low', opus: 48, aac: 64, mp3: 80),
+  GAudioQuality.MEDIUM: (label: 'Normal', opus: 64, aac: 80, mp3: 96),
   GAudioQuality.HIGH: (label: 'Transparent', opus: 80, aac: 96, mp3: 128),
   GAudioQuality.OVERKILL: (label: 'Overkill', opus: 96, aac: 128, mp3: 160),
 };

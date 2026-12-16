@@ -15,7 +15,7 @@
     "bits-ui": "2.20.2",
     "fflate": "0.8.2",
     "graphql": "17.1.0",
-    "graphql-ws": "6.4.3",
+    "graphql-ws": "6.5.0",
     "hls.js": "1.7.4",
     "houdini": "2.0.13",
     "houdini-svelte": "3.0.7",

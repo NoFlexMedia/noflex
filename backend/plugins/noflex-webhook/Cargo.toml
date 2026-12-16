@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 # See noflex-metadata-tmdb for why this must stay a single direct
 # wit-bindgen dep with exactly these features.
-wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }
 
 # serde_json/toml also back the host-runnable unit tests in
 # `payload.rs`; both are pure Rust and compile clean for wasm32-wasip3.

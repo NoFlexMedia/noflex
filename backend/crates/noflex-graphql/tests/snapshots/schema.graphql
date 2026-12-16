@@ -904,19 +904,23 @@ enum AudioQuality {
 	"""
 	ORIGINAL
 	"""
-	256 kb/s.
+	Overkill: 96/128/160 kb/s per channel for Opus/AAC/MP3.
+	"""
+	OVERKILL
+	"""
+	Transparent: 80/96/128 kb/s per channel for Opus/AAC/MP3.
 	"""
 	HIGH
 	"""
-	160 kb/s.
+	Normal: 64/64/96 kb/s per channel for Opus/AAC/MP3.
 	"""
 	MEDIUM
 	"""
-	96 kb/s.
+	Low: 48/48/64 kb/s per channel for Opus/AAC/MP3.
 	"""
 	LOW
 	"""
-	64 kb/s.
+	Data saver: 32 kb/s per channel.
 	"""
 	MINIMUM
 }

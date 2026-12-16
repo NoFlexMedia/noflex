@@ -26,7 +26,7 @@ use noflex_plugin_host::{EngineConfig, PluginGrant, PluginGrants, PluginId, Plug
 use noflex_server::{api_mounts::ApiMounts, stream::AudioCache, traffic::PeerAddr};
 use noflex_storage::{
     Storage,
-    domain::{ApiKeyScope, Edition, Library, LibraryKind, MediaFile, User, Work},
+    domain::{ApiKeyScope, Edition, Library, LibraryKind, MediaFile, User, UserRestrictions, Work},
 };
 use noflex_storage_turso::TursoStore;
 use serde_json::Value;
@@ -83,6 +83,7 @@ struct Fixture {
     registry: Arc<PluginRegistry>,
     app: Router,
     track: WorkId,
+    listener: UserId,
     source_len: u64,
     full_key: String,
     music_key: String,
@@ -234,6 +235,7 @@ async fn fixture(plugin: &std::path::Path, id: &str, prefix: &str) -> Fixture {
         registry,
         app,
         track: track.id,
+        listener: listener.id,
         source_len,
         full_key,
         music_key,
@@ -468,9 +470,10 @@ async fn a_track_is_sent_with_ranges_as_stored_or_encoded() {
         .await
         .expect("an MP3 that decodes");
     assert_eq!(probe.audio[0].codec, "mp3");
-    assert!(
-        probe.audio[0].bit_rate.is_some_and(|bps| bps <= 128_000),
-        "within maxBitRate"
+    assert_eq!(
+        probe.audio[0].bit_rate,
+        Some(128_000),
+        "the requested maxBitRate"
     );
 
     // `transcodeOffset`: an encode asked for from 2 s in starts there.
@@ -522,7 +525,39 @@ async fn a_track_is_sent_with_ranges_as_stored_or_encoded() {
     let (status, body) = f.get_from(&format!("/rest/ping?apiKey={key}"), LOCAL).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, b"the server's own");
-    let _ = &f.store;
+}
+
+#[tokio::test]
+async fn a_numeric_bitrate_respects_the_listeners_policy_even_when_encoding_is_disabled() {
+    let Some(wasm) = opensubsonic_wasm() else {
+        eprintln!("skipping: build the plugin with `cargo xtask plugin-build noflex-opensubsonic`");
+        return;
+    };
+    let f = fixture(&wasm, "opensubsonic", "rest").await;
+    let stream = format!("/rest/stream?id={}&apiKey={}", f.track, f.music_key);
+    let mut policy = UserRestrictions::unrestricted(f.listener);
+    policy.max_stream_bitrate_bps = Some(127_000);
+    f.store.set_user_restrictions(&policy).await.unwrap();
+    let mp3 = format!("{stream}&format=mp3&maxBitRate=320");
+    let (status, body) = f.get_from(&mp3, LOCAL).await;
+    assert_eq!(status, StatusCode::OK);
+    let served = f.dir.join("capped.mp3");
+    std::fs::write(&served, body).unwrap();
+    let probe = noflex_scanner::ffprobe::probe_media_file(&served, None)
+        .await
+        .unwrap();
+    assert_eq!(probe.audio[0].bit_rate, Some(112_000));
+
+    policy.max_concurrent_transcodes = Some(0);
+    f.store.set_user_restrictions(&policy).await.unwrap();
+    for uri in [mp3, format!("{stream}&format=raw")] {
+        let (status, _) = f.get_from(&uri, LOCAL).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "no fallback to the uncapped file"
+        );
+    }
 }
 
 #[tokio::test]

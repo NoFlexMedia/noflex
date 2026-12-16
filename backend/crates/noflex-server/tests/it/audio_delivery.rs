@@ -211,6 +211,7 @@ impl Fixture {
             .audio
             .expect("an audio session says what it delivers");
         assert_eq!(delivery.url, session.url);
+        assert_eq!(session.decision.target.bitrate_bps, delivery.bitrate_bps);
         (session.session_id.to_string(), delivery)
     }
 
@@ -271,7 +272,7 @@ async fn an_opus_encode_streams_while_written_and_keeps_its_promises() {
         (delivery.codec, delivery.container, delivery.sample_rate),
         (AudioCodec::Opus, AudioContainer::Ogg, 48_000)
     );
-    assert_eq!(delivery.bitrate_bps, Some(160_000));
+    assert_eq!(delivery.bitrate_bps, Some(128_000));
     assert_eq!(delivery.encoder_delay_samples, 312);
     // 132,301 samples at 44.1 kHz are 144,001.09 at 48, which the resampler
     // rounds up.
@@ -363,6 +364,7 @@ async fn a_client_playing_only_mp3_gets_mp3_with_its_lame_header() {
         (delivery.codec, delivery.container, delivery.sample_rate),
         (AudioCodec::Mp3, AudioContainer::Mp3, 44_100)
     );
+    assert_eq!(delivery.bitrate_bps, Some(192_000));
     assert_eq!(delivery.encoder_delay_samples, 576 + 529);
     let name = fx.name(&delivery);
     assert!(name.ends_with(".mp3"), "{name}");
@@ -383,6 +385,7 @@ async fn a_client_playing_only_mp3_gets_mp3_with_its_lame_header() {
     let probe = fx.probe(&whole, "mp3").await;
     let stream = &probe.audio[0];
     assert_eq!(stream.codec, "mp3");
+    assert_eq!(stream.bit_rate, delivery.bitrate_bps);
     assert_eq!(
         stream.timing.start_samples,
         Some(i64::from(delivery.encoder_delay_samples)),
@@ -392,6 +395,33 @@ async fn a_client_playing_only_mp3_gets_mp3_with_its_lame_header() {
         stream.timing.duration_samples, delivery.duration_samples,
         "and its padding trims the length to the source's"
     );
+}
+
+#[tokio::test]
+async fn the_cache_distinguishes_the_bitrate_and_the_downmix() {
+    let fx = fixture("presets").await;
+    let mut names = Vec::new();
+    for (quality, channels, bps) in [
+        (AudioQuality::Overkill, 2, 320_000),
+        (AudioQuality::Low, 2, 128_000),
+        (AudioQuality::High, 1, 128_000),
+    ] {
+        let mut audio = options(quality, AudioContainer::Mp3, &[AudioCodec::Mp3]);
+        audio.max_channels = Some(channels);
+        let (_, delivery) = fx.start(audio).await;
+        assert_eq!(
+            (delivery.channels, delivery.bitrate_bps),
+            (channels, Some(bps))
+        );
+        let name = fx.name(&delivery);
+        assert!(!names.contains(&name));
+        let (status, _, bytes) = fx.fetch(&name, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let probe = fx.probe(&bytes, "mp3").await;
+        let stream = &probe.audio[0];
+        assert_eq!((stream.channels, stream.bit_rate), (channels, Some(bps)));
+        names.push(name);
+    }
 }
 
 #[tokio::test]

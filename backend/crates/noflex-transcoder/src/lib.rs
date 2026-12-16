@@ -34,7 +34,7 @@ pub mod subtitles;
 
 pub use audio::{
     AudioContainer, AudioDecisionError, AudioDeliveryPlan, AudioFormatSupport,
-    AudioPlaybackOptions, AudioQuality, AudioRoute, Gapless, decide_audio,
+    AudioPlaybackOptions, AudioQuality, AudioRoute, Gapless, decide_audio, decide_audio_for_format,
 };
 pub use decision::{
     AudioCodecSupport, AudioPlan, ClientCapabilities, DecideOptions, DirectPlayProfile, HlsProfile,

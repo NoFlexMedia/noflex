@@ -25,28 +25,42 @@ pub enum AudioQuality {
     /// lossless; otherwise the closest the client takes.
     #[default]
     Original,
-    /// 256 kb/s.
+    /// Overkill: 96/128/160 kb/s per channel for Opus/AAC/MP3.
+    Overkill,
+    /// Transparent: 80/96/128 kb/s per channel for Opus/AAC/MP3.
     High,
-    /// 160 kb/s.
+    /// Normal: 64/64/96 kb/s per channel for Opus/AAC/MP3.
     Medium,
-    /// 96 kb/s.
+    /// Low: 48/48/64 kb/s per channel for Opus/AAC/MP3.
     Low,
-    /// 64 kb/s.
+    /// Data saver: 32 kb/s per channel.
     Minimum,
 }
 
 impl AudioQuality {
-    /// The bitrate a lossy tier encodes to; `None` for
-    /// [`AudioQuality::Original`].
-    pub fn bitrate_bps(self) -> Option<u64> {
-        match self {
-            AudioQuality::Original => None,
-            AudioQuality::High => Some(256_000),
-            AudioQuality::Medium => Some(160_000),
-            AudioQuality::Low => Some(96_000),
-            AudioQuality::Minimum => Some(64_000),
-        }
+    /// The preset's total bitrate for the delivered codec and channel count.
+    /// `Original` sets no target. Lossy sources we only copy, such as Vorbis,
+    /// are compared against AAC.
+    pub fn bitrate_bps(self, codec: AudioCodec, channels: u8) -> Option<u64> {
+        let [minimum, low, medium, high, overkill] = preset_bitrates(codec, channels);
+        Some(match self {
+            Self::Original => return None,
+            Self::Overkill => overkill,
+            Self::High => high,
+            Self::Medium => medium,
+            Self::Low => low,
+            Self::Minimum => minimum,
+        })
     }
+}
+
+fn preset_bitrates(codec: AudioCodec, channels: u8) -> [u64; 5] {
+    let per_channel = match codec {
+        AudioCodec::Opus => [32, 48, 64, 80, 96],
+        AudioCodec::Mp3 => [32, 64, 96, 128, 160],
+        _ => [32, 48, 64, 96, 128],
+    };
+    per_channel.map(|kbps| kbps * 1000 * u64::from(channels))
 }
 
 /// A container an audio file is in, as a client names what it plays.
@@ -231,9 +245,6 @@ const OPUS_PRE_SKIP: u32 = 312;
 const AAC_PRIMING: u32 = 1024;
 /// LAME's encoder delay plus the 529 samples an MP3 decoder lags by.
 const MP3_DELAY: u32 = 576 + 529;
-/// The lowest bitrate an encode is sent at, whatever a bitrate limit says:
-/// below it, music falls apart.
-const MIN_BITRATE_BPS: u64 = 32_000;
 /// Lossless output is at most 24 bits: no DAC resolves more.
 const MAX_LOSSLESS_DEPTH: u8 = 24;
 
@@ -255,16 +266,56 @@ pub fn decide_audio(
     options: &AudioPlaybackOptions,
     max_bitrate_bps: Option<u64>,
 ) -> Result<AudioDeliveryPlan, AudioDecisionError> {
+    plan_audio(probe, stream, options, None, max_bitrate_bps)
+}
+
+/// Like [`decide_audio`], for a player asking for one format and an optional
+/// numeric bitrate rather than a listening preset. An encode aims at that
+/// total bitrate, never above the user's `max_bitrate_bps`.
+pub fn decide_audio_for_format(
+    probe: &ProbeReport,
+    stream: usize,
+    format: AudioFormatSupport,
+    bitrate_bps: Option<u64>,
+    max_bitrate_bps: Option<u64>,
+) -> Result<AudioDeliveryPlan, AudioDecisionError> {
+    let options = AudioPlaybackOptions {
+        quality: AudioQuality::Original,
+        formats: vec![format],
+        max_sample_rate: None,
+        max_bit_depth: None,
+        max_channels: None,
+    };
+    plan_audio(probe, stream, &options, bitrate_bps, max_bitrate_bps)
+}
+
+fn plan_audio(
+    probe: &ProbeReport,
+    stream: usize,
+    options: &AudioPlaybackOptions,
+    target_bps: Option<u64>,
+    max_bitrate_bps: Option<u64>,
+) -> Result<AudioDeliveryPlan, AudioDecisionError> {
     let source = probe
         .audio
         .get(stream)
         .ok_or(AudioDecisionError::NoStream)?;
+    if options.max_channels == Some(0) || options.max_sample_rate == Some(0) {
+        return Err(AudioDecisionError::NoFormat);
+    }
     let codec = map_audio_codec(&source.codec);
     let lossless = is_lossless(&source.codec);
     // A stream with no rate of its own is taken at the rate Opus decodes to.
     let rate = source.sample_rate.unwrap_or(48_000);
     let bitrate = source.bit_rate.or(probe.format_bit_rate);
-    let tier = options.quality.bitrate_bps();
+    let max_bitrate_bps = target_bps.into_iter().chain(max_bitrate_bps).min();
+    let channels = source
+        .channels
+        .min(options.max_channels.unwrap_or(u8::MAX))
+        .max(1);
+    // Surround is kept on the lossless path, but not at the cost of
+    // multiplying a listening preset's data budget.
+    let lossy_channels = channels.min(2);
 
     let mut reasons = TranscodeReasons::empty();
     if options.max_sample_rate.is_some_and(|max| rate > max) {
@@ -283,13 +334,16 @@ pub fn decide_audio(
     {
         reasons |= TranscodeReasons::AudioChannelsNotSupported;
     }
-    // A lossy source a tenth over a tier is the tier: VBR overshoots it.
-    if let Some(tier) = tier
+    // Judge a copy by its own codec, not the one we'd encode to. VBR can
+    // overshoot a preset by a tenth, but never relax a hard ceiling.
+    if let Some(tier) = options
+        .quality
+        .bitrate_bps(codec.unwrap_or(AudioCodec::Aac), lossy_channels)
         && (lossless || bitrate.is_some_and(|bps| bps > tier + tier / 10))
     {
         reasons |= TranscodeReasons::AudioBitrateExceedsLimit;
     }
-    if matches!((max_bitrate_bps, bitrate), (Some(max), Some(bps)) if bps > max) {
+    if max_bitrate_bps.is_some_and(|max| bitrate.is_none_or(|bps| bps > max)) {
         reasons |= TranscodeReasons::ContainerBitrateExceedsLimit;
     }
     let plays = |format: &&AudioFormatSupport, codec: AudioCodec| format.codecs.contains(&codec);
@@ -345,13 +399,6 @@ pub fn decide_audio(
             .find(|f| f.container.carries(codec) && plays(f, codec))
             .map(|f| f.container)
     };
-    let channels = |most: u8| {
-        source
-            .channels
-            .min(most)
-            .min(options.max_channels.unwrap_or(u8::MAX))
-            .max(1)
-    };
     let real = source_gapless(probe, source).duration_samples;
     let encoded = |codec, container, sample_rate, channels, bit_depth, bitrate_bps| {
         Ok(AudioDeliveryPlan {
@@ -381,63 +428,92 @@ pub fn decide_audio(
                     .clamp(16, MAX_LOSSLESS_DEPTH);
                 let depth = depth.unwrap_or(16).clamp(16, ceiling);
                 let sample_rate = fit_rate(rate, options.max_sample_rate);
-                return encoded(
-                    codec,
-                    container,
-                    sample_rate,
-                    channels(u8::MAX),
-                    Some(depth),
-                    None,
-                );
+                return encoded(codec, container, sample_rate, channels, Some(depth), None);
             }
         }
     }
 
-    // A lossy original sent again goes at the tier it fits in, so as little
-    // as possible is lost a second time.
-    let target = tier
-        .or_else(|| {
-            bitrate.filter(|_| !lossless).map(|bps| {
-                [AudioQuality::Low, AudioQuality::Medium, AudioQuality::High]
-                    .into_iter()
-                    .filter_map(AudioQuality::bitrate_bps)
-                    .find(|tier| *tier >= bps)
-                    .unwrap_or(256_000)
-            })
-        })
-        .unwrap_or(256_000)
-        .min(max_bitrate_bps.unwrap_or(u64::MAX))
-        .max(MIN_BITRATE_BPS);
-    // Opus decodes to 48 kHz only, so a client capped below it gets AAC.
-    let opus = options.max_sample_rate.is_none_or(|max| max >= 48_000);
     for codec in [AudioCodec::Opus, AudioCodec::Aac, AudioCodec::Mp3] {
-        if codec == AudioCodec::Opus && !opus {
-            continue;
-        }
         let Some(container) = into(codec) else {
             continue;
         };
-        let sample_rate = match codec {
-            AudioCodec::Opus => 48_000,
-            // Past 48 kHz a lossy encode spends bits on what nobody hears.
-            _ => fit_rate(
-                rate,
-                Some(options.max_sample_rate.unwrap_or(48_000).min(48_000)),
-            ),
+        let target = target_bps
+            .or_else(|| options.quality.bitrate_bps(codec, lossy_channels))
+            .unwrap_or_else(|| {
+                // A lossy original that needs another encode gets the next
+                // tier up. A lossless or unmeasured one gets the best.
+                let [_, low, medium, high, overkill] = preset_bitrates(codec, lossy_channels);
+                [low, medium, high]
+                    .into_iter()
+                    .find(|tier| !lossless && bitrate.is_some_and(|bps| bps <= *tier))
+                    .unwrap_or(overkill)
+            })
+            .min(max_bitrate_bps.unwrap_or(u64::MAX));
+        let Some((sample_rate, bps)) =
+            encoder_rates(codec, rate, options.max_sample_rate, lossy_channels, target)
+        else {
+            continue;
         };
-        // A lossy tier is a choice to send less, and stereo is what the
-        // phones and headphones choosing one play: surround would multiply
-        // the bytes the tier caps. The original keeps every channel.
         return encoded(
             codec,
             container,
             sample_rate,
-            channels(2),
+            lossy_channels,
             None,
-            Some(target),
+            Some(bps),
         );
     }
     Err(AudioDecisionError::NoFormat)
+}
+
+/// A sample rate and bitrate ffmpeg can actually set, so the cache key and
+/// the rates reported to the player agree with the encoder.
+fn encoder_rates(
+    codec: AudioCodec,
+    rate: u32,
+    max_rate: Option<u32>,
+    channels: u8,
+    target: u64,
+) -> Option<(u32, u64)> {
+    // Past 48 kHz a lossy encode spends bits on what nobody hears.
+    let max = max_rate.unwrap_or(48_000).min(48_000);
+    let channels = u64::from(channels);
+    match codec {
+        // Opus decodes to 48 kHz even if the encoder ran at a lower rate.
+        AudioCodec::Opus if max == 48_000 && target >= 500 => {
+            Some((48_000, target.min(256_000 * channels)))
+        }
+        AudioCodec::Aac if target >= 500 => {
+            let rate = standard_rate(rate, max.min(rate))?;
+            // AAC-LC allows 6144 bits per channel in each 1024-sample frame.
+            Some((rate, target.min(6 * u64::from(rate) * channels)))
+        }
+        AudioCodec::Mp3 => {
+            // Below 32 kb/s only the lower sample rates have a CBR step.
+            let max = if target < 32_000 {
+                max.min(24_000)
+            } else {
+                max
+            };
+            let rate = standard_rate(rate, max.min(rate))?;
+            // LAME rounds to the nearest CBR step, which can go over a cap.
+            // MPEG-2 and 2.5 have smaller tables than MPEG-1.
+            let steps: &[u64] = match rate {
+                32_000.. => &[
+                    320, 256, 224, 192, 160, 128, 112, 96, 80, 64, 56, 48, 40, 32,
+                ],
+                16_000.. => &[160, 144, 128, 112, 96, 80, 64, 56, 48, 40, 32, 24, 16, 8],
+                8_000.. => &[64, 56, 48, 40, 32, 24, 16, 8],
+                _ => return None,
+            };
+            let bps = steps
+                .iter()
+                .map(|kbps| kbps * 1000)
+                .find(|bps| *bps <= target)?;
+            Some((rate, bps))
+        }
+        _ => None,
+    }
 }
 
 /// Whether ffprobe's `codec` name is a lossless one.
@@ -456,9 +532,13 @@ fn fit_rate(rate: u32, max: Option<u32>) -> u32 {
     let Some(max) = max.filter(|max| rate > *max) else {
         return rate;
     };
-    const RATES: [u32; 12] = [
-        192_000, 176_400, 96_000, 88_200, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 11_025,
-        8_000,
+    standard_rate(rate, max).unwrap_or(max)
+}
+
+fn standard_rate(rate: u32, max: u32) -> Option<u32> {
+    const RATES: [u32; 14] = [
+        192_000, 176_400, 96_000, 88_200, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000,
+        11_025, 8_000, 7_350,
     ];
     let family = |r: u32| r.is_multiple_of(11_025);
     RATES
@@ -466,7 +546,6 @@ fn fit_rate(rate: u32, max: Option<u32>) -> u32 {
         .copied()
         .find(|r| *r <= max && family(*r) == family(rate))
         .or_else(|| RATES.iter().copied().find(|r| *r <= max))
-        .unwrap_or(max)
 }
 
 /// The gapless numbers of `source` as stored, which a stream copy keeps.
@@ -546,7 +625,7 @@ fn encoded_gapless(codec: AudioCodec, real: Option<u64>, from: u32, to: u32) -> 
     let (delay, frame) = match codec {
         AudioCodec::Opus => (OPUS_PRE_SKIP, 960),
         AudioCodec::Aac => (AAC_PRIMING, 1024),
-        AudioCodec::Mp3 => (MP3_DELAY, 1152),
+        AudioCodec::Mp3 => (MP3_DELAY, if to >= 32_000 { 1152 } else { 576 }),
         _ => {
             return Gapless {
                 encoder_delay: 0,
@@ -886,6 +965,38 @@ mod tests {
     }
 
     #[test]
+    fn presets_set_the_encoder_and_the_plan_per_output_channel() {
+        let qualities = [
+            AudioQuality::Minimum,
+            AudioQuality::Low,
+            AudioQuality::Medium,
+            AudioQuality::High,
+            AudioQuality::Overkill,
+        ];
+        for (codec, per_channel) in [
+            (AudioCodec::Opus, [32, 48, 64, 80, 96]),
+            (AudioCodec::Aac, [32, 48, 64, 96, 128]),
+            (AudioCodec::Mp3, [32, 64, 96, 128, 160]),
+        ] {
+            for (quality, kbps) in qualities.into_iter().zip(per_channel) {
+                for channels in [1, 2] {
+                    let mut probe = flac(44_100, 16);
+                    probe.audio[0].channels = channels;
+                    let opts = options(quality, &[(AudioContainer::Fmp4, &[codec])]);
+                    let plan = decide_audio(&probe, 0, &opts, None).unwrap();
+                    let bps = kbps * 1000 * u64::from(channels);
+                    assert_eq!(
+                        (plan.codec, plan.channels, plan.bitrate_bps),
+                        (codec, channels, Some(bps)),
+                        "{quality:?}"
+                    );
+                    assert_eq!(after(&args(&plan, &probe), "-b:a"), bps.to_string());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_lossy_tier_encodes_to_opus_first() {
         let opts = options(
             AudioQuality::Medium,
@@ -901,7 +1012,7 @@ mod tests {
             (AudioCodec::Opus, AudioContainer::Ogg),
             "Opus wins wherever the client takes it"
         );
-        assert_eq!(plan.bitrate_bps, Some(160_000));
+        assert_eq!(plan.bitrate_bps, Some(128_000));
         assert_eq!((plan.sample_rate, plan.bit_depth), (48_000, None));
         assert_eq!(
             plan.reasons,
@@ -922,44 +1033,59 @@ mod tests {
         let plan = decide_audio(&flac(96_000, 24), 0, &opts, None).unwrap();
         assert_eq!(
             (plan.codec, plan.container, plan.bitrate_bps),
-            (AudioCodec::Aac, AudioContainer::M4a, Some(256_000))
+            (AudioCodec::Aac, AudioContainer::M4a, Some(192_000))
         );
         assert_eq!(plan.sample_rate, 48_000, "AAC is sent at 48 kHz at most");
         assert_eq!(plan.gapless.encoder_delay, 1024);
         // So is a client capped below 48 kHz, which Opus can't be.
         let mut opts = options(
-            AudioQuality::Low,
-            &[(AudioContainer::Fmp4, &[AudioCodec::Opus, AudioCodec::Aac])],
+            AudioQuality::High,
+            &[(
+                AudioContainer::Fmp4,
+                &[AudioCodec::Mp3, AudioCodec::Opus, AudioCodec::Aac],
+            )],
         );
         opts.max_sample_rate = Some(44_100);
+        opts.max_channels = Some(1);
         let plan = decide_audio(&flac(44_100, 16), 0, &opts, None).unwrap();
         assert_eq!((plan.codec, plan.sample_rate), (AudioCodec::Aac, 44_100));
+        assert_eq!((plan.channels, plan.bitrate_bps), (1, Some(96_000)));
     }
 
     #[test]
-    fn a_lossy_source_within_the_tier_is_left_alone() {
-        let opts = options(
-            AudioQuality::High,
-            &[(AudioContainer::Mp3, &[AudioCodec::Mp3])],
-        );
-        let near = track("mp3", "mp3", 44_100, None, 270_000);
-        assert_eq!(
-            decide_audio(&near, 0, &opts, None).unwrap().route,
-            AudioRoute::Direct,
-            "VBR a little over the tier is the tier"
-        );
-        let over = track("mp3", "mp3", 44_100, None, 320_000);
+    fn a_copy_gets_its_own_codecs_vbr_tolerance_but_not_past_a_limit() {
         let opts = options(
             AudioQuality::High,
             &[
-                (AudioContainer::Mp3, &[AudioCodec::Mp3]),
                 (AudioContainer::Ogg, &[AudioCodec::Opus]),
+                (AudioContainer::Mp3, &[AudioCodec::Mp3]),
             ],
         );
-        let plan = decide_audio(&over, 0, &opts, None).unwrap();
+        let mut near = track("mp3", "mp3", 44_100, None, 281_600);
+        let plan = decide_audio(&near, 0, &opts, None).unwrap();
+        assert_eq!(
+            (plan.route, plan.bitrate_bps),
+            (AudioRoute::Direct, Some(281_600))
+        );
+        near.container = Some("matroska".into());
+        let plan = decide_audio(&near, 0, &opts, None).unwrap();
+        assert_eq!(
+            (plan.route, plan.codec),
+            (AudioRoute::Remux, AudioCodec::Mp3)
+        );
+        let plan = decide_audio(&near, 0, &opts, Some(256_000)).unwrap();
+        assert_eq!(plan.reasons, TranscodeReasons::ContainerBitrateExceedsLimit);
         assert_eq!(
             (plan.codec, plan.bitrate_bps),
-            (AudioCodec::Opus, Some(256_000))
+            (AudioCodec::Opus, Some(160_000))
+        );
+
+        let over = track("mp3", "mp3", 44_100, None, 281_601);
+        let plan = decide_audio(&over, 0, &opts, None).unwrap();
+        assert_eq!(plan.reasons, TranscodeReasons::AudioBitrateExceedsLimit);
+        assert_eq!(
+            (plan.codec, plan.bitrate_bps),
+            (AudioCodec::Opus, Some(160_000))
         );
     }
 
@@ -974,7 +1100,7 @@ mod tests {
         assert_eq!(plan.route, AudioRoute::Transcode);
         assert_eq!(
             (plan.container, plan.codec, plan.bitrate_bps),
-            (AudioContainer::Mp3, AudioCodec::Mp3, Some(160_000))
+            (AudioContainer::Mp3, AudioCodec::Mp3, Some(192_000))
         );
         let argv = args(&plan, &probe);
         assert_eq!(after(&argv, "-c:a"), "libmp3lame");
@@ -998,7 +1124,7 @@ mod tests {
         let plan = decide_audio(&vorbis, 0, &opts, None).unwrap();
         assert_eq!(
             (plan.codec, plan.bitrate_bps),
-            (AudioCodec::Aac, Some(160_000))
+            (AudioCodec::Aac, Some(128_000))
         );
         assert_eq!(plan.reasons, TranscodeReasons::AudioCodecNotSupported);
     }
@@ -1037,11 +1163,59 @@ mod tests {
         let plan = decide_audio(&flac(44_100, 16), 0, &mse(), Some(500_000)).unwrap();
         assert_eq!(
             (plan.codec, plan.bitrate_bps),
-            (AudioCodec::Opus, Some(256_000))
+            (AudioCodec::Opus, Some(192_000))
         );
         assert_eq!(plan.reasons, TranscodeReasons::ContainerBitrateExceedsLimit);
         let plan = decide_audio(&flac(44_100, 16), 0, &mse(), Some(100_000)).unwrap();
         assert_eq!(plan.bitrate_bps, Some(100_000));
+    }
+
+    #[test]
+    fn a_numeric_bitrate_is_a_total_not_a_preset() {
+        let probe = flac(44_100, 16);
+        let format = AudioFormatSupport {
+            container: AudioContainer::Ogg,
+            codecs: vec![AudioCodec::Opus],
+        };
+        let plan = decide_audio_for_format(&probe, 0, format.clone(), Some(224_000), None).unwrap();
+        assert_eq!(plan.bitrate_bps, Some(224_000));
+        let plan = decide_audio_for_format(&probe, 0, format, Some(224_000), Some(24_000)).unwrap();
+        assert_eq!(plan.bitrate_bps, Some(24_000));
+    }
+
+    #[test]
+    fn an_encoder_never_rounds_a_limit_up() {
+        let mut opts = options(
+            AudioQuality::Overkill,
+            &[(AudioContainer::Mp3, &[AudioCodec::Mp3])],
+        );
+        let probe = flac(48_000, 24);
+        let plan = decide_audio(&probe, 0, &opts, Some(127_000)).unwrap();
+        assert_eq!(plan.bitrate_bps, Some(112_000));
+        assert_eq!(after(&args(&plan, &probe), "-b:a"), "112000");
+        assert_eq!(
+            decide_audio(&probe, 0, &opts, Some(0)),
+            Err(AudioDecisionError::NoFormat)
+        );
+        let plan = decide_audio(&probe, 0, &opts, Some(24_000)).unwrap();
+        assert_eq!((plan.sample_rate, plan.bitrate_bps), (24_000, Some(24_000)));
+        opts.max_sample_rate = Some(24_000);
+        let plan = decide_audio(&probe, 0, &opts, None).unwrap();
+        assert_eq!(plan.bitrate_bps, Some(160_000));
+        opts.max_sample_rate = Some(8_000);
+        let plan = decide_audio(&probe, 0, &opts, None).unwrap();
+        assert_eq!(plan.bitrate_bps, Some(64_000));
+        opts.formats = mse().formats;
+        let plan = decide_audio(&probe, 0, &opts, None).unwrap();
+        assert_eq!(
+            (plan.codec, plan.bitrate_bps),
+            (AudioCodec::Aac, Some(96_000))
+        );
+        opts.max_sample_rate = Some(7_000);
+        assert_eq!(
+            decide_audio(&probe, 0, &opts, None),
+            Err(AudioDecisionError::NoFormat)
+        );
     }
 
     #[test]

@@ -29,8 +29,7 @@ use noflex_plugin_host::{
 };
 use noflex_storage::{Storage, domain::ImageTarget};
 use noflex_transcoder::{
-    AudioContainer, AudioFormatSupport, AudioPlaybackOptions, AudioQuality, AudioRoute,
-    decide_audio, probe::ProbeReport,
+    AudioContainer, AudioFormatSupport, AudioRoute, decide_audio_for_format, probe::ProbeReport,
 };
 use serde::Deserialize as _;
 use tokio::time::Instant;
@@ -271,27 +270,21 @@ impl ApiMounts {
                 }
             }
         };
-        let ceiling = [
-            max_bitrate_kbps.map(|kbps| u64::from(kbps) * 1000),
-            restrictions.as_ref().and_then(|r| r.max_stream_bitrate_bps),
-        ]
-        .into_iter()
-        .flatten()
-        .min();
+        let requested = max_bitrate_kbps.map(|kbps| u64::from(kbps) * 1000);
+        let policy = restrictions.as_ref().and_then(|r| r.max_stream_bitrate_bps);
         let transcodes = restrictions
             .as_ref()
             .is_none_or(|r| r.max_concurrent_transcodes != Some(0));
         let probe = ProbeReport::deserialize(&file.probe.0).ok();
+        let stored_bps = probe
+            .as_ref()
+            .and_then(|p| p.audio.first()?.bit_rate.or(p.format_bit_rate));
+        let fits = requested
+            .into_iter()
+            .chain(policy)
+            .all(|max| stored_bps.is_some_and(|bps| bps <= max));
         let format = match format {
-            // An administrator's bitrate cap holds for the file as stored too.
-            AudioFormat::Original
-                if restrictions
-                    .as_ref()
-                    .and_then(|r| r.max_stream_bitrate_bps)
-                    .is_some() =>
-            {
-                AudioFormat::Aac
-            }
+            AudioFormat::Original if !fits => AudioFormat::Aac,
             format => format,
         };
         let plan = match (format, &probe, &self.audio) {
@@ -303,17 +296,11 @@ impl ApiMounts {
                     AudioFormat::Mp3 => (AudioContainer::Mp3, AudioCodec::Mp3),
                     _ => (AudioContainer::M4a, AudioCodec::Aac),
                 };
-                let options = AudioPlaybackOptions {
-                    quality: tier(ceiling),
-                    formats: vec![AudioFormatSupport {
-                        container: support.0,
-                        codecs: vec![support.1],
-                    }],
-                    max_sample_rate: None,
-                    max_bit_depth: None,
-                    max_channels: None,
+                let format = AudioFormatSupport {
+                    container: support.0,
+                    codecs: vec![support.1],
                 };
-                decide_audio(probe, 0, &options, ceiling).ok()
+                decide_audio_for_format(probe, 0, format, requested, policy).ok()
             }
         };
         let response = match (plan, probe, &self.audio) {
@@ -324,6 +311,8 @@ impl ApiMounts {
                 let name = cache.prepare_from(&file, &probe, &plan, start_ms);
                 cache.serve(&name, range).await
             }
+            // A refused or unavailable encode can't lift a bitrate ceiling.
+            _ if !fits => return StatusCode::FORBIDDEN.into_response(),
             _ => stream::serve_media_file(&self.storage, file.id, range).await,
         };
         if download && response.status().is_success() {
@@ -431,17 +420,6 @@ fn private(mut response: Response) -> Response {
     response
 }
 
-/// The lossy tier a bitrate ceiling fits in; the original's otherwise.
-fn tier(ceiling: Option<u64>) -> AudioQuality {
-    match ceiling {
-        None => AudioQuality::Original,
-        Some(bps) if bps >= 256_000 => AudioQuality::High,
-        Some(bps) if bps >= 160_000 => AudioQuality::Medium,
-        Some(bps) if bps >= 96_000 => AudioQuality::Low,
-        Some(_) => AudioQuality::Minimum,
-    }
-}
-
 fn mount_status(error: ApiMountError) -> StatusCode {
     match error {
         ApiMountError::NotFound => StatusCode::NOT_FOUND,
@@ -544,14 +522,5 @@ mod tests {
             pairs(&"x=1&".repeat(MAX_PAIRS + 1)),
             Err(StatusCode::URI_TOO_LONG)
         );
-    }
-
-    #[test]
-    fn a_ceiling_picks_the_tier_it_fits() {
-        assert_eq!(tier(None), AudioQuality::Original);
-        assert_eq!(tier(Some(320_000)), AudioQuality::High);
-        assert_eq!(tier(Some(192_000)), AudioQuality::Medium);
-        assert_eq!(tier(Some(128_000)), AudioQuality::Low);
-        assert_eq!(tier(Some(32_000)), AudioQuality::Minimum);
     }
 }

@@ -129,6 +129,20 @@ bitrate_kbps = 12000
 - `video_profile` is a ceiling (`h264_high`, `h264_main`, `h264_baseline`, `hevc_main`, `av1_main`), since encodes are 8-bit; a client that decodes less gets its own best. A profile that doesn't match its codec fails startup.
 - Live transcodes prefer the codecs the hardware encoder proved at startup, in ladder order, then H.264. Software HEVC and AV1 can't reliably keep up with playback, so they're used only for clients that can't decode H.264.
 
+### Music quality
+
+Music has its own settings on each device. **Original** asks for the file as stored. The other settings target these rates **per output channel** when the server needs to encode. It prefers Opus, then AAC, then MP3, depending on what the player supports.
+
+| Preset | Opus | AAC | MP3 |
+| --- | ---: | ---: | ---: |
+| Data saver | 32 kb/s | 32 kb/s | 32 kb/s |
+| Low | 48 kb/s | 48 kb/s | 64 kb/s |
+| Normal | 64 kb/s | 64 kb/s | 96 kb/s |
+| Transparent | 80 kb/s | 96 kb/s | 128 kb/s |
+| Overkill | 96 kb/s | 128 kb/s | 160 kb/s |
+
+For example, Transparent targets 160 kb/s for stereo Opus and 80 kb/s for mono. It's intended to sound like the source, not to preserve every sample. A track that already plays within the chosen quality can stay as it is. The listener's streaming limit still applies to the whole stream.
+
 ### `transcoder.optimize`
 
 Smart transcoding prepares versions in the background, for devices that opt in from their account settings, of what each viewer is likely to watch next. Titles a viewer marks go ahead of every guess, first come first served, and are never evicted while marked. Administration → Transcoding overrides `dir`, `max_storage_gb` and `max_version_gb`. Every key but `encode_video` has a variable.

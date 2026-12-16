@@ -15,7 +15,7 @@ noflex-plugin-sdk = { path = "../../crates/noflex-plugin-sdk" }
 # Async WASI 0.3 stack (native async + streams; `async-spawn` for
 # writing `subtitle::download` streams after returning). Single direct
 # wit-bindgen dep, as in noflex-metadata-tmdb.
-wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async", "async-spawn"] }
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc", "bitflags", "async", "async-spawn"] }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -21,11 +21,12 @@
   const resumeMs = $derived(resumeMsOf(known));
   const season = $derived(episode && work.parentId !== work.seriesId ? work.parentId : null);
   const show = $derived(episode || work.kind === "SEASON" ? work.seriesId : null);
-  const title = $derived(episode ? work.seriesTitle ?? work.title : work.title);
+  const series = $derived(episode || work.kind === "SEASON" ? work.seriesTitle : null);
+  const title = $derived(series ?? work.title);
   const subtitle = $derived([
     subtitleFor(work),
-    episode && work.seriesTitle && !/^episode \d+$/i.test(work.title) ? work.title : "",
-    episode ? "" : titleCase(work.kind),
+    series && !/^episode \d+$/i.test(work.title) ? work.title : "",
+    episode || series ? "" : titleCase(work.kind),
   ].filter(Boolean).join(" · "));
 
   let upNext = $state.raw<UpNext | null>(null);

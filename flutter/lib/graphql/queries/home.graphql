@@ -4,7 +4,7 @@
 query Home {
   contentCategories { category workCount }
   continueWatching(first: 16) { nodes { ...WorkCard seriesTitle seriesExternalIds { ...ExternalIdFields } } }
-  recentlyAdded(first: 24) { nodes { ...WorkCard overview } }
+  recentlyAdded(first: 24) { nodes { ...WorkCard overview seriesTitle } }
   recentlyPlayed(first: 16) { nodes { ...WorkCard seriesTitle } }
   recommendations(first: 16) { nodes { ...WorkCard } }
 }

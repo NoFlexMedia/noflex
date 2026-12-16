@@ -110,7 +110,7 @@ class _WorkCardState extends State<WorkCard> {
         [
           work.subtitle,
           work.episodeTitle,
-          if (!work.isEpisode)
+          if (!work.isEpisode && !work.underSeries)
             isBookKind(work.kind)
                 ? bookKindLabel(work.kind)
                 : titleCase(work.kind),

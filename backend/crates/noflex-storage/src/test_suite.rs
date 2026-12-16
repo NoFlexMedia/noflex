@@ -209,7 +209,7 @@ where
     library_config_round_trip(store).await;
     activity_log_round_trip(store).await;
     activity_log_keyset_pagination(store).await;
-    recently_added_returns_top_level_only(store).await;
+    recently_added_lists_seasons_and_episodes_as_they_arrive(store).await;
     recently_played_filters_by_user(store).await;
     play_history_paginates_and_filters_unplayed(store).await;
     get_edition_round_trip(store).await;
@@ -10297,58 +10297,183 @@ async fn activity_log_keyset_pagination<S: Storage + ?Sized>(store: &S) {
     assert!(matches!(err, StorageError::InvalidInput(_)), "{err:?}");
 }
 
-async fn recently_added_returns_top_level_only<S: Storage + ?Sized>(store: &S) {
-    let lib = test_library("Rec Lib");
-    let lib_id = lib.id;
-    store.upsert_library(&lib).await.expect("library");
+async fn recently_added_lists_seasons_and_episodes_as_they_arrive<S: Storage + ?Sized>(store: &S) {
+    let films = test_library("Recent Films");
+    let shows = Library {
+        kind: LibraryKind::Shows,
+        ..test_library("Recent Shows")
+    };
+    let hidden = Library {
+        kind: LibraryKind::Shows,
+        ..test_library("Recent Hidden")
+    };
+    for library in [&films, &shows, &hidden] {
+        store.upsert_library(library).await.expect("library");
+    }
+    let viewer = make_user(&format!("recent-{}", UserId::new()), false);
+    store.upsert_user(&viewer).await.expect("viewer");
+    for library in [&films, &shows] {
+        store
+            .grant_library_access(viewer.id, library.id)
+            .await
+            .expect("grant");
+    }
 
-    let mut older = make_work_of_kind(
-        library_id(&lib),
-        WorkKind::Movie,
-        "Older",
-        OffsetDateTime::now_utc(),
+    let base = OffsetDateTime::now_utc() - time::Duration::days(30);
+    let minutes = |m: i64| base + time::Duration::minutes(m);
+    let day = 24 * 60;
+    let mut written = Vec::new();
+    let mut add = |library: LibraryId, kind, title: &str, parent: Option<WorkId>, at| {
+        let mut work = make_work_of_kind(library, kind, title, at);
+        work.parent_id = parent;
+        written.push(work.clone());
+        work.id
+    };
+    let older = add(films.id, WorkKind::Movie, "Older", None, minutes(0));
+    let newer = add(films.id, WorkKind::Movie, "Newer", None, minutes(20 * day));
+    // Added whole: one card for the show.
+    let a = add(shows.id, WorkKind::Series, "A", None, minutes(day));
+    let a1 = add(
+        shows.id,
+        WorkKind::Season,
+        "Season 1",
+        Some(a),
+        minutes(day + 1),
     );
-    older.year = Some(2000);
-    let mut newer = make_work_of_kind(
-        library_id(&lib),
-        WorkKind::Movie,
-        "Newer",
-        OffsetDateTime::now_utc(),
-    );
-    newer.year = Some(2010);
-    let mut child = make_work_of_kind(
-        library_id(&lib),
+    add(
+        shows.id,
         WorkKind::Episode,
-        "Kid",
-        OffsetDateTime::now_utc(),
+        "A1E1",
+        Some(a1),
+        minutes(day + 2),
     );
-    child.parent_id = Some(older.id);
-    let older_id = older.id;
-    let newer_id = newer.id;
-    let child_id = child.id;
-    store.upsert_work(&older).await.expect("older");
-    // Force a distinct added_at — UUIDv7 has a millisecond timestamp,
-    // but UUIDs from a tight loop can collide. Bump newer.id by
-    // re-issuing with a known-uuid after a tiny sleep is too heavy
-    // for a test; the SQL ORDER BY breaks the tie on id, which is
-    // also a UUIDv7 timestamp, so this works as long as the IDs
-    // are issued in order.
-    store.upsert_work(&newer).await.expect("newer");
-    store.upsert_work(&child).await.expect("child");
+    // A new season, with its episodes.
+    let a2 = add(
+        shows.id,
+        WorkKind::Season,
+        "Season 2",
+        Some(a),
+        minutes(5 * day),
+    );
+    add(
+        shows.id,
+        WorkKind::Episode,
+        "A2E1",
+        Some(a2),
+        minutes(5 * day + 1),
+    );
+    add(
+        shows.id,
+        WorkKind::Episode,
+        "A2E2",
+        Some(a2),
+        minutes(5 * day + 2),
+    );
+    // One new episode of a season already there.
+    let b = add(shows.id, WorkKind::Series, "B", None, minutes(2 * day));
+    let b1 = add(
+        shows.id,
+        WorkKind::Season,
+        "Season 1",
+        Some(b),
+        minutes(2 * day),
+    );
+    let b1e5 = add(
+        shows.id,
+        WorkKind::Episode,
+        "B1E5",
+        Some(b1),
+        minutes(10 * day),
+    );
+    // Two episodes of a season already there, added together, then earlier
+    // a lone one the season's newest arrival stands for.
+    let c = add(shows.id, WorkKind::Series, "C", None, minutes(3 * day));
+    let c1 = add(
+        shows.id,
+        WorkKind::Season,
+        "Season 1",
+        Some(c),
+        minutes(3 * day),
+    );
+    add(
+        shows.id,
+        WorkKind::Episode,
+        "C1E2",
+        Some(c1),
+        minutes(8 * day),
+    );
+    add(
+        shows.id,
+        WorkKind::Episode,
+        "C1E3",
+        Some(c1),
+        minutes(12 * day),
+    );
+    add(
+        shows.id,
+        WorkKind::Episode,
+        "C1E4",
+        Some(c1),
+        minutes(12 * day + 10),
+    );
+    // A library the viewer can't see.
+    let h = add(hidden.id, WorkKind::Series, "H", None, minutes(day));
+    let h1 = add(
+        hidden.id,
+        WorkKind::Season,
+        "Season 1",
+        Some(h),
+        minutes(day),
+    );
+    add(
+        hidden.id,
+        WorkKind::Season,
+        "Season 2",
+        Some(h),
+        minutes(15 * day),
+    );
+    add(
+        hidden.id,
+        WorkKind::Episode,
+        "H1E9",
+        Some(h1),
+        minutes(15 * day),
+    );
+    for work in &written {
+        store.upsert_work(work).await.expect("work");
+    }
 
-    let recent = store.recently_added_works(10).await.expect("recent");
-    let ids: Vec<WorkId> = recent.iter().map(|w| w.id).collect();
-    assert!(ids.contains(&newer_id), "newer present");
-    assert!(ids.contains(&older_id), "older present");
-    assert!(
-        !ids.contains(&child_id),
-        "child (parent_id != NULL) is excluded"
+    let listed = |category, limit| async move {
+        store
+            .recently_added(viewer.id, category, limit)
+            .await
+            .expect("recently added")
+            .into_iter()
+            .map(|work| work.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        listed(None, 20).await,
+        vec![newer, c1, b1e5, a2, c, b, a, older],
+        "each arrival once, newest first"
+    );
+    assert_eq!(
+        listed(None, 3).await,
+        vec![newer, c1, b1e5],
+        "arrivals placed among a full page of titles"
+    );
+    assert_eq!(
+        listed(Some(crate::domain::ContentCategory::Movies), 20).await,
+        vec![newer, older]
+    );
+    assert_eq!(
+        listed(Some(crate::domain::ContentCategory::Shows), 20).await,
+        vec![c1, b1e5, a2, c, b, a]
     );
 
-    store.delete_work(newer_id).await.ok();
-    store.delete_work(older_id).await.ok();
-    store.delete_work(child_id).await.ok();
-    store.delete_library(lib_id).await.ok();
+    for library in [&films, &shows, &hidden] {
+        store.delete_library(library.id).await.ok();
+    }
 }
 
 async fn recently_played_filters_by_user<S: Storage + ?Sized>(store: &S) {

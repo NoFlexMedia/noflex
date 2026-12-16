@@ -8660,11 +8660,14 @@ type Query {
 	"""
 	continueWatching(first: Int, after: String): WorkConnection!
 	"""
-	"Recently Added": top-level works the caller can see, newest
-	`addedAt` first — the default landing shelf of every Jellyfin
-	client. `first` defaults to 20, max 100.
+	"Recently Added": what the caller can see, newest arrival first:
+	titles as they're added, and a show's new season, or a new episode
+	of a season it already had, as it arrives. Episodes of one season
+	arriving together are listed as their season. `category` narrows it
+	to one category. Ranked; `first` defaults to 20, max 100, at most
+	200 deep.
 	"""
-	recentlyAdded(first: Int, after: String): WorkConnection!
+	recentlyAdded(category: ContentCategory, first: Int, after: String): WorkConnection!
 	"""
 	Movies and series the caller hasn't started, most likely to enjoy
 	first, judged by similarity to what they recently watched and how

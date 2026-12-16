@@ -24,7 +24,7 @@ use noflex_core::{
 use noflex_plugin_host::{HookKind, LifecycleBus, PluginRegistry};
 use noflex_scanner::ScanRegistry;
 use noflex_storage::{
-    ItemPage, ListWorksQuery, Storage,
+    ItemPage, Storage,
     domain::{
         ActivityEntry, ExportFormat, ExportJob, ExportJobStatus, HistoryRow, Library,
         LibraryConfig, LibraryKind, LibraryScanStatus, Work,
@@ -524,31 +524,28 @@ impl CoreQuery {
         Ok(window.connection(visible_works(storage, user, works, window.fetch()).await?))
     }
 
-    /// "Recently Added": top-level works the caller can see, newest
-    /// `addedAt` first — the default landing shelf of every Jellyfin
-    /// client. `first` defaults to 20, max 100.
+    /// "Recently Added": what the caller can see, newest arrival first:
+    /// titles as they're added, and a show's new season, or a new episode
+    /// of a season it already had, as it arrives. Episodes of one season
+    /// arriving together are listed as their season. `category` narrows it
+    /// to one category. Ranked; `first` defaults to 20, max 100, at most
+    /// 200 deep.
     #[graphql(complexity = "paging::cost(first, 20, 100, child_complexity)")]
     async fn recently_added(
         &self,
         ctx: &Context<'_>,
+        category: Option<noflex_storage::domain::ContentCategory>,
         first: Option<i32>,
         after: Option<String>,
     ) -> async_graphql::Result<Connection<String, Work>> {
-        let window = paging::Window::new(first, after, 20, 100)?;
+        let window = shelf_window(first, after)?;
         let storage = storage(ctx)?;
         let user = access::request_user(ctx)?;
-        let resumed = window.after.is_some();
-        let page = storage
-            .list_works(&ListWorksQuery {
-                access_user_id: user.access_user_id(),
-                recursive: false,
-                limit: window.first,
-                cursor: window.after,
-                ..Default::default()
-            })
+        let works = storage
+            .recently_added(user.user_id, category, window.fetch() as u32)
             .await
             .map_err(gql_err)?;
-        Ok(paging::from_item_page(page, resumed))
+        Ok(window.connection(works))
     }
 
     /// Movies and series the caller hasn't started, most likely to enjoy

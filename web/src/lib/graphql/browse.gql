@@ -3,7 +3,7 @@
 query Home {
   contentCategories { category workCount }
   continueWatching(first: 16) { nodes { ...WorkCard seriesTitle seriesExternalIds { namespace value } } }
-  recentlyAdded(first: 24) { nodes { ...WorkFull } }
+  recentlyAdded(first: 24) { nodes { ...WorkFull seriesTitle } }
   recentlyPlayed(first: 16) { nodes { ...WorkCard seriesTitle } }
   recommendations(first: 16) { nodes { ...WorkCard } }
 }
@@ -17,7 +17,7 @@ query CategoryWorks($category: ContentCategory!, $filter: WorkFilterInput, $sort
 query CategoryShelves($category: ContentCategory!) {
   recommendations(category: $category, first: 24) { nodes { ...WorkCard } }
   newlyReleased: works(category: $category, sort: DATE_RELEASED_DESC, first: 24) { nodes { ...WorkCard releaseDate } }
-  recentlyAdded: works(category: $category, sort: DATE_ADDED_DESC, first: 24) { nodes { ...WorkCard } }
+  recentlyAdded(category: $category, first: 24) { nodes { ...WorkCard seriesTitle } }
 }
 
 query LibraryWorks($library: ID!, $filter: WorkFilterInput, $sort: SortOrder) {

@@ -28,13 +28,13 @@
   });
   let verb = $derived(work.kind === "BOOK" ? "Read" : work.kind === "AUDIO_BOOK" ? "Listen to" : "Play");
   let PlayGlyph = $derived(work.kind === "BOOK" ? BookOpen : work.kind === "AUDIO_BOOK" ? Headphones : Play);
-  // Where a list asks for the series, an episode leads with it: "Low Water" means
-  // nothing on its own. Unmatched episodes are only titled with their number.
-  let series = $derived(work.kind === "EPISODE" ? work.seriesTitle : null);
+  // Where a list asks for the series, an episode or a season leads with it: "Low Water"
+  // or "Season 2" means nothing on its own. Unmatched episodes are only titled with their number.
+  let series = $derived(work.kind === "EPISODE" || work.kind === "SEASON" ? work.seriesTitle : null);
   let heading = $derived(series ?? work.title);
   let episodeTitle = $derived(series && !/^episode \d+$/i.test(work.title) ? work.title : "");
   let label = $derived(series ? [series, subtitleFor(work), episodeTitle].filter(Boolean).join(", ") : work.title);
-  let line = $derived(meta ?? ([subtitleFor(work), episodeTitle, work.kind !== "EPISODE" ? kindLabel(work.kind) : "", work.server?.name].filter(Boolean).join(" · ")));
+  let line = $derived(meta ?? ([subtitleFor(work), episodeTitle, work.kind !== "EPISODE" && !series ? kindLabel(work.kind) : "", work.server?.name].filter(Boolean).join(" · ")));
   let href = $derived(work.server ? `/works/${work.id}?server=${work.server.id}` : `/works/${work.id}`);
 
   let playing = $derived(player.preparing === work.id || audiobook.preparing === work.id);

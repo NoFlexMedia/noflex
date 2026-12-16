@@ -44,13 +44,14 @@
   let { work, width }: { work?: Work; width: number } = $props();
   // After HeroRails' trail: some 220 ms after focus lands.
   const DWELL = 140;
-  // An episode's own title takes a line from its show's logo.
+  // An episode's or a season's own title takes a line from its show's logo.
   const MARK = { width: 760, height: 180, episode: 116 };
   const TEXT_WIDTH = $derived(Math.min(1120, width));
 
   const shown = $derived(work ? latest(work) : undefined);
   const episode = $derived(shown?.kind === "EPISODE");
-  const seriesId = $derived(episode ? shown?.seriesId ?? null : null);
+  const underSeries = $derived(episode || shown?.kind === "SEASON");
+  const seriesId = $derived(underSeries ? shown?.seriesId ?? null : null);
   let detail = $state.raw<Detail>();
   let show = $state.raw<Work>();
   const known = $derived(shown && detail?.id === shown.id ? detail : undefined);
@@ -83,7 +84,7 @@
     return () => { stale = true; clearTimeout(timer); };
   });
 
-  const markWork = $derived(episode
+  const markWork = $derived(underSeries
     ? showWork ?? { title: shown?.seriesTitle ?? shown?.title ?? "", originalTitle: null, sortTitle: "", images: [] }
     : shown);
   const resumeMs = $derived(shown ? resumeMsOf(userDataOf(shown)) : 0);
@@ -93,7 +94,7 @@
   const facts = $derived(shown ? [
     episode ? subtitleFor(shown) : "",
     shown.year,
-    shown.kind === "MOVIE" || episode ? "" : shown.kind === "AUDIO_BOOK" ? "Audiobook" : titleCase(shown.kind),
+    shown.kind === "MOVIE" || underSeries ? "" : shown.kind === "AUDIO_BOOK" ? "Audiobook" : titleCase(shown.kind),
     left ? `${runtime(left)} left` : runtime(shown.runtimeMs),
     genres,
   ].filter(Boolean).join("  ·  ") : "");
@@ -113,9 +114,9 @@
   <!-- What a card may lack stays mounted, its display none, so moving along a
        rail changes text and props rather than mounting nodes. -->
   <View y={HERO_TEXT.top} {width} height={HERO_TEXT.height} display="flex" flexDirection="column" gap={16} skipFocus>
-    <TitleMark work={markWork} width={Math.min(MARK.width, width)} height={episode ? MARK.episode : MARK.height} />
-    <view width={TEXT_WIDTH} height={48} display={episode ? undefined : "none"} skipFocus>
-      <ScriptText width={TEXT_WIDTH} lineHeight={48} fontSize={type.title} fontWeight={weight.semibold} text={episode ? shown.title : ""} />
+    <TitleMark work={markWork} width={Math.min(MARK.width, width)} height={underSeries ? MARK.episode : MARK.height} />
+    <view width={TEXT_WIDTH} height={48} display={underSeries ? undefined : "none"} skipFocus>
+      <ScriptText width={TEXT_WIDTH} lineHeight={48} fontSize={type.title} fontWeight={weight.semibold} text={underSeries ? shown.title : ""} />
     </view>
     <view width={width} height={40} display="flex" flexDirection="row" alignItems="center" gap={14} skipFocus>
       <view height={40} display={rated ? "flex" : "none"} flexDirection="row" alignItems="center" gap={14} skipFocus>

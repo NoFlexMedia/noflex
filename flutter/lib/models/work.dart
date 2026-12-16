@@ -245,12 +245,16 @@ class WorkSummary {
   bool get isContainer => _containerKinds.contains(kind);
   bool get isEpisode => kind == GWorkKind.EPISODE.name;
 
-  /// Where a list asks for the series, an episode leads with it.
-  String get heading => isEpisode ? (seriesTitle ?? title) : title;
+  /// Where a list asks for the series, an episode or a season leads with it.
+  bool get underSeries =>
+      seriesTitle != null && (isEpisode || kind == GWorkKind.SEASON.name);
 
-  /// Unmatched episodes are only titled with their number.
+  String get heading => underSeries ? seriesTitle! : title;
+
+  /// The episode's or season's own title, below its series. Unmatched
+  /// episodes are only titled with their number.
   String get episodeTitle =>
-      seriesTitle != null &&
+      underSeries &&
           !RegExp(r'^episode \d+$', caseSensitive: false).hasMatch(title)
       ? title
       : '';

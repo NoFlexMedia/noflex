@@ -46,6 +46,7 @@ pub(crate) mod plugin_tasks;
 pub(crate) mod plugin_webhooks;
 pub(crate) mod provider_attributions;
 pub(crate) mod ratings;
+pub(crate) mod recently_added;
 pub(crate) mod reports;
 pub(crate) mod requests;
 pub(crate) mod restrictions;

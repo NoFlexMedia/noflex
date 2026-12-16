@@ -43,7 +43,12 @@ HomeShelves _shelvesOf(GHomeData data, ServerRef? server) => HomeShelves(
   ],
   recentlyAdded: [
     for (final work in data.recentlyAdded.nodes)
-      WorkSummary.fromCard(work, overview: work.overview, server: server),
+      WorkSummary.fromCard(
+        work,
+        overview: work.overview,
+        seriesTitle: work.seriesTitle,
+        server: server,
+      ),
   ],
   recentlyPlayed: [
     for (final work in data.recentlyPlayed.nodes)

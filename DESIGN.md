@@ -16,6 +16,7 @@ NoFlex has one design language across the web client, the app (phones, tablets, 
 - **Tint from the artwork, nothing invented.** A page takes its ambient tint from its title's artwork (`--ambient`), so colour always comes from the content.
 - **Clean.** Every element earns its place: few borders, no decorative bars, no ornament for its own sake. Hierarchy comes from type, spacing and the artwork.
 - **An episode is its season's poster.** Listed among other titles (search, a grid, a rail, a collection), an episode shows its season's poster, or its show's where the season has none, never a frame from the episode. Its 16:9 still belongs to Continue watching, and to where the episode sits among its own season (the season's episodes, its own page, the player), since there the still is what tells one from the next. The server lends the poster (`Work.images`), so every client draws the same card.
+- **Away from its show, an episode or a season leads with the show.** Among other titles, the card's title is the show's and its line is its own ("S2 · E3 · Low Water", "Season 2"), as Recently added lists a show's new season, and a lone new episode, beside new titles.
 
 ### Not generic
 

@@ -3472,32 +3472,14 @@ impl Storage for TursoStore {
         repo::play_sessions::list(&conn, query, None, None).await
     }
 
-    async fn recently_added_works(
+    async fn recently_added(
         &self,
+        user: UserId,
+        category: Option<noflex_storage::domain::ContentCategory>,
         limit: u32,
     ) -> StorageResult<Vec<noflex_storage::domain::Work>> {
-        let cap = limit.max(1) as i64;
         let (_schema, conn) = self.reader().await?;
-        let mut rows = conn
-            .query(
-                "SELECT id, kind, parent_id, library_id, title, sort_title, \
-                        year, release_date, overview, external_ids_json, \
-                        index_number, index_end, parent_index, metadata_status, \
-                        added_at, updated_at, tagline, original_title, \
-                        community_rating, locked_fields_json, metadata_provider, scan_key \
-                 FROM works \
-                 WHERE parent_id IS NULL \
-                 ORDER BY added_at DESC \
-                 LIMIT ?1",
-                [Value::Integer(cap)],
-            )
-            .await
-            .map_err(map_turso)?;
-        let mut out = Vec::new();
-        while let Some(row) = rows.next().await.map_err(map_turso)? {
-            out.push(repo::works::row_to_work(&row)?);
-        }
-        Ok(out)
+        repo::recently_added::list(&conn, user, category, limit).await
     }
 
     async fn recently_played_for_user(

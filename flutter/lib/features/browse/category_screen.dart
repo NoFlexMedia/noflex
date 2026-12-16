@@ -172,7 +172,8 @@ class _Shelves extends SignalWidget {
       for (final w in data.newlyReleased.nodes) WorkSummary.fromCard(w),
     ];
     final added = [
-      for (final w in data.recentlyAdded.nodes) WorkSummary.fromCard(w),
+      for (final w in data.recentlyAdded.nodes)
+        WorkSummary.fromCard(w, seriesTitle: w.seriesTitle),
     ];
     return Rollout(
       child: ListView(

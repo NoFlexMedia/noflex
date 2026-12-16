@@ -30,12 +30,14 @@
   const progress = $derived(!data?.played && data?.positionMs && work.runtimeMs ? Math.max(0, Math.min(1, data.positionMs / work.runtimeMs)) : 0);
   const shown = $derived(latest(work));
   const episode = $derived(shown.kind === 'EPISODE');
-  const title = $derived(episode ? shown.seriesTitle ?? shown.title : shown.title);
+  // Where a list asks for the series, an episode or a season leads with it.
+  const series = $derived(episode || shown.kind === 'SEASON' ? shown.seriesTitle : null);
+  const title = $derived(series ?? shown.title);
   // What shows where no font draws the title.
-  const otherNames = $derived(episode ? [] : [shown.originalTitle, shown.sortTitle]);
+  const otherNames = $derived(episode || series ? [] : [shown.originalTitle, shown.sortTitle]);
   const subtitle = $derived([subtitleFor(shown),
-    episode && shown.seriesTitle && !/^episode \d+$/i.test(shown.title) ? shown.title : '',
-    episode ? '' : shown.kind === 'AUDIO_BOOK' ? 'Audiobook' : titleCase(shown.kind),
+    series && !/^episode \d+$/i.test(shown.title) ? shown.title : '',
+    episode || series ? '' : shown.kind === 'AUDIO_BOOK' ? 'Audiobook' : titleCase(shown.kind),
   ].filter(Boolean).join(' · '));
   const lift = { scale: motion.spring };
   const ringFade = { alpha: motion.fast };

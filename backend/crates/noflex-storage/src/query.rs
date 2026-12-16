@@ -12,6 +12,13 @@ use time::OffsetDateTime;
 #[serde(transparent)]
 pub struct PageCursor(pub String);
 
+/// How long after its parent a season or an episode must be added to have
+/// arrived on its own in [`Storage::recently_added`](crate::Storage::recently_added),
+/// rather than with the series or season. A scan writes a show's files one
+/// after another in walk order, so a show it finds whole gets its seasons
+/// within minutes; a new season comes in a later scan.
+pub const ARRIVED_APART: time::Duration = time::Duration::hours(1);
+
 /// Filter for play-history reads. Every set field narrows the result;
 /// `since`/`until` bound `started_at` (inclusive / exclusive).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

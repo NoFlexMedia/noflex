@@ -2557,9 +2557,22 @@ pub trait Storage: Send + Sync + 'static {
     ) -> StorageResult<Vec<PlaySession>>;
 
     // ---- Aggregations ---------------------------------------------------
-    /// Up to `limit` (at least one) top-level works across every library,
-    /// newest `added_at` first.
-    async fn recently_added_works(&self, limit: u32) -> StorageResult<Vec<Work>>;
+    /// "Recently added": up to `limit` (at least one) works `user` can see,
+    /// of `category` or of every category, newest arrival first.
+    ///
+    /// A top-level work arrives at its `added_at`. So does a season added
+    /// at least [`ARRIVED_APART`](crate::query::ARRIVED_APART) after its
+    /// series, and an episode added that long after its season; an episode
+    /// or season added sooner arrived with its parent. A season is listed once, at its newest arrival: as the
+    /// episode when that arrival is a single episode of a season already
+    /// there, and as the season otherwise, episodes arriving within
+    /// `ARRIVED_APART` of each other counting as one arrival.
+    async fn recently_added(
+        &self,
+        user: UserId,
+        category: Option<crate::domain::ContentCategory>,
+        limit: u32,
+    ) -> StorageResult<Vec<Work>>;
 
     /// Top-N most-recently-played works for the given user, ordered
     /// by `last_played` desc. Empty list for users with no plays.

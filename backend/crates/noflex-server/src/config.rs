@@ -241,7 +241,7 @@ pub(crate) fn default_ladder() -> Vec<LadderEntry> {
             max_pixels,
             video_codec,
             video_profile,
-            audio_codec: AudioCodec::Aac,
+            audio_codec: AudioCodec::Opus,
             container: "mp4".to_string(),
             bitrate_kbps,
         },

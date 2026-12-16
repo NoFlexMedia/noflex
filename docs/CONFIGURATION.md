@@ -116,12 +116,13 @@ What a re-encode can produce: an array of rungs, each a video profile, the large
 max_pixels = 8294400        # luma samples: 3840×2160, or a wider 4K picture that's less tall
 video_codec = "av1"
 video_profile = "av1_main"
-audio_codec = "aac"
+audio_codec = "opus"
 container = "mp4"
 bitrate_kbps = 12000
 ```
 
-- The default has AV1 Main and HEVC Main at 4K, 1440p and 1080p, and H.264 High at those and 720p and 480p, all AAC in MP4. Setting the key replaces the whole ladder.
+- The default has AV1 Main and HEVC Main at 4K, 1440p and 1080p, and H.264 High at those and 720p and 480p, all with Opus in MP4. Setting the key replaces the whole ladder.
+- Audio is copied where possible. Encodes prefer audio codecs in ladder order, by default Opus then AAC, at 64 kb/s per output channel (128 kb/s for stereo, 384 kb/s for 5.1). A shared optimized version uses Opus only if every device it serves accepts it.
 - An encode uses the smallest rung of its codec that holds the picture, with the bitrate scaled down by the picture's area.
 - `video_profile` is a ceiling (`h264_high`, `h264_main`, `h264_baseline`, `hevc_main`, `av1_main`), since encodes are 8-bit; a client that decodes less gets its own best. A profile that doesn't match its codec fails startup.
 - Live transcodes prefer the codecs the hardware encoder proved at startup, in ladder order, then H.264. Software HEVC and AV1 can't reliably keep up with playback, so they're used only for clients that can't decode H.264.

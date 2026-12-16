@@ -657,7 +657,7 @@ impl ServerPlaybackSessions {
             .audio
             .get(start.decision.audio_stream.unwrap_or(0))
             .map_or(2, |track| track.channels);
-        let audio = audio_for_runs(plan.audio, channels);
+        let audio = audio_for_runs(plan, channels, &start.capabilities, &self.encode_audio);
         let taken = if start.adaptive { start.steps.len() } else { 1 };
         let variants: Vec<(TranscodeRequest, EncodedVideo)> = start.steps[..taken]
             .iter()

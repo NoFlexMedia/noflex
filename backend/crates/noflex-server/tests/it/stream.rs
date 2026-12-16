@@ -1902,10 +1902,18 @@ async fn adaptive_session_encodes_whatever_segment_and_variant_is_asked_for() {
     .await;
     let cache_root = dir.join("cache");
     let transcoder = Arc::new(FfmpegJobManager::new("ffmpeg", cache_root.clone()));
-    let service = session_service(&store, &transcoder);
+    let service = ServerPlaybackSessions::new(
+        store.clone(),
+        transcoder.clone(),
+        Arc::new(noflex_server::config::Config::default().transcoder),
+        noflex_transcoder::HwBackend::Software,
+        None,
+        test_jwt(),
+    );
 
     // Under its size, so it has to be encoded.
     let mut caps = ClientCapabilities::web();
+    caps.hls[0].audio_codecs.push(AudioCodec::Opus);
     caps.max_height = Some(480);
     let session = service
         .start(
@@ -1929,6 +1937,7 @@ async fn adaptive_session_encodes_whatever_segment_and_variant_is_asked_for() {
 
     let (_, master) = body_of(master_playlist(transcoder.registry(), &job_id, None).await).await;
     let master = String::from_utf8_lossy(&master).to_string();
+    assert!(master.contains(",opus\""), "{master}");
     assert!(
         master.find("v0.m3u8") < master.find("v1.m3u8"),
         "best first: {master}"
@@ -1947,6 +1956,7 @@ async fn adaptive_session_encodes_whatever_segment_and_variant_is_asked_for() {
     assert_eq!(status, axum::http::StatusCode::OK);
     let (status, init) = body_of(fetch("v0_init.mp4").await).await;
     assert_eq!(status, axum::http::StatusCode::OK);
+    assert!(init.windows(4).any(|tag| tag == b"Opus"));
     let start = segment_start(&init, &segment, &dir) - noflex_transcoder::PTS_PAD_SECS;
     assert!((start - 8.0).abs() < 0.1, "segment 2 starts at {start}");
 

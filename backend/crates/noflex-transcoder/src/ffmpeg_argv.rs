@@ -96,6 +96,21 @@ pub struct LadderEntry {
 }
 
 impl LadderEntry {
+    /// Audio encode preferences in ladder order, with AAC as a fallback.
+    pub fn audio_preferences(ladder: &[Self]) -> Vec<AudioCodec> {
+        let mut codecs = Vec::new();
+        for codec in ladder
+            .iter()
+            .map(|rung| rung.audio_codec)
+            .chain([AudioCodec::Opus, AudioCodec::Aac])
+        {
+            if !codecs.contains(&codec) {
+                codecs.push(codec);
+            }
+        }
+        codecs
+    }
+
     /// `client`, unless this rung holds its codec to something lower.
     pub fn cap_profile(&self, client: VideoProfile) -> VideoProfile {
         // Encodes are 8-bit, so only H.264 has a choice of profile to rank.
@@ -1194,7 +1209,7 @@ mod tests {
         };
         let argv = build_ffmpeg_argv(&r);
         assert_eq!(after(&argv, "-c:a"), "libopus");
-        assert_eq!(after(&argv, "-b:a"), "288000");
+        assert_eq!(after(&argv, "-b:a"), "384000");
     }
 
     #[test]

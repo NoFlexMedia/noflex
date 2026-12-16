@@ -320,6 +320,31 @@ impl ClientCapabilities {
     pub fn audio_support(&self, codec: AudioCodec) -> Option<&AudioCodecSupport> {
         self.audio_codecs.iter().find(|s| s.codec == codec)
     }
+
+    /// Whether one profile accepts this track alongside the chosen picture.
+    pub(crate) fn accepts_hls_audio(
+        &self,
+        video: VideoPlan,
+        container: HlsSegmentContainer,
+        codec: AudioCodec,
+        channels: u8,
+    ) -> bool {
+        container.carries_audio(codec)
+            && self
+                .audio_support(codec)
+                .and_then(|s| s.max_channels)
+                .is_none_or(|max| channels <= max)
+            && self.hls.iter().any(|profile| {
+                profile.segment_container == container
+                    && profile.audio_codecs.contains(&codec)
+                    && match video {
+                        VideoPlan::Copy { codec, .. } | VideoPlan::Encode { codec, .. } => {
+                            profile.video_codecs.contains(&codec)
+                        }
+                        VideoPlan::None => true,
+                    }
+            })
+    }
 }
 
 /// Server-side inputs to [`decide`] that aren't client capabilities.
@@ -346,7 +371,7 @@ impl Default for DecideOptions {
         Self {
             burn_subtitle: false,
             encode_video: vec![VideoCodec::H264],
-            encode_audio: vec![AudioCodec::Aac],
+            encode_audio: vec![AudioCodec::Opus, AudioCodec::Aac],
             audio_stream: None,
             dialogue_boost: false,
         }
@@ -417,6 +442,33 @@ pub enum AudioPlan {
     None,
     Copy { codec: AudioCodec },
     Encode { codec: AudioCodec, channels: u8 },
+}
+
+impl AudioPlan {
+    /// For a mandatory encode at a fixed channel count, use Opus only if
+    /// every viewer accepts it alongside this picture and the ladder prefers it.
+    pub(crate) fn opus_or_aac(
+        channels: u8,
+        video: VideoPlan,
+        container: HlsSegmentContainer,
+        clients: &[&ClientCapabilities],
+        preferred: &[AudioCodec],
+    ) -> Self {
+        let codec = preferred
+            .iter()
+            .copied()
+            .filter(|codec| matches!(codec, AudioCodec::Opus | AudioCodec::Aac))
+            .find(|codec| {
+                clients
+                    .iter()
+                    .all(|caps| caps.accepts_hls_audio(video, container, *codec, channels))
+            })
+            .unwrap_or(AudioCodec::Aac);
+        Self::Encode {
+            codec,
+            channels: channels.min(encode_channels(codec, container)),
+        }
+    }
 }
 
 /// Per-stream outcome of the HLS route.
@@ -758,7 +810,7 @@ fn plan_audio(
 /// The most channels ffmpeg encodes `codec` with into `container`. Its AC-3
 /// and E-AC-3 encoders stop at 5.1 and MP3 at stereo, and AAC in TS is ADTS,
 /// which has no channel configuration for the 7.1 its encoder writes.
-fn encode_channels(codec: AudioCodec, container: HlsSegmentContainer) -> u8 {
+pub(crate) fn encode_channels(codec: AudioCodec, container: HlsSegmentContainer) -> u8 {
     match (codec, container) {
         (AudioCodec::Ac3 | AudioCodec::Eac3, _) | (AudioCodec::Aac, HlsSegmentContainer::Ts) => 6,
         (AudioCodec::Mp3, _) => 2,
@@ -1208,7 +1260,8 @@ mod tests {
 
     #[test]
     fn hevc_in_mkv_with_truehd_copies_video_encodes_audio() {
-        let caps = hdr_browser();
+        let mut caps = hdr_browser();
+        caps.hls[0].audio_codecs.push(AudioCodec::Opus);
         let mut p = probe("matroska", hevc_hdr10_4k(), audio("truehd", 8));
         p.format_bit_rate = Some(40_000_000);
         let (plan, reasons) = transcoding(&decide_default(&p, &caps));
@@ -1223,12 +1276,22 @@ mod tests {
         assert_eq!(
             plan.audio,
             AudioPlan::Encode {
-                codec: AudioCodec::Aac,
+                codec: AudioCodec::Opus,
                 channels: 6
             }
         );
         assert_eq!(plan.segment_container, HlsSegmentContainer::Fmp4);
         assert_eq!(reasons, TranscodeReasons::AudioCodecNotSupported);
+
+        caps.hls[0].audio_codecs = vec![AudioCodec::Aac];
+        let (plan, _) = transcoding(&decide_default(&p, &caps));
+        assert_eq!(
+            plan.audio,
+            AudioPlan::Encode {
+                codec: AudioCodec::Aac,
+                channels: 6
+            }
+        );
     }
 
     #[test]

@@ -617,7 +617,7 @@ impl OptimizeWorker {
         DecideOptions {
             burn_subtitle: false,
             encode_video: self.config.encode_video.clone(),
-            encode_audio: vec![noflex_core::AudioCodec::Aac],
+            encode_audio: LadderEntry::audio_preferences(&self.ladder),
             audio_stream: None,
             dialogue_boost: false,
         }

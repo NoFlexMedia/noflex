@@ -32,7 +32,7 @@ use std::{
 };
 
 use image::RgbImage;
-use noflex_core::VideoCodec;
+use noflex_core::{AudioCodec, VideoCodec};
 use noflex_storage::{PhotoVideoEffort, PhotoVideoEncoders, PhotoVideoEncoding};
 use noflex_transcoder::{
     Encoder, HwDetect, ProbeReport, encoder::HwBackend, hls, hwdetect::encoder_works,
@@ -68,8 +68,6 @@ pub const COPY_FROM_BPP_H264: f64 = 0.6;
 pub const CAP_OF_SOURCE: f64 = 0.8;
 /// The same for a conversion, which is kept up to its original's size.
 pub const CAP_OF_CONVERTED: f64 = 1.0;
-/// The copy's Opus, per channel, when its audio isn't AAC.
-const OPUS_BPS_PER_CHANNEL: u32 = 80_000;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(300);
 const POSTER_TIMEOUT: Duration = Duration::from_secs(300);
@@ -687,12 +685,12 @@ pub fn copy_args(probe: &VideoProbe, encoder: &CopyEncoder, plan: CopyPlan) -> V
     match audio {
         Some(audio) if audio.codec == "aac" => args.extend(["-c:a".into(), "copy".into()]),
         Some(audio) => {
-            let channels = u32::from(audio.channels.clamp(1, 8));
+            let channels = audio.channels.clamp(1, 8);
             args.extend([
                 "-c:a".into(),
                 "libopus".into(),
                 "-b:a".into(),
-                (OPUS_BPS_PER_CHANNEL * channels).to_string(),
+                hls::audio_bitrate_bps(AudioCodec::Opus, channels).to_string(),
             ]);
             if channels > 2 {
                 args.extend(["-mapping_family".into(), "1".into()]);
@@ -882,7 +880,7 @@ mod tests {
         let probe = VideoProbe::from_json(json).expect("probe");
         assert_eq!(probe.codecs().as_deref(), Some("hvc1.2.4.L120.B0,alac"));
         let args = args(&probe, &svt(PhotoVideoEffort::Balanced));
-        assert!(args.contains("-c:a libopus -b:a 160000"), "{args}");
+        assert!(args.contains("-c:a libopus -b:a 128000"), "{args}");
     }
 
     /// An Android clip's time and place are MP4's own boxes, kept as they

@@ -176,7 +176,7 @@ pub fn plan_versions(
             targets.push(OptimizeTarget {
                 video: chosen,
                 bitrate_kbps: bitrate_kbps(chosen, &capabilities, ladder),
-                audio: audio_targets(&probe.audio, &capabilities),
+                audio: audio_targets(&probe.audio, chosen, &capabilities, &opts.encode_audio),
                 devices: served.iter().map(|want| devices[want.device].id).collect(),
             });
         }
@@ -354,42 +354,37 @@ fn bitrate_kbps(
 }
 
 /// Every source audio stream: copied when all of `capabilities` decode it in
-/// fragmented MP4, otherwise AAC stereo, which every client supports.
+/// fragmented MP4, otherwise encoded in stereo for the whole group.
 fn audio_targets(
     streams: &[AudioStreamProbe],
+    video: VideoPlan,
     capabilities: &[&ClientCapabilities],
+    preferred: &[AudioCodec],
 ) -> Vec<AudioTarget> {
     streams
         .iter()
         .enumerate()
         .map(|(stream, probe)| {
             let copyable = map_audio_codec(&probe.codec).filter(|codec| {
-                capabilities
-                    .iter()
-                    .all(|caps| decodes_audio(caps, *codec, probe.channels))
+                capabilities.iter().all(|caps| {
+                    caps.accepts_hls_audio(video, HlsSegmentContainer::Fmp4, *codec, probe.channels)
+                })
             });
             AudioTarget {
                 stream,
                 plan: match copyable {
                     Some(codec) => AudioPlan::Copy { codec },
-                    None => AudioPlan::Encode {
-                        codec: AudioCodec::Aac,
-                        channels: probe.channels.clamp(1, 2),
-                    },
+                    None => AudioPlan::opus_or_aac(
+                        probe.channels.clamp(1, 2),
+                        video,
+                        HlsSegmentContainer::Fmp4,
+                        capabilities,
+                        preferred,
+                    ),
                 },
             }
         })
         .collect()
-}
-
-fn decodes_audio(capabilities: &ClientCapabilities, codec: AudioCodec, channels: u8) -> bool {
-    let carried = capabilities.hls.iter().any(|hls| {
-        hls.segment_container == HlsSegmentContainer::Fmp4 && hls.audio_codecs.contains(&codec)
-    });
-    carried
-        && capabilities.audio_codecs.iter().any(|support| {
-            support.codec == codec && support.max_channels.is_none_or(|max| channels <= max)
-        })
 }
 
 /// The ffmpeg arguments writing `target` of `input` to `output`, `argv[0] ==
@@ -590,11 +585,8 @@ mod tests {
 
     fn options() -> DecideOptions {
         DecideOptions {
-            burn_subtitle: false,
             encode_video: vec![VideoCodec::H265, VideoCodec::H264],
-            encode_audio: vec![AudioCodec::Aac],
-            audio_stream: None,
-            dialogue_boost: false,
+            ..DecideOptions::default()
         }
     }
 
@@ -724,6 +716,38 @@ mod tests {
             }
         );
         assert_eq!(tracks[2].stream, 2);
+    }
+
+    #[test]
+    fn shared_audio_uses_opus_only_when_every_device_accepts_it() {
+        let probe = source(
+            "matroska",
+            VideoCodec::H264,
+            VideoProfile::H264High,
+            1080,
+            false,
+            vec![audio(1, "aac", 2), audio(2, "dts", 6)],
+        );
+        let aac = device(&[VideoCodec::H264], 1080, false);
+        let mut both = device(&[VideoCodec::H264], 1080, false);
+        both.capabilities.hls[0].audio_codecs.push(AudioCodec::Opus);
+        let devices = std::slice::from_ref(&both);
+        let targets = plan_versions(&probe, devices, &options(), &ladder());
+        assert_eq!(targets[0].key(), "copy-h264/copy+opus2");
+        assert_eq!(
+            targets[0].estimated_bitrate_bps(&probe),
+            12_000_000 + 192_000 + 128_000
+        );
+
+        let configured = DecideOptions {
+            encode_audio: LadderEntry::audio_preferences(&ladder()),
+            ..options()
+        };
+        let targets = plan_versions(&probe, devices, &configured, &ladder());
+        assert_eq!(targets[0].key(), "copy-h264/copy+aac2");
+
+        let targets = plan_versions(&probe, &[both, aac], &options(), &ladder());
+        assert_eq!(targets[0].key(), "copy-h264/copy+aac2");
     }
 
     #[test]

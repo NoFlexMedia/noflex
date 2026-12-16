@@ -146,7 +146,6 @@ pub fn copied_video_codecs(
 /// the argv builder so the playlist's BANDWIDTH matches the output.
 pub fn audio_bitrate_bps(codec: AudioCodec, channels: u8) -> u64 {
     let per_channel = match codec {
-        AudioCodec::Opus => 48_000,
         AudioCodec::Flac | AudioCodec::Pcm => 700_000,
         _ => 64_000,
     };

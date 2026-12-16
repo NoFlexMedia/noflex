@@ -696,6 +696,7 @@ pub struct ServerPlaybackSessions {
     cfg: Arc<TranscoderConfig>,
     /// Codecs to encode to live, preferred first.
     encode_video: Vec<VideoCodec>,
+    encode_audio: Vec<AudioCodec>,
     /// Tone-map HDR on the GPU; see [`noflex_transcoder::hwdetect::gpu_tonemap_works`].
     gpu_tonemap: bool,
     /// What tone-maps HDR10 on VAAPI surfaces; see
@@ -912,6 +913,7 @@ impl ServerPlaybackSessions {
         Self {
             storage,
             transcoder,
+            encode_audio: LadderEntry::audio_preferences(&cfg.ladder),
             cfg,
             backend,
             vaapi_device,
@@ -1267,20 +1269,10 @@ impl ServerPlaybackSessions {
     /// Server-side encode preferences: `encode_video`, then the configured
     /// ladder's audio codecs, with AAC as the universal fallback.
     fn decide_options(&self, burn_subtitle: bool) -> DecideOptions {
-        let encode_video = self.encode_video.clone();
-        let mut encode_audio: Vec<AudioCodec> = Vec::new();
-        for entry in &self.cfg.ladder {
-            if !encode_audio.contains(&entry.audio_codec) {
-                encode_audio.push(entry.audio_codec);
-            }
-        }
-        if !encode_audio.contains(&AudioCodec::Aac) {
-            encode_audio.push(AudioCodec::Aac);
-        }
         DecideOptions {
             burn_subtitle,
-            encode_video,
-            encode_audio,
+            encode_video: self.encode_video.clone(),
+            encode_audio: self.encode_audio.clone(),
             audio_stream: None,
             dialogue_boost: false,
         }
@@ -1729,7 +1721,7 @@ fn pick_ladder(
             max_pixels: pixels.clamp(409_920, 8_294_400),
             video_codec: VideoCodec::H264,
             video_profile: noflex_core::VideoProfile::H264High,
-            audio_codec: AudioCodec::Aac,
+            audio_codec: AudioCodec::Opus,
             container: "mpegts".to_string(),
             bitrate_kbps: max_bitrate_bps
                 .map(|bps| u32::try_from(bps / 1000).unwrap_or(u32::MAX))

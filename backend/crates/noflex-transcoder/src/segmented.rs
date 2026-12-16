@@ -25,7 +25,9 @@ use tokio::{sync::Mutex, time::Instant};
 
 use crate::{
     JobStatus, TranscodeRequest,
-    decision::{AudioPlan, HlsSegmentContainer},
+    decision::{
+        AudioPlan, ClientCapabilities, HlsSegmentContainer, TranscodePlan, encode_channels,
+    },
     job::Launcher,
 };
 
@@ -178,29 +180,32 @@ fn finished_segments(playlist: &str) -> Vec<(u32, Option<f64>)> {
     finished
 }
 
-/// `audio` as an on-demand run carries it, from a source track of
-/// `channels`. A copied track keeps its own timestamps through the input
-/// seek a run starts with, so it wouldn't land on the grid: it's encoded to
-/// the same codec where ffmpeg has an encoder, else to stereo AAC.
-pub fn audio_for_runs(audio: AudioPlan, channels: u8) -> AudioPlan {
-    let AudioPlan::Copy { codec } = audio else {
-        return audio;
+/// A copied track keeps its own timestamps through the input seek a run
+/// starts with, so it wouldn't land on the grid. Re-encode in its own codec
+/// where possible, preferring Opus over AAC when it keeps all the channels.
+pub fn audio_for_runs(
+    plan: &TranscodePlan,
+    channels: u8,
+    caps: &ClientCapabilities,
+    preferred: &[AudioCodec],
+) -> AudioPlan {
+    let AudioPlan::Copy { codec } = plan.audio else {
+        return plan.audio;
     };
-    let most = match codec {
-        AudioCodec::Aac | AudioCodec::Flac | AudioCodec::Opus => 8,
-        AudioCodec::Ac3 | AudioCodec::Eac3 => 6,
-        AudioCodec::Mp3 => 2,
+    let container = plan.segment_container;
+    let channels = match codec {
+        AudioCodec::Aac => channels.clamp(1, 8),
         AudioCodec::Vorbis | AudioCodec::Truehd | AudioCodec::Dts | AudioCodec::Pcm => {
+            channels.clamp(1, 2)
+        }
+        _ => {
             return AudioPlan::Encode {
-                codec: AudioCodec::Aac,
-                channels: channels.clamp(1, 2),
+                codec,
+                channels: channels.clamp(1, encode_channels(codec, container)),
             };
         }
     };
-    AudioPlan::Encode {
-        codec,
-        channels: channels.clamp(1, most),
-    }
+    AudioPlan::opus_or_aac(channels, plan.video, container, &[caps], preferred)
 }
 
 /// What one on-demand session encodes: a request per variant, best first,

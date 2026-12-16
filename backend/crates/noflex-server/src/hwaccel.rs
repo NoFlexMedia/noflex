@@ -179,8 +179,7 @@ pub fn pick_encoder(backend: HwBackend, codec: VideoCodec) -> Encoder {
     }
 }
 
-/// Software audio encoders worth reporting: the ladder's AAC plus the
-/// common alternatives.
+/// Software audio encoders worth reporting for playback.
 pub const AUDIO_ENCODERS: [&str; 6] = ["aac", "libopus", "libmp3lame", "ac3", "eac3", "flac"];
 
 /// `(ffmpeg decoder, backend label, is_video)` for common source codecs.

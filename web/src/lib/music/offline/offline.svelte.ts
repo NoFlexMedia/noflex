@@ -25,7 +25,7 @@ import { server, useTrackSource, type Stream, type TrackFile, type TrackSource }
 import { musicSettings } from "$lib/music/settings.svelte.js";
 import { onReach } from "$lib/reach.js";
 import { toast } from "$lib/ui.svelte.js";
-import { audioOptions, formatsFor, gaplessPossible, type AudioQuality } from "$music/delivery";
+import { audioOptions, formatsFor, servesQuality, type AudioQuality } from "$music/delivery";
 import type { TransitionPlan } from "$music/fades";
 import { probeSupport } from "$music/support";
 import { isConnectionError } from "$refresh";
@@ -36,7 +36,6 @@ import {
   planRefresh,
   replayJournal,
   rowOf,
-  servesQuality,
   stationTracks,
   tracksOf,
   transitionKey,
@@ -521,8 +520,7 @@ class Offline {
     try {
       const file = await server.resolve({ id, runtimeMs: stored.track.runtimeMs });
       const albumWork = await this.#albumOf(stored.track.parentId);
-      const support = probeSupport();
-      const stream = await server.open(file, audioOptions(quality, formatsFor(support, gaplessPossible(support))));
+      const stream = await server.open(file, audioOptions(quality, formatsFor(probeSupport())));
       let bytes: number;
       try {
         bytes = await this.#save(keptCacheName(account), audioKey(id), stream.url, id);

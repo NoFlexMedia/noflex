@@ -372,7 +372,10 @@ void main() {
     });
 
     test('a better copy serves a lesser tier, never the other way', () {
-      expect(servesQuality('ORIGINAL', 'LOW'), isTrue);
+      expect(servesQuality('ORIGINAL', 'OVERKILL'), isTrue);
+      expect(servesQuality('OVERKILL', 'ORIGINAL'), isFalse);
+      expect(servesQuality('OVERKILL', 'HIGH'), isTrue);
+      expect(servesQuality('HIGH', 'OVERKILL'), isFalse);
       expect(servesQuality('HIGH', 'HIGH'), isTrue);
       expect(servesQuality('LOW', 'HIGH'), isFalse);
     });

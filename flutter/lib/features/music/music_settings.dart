@@ -15,6 +15,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import 'engine/audio_chain.dart';
 import 'engine/music_engine.dart';
+import 'music_format.dart';
 
 const _key = 'noflex.music';
 
@@ -57,7 +58,7 @@ class MusicPrefs {
 
   factory MusicPrefs.fromJson(Map<String, Object?> json) {
     GAudioQuality quality(Object? name, GAudioQuality fallback) =>
-        GAudioQuality.values.where((value) => value.name == name).firstOrNull ??
+        qualityChoices.where((value) => value.name == name).firstOrNull ??
         fallback;
     final output = json['output'];
     final outputJson = output is Map ? output.cast<String, Object?>() : null;
@@ -275,15 +276,50 @@ GAudioPlaybackOptions audioOptions(GAudioQuality quality) =>
         ..maxSampleRate = deviceMaxSampleRate,
     );
 
-/// How a tier reads in settings.
-String qualityLabel(GAudioQuality quality) => switch (quality) {
-  GAudioQuality.ORIGINAL => 'Original',
-  GAudioQuality.HIGH => 'High · 256 kb/s',
-  GAudioQuality.MEDIUM => 'Normal · 160 kb/s',
-  GAudioQuality.LOW => 'Low · 96 kb/s',
-  GAudioQuality.MINIMUM => 'Data saver · 64 kb/s',
-  _ => quality.name,
+// AudioQuality's targets in kb/s per channel. Original follows the file.
+const _presets = {
+  GAudioQuality.MINIMUM: (label: 'Data saver', opus: 32, aac: 32, mp3: 32),
+  GAudioQuality.LOW: (label: 'Low', opus: 48, aac: 48, mp3: 64),
+  GAudioQuality.MEDIUM: (label: 'Normal', opus: 64, aac: 64, mp3: 96),
+  GAudioQuality.HIGH: (label: 'Transparent', opus: 80, aac: 96, mp3: 128),
+  GAudioQuality.OVERKILL: (label: 'Overkill', opus: 96, aac: 128, mp3: 160),
 };
+
+/// Lowest first, as in the picker and the cache.
+final qualityChoices = List<GAudioQuality>.unmodifiable([
+  ..._presets.keys,
+  GAudioQuality.ORIGINAL,
+]);
+
+String qualityLabel(GAudioQuality quality) => quality == GAudioQuality.ORIGINAL
+    ? 'Original'
+    : _presets[quality]?.label ?? quality.name;
+
+/// The server's target if it encodes, not a claim about what will play.
+String qualityDetail(GAudioPlaybackOptions options) {
+  final preset = _presets[options.quality];
+  if (preset == null) return 'As stored, including lossless when supported';
+
+  // As in decide_audio, the server writes only certain containers. ADTS
+  // and Matroska, for example, are playable only as stored.
+  for (final (codec, container, rate) in [
+    if ((options.maxSampleRate ?? 48000) >= 48000)
+      (GAudioCodec.OPUS, GAudioContainer.OGG, preset.opus),
+    (GAudioCodec.AAC, GAudioContainer.M4A, preset.aac),
+    (GAudioCodec.MP3, GAudioContainer.MP3, preset.mp3),
+  ]) {
+    final supported = options.formats.any(
+      (format) =>
+          (format.container == container ||
+              format.container == GAudioContainer.FMP4) &&
+          format.codecs.contains(codec),
+    );
+    if (supported) {
+      return 'Target: ${codecLabel(codec.name)} · $rate kb/s per channel';
+    }
+  }
+  return 'No compatible encoding format';
+}
 
 String levelingLabel(LevelingMode mode) => switch (mode) {
   LevelingMode.off => 'Off',

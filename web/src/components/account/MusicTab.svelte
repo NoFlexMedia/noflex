@@ -12,7 +12,8 @@
   import Faders from "phosphor-svelte/lib/Faders";
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import WifiHigh from "phosphor-svelte/lib/WifiHigh";
-  import { QUALITIES } from "$music/delivery";
+  import { formatsFor, QUALITIES, QUALITY_NOTE, qualityDetail } from "$music/delivery";
+  import { probeSupport } from "$music/support";
   import { HiddenTracksStore } from "$houdini";
   import { failure, fetchQuery } from "$lib/graphql.js";
   import { setHidden } from "$lib/music/actions.js";
@@ -27,7 +28,7 @@
   import Equalizer from "$components/music/player/Equalizer.svelte";
 
   let settings = $derived(musicSettings.current);
-  const qualities = QUALITIES.map((quality) => ({ value: quality.value, label: quality.label, hint: quality.detail }));
+  const formats = formatsFor(probeSupport());
   const LEVELING = [
     { value: "off", label: "Off" },
     { value: "track", label: "By track" },
@@ -80,16 +81,21 @@
   }
 </script>
 
+{#snippet quality(id, label, key)}
+  <Select {id} value={settings[key]} items={QUALITIES} {label} onchange={(value) => update({ [key]: value })} />
+  <small class="quality-detail" aria-live="polite">{qualityDetail(settings[key], formats)}</small>
+{/snippet}
+
 <div class="stack music-settings">
   <section class="panel">
     <header class="panel-head">
       <span class="panel-icon"><WifiHigh size={19} /></span>
-      <div><h2>Streaming quality</h2><p>What this browser asks the server for. Original sends lossless as it is; the others are Opus at that bitrate, or AAC where Opus doesn’t play.</p></div>
+      <div><h2>Streaming quality</h2><p>{QUALITY_NOTE}</p></div>
     </header>
     <div class="form-grid">
-      <label class="field" for="music-wifi">On Wi-Fi<Select id="music-wifi" value={settings.qualityWifi} items={qualities} label="Quality on Wi-Fi" onchange={(value) => update({ qualityWifi: value })} /></label>
-      <label class="field" for="music-cellular">On mobile data<Select id="music-cellular" value={settings.qualityCellular} items={qualities} label="Quality on mobile data" onchange={(value) => update({ qualityCellular: value })} />
-        <small>{knowsConnection ? "Used on mobile data and with Data Saver on." : "This browser doesn’t say what it’s connected by, so the Wi-Fi quality applies."}</small>
+      <label class="field" for="music-wifi">On Wi-Fi{@render quality("music-wifi", "Quality on Wi-Fi", "qualityWifi")}</label>
+      <label class="field" for="music-cellular">On mobile data{@render quality("music-cellular", "Quality on mobile data", "qualityCellular")}
+        <small>{knowsConnection ? "Also used on slow connections and with Data Saver on." : "This browser doesn’t report its connection, so Wi-Fi quality applies."}</small>
       </label>
     </div>
   </section>
@@ -100,8 +106,8 @@
       <div><h2>Downloads</h2><p>Music kept in this browser plays without your server, and goes when you sign out. Listens, favorites and ratings made without the server reach it once it’s back.</p></div>
     </header>
     <div class="form-grid">
-      <label class="field" for="music-downloads">Download quality<Select id="music-downloads" value={settings.downloadQuality} items={qualities} label="Download quality" onchange={(value) => update({ downloadQuality: value })} />
-        <small>For what you download from now on; apart from streaming quality.</small>
+      <label class="field" for="music-downloads">Download quality{@render quality("music-downloads", "Download quality", "downloadQuality")}
+        <small>Applies to new downloads only.</small>
       </label>
       <label class="field" for="music-cache">Keep what you stream<Select id="music-cache" value={String(settings.cacheMb)} items={cacheSizes} label="Playback cache size" onchange={(value) => update({ cacheMb: Number(value) })} />
         <small>Tracks you’ve played, to play again without fetching them; the least recently played go first.</small>
@@ -178,6 +184,7 @@
 </div>
 
 <style>
+  .field > .quality-detail { color: var(--text-2); font-size: 0.78rem; }
   .overlap { display: grid; gap: 6px; }
   .overlap span { display: flex; justify-content: space-between; }
   .overlap strong { color: var(--text); }

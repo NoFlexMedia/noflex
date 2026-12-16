@@ -24,17 +24,10 @@ import '../music_settings.dart';
 import 'eq_editor.dart';
 import 'hidden_tracks.dart';
 
-const _qualities = [
-  GAudioQuality.ORIGINAL,
-  GAudioQuality.HIGH,
-  GAudioQuality.MEDIUM,
-  GAudioQuality.LOW,
-  GAudioQuality.MINIMUM,
-];
-
-String _qualityDetail(GAudioQuality quality) => switch (quality) {
-  GAudioQuality.ORIGINAL => 'The file as stored, lossless staying lossless',
-  _ => 'Opus, made on your server',
+String? _qualityHint(GAudioQuality quality) => switch (quality) {
+  GAudioQuality.ORIGINAL => 'The track’s own format',
+  GAudioQuality.HIGH => 'Aims to sound like the original.',
+  _ => null,
 };
 
 /// What the equalizer row says it's set to.
@@ -96,11 +89,11 @@ class _MusicSettingsPanelState extends State<MusicSettingsPanel> {
       title: title,
       selected: current,
       options: [
-        for (final quality in _qualities)
+        for (final quality in qualityChoices)
           NfOption(
             quality,
             qualityLabel(quality),
-            detail: _qualityDetail(quality),
+            detail: _qualityHint(quality),
           ),
       ],
     );
@@ -141,39 +134,44 @@ class _MusicSettingsPanelState extends State<MusicSettingsPanel> {
         final prefs = _settings.prefs.value;
         final output = prefs.output;
         final fadesOff = !output.crossfades;
+        final wifi = streamingQuality(prefs, unmetered: true);
+        final mobile = streamingQuality(prefs, unmetered: false);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _PickRow(
               title: 'Quality on Wi-Fi',
+              selection: qualityLabel(wifi),
               value: output.bitPerfect
-                  ? 'Original, for bit-perfect output'
-                  : qualityLabel(prefs.wifiQuality),
+                  ? 'For bit-perfect output'
+                  : qualityDetail(audioOptions(wifi)),
               onTap: output.bitPerfect
                   ? null
                   : () => _pickQuality(
                       'Quality on Wi-Fi',
-                      prefs.wifiQuality,
+                      wifi,
                       (prefs, quality) => prefs.copyWith(wifiQuality: quality),
                     ),
             ),
             _PickRow(
               title: 'Quality on mobile data',
+              selection: qualityLabel(mobile),
               value: output.bitPerfect
-                  ? 'Original, for bit-perfect output'
-                  : qualityLabel(prefs.mobileQuality),
+                  ? 'For bit-perfect output'
+                  : qualityDetail(audioOptions(mobile)),
               onTap: output.bitPerfect
                   ? null
                   : () => _pickQuality(
                       'Quality on mobile data',
-                      prefs.mobileQuality,
+                      mobile,
                       (prefs, quality) =>
                           prefs.copyWith(mobileQuality: quality),
                     ),
             ),
             _PickRow(
               title: 'Downloads',
-              value: qualityLabel(prefs.downloadQuality),
+              selection: qualityLabel(prefs.downloadQuality),
+              value: qualityDetail(audioOptions(prefs.downloadQuality)),
               onTap: () => _pickQuality(
                 'Download quality',
                 prefs.downloadQuality,
@@ -395,10 +393,16 @@ extension on _MusicSettingsPanelState {
 }
 
 class _PickRow extends StatelessWidget {
-  const _PickRow({required this.title, required this.value, this.onTap});
+  const _PickRow({
+    required this.title,
+    required this.value,
+    this.selection,
+    this.onTap,
+  });
 
   final String title;
   final String value;
+  final String? selection;
   final VoidCallback? onTap;
 
   @override
@@ -411,20 +415,31 @@ class _PickRow extends StatelessWidget {
         children: [
           Expanded(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(title, style: nfText(14.5, weight: 550)),
+                Wrap(
+                  spacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(title, style: nfText(14.5, weight: 550)),
+                    if (selection != null)
+                      Text(selection!, style: NfType.small),
+                  ],
+                ),
                 const SizedBox(height: 2),
                 Text(value, style: NfType.caption),
               ],
             ),
           ),
-          if (onTap != null)
+          if (onTap != null) ...[
+            const SizedBox(width: 6),
             const Icon(
               PhosphorIconsRegular.caretRight,
               size: 16,
               color: NfColors.text3,
             ),
+          ],
         ],
       ),
     ),

@@ -5,7 +5,7 @@
 // They belong to the listener on this TV (the equalizer is for this room's
 // speakers), so they're kept in the host's storage per viewer.
 
-import type { AudioQuality } from "$music/delivery";
+import { QUALITY_ORDER, type AudioQuality } from "$music/delivery";
 import { normalize, type Equalizer } from "$music/eq";
 import type { LevelingMode } from "$music/leveling";
 import { host } from "$lib/host.js";
@@ -34,7 +34,6 @@ export const DEFAULTS: MusicSettings = {
   volume: 1,
 };
 
-const QUALITY = ["ORIGINAL", "HIGH", "MEDIUM", "LOW", "MINIMUM"];
 const LEVELING = ["off", "track", "album", "auto"];
 
 export const LEVELING_CHOICES: readonly { value: LevelingMode; label: string; detail: string }[] = [
@@ -52,7 +51,7 @@ export function parseSettings(raw: string | null): MusicSettings {
   const overlap = Number(stored.maxOverlapMs);
   const volume = Number(stored.volume);
   return {
-    quality: pick(stored.quality, QUALITY, DEFAULTS.quality),
+    quality: pick(stored.quality, QUALITY_ORDER, DEFAULTS.quality),
     sweetFades: typeof stored.sweetFades === "boolean" ? stored.sweetFades : DEFAULTS.sweetFades,
     maxOverlapMs: Number.isFinite(overlap) && stored.maxOverlapMs != null ? Math.min(OVERLAP_RANGE.max, Math.max(OVERLAP_RANGE.min, overlap)) : DEFAULTS.maxOverlapMs,
     leveling: pick(stored.leveling, LEVELING, DEFAULTS.leveling),

@@ -8,7 +8,7 @@ import { equalPower, handover } from "../../lib/ts/music/fades.ts";
 import { deviceWindow, following, preceding, sections, startingAt, toInsert } from "../../lib/ts/music/order.ts";
 import { gainLabel, inAlbumOrder, level, needsLimiter } from "../../lib/ts/music/leveling.ts";
 import { BANDS, bandSetup, FLAT, maxBoostDb, normalize, peakingDb, presetOf, PRESETS, response } from "../../lib/ts/music/eq.ts";
-import { formatLabel, formatsFor, networkOf, outputLine } from "../../lib/ts/music/delivery.ts";
+import { formatLabel, formatsFor, networkOf, outputLine, QUALITIES, qualityDetail } from "../../lib/ts/music/delivery.ts";
 
 const near = (actual, expected, epsilon = 1e-9) => assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} ≉ ${expected}`);
 
@@ -261,6 +261,34 @@ test("a gapless run asks only for what a SourceBuffer appends", () => {
   const firefox = { ...chrome, fmp4: { FLAC: true, OPUS: true, AAC: true, MP3: true }, mseMp3: false };
   assert.deepEqual(formatsFor(firefox, true), [{ container: "FMP4", codecs: ["FLAC", "OPUS", "AAC", "MP3"] }], "an MP3 is copied into fMP4 rather than encoded again");
   assert.deepEqual(formatsFor({ ...chrome, file: { ...chrome.file, OGG_OPUS: false, OGG_VORBIS: false, OGG_FLAC: false } }, false).find((format) => format.container === "OGG"), undefined);
+});
+
+test("the named presets show the encoder’s per-channel target, never a bitrate for Original", () => {
+  assert.deepEqual(QUALITIES.map(({ value, label }) => [value, label]), [
+    ["MINIMUM", "Data saver"], ["LOW", "Low"], ["MEDIUM", "Normal"], ["HIGH", "Transparent"], ["OVERKILL", "Overkill"], ["ORIGINAL", "Original"],
+  ]);
+  for (const [codec, label, rates] of [
+    ["OPUS", "Opus", [32, 48, 64, 80, 96]],
+    ["AAC", "AAC", [32, 48, 64, 96, 128]],
+    ["MP3", "MP3", [32, 64, 96, 128, 160]],
+  ]) {
+    const formats = [{ container: "FMP4", codecs: [codec] }];
+    rates.forEach((rate, i) => assert.equal(qualityDetail(QUALITIES[i].value, formats), `Target: ${label} · ${rate} kb/s per channel`));
+    assert.doesNotMatch(qualityDetail("ORIGINAL", formats), /kb\/s|bit-perfect|Opus|AAC|MP3/);
+  }
+});
+
+test("the target follows what the session actually declares and the server can encode", () => {
+  const aacOnly = { ...chrome, fmp4: { FLAC: true, OPUS: false, AAC: true } };
+  assert.match(qualityDetail("HIGH", formatsFor(aacOnly)), /AAC · 96/);
+  const files = formatsFor({ ...chrome, fmp4: {} }).reverse();
+  assert.match(qualityDetail("HIGH", files), /Opus · 80/);
+  const mp3 = { container: "MP3", codecs: ["MP3"] };
+  const m4a = { container: "M4A", codecs: ["OPUS", "AAC"] };
+  assert.match(qualityDetail("HIGH", [mp3, m4a]), /AAC · 96/);
+  const direct = [{ container: "MATROSKA", codecs: ["OPUS"] }, { container: "ADTS", codecs: ["AAC"] }];
+  assert.match(qualityDetail("HIGH", [...direct, mp3]), /MP3 · 128/);
+  assert.doesNotMatch(qualityDetail("HIGH", direct), /kb\/s/);
 });
 
 test("the connection picks the viewer's mobile quality only where the browser says", () => {

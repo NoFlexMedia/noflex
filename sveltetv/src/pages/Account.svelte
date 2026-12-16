@@ -37,11 +37,12 @@
   import { destinations, moveDestination, resetNavigation, setDestinationHidden } from "$lib/navigation.svelte.js";
   import { arranged, HOME } from "$lib/navigationOrder.js";
   import { discovery, loadRequestPrefs, requestPrefs, setWatchlistRequests } from "$lib/requests.svelte.js";
-  import { QUALITIES as MUSIC_QUALITIES } from "$music/delivery";
+  import { QUALITIES as MUSIC_QUALITIES, QUALITY_NOTE, qualityDetail, type AudioQuality } from "$music/delivery";
+  import { musicFormats } from "$lib/music/decks.js";
   import { applySettings as applyMusicSettings } from "$lib/music/engine.svelte.js";
   import { LEVELING_CHOICES, musicSettings, OVERLAP_RANGE, type MusicSettings } from "$lib/music/settings.svelte.js";
   import EqualizerSheet from "$components/music/EqualizerSheet.svelte";
-  import { color, PAGE_WIDTH, PAGE_X, SCREEN, type, weight } from "../theme.js";
+  import { color, PAGE_WIDTH, PAGE_X, SCREEN, SHEET_PAD, SHEET_WIDTH, type, weight } from "../theme.js";
 
   const SECTIONS_WIDTH = 340;
   const GAP = 48;
@@ -99,7 +100,7 @@
   const CAPTION_SIZES: Choice[] = [{ value: "small", label: "Small" }, { value: "medium", label: "Medium" }, { value: "large", label: "Large" }];
   const CAPTION_BACKS: Choice[] = [{ value: "none", label: "None" }, { value: "dim", label: "Dimmed" }, { value: "solid", label: "Solid" }];
   const CAPTION_PLACES: Choice[] = Object.entries(SUBTITLE_PLACES).map(([value, label]) => ({ value, label }));
-  const labelOf = (choices: Choice[], value: string) => choices.find((choice) => choice.value === value)?.label ?? value;
+  const labelOf = (choices: readonly Choice[], value: string) => choices.find((choice) => choice.value === value)?.label ?? value;
   // A language picked here goes first; any others set from a browser stay behind it.
   const putFirst = (list: readonly string[], first: string) => first ? [first, ...list.filter((item) => item !== first)] : [];
   const BRAND_ICONS: Record<DeviceBrand, string> = {
@@ -109,7 +110,8 @@
     safari: "mark-safari", steamdeck: "mark-steamdeck", tablet: "device-tablet", television: "television", ubuntu: "mark-ubuntu", vivaldi: "mark-vivaldi", windows: "windows-logo-fill",
   };
 
-  const MUSIC_QUALITY_CHOICES: Choice[] = MUSIC_QUALITIES.map((item) => ({ value: item.value, label: item.label, hint: item.detail }));
+  const formats = $derived(musicFormats());
+  let qualityFocus = $state<AudioQuality | null>(null);
   const LEVELING: Choice[] = LEVELING_CHOICES.map((item) => ({ value: item.value, label: item.label, hint: item.detail }));
   const OVERLAPS: Choice[] = Array.from({ length: (OVERLAP_RANGE.max - OVERLAP_RANGE.min) / OVERLAP_RANGE.step + 1 }, (_, index) => {
     const ms = OVERLAP_RANGE.min + index * OVERLAP_RANGE.step;
@@ -144,7 +146,10 @@
   const marksMoving = $derived(section === "smart" && marks.some((mark) => mark.state === "WAITING" || mark.state === "PREPARING"));
 
   $effect(() => {
-    if (player.current) picker = null;
+    if (player.current) {
+      picker = null;
+      qualityFocus = null;
+    }
   });
 
   $effect(() => {
@@ -296,8 +301,8 @@
             <SettingsRow width={PANEL_WIDTH} label="Subtitle position" value={labelOf(CAPTION_PLACES, settings.captionPlace)} onPress={() => choose("Subtitle position", CAPTION_PLACES, settings.captionPlace, (value) => device("captionPlace", subtitlePlace(value)))} />
           {:else if section === "music"}
             {@render note("These stay on this TV, for you.")}
-            <SettingsRow width={PANEL_WIDTH} label="Quality" detail="Original keeps lossless lossless; the rest are Opus" value={labelOf(MUSIC_QUALITY_CHOICES, musicSettings.current.quality)}
-              onPress={() => choose("Music quality", MUSIC_QUALITY_CHOICES, musicSettings.current.quality, (value) => music({ quality: value as MusicSettings["quality"] }))} />
+            <SettingsRow width={PANEL_WIDTH} label="Quality" detail={qualityDetail(musicSettings.current.quality, formats)} value={labelOf(MUSIC_QUALITIES, musicSettings.current.quality)}
+              onPress={() => { qualityFocus = musicSettings.current.quality; }} />
             <SettingsRow width={PANEL_WIDTH} label="Sweet fades" detail="Tracks that don’t run into each other cross as the server plans" checked={musicSettings.current.sweetFades}
               onPress={() => music({ sweetFades: !musicSettings.current.sweetFades })} />
             <SettingsRow width={PANEL_WIDTH} label="Longest fade" value={`${musicSettings.current.maxOverlapMs / 1000} seconds`}
@@ -410,6 +415,17 @@
   {#if picker && !player.current}
     {@const open = picker}
     <Sheet title={open.title} choices={open.choices} value={open.value} onPick={pickOption} onDismiss={() => { picker = null; }} />
+  {/if}
+  {#if qualityFocus && !player.current}
+    {@const width = SHEET_WIDTH - 2 * SHEET_PAD}
+    <Sheet title="Music quality" subtitle={QUALITY_NOTE} onDismiss={() => { qualityFocus = null; }}>
+      {#each MUSIC_QUALITIES as item (item.value)}
+        {@const selected = item.value === musicSettings.current.quality}
+        <SettingsRow kind="choice" {width} label={item.label} detail={"hint" in item ? item.hint : undefined} {selected} autofocus={selected}
+          onFocus={() => { qualityFocus = item.value; }} onPress={() => { music({ quality: item.value }); qualityFocus = null; }} />
+      {/each}
+      <text {width} height={72} lineHeight={72} fontSize={22} color={color.text2} skipFocus>{qualityDetail(qualityFocus, formats)}</text>
+    </Sheet>
   {/if}
   {#if equalizing && !player.current}
     <EqualizerSheet onDismiss={() => { equalizing = false; }} />

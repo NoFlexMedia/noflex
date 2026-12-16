@@ -12,7 +12,7 @@
 // out on whatever plays sound here.
 
 import type { ClientCapabilities } from "$codecs";
-import { formatLabel, formatsFor, gaplessPossible, outputLine, type AudioFormatSupport } from "$music/delivery";
+import { formatLabel, outputLine } from "$music/delivery";
 import { maxBoostDb } from "$music/eq";
 import type { TransitionPlan } from "$music/fades";
 import { gainLabel, inAlbumOrder, level, needsLimiter, type Level } from "$music/leveling";
@@ -32,7 +32,7 @@ import { app, sessionOwner } from "$lib/session.svelte.js";
 import { playbackUrl } from "$lib/tokens.js";
 import { toast } from "$lib/ui.svelte.js";
 import { setUserData } from "$lib/watch.svelte.js";
-import type { DeckEvent, Decks, DeckTrack, Delivery } from "./decks.js";
+import { musicFormats, useExo, type DeckEvent, type Decks, type DeckTrack, type Delivery } from "./decks.js";
 import { ServerQueue, snapshotOf } from "./queue.js";
 import { musicSettings } from "./settings.svelte.js";
 import type { GuestDj, MusicSource, QueueInfo, QueueItem, QueueSnapshot, RadioInput, RepeatMode, StartOptions } from "./types.js";
@@ -83,19 +83,15 @@ const RESTART_MS = 3_000;
 // ---- the decks and what they're told ----------------------------------------------------
 
 let decks: Decks | null = null;
-let platform: Promise<{ decks: Decks; formats: () => AudioFormatSupport[] }> | null = null;
+let platform: Promise<Decks> | null = null;
 
-/** Android plays through the host's ExoPlayer; anything else through a browser engine. */
-function ensureDecks(): Promise<{ decks: Decks; formats: () => AudioFormatSupport[] }> {
+function ensureDecks(): Promise<Decks> {
   platform ??= (async () => {
-    const made = __TARGET__ === "android" && (globalThis as any).NoFlexHost?.musicStart
-      ? await import("./exoDecks.js").then(({ ExoDecks, EXO_FORMATS }) => ({ decks: new ExoDecks() as Decks, formats: () => EXO_FORMATS }))
-      : await Promise.all([import("./htmlDecks.js"), import("$music/support")]).then(([{ HtmlDecks }, { probeSupport }]) => ({
-        decks: new HtmlDecks() as Decks,
-        formats: () => { const support = probeSupport(); return formatsFor(support, gaplessPossible(support)); },
-      }));
-    made.decks.on(heard);
-    decks = made.decks;
+    const made = useExo
+      ? await import("./exoDecks.js").then(({ ExoDecks }) => new ExoDecks())
+      : await import("./htmlDecks.js").then(({ HtmlDecks }) => new HtmlDecks());
+    made.on(heard);
+    decks = made;
     applySettings();
     return made;
   })();
@@ -125,7 +121,7 @@ function line(item: QueueItem): Promise<Lined> {
     pending = (async () => {
       const track = item.track;
       if (!track) throw new Error("This track can’t be played here.");
-      const { formats } = await ensureDecks();
+      await ensureDecks();
       const { editions } = await request(TRACK_EDITIONS, { work: track.id }, { policy: CachePolicy.CacheOrNetwork });
       const edition = editions?.[0];
       if (!edition) throw new Error("This track has no recording attached.");
@@ -139,7 +135,7 @@ function line(item: QueueItem): Promise<Lined> {
       const data = await request(START_MUSIC_SESSION, {
         media: file.id,
         capabilities: await capabilities,
-        audio: { quality: musicSettings.current.quality, formats: formats() as never },
+        audio: { quality: musicSettings.current.quality, formats: musicFormats() as never },
       });
       const session = data.startPlaybackSession;
       const audio = session.audio;
@@ -280,7 +276,7 @@ async function start(key: number, offsetMs = 0): Promise<void> {
     if (token !== generation) return;
     showWaveform(key);
     delivered = done.delivery;
-    await made.decks.start(deckTrack(done), offsetMs, wanted);
+    await made.start(deckTrack(done), offsetMs, wanted);
   } catch (cause) {
     if (token === generation) failed(cause);
     return;

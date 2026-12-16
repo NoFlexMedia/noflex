@@ -10,21 +10,11 @@
 // listener's alone. The host also keeps a Media3 MediaSession, so the
 // remote's media keys and Google TV's now playing reach the queue.
 
-import type { AudioFormatSupport } from "$music/delivery";
 import { bandSetup, preampOf, type Equalizer } from "$music/eq";
 import type { TransitionPlan } from "$music/fades";
 import { CEILING_DB } from "$music/leveling";
 import type { DeckEvent, Decks, DeckTrack, Delivery, NowPlaying } from "./decks.js";
 import { exoTrim } from "./exoTrim.js";
-
-/** What ExoPlayer plays as a whole file, preferred first: lossless stays lossless, lossy goes as Opus. */
-export const EXO_FORMATS: AudioFormatSupport[] = [
-  { container: "FLAC", codecs: ["FLAC"] },
-  { container: "OGG", codecs: ["OPUS", "VORBIS", "FLAC"] },
-  { container: "MP3", codecs: ["MP3"] },
-  { container: "M4A", codecs: ["AAC"] },
-  { container: "WAV", codecs: ["PCM"] },
-];
 
 const native = (): any => (globalThis as any).NoFlexHost;
 

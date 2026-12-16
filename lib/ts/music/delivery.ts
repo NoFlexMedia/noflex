@@ -6,16 +6,26 @@
 // browser does: every browser mixes through its own output at one rate, so
 // nothing here is bit-perfect or exclusive. Pure, so the node tests hold it.
 
-export type AudioQuality = "ORIGINAL" | "HIGH" | "MEDIUM" | "LOW" | "MINIMUM";
 export type Network = "wifi" | "cellular";
 
-export const QUALITIES: readonly { value: AudioQuality; label: string; detail: string }[] = [
-  { value: "ORIGINAL", label: "Original", detail: "As stored; lossless stays lossless" },
-  { value: "HIGH", label: "High", detail: "256 kb/s" },
-  { value: "MEDIUM", label: "Medium", detail: "160 kb/s" },
-  { value: "LOW", label: "Low", detail: "96 kb/s" },
-  { value: "MINIMUM", label: "Minimum", detail: "64 kb/s" },
-];
+/** Lowest first. Original asks for the source, not another encoding target. */
+export const QUALITIES = [
+  { value: "MINIMUM", label: "Data saver" },
+  { value: "LOW", label: "Low" },
+  { value: "MEDIUM", label: "Normal" },
+  { value: "HIGH", label: "Transparent" },
+  { value: "OVERKILL", label: "Overkill" },
+  { value: "ORIGINAL", label: "Original", hint: "As stored" },
+] as const;
+export type AudioQuality = typeof QUALITIES[number]["value"];
+export const QUALITY_ORDER: readonly string[] = QUALITIES.map((item) => item.value);
+export const QUALITY_NOTE = "Transparent aims to sound like the original while using less data.";
+
+/** A cached copy serves requests at its own quality or lower. */
+export function servesQuality(kept: string, asked: string): boolean {
+  const want = QUALITY_ORDER.indexOf(asked);
+  return want >= 0 && QUALITY_ORDER.indexOf(kept) >= want;
+}
 
 /** `navigator.connection`, where the browser has it (Chromium only). */
 export interface ConnectionInfo { type?: string; effectiveType?: string; saveData?: boolean }
@@ -50,7 +60,7 @@ export interface AudioFormatSupport { container: string; codecs: string[] }
  * takes them, else AAC, and MP3 as it's stored. Otherwise whole files the
  * element plays.
  */
-export function formatsFor(support: Support, gapless: boolean): AudioFormatSupport[] {
+export function formatsFor(support: Support, gapless = gaplessPossible(support)): AudioFormatSupport[] {
   const formats: AudioFormatSupport[] = [];
   if (gapless) {
     const fmp4: string[] = (["FLAC", "OPUS", "AAC"] as const).filter((codec) => support.fmp4[codec]);
@@ -83,6 +93,26 @@ export function audioOptions(quality: AudioQuality, formats: AudioFormatSupport[
 // ---- what plays, in words ------------------------------------------------------------
 
 const CODEC_LABEL: Record<string, string> = { FLAC: "FLAC", ALAC: "ALAC", OPUS: "Opus", AAC: "AAC", MP3: "MP3", VORBIS: "Vorbis", PCM: "PCM" };
+
+// In the server's encoder order. Each can go in fMP4 or its own whole-file
+// container; a format the client can only play directly doesn't count.
+const TARGETS = [
+  { codec: "OPUS", container: "OGG", rates: { MINIMUM: 32, LOW: 48, MEDIUM: 64, HIGH: 80, OVERKILL: 96 } },
+  { codec: "AAC", container: "M4A", rates: { MINIMUM: 32, LOW: 48, MEDIUM: 64, HIGH: 96, OVERKILL: 128 } },
+  { codec: "MP3", container: "MP3", rates: { MINIMUM: 32, LOW: 64, MEDIUM: 96, HIGH: 128, OVERKILL: 160 } },
+];
+
+/** The target shown under a quality choice, not a claim about any one delivery. */
+export function qualityDetail(quality: AudioQuality, formats: readonly AudioFormatSupport[]): string {
+  if (quality === "ORIGINAL") return "Source quality · lossless when available";
+  for (const { codec, container, rates } of TARGETS) {
+    if (formats.some((format) => (format.container === "FMP4" || format.container === container) && format.codecs.includes(codec))) {
+      return `Target: ${CODEC_LABEL[codec]} · ${rates[quality]} kb/s per channel`;
+    }
+  }
+  return "No compatible encoding format";
+}
+
 /** ffprobe's names for the stored stream. */
 const SOURCE_LABEL: Record<string, string> = { flac: "FLAC", alac: "ALAC", opus: "Opus", aac: "AAC", mp3: "MP3", vorbis: "Vorbis", wavpack: "WavPack", ape: "Monkey’s Audio", dsd_lsbf: "DSD", dsd_msbf: "DSD", truehd: "TrueHD" };
 const LOSSLESS_SOURCES = /^(flac|alac|wavpack|ape|tta|pcm_|dsd_|truehd|mlp)/;

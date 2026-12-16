@@ -15,6 +15,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../graphql/__generated__/schema.schema.gql.dart';
+import '../music_settings.dart';
 import 'music_manifest.dart';
 
 class CacheEntry {
@@ -88,14 +89,11 @@ List<CacheEntry> overBudget(
   return out;
 }
 
-/// The tiers, best first: a better copy than asked for plays just as well.
-const _tiers = ['ORIGINAL', 'HIGH', 'MEDIUM', 'LOW', 'MINIMUM'];
-
 /// Whether a copy at [have] serves a request for [want].
 bool servesQuality(String have, String want) {
-  final a = _tiers.indexOf(have);
-  final b = _tiers.indexOf(want);
-  return a >= 0 && b >= 0 && a <= b;
+  final a = qualityChoices.indexWhere((quality) => quality.name == have);
+  final b = qualityChoices.indexWhere((quality) => quality.name == want);
+  return b >= 0 && a >= b;
 }
 
 class MusicCache {

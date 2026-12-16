@@ -2,7 +2,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendToJournal, evictions, offlineLibrary, planRefresh, replayJournal, searchLibrary, servesQuality, stationInput, stationTracks, tracksOf } from "../src/lib/music/offline/plan.ts";
+import { servesQuality } from "../../lib/ts/music/delivery.ts";
+import { appendToJournal, evictions, offlineLibrary, planRefresh, replayJournal, searchLibrary, stationInput, stationTracks, tracksOf } from "../src/lib/music/offline/plan.ts";
 
 const source = (key, kind, trackIds) => ({ key, kind, id: key.split(":")[1], title: key, subtitle: "", input: {}, trackIds, addedAt: 0, refreshedAt: null, smart: false });
 
@@ -86,7 +87,12 @@ test("the cache lets the least recently played go first, never what's kept", () 
 });
 
 test("a cached copy serves its own tier and worse", () => {
-  assert.ok(servesQuality("ORIGINAL", "LOW"));
+  assert.ok(servesQuality("ORIGINAL", "OVERKILL"));
+  assert.ok(servesQuality("OVERKILL", "HIGH"));
+  assert.ok(!servesQuality("OVERKILL", "ORIGINAL"));
+  assert.ok(!servesQuality("HIGH", "OVERKILL"));
+  assert.ok(!servesQuality("unknown", "MINIMUM"));
+  assert.ok(!servesQuality("ORIGINAL", "unknown"));
   assert.ok(servesQuality("HIGH", "HIGH"));
   assert.ok(!servesQuality("LOW", "HIGH"));
 });

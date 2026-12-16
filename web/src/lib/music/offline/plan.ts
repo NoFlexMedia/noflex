@@ -202,16 +202,6 @@ export async function replayJournal(next: () => JournalEntry | null, send: (entr
 
 // ---- the playback cache ------------------------------------------------------------------
 
-/** Tiers from best down; a copy at a better tier than asked serves as well. */
-export const QUALITY_ORDER = ["ORIGINAL", "HIGH", "MEDIUM", "LOW", "MINIMUM"];
-
-/** Whether a copy kept at `kept` serves a request for `asked`. */
-export const servesQuality = (kept: string, asked: string): boolean => {
-  const have = QUALITY_ORDER.indexOf(kept);
-  const want = QUALITY_ORDER.indexOf(asked);
-  return have >= 0 && want >= 0 && have <= want;
-};
-
 export interface CachedCopy {
   /** The track's work id. */
   id: string;

@@ -7,10 +7,24 @@
 // plays through the host's ExoPlayer (`exoDecks.ts`); webOS, Tizen and a
 // browser through a MediaSource run and Web Audio (`htmlDecks.ts`).
 
-import type { Delivered } from "$music/delivery";
+import { formatsFor, type AudioFormatSupport, type Delivered } from "$music/delivery";
 import type { Equalizer } from "$music/eq";
 import type { TransitionPlan } from "$music/fades";
 import type { Samples } from "$music/gapless";
+import { probeSupport } from "$music/support";
+
+export const useExo = __TARGET__ === "android" && !!(globalThis as any).NoFlexHost?.musicStart;
+
+const EXO_FORMATS: AudioFormatSupport[] = [
+  { container: "FLAC", codecs: ["FLAC"] },
+  { container: "OGG", codecs: ["OPUS", "VORBIS", "FLAC"] },
+  { container: "MP3", codecs: ["MP3"] },
+  { container: "M4A", codecs: ["AAC"] },
+  { container: "WAV", codecs: ["PCM"] },
+];
+
+/** What a session asks for, available to Settings without starting the decks. */
+export const musicFormats = (): AudioFormatSupport[] => useExo ? EXO_FORMATS : formatsFor(probeSupport());
 
 export type Delivery = Delivered & Samples;
 

@@ -6,7 +6,7 @@
 // `localStorage` per viewer, as the player's other per-browser choices are.
 
 import { normalize, type Equalizer } from "$music/eq";
-import type { AudioQuality } from "$music/delivery";
+import { QUALITY_ORDER, type AudioQuality } from "$music/delivery";
 import type { LevelingMode } from "$music/leveling";
 
 export interface MusicSettings {
@@ -33,7 +33,7 @@ export const CACHE_SIZES = [0, 256, 512, 1024, 2048, 5120, 10240];
 
 export const DEFAULTS: MusicSettings = {
   qualityWifi: "ORIGINAL",
-  qualityCellular: "HIGH",
+  qualityCellular: "MEDIUM",
   downloadQuality: "ORIGINAL",
   cacheMb: 1024,
   sweetFades: true,
@@ -44,7 +44,6 @@ export const DEFAULTS: MusicSettings = {
   volume: 1,
 };
 
-const QUALITY = ["ORIGINAL", "HIGH", "MEDIUM", "LOW", "MINIMUM"];
 const LEVELING = ["off", "track", "album", "auto"];
 
 /** Stored settings, with anything missing or out of range back to its default. */
@@ -54,9 +53,9 @@ export function parseSettings(raw: string | null): MusicSettings {
   const pick = <T,>(value: unknown, allowed: readonly unknown[], fallback: T): T => (allowed.includes(value) ? value as T : fallback);
   const overlap = Number(stored.maxOverlapMs);
   return {
-    qualityWifi: pick(stored.qualityWifi, QUALITY, DEFAULTS.qualityWifi),
-    qualityCellular: pick(stored.qualityCellular, QUALITY, DEFAULTS.qualityCellular),
-    downloadQuality: pick(stored.downloadQuality, QUALITY, DEFAULTS.downloadQuality),
+    qualityWifi: pick(stored.qualityWifi, QUALITY_ORDER, DEFAULTS.qualityWifi),
+    qualityCellular: pick(stored.qualityCellular, QUALITY_ORDER, DEFAULTS.qualityCellular),
+    downloadQuality: pick(stored.downloadQuality, QUALITY_ORDER, DEFAULTS.downloadQuality),
     cacheMb: pick(stored.cacheMb, CACHE_SIZES, DEFAULTS.cacheMb),
     sweetFades: typeof stored.sweetFades === "boolean" ? stored.sweetFades : DEFAULTS.sweetFades,
     maxOverlapMs: Number.isFinite(overlap) ? Math.min(OVERLAP_RANGE.max, Math.max(OVERLAP_RANGE.min, overlap)) : DEFAULTS.maxOverlapMs,

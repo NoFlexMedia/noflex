@@ -23,6 +23,10 @@ describe("music settings", () => {
     expect(parseSettings(null)).toEqual(DEFAULTS);
     expect(parseSettings("{not json")).toEqual(DEFAULTS);
   });
+  it("keep Overkill across reloads and fall back to Original for unknown choices", () => {
+    expect(parseSettings(JSON.stringify({ quality: "OVERKILL" })).quality).toBe("OVERKILL");
+    expect(parseSettings(JSON.stringify({ quality: "unknown" })).quality).toBe("ORIGINAL");
+  });
   it("keep values in range", () => {
     const parsed = parseSettings(JSON.stringify({ quality: "LOW", maxOverlapMs: 99_000, leveling: "loud", volume: 2, sweetFades: false }));
     expect(parsed).toMatchObject({ quality: "LOW", maxOverlapMs: 12_000, leveling: "auto", volume: 1, sweetFades: false });

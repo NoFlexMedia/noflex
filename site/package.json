@@ -20,7 +20,7 @@
     "svelte": "5.61.0",
     "svelte-check": "4.7.9",
     "typescript": "6.0.3",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "wrangler": "4.173.1"
   }
 }

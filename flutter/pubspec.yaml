@@ -33,7 +33,7 @@ dependencies:
   gql_exec: ^1.0.0
   gql_link: ^1.1.0
   gql: ^1.0.1
-  http: ^1.6.0
+  http: ^1.7.0
   built_value: ^8.13.1
   built_collection: ^5.1.1
 

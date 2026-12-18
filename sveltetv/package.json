@@ -24,7 +24,7 @@
     "svelte-tv-native": "0.1.4"
   },
   "devDependencies": {
-    "@babel/core": "8.1.5",
+    "@babel/core": "8.1.8",
     "@babel/preset-env": "8.1.5",
     "@phosphor-icons/core": "2.1.1",
     "@resvg/resvg-js": "2.6.2",

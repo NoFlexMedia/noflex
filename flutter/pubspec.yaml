@@ -86,7 +86,7 @@ dependencies:
   # EPUBs and comic archives are unpacked and laid out in Dart.
   pdfrx: ^3.0.0
   archive: ^4.7.1
-  xml: ^7.1.0
+  xml: ^7.2.0
 
   # Audiobooks in the background, with the lock screen's, the notification's
   # and the media keys' controls: MPRIS on Linux, SMTC on Windows. The 1.0

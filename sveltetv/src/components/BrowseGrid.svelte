@@ -1,26 +1,20 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts" module>
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { Column, View, hasFocus, isElementNode, type ElementNode, type NavigableElement } from "svelte-tv-native";
   import Button from "$components/Button.svelte";
   import CatalogState from "$components/CatalogState.svelte";
   import JumpRail from "$components/JumpRail.svelte";
   import WorkGrid from "$components/WorkGrid.svelte";
   import { cacheEpoch } from "$lib/graphql.svelte.js";
-  import { fill, layout, openSections, sectionAt, startsOf, type Part, type Section } from "$lib/sections.js";
+  import { fill, layout, needed, openSections, PAGE, sectionAt, startsOf, type Part, type Section } from "$lib/sections.js";
   import type { Connection, Work } from "$lib/types.js";
   import CatalogSkeleton from "$pages/CatalogSkeleton.svelte";
   import { color, GUTTER, PAGE_WIDTH, POSTER, SCREEN, SQUARE, type } from "$theme";
 
-  type Page = { items: Work[]; cursor: string | null; epoch: number; parts?: Part<Work>[] };
-  // Keeping the pages of this history entry lets Back find a card beyond the first page.
+  type Page = { epoch: number; parts: Part<Work>[]; position?: number };
+  // Back needs the window around the card that opened a title and the cursors leading to it.
   const kept = new Map<string, Page>();
-  const PAGE = 48;
-  // The server's cap on `works(first:)`; one read can then reach the end of most sections above a jump.
-  const MOST = 200;
-  // Rows read beyond the grid's own window, so a scroll rarely meets a placeholder.
-  const AHEAD = 2;
-  // A held key or a run along the rail passes many sections; only where it stops is read.
   const SETTLE = 150;
 
   function keep(key: string, page: Page) {
@@ -57,43 +51,36 @@
   let grid: NavigableElement | undefined;
   const columns = $derived(square || round ? 5 : 6);
   const size = $derived(square || round ? SQUARE : POSTER);
-  const items = $derived(page?.parts ? layout(page.parts) : page?.items ?? []);
-  const starts = $derived(page?.parts ? startsOf(page.parts) : []);
-  const sections = $derived(page?.parts && page.parts.length > 1 ? page.parts : undefined);
+  const items = $derived(page ? layout(page.parts) : []);
+  const starts = $derived(page ? startsOf(page.parts) : []);
+  const sections = $derived(page && page.parts.length > 1 ? page.parts : undefined);
   /** The card at the top of the grid: the focused one, or the first of the section the rail last moved to. */
-  let shown = $state(0);
+  let shown = $state(untrack(() => page?.position ?? 0));
+  // Mount Back's window immediately, before focus recovery can pick a card in the buffer.
+  onDestroy(() => { if (page) page.position = shown; });
   const current = $derived(sectionAt(starts, shown));
   const gridRight = $derived(columns * (size.width + 36) - 36);
   const RAIL_Y = 8;
 
   async function load() {
-    if (page?.parts) return void pump(true);
-    if (busy || (page && !page.cursor)) return;
+    if (page) return pump(true);
+    if (busy) return;
     const run = ++ticket;
     const epoch = cacheEpoch();
     const key = historyKey;
-    const cursor = page?.cursor ?? null;
     busy = true;
     try {
       // An older linked server has no sections; its grid is the plain list rather than a failure.
       const [found, { works }] = await Promise.all([
-        !page && loadSections ? loadSections().catch(() => []) : [],
-        loadPage(cursor, PAGE),
+        loadSections ? loadSections().catch(() => []) : [],
+        loadPage(null, PAGE),
       ]);
       if (run !== ticket || epoch !== cacheEpoch()) return;
       const parts = openSections<Work>(found);
-      if (parts.length) {
-        page = { items: [], cursor: null, epoch, parts: fill(parts, 0, works, usable) };
-      } else {
-        const items = new Map(page?.items.map((work) => [work.id, work] as const));
-        for (const work of works.nodes) if (usable(work)) items.set(work.id, work);
-        const next = works.pageInfo?.hasNextPage ? works.pageInfo.endCursor ?? null : null;
-        page = { items: [...items.values()], cursor: next === cursor ? null : next, epoch };
-      }
-      if (retryButton && hasFocus(retryButton)) viewport?.setFocus();
+      page = { epoch, parts: fill(parts, { index: 0, after: null, first: PAGE }, works, usable, 0) };
       error = "";
       keep(key, page);
-      if (page.parts) near(shown);
+      near(shown);
     } catch (cause) {
       if (run === ticket) error = cause instanceof Error ? cause.message : String(cause);
     } finally {
@@ -102,30 +89,15 @@
   }
 
   // Sections load where the viewer is, a part at a time, nearest first.
-  let want = 0;
   let pumping = -1;
   let settle: ReturnType<typeof setTimeout> | undefined;
 
-  function near(index: number) {
-    want = index;
-    clearTimeout(settle);
-    settle = setTimeout(() => void pump(), SETTLE);
-  }
-
-  /** The section with an unread place nearest the viewer, and how many works reach the far side of what they can see. */
-  function needed(parts: readonly Part<Work>[], starts: readonly number[]) {
-    const row = Math.floor(want / columns);
-    const low = Math.max(0, (row - 2 - AHEAD) * columns);
-    const high = (row + 2 + 2 + AHEAD) * columns - 1;
-    const at = sectionAt(starts, want);
-    const order = [...parts.keys()].filter((index) => index >= at).concat([...parts.keys()].filter((index) => index < at).reverse());
-    for (const index of order) {
-      const part = parts[index]!;
-      const start = starts[index]!;
-      if (part.done || start > high || start + part.count <= low) continue;
-      const missing = Math.min(high, start + part.count - 1) - (start + part.works.length) + 1;
-      if (missing > 0) return { index, first: Math.min(MOST, Math.max(PAGE, missing)) };
-    }
+  function near(index: number, rail = false) {
+    shown = index;
+    // Skip letters passed on the rail, but keep fetching during a held Down press.
+    if (rail) clearTimeout(settle);
+    else if (settle !== undefined) return;
+    settle = setTimeout(() => { settle = undefined; void pump(); }, SETTLE);
   }
 
   async function pump(retrying = false) {
@@ -135,17 +107,18 @@
     const key = historyKey;
     try {
       for (;;) {
-        if (!page?.parts) return;
-        const next = needed(page.parts, startsOf(page.parts));
-        if (!next) return;
-        const part = page.parts[next.index]!;
+        if (!page) return;
+        const next = needed(page.parts, shown, columns);
+        if (!next) {
+          if (retryButton && hasFocus(retryButton)) viewport?.setFocus();
+          error = "";
+          return;
+        }
         busy = true;
-        const { works } = await loadPage(part.taken ? part.next : part.after ?? null, next.first);
-        if (run !== ticket || epoch !== cacheEpoch() || !page?.parts) return;
-        page = { ...page, parts: fill(page.parts, next.index, works, usable) };
+        const { works } = await loadPage(next.after, next.first);
+        if (run !== ticket || epoch !== cacheEpoch() || !page) return;
+        page = { ...page, parts: fill(page.parts, next, works, usable, shown) };
         keep(key, page);
-        error = "";
-        if (retryButton && hasFocus(retryButton)) viewport?.setFocus();
       }
     } catch (cause) {
       if (run === ticket) error = cause instanceof Error ? cause.message : String(cause);
@@ -164,9 +137,8 @@
   function moveTo(section: number) {
     const start = starts[section];
     if (start === undefined) return;
-    shown = start;
     grid?.scrollToIndex?.(start, { noFocus: true });
-    near(start);
+    near(start, true);
   }
 
   async function pick(section: number) {
@@ -178,11 +150,18 @@
 
   $effect(() => { if (page || error) onAnswer?.(); });
 
+  // Down can be thousands of rows away from the retry button.
+  $effect(() => {
+    if (error && !items[shown] && grid && hasFocus(grid)) retryButton?.setFocus();
+  });
+
   $effect(() => {
     const epoch = cacheEpoch();
     untrack(() => {
       if (page?.epoch !== epoch) {
         page = undefined;
+        shown = 0;
+        settle = undefined;
         error = "";
         busy = false;
         void load();
@@ -197,9 +176,8 @@
     <view x={-28} width={PAGE_WIDTH + 28} height={SCREEN.height - 136 - (error ? 132 : 0)} clipping forwardFocus={0}>
       <View x={28} y={28} width={PAGE_WIDTH} height={SCREEN.height - 164 - (error ? 132 : 0)} forwardFocus={0}
         ref={(node) => { viewport = node; }} onRight={focusRail}>
-        <WorkGrid {items} {square} {round} {onOpen} {columns} ref={(node) => { grid = node as NavigableElement; }}
-          onEndReached={() => { if (!error && !page?.parts) void load(); }}
-          onFocusItem={(index) => { shown = index; if (page?.parts) near(index); }} />
+        <WorkGrid {items} {square} {round} {onOpen} {columns} selected={page?.position} ref={(node) => { grid = node as NavigableElement; }}
+          onEndReached={() => void pump()} onFocusItem={near} />
         {#if sections}
           <JumpRail x={gridRight} room={PAGE_WIDTH - GUTTER - gridRight} y={RAIL_Y}
             height={SCREEN.height - 164 - RAIL_Y - 24 - (error ? 132 : 0)} {sections} {current} onMove={moveTo} onPick={pick} />

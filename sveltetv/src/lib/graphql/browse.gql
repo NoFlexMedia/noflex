@@ -51,7 +51,8 @@ query CategoryShelves($category: ContentCategory!) @cache(policy: CacheAndNetwor
   }
 }
 
-query CategoryWorks($category: ContentCategory!, $sort: SortOrder = TITLE_ASC, $first: Int = 48, $after: String) @cache(policy: CacheAndNetwork) {
+# BrowseGrid keeps its own window. Normalizing pages here would keep a second copy after eviction.
+query CategoryWorks($category: ContentCategory!, $sort: SortOrder = TITLE_ASC, $first: Int = 48, $after: String) @cache(policy: NoCache) {
   works(category: $category, sort: $sort, first: $first, after: $after) {
     nodes {
       ...WorkCard
@@ -63,7 +64,7 @@ query CategoryWorks($category: ContentCategory!, $sort: SortOrder = TITLE_ASC, $
   }
 }
 
-query LibraryWorks($library: ID!, $sort: SortOrder = TITLE_ASC, $first: Int = 48, $after: String) @cache(policy: CacheAndNetwork) {
+query LibraryWorks($library: ID!, $sort: SortOrder = TITLE_ASC, $first: Int = 48, $after: String) @cache(policy: NoCache) {
   works(libraryId: $library, sort: $sort, first: $first, after: $after) {
     nodes {
       ...WorkCard

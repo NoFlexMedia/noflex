@@ -56,6 +56,15 @@
   function firstControl(node: ElementNode): ElementNode | undefined {
     if (node.skipFocus || node.destroyed || !node.alpha) return;
     if (takesOK(node)) return node;
+    // Replacing a focused placeholder can strand focus until the virtual list settles.
+    // Its first mounted card is in the buffer, not at the cursor.
+    if ("cursor" in node && typeof node.selected === "number") {
+      const selected = node.children[node.selected];
+      if (isElementNode(selected)) {
+        const control = firstControl(selected);
+        if (control) return control;
+      }
+    }
     for (const child of node.children) {
       if (!isElementNode(child)) continue;
       const control = firstControl(child);

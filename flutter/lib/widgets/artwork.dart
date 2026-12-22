@@ -75,13 +75,17 @@ class Artwork extends StatelessWidget {
   Widget _picture(WorkSummary work, {required bool fallbackIcon}) {
     final url = pickImage(work.images, kind);
     final local = localPath;
+    final logo = kind == ArtKind.logo;
+    // A logo lines up with the text under it, whatever its shape.
+    final alignment = logo ? Alignment.bottomLeft : Alignment.center;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: ColoredBox(
-        color: NfColors.surface2,
+        // A logo is a cut-out, so a placeholder's fill shows as a box behind it.
+        color: logo ? Colors.transparent : NfColors.surface2,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final fallback = kind == ArtKind.logo || !fallbackIcon
+            final fallback = logo || !fallbackIcon
                 ? const SizedBox.shrink()
                 : Center(
                     child: Icon(
@@ -94,6 +98,7 @@ class Artwork extends StatelessWidget {
               return Image.file(
                 File(local),
                 fit: fit,
+                alignment: alignment,
                 width: double.infinity,
                 height: double.infinity,
                 errorBuilder: (_, _, _) => fallback,
@@ -114,6 +119,7 @@ class Artwork extends StatelessWidget {
               url: sized,
               preview: preview,
               fit: fit,
+              alignment: alignment,
               fallback: fallback,
             );
             // An audiobook's square cover sits whole over a blurred fill of
@@ -165,6 +171,7 @@ class _NetworkArt extends StatefulWidget {
     required this.url,
     required this.preview,
     required this.fit,
+    this.alignment = Alignment.center,
     required this.fallback,
   });
 
@@ -173,6 +180,7 @@ class _NetworkArt extends StatefulWidget {
   /// The same picture at a size already drawn, shown until this one arrives.
   final String? preview;
   final BoxFit fit;
+  final Alignment alignment;
   final Widget fallback;
 
   @override
@@ -212,6 +220,7 @@ class _NetworkArtState extends State<_NetworkArt>
       cacheKey: imageCacheKey(widget.url),
       errorListener: forgetOnError(imageCacheKey(widget.url)),
       fit: widget.fit,
+      alignment: widget.alignment,
       width: double.infinity,
       height: double.infinity,
       fadeInDuration: still ? Duration.zero : NfMotion.slow,
@@ -233,6 +242,7 @@ class _NetworkArtState extends State<_NetworkArt>
           child: Image(
             image: image,
             fit: widget.fit,
+            alignment: widget.alignment,
             width: double.infinity,
             height: double.infinity,
           ),
@@ -249,6 +259,7 @@ class _NetworkArtState extends State<_NetworkArt>
                   errorListener: forgetOnError(imageCacheKey(preview)),
                 ),
                 fit: widget.fit,
+                alignment: widget.alignment,
                 width: double.infinity,
                 height: double.infinity,
                 errorBuilder: (_, _, _) => const SizedBox.shrink(),

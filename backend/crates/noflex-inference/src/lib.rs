@@ -37,17 +37,17 @@ use sha2::{Digest, Sha256};
 pub use tensors::{MAX_NAMED_RANK, MAX_NAMED_TENSORS};
 use thiserror::Error;
 use tokio::{
-    sync::{OwnedSemaphorePermit, Semaphore},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore},
     task::AbortHandle,
 };
 pub use workload::{GIB, InUse, Needs, Workload, WorkloadError, WorkloadStatus, gigabytes};
 
 use crate::embed::{Batch, Graph};
 
-/// How long a model stays loaded with nothing to do. It holds over a gigabyte,
-/// and a small server shouldn't pay that between a nightly scan and the next
-/// search, which pays about a second to load it back.
-const IDLE_UNLOAD: Duration = Duration::from_secs(15 * 60);
+/// How long a model stays loaded with nothing to do, unless its workload is
+/// kept loaded ([`Inference::keep_loaded`]). One holds over a gigabyte, on a GPU
+/// too: search's took 1.1 GB of an Arc A380 host's RAM besides the VRAM.
+pub const IDLE_UNLOAD: Duration = Duration::from_secs(15 * 60);
 const MAX_PINNED_MODEL_BYTES: u64 = 512 * 1024 * 1024;
 /// Plugins' named runs at once, server-wide.
 const NATIVE_SLOTS: usize = 2;
@@ -327,6 +327,8 @@ struct WorkloadState {
     workload: Workload,
     device: InferenceDevice,
     default_device: InferenceDevice,
+    /// See [`Inference::keep_loaded`].
+    kept: bool,
     in_use: Option<InUse>,
     error: Option<String>,
 }
@@ -355,6 +357,7 @@ pub struct Inference {
     workloads: Mutex<Vec<WorkloadState>>,
     models: Mutex<HashMap<SessionKey, Loaded>>,
     reaping: Mutex<bool>,
+    kept_dropped: Arc<Notify>,
     native_slots: Arc<Semaphore>,
 }
 
@@ -386,6 +389,7 @@ impl Inference {
             workloads: Mutex::default(),
             models: Mutex::default(),
             reaping: Mutex::default(),
+            kept_dropped: Arc::default(),
             native_slots: Arc::new(Semaphore::new(NATIVE_SLOTS)),
         }
     }
@@ -410,6 +414,7 @@ impl Inference {
                 workload,
                 device: default,
                 default_device: default,
+                kept: false,
                 in_use: None,
                 error: None,
             }),
@@ -426,10 +431,51 @@ impl Inference {
                 workload,
                 device: default,
                 default_device: default,
+                kept: false,
                 in_use: None,
                 error: None,
             });
         }
+    }
+
+    /// Keep the model workload `id` last ran loaded however long it idles, for
+    /// one people wait on: an Arc A380 takes around ten seconds to load search's.
+    /// With `false`, it unloads when idle like any other. Only
+    /// [`Self::unload_idle`] still unloads one that's kept. Must be called within
+    /// a tokio runtime. Does nothing for an unknown workload.
+    pub fn keep_loaded(self: &Arc<Self>, id: &str, keep: bool) {
+        let released = {
+            let mut workloads = self.workloads.lock().expect("inference mutex poisoned");
+            let Some(state) = workloads.iter_mut().find(|w| w.workload.id == id) else {
+                return;
+            };
+            std::mem::replace(&mut state.kept, keep) && !keep
+        };
+        if released {
+            self.schedule_unload();
+        }
+    }
+
+    /// Signalled when a kept workload's models were dropped to load again
+    /// elsewhere: its device, model or the providers on offer changed. Never by
+    /// [`Self::unload_idle`], as the host wants that memory for something else.
+    pub fn kept_dropped(&self) -> Arc<Notify> {
+        Arc::clone(&self.kept_dropped)
+    }
+
+    /// Whether any of workload `id`'s models is loaded.
+    pub fn is_loaded(&self, id: &str) -> bool {
+        self.models
+            .lock()
+            .expect("inference mutex poisoned")
+            .keys()
+            .any(|(workload, ..)| workload == id)
+    }
+
+    /// Drop workload `id`'s models, as when another replaces them. The next run
+    /// loads what it needs; a run in progress finishes on what it has.
+    pub fn drop_loaded(&self, id: &str) {
+        self.drop_sessions(|workload| workload == id);
     }
 
     pub fn workloads(&self) -> Vec<WorkloadStatus> {
@@ -866,6 +912,15 @@ impl Inference {
             .lock()
             .expect("inference mutex poisoned")
             .retain(|(workload, _, _), _| !which(workload));
+        let kept = self
+            .workloads
+            .lock()
+            .expect("inference mutex poisoned")
+            .iter()
+            .any(|w| w.kept && which(w.workload.id));
+        if kept {
+            self.kept_dropped.notify_one();
+        }
     }
 
     /// Forget where every workload loaded, after the providers on offer
@@ -883,9 +938,9 @@ impl Inference {
         }
     }
 
-    /// Unload now every model unused for `idle_for`, without waiting for the
-    /// reaper, as when host memory runs short. A batch running keeps its
-    /// session until it ends. Returns how many were unloaded.
+    /// Unload now every model unused for `idle_for`, kept ones included, without
+    /// waiting for the reaper, as when host memory runs short. A batch running
+    /// keeps its session until it ends. Returns how many were unloaded.
     pub fn unload_idle(&self, idle_for: Duration) -> usize {
         let mut models = self.models.lock().expect("inference mutex poisoned");
         let before = models.len();
@@ -893,8 +948,36 @@ impl Inference {
         before - models.len()
     }
 
+    /// Unload every model unused for `idle_for`, but for the latest one each kept
+    /// workload ran: an earlier one was replaced. Returns whether any is left to
+    /// unload later; if not, the reaper is over.
+    fn reap(&self, idle_for: Duration) -> bool {
+        let mut models = self.models.lock().expect("inference mutex poisoned");
+        // Held to the end, so a workload released meanwhile finds the reaper
+        // over and starts another.
+        let workloads = self.workloads.lock().expect("inference mutex poisoned");
+        let kept: Vec<SessionKey> = workloads
+            .iter()
+            .filter(|w| w.kept)
+            .filter_map(|w| {
+                models
+                    .iter()
+                    .filter(|((workload, ..), _)| workload == w.workload.id)
+                    .max_by_key(|(_, loaded)| loaded.last_used)
+                    .map(|(key, _)| key.clone())
+            })
+            .collect();
+        models.retain(|key, loaded| kept.contains(key) || !is_idle(key, loaded, idle_for));
+        let left = models.len() > kept.len();
+        if !left {
+            *self.reaping.lock().expect("inference mutex poisoned") = false;
+        }
+        left
+    }
+
     /// Starts the task that unloads idle models, if it isn't running. It ends when
-    /// none are left, so a server that never runs a model never has one.
+    /// none are left but those kept, so a server that never runs a model never
+    /// has one.
     fn schedule_unload(self: &Arc<Self>) {
         let mut reaping = self.reaping.lock().expect("inference mutex poisoned");
         if std::mem::replace(&mut *reaping, true) {
@@ -904,11 +987,8 @@ impl Inference {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(IDLE_UNLOAD / 4).await;
-                let mut models = this.models.lock().expect("inference mutex poisoned");
-                models.retain(|key, loaded| !is_idle(key, loaded, IDLE_UNLOAD));
-                if models.is_empty() {
+                if !this.reap(IDLE_UNLOAD) {
                     tracing::debug!("inference: idle models unloaded");
-                    *this.reaping.lock().expect("inference mutex poisoned") = false;
                     return;
                 }
             }
@@ -1335,6 +1415,77 @@ mod tests {
             run(vec!["f".into()], 1, sha256).await,
             Err(InferenceError::Load(_))
         ));
+    }
+
+    /// One `Identity` node over two floats, `x` to `y`.
+    const IDENTITY_GRAPH: &str = concat!(
+        "08083a370a100a017812017922084964656e746974791201675a0f0a0178120a0a08080112040a02",
+        "0802620f0a0179120a0a08080112040a0208024202100d",
+    );
+
+    #[tokio::test]
+    async fn a_kept_workload_outlasts_idling_until_memory_is_wanted_back() {
+        let Some(library) = std::env::var_os("ORT_DYLIB_PATH") else {
+            eprintln!("skipping: set ORT_DYLIB_PATH to an ONNX Runtime shared library");
+            return;
+        };
+        let pictures = Workload {
+            id: "photos.pictures",
+            ..SEARCH
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let graph = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, hex::decode(IDENTITY_GRAPH).unwrap()).unwrap();
+            path
+        };
+        let (replaced, current) = (graph("replaced.onnx"), graph("current.onnx"));
+        let inference = Arc::new(Inference::new(InferenceConfig {
+            library: Some(library.into()),
+            ..InferenceConfig::default()
+        }));
+        inference.register_workload(SEARCH, None);
+        inference.register_workload(pictures, None);
+        inference.keep_loaded(SEARCH.id, true);
+        let run = async |workload: Workload, path: &Path| {
+            let x = Tensor::f32([2], vec![1., 2.]);
+            inference
+                .run(workload.id, Needs::ANY, path, vec![("x".into(), x)])
+                .await
+                .unwrap();
+        };
+        let loaded = || inference.models.lock().unwrap().len();
+
+        run(SEARCH, &replaced).await;
+        run(SEARCH, &current).await;
+        run(pictures, &current).await;
+        assert!(!inference.reap(Duration::ZERO), "only the kept one is left");
+        assert_eq!(loaded(), 1);
+        assert!(inference.is_loaded(SEARCH.id));
+        let session = (
+            SEARCH.id.to_string(),
+            current.clone(),
+            SessionSource::Trusted,
+        );
+        assert!(inference.models.lock().unwrap().contains_key(&session));
+
+        // A host short of memory still gets it back, and it isn't asked for again.
+        let dropped = inference.kept_dropped();
+        assert_eq!(inference.unload_idle(Duration::ZERO), 1);
+        assert!(futures::poll!(std::pin::pin!(dropped.notified())).is_pending());
+
+        // Moving it elsewhere asks for it again.
+        run(SEARCH, &current).await;
+        inference
+            .set_device(SEARCH.id, Some(InferenceDevice::Auto))
+            .unwrap();
+        assert!(!inference.is_loaded(SEARCH.id));
+        assert!(futures::poll!(std::pin::pin!(dropped.notified())).is_ready());
+
+        run(SEARCH, &current).await;
+        inference.keep_loaded(SEARCH.id, false);
+        assert!(!inference.reap(Duration::ZERO));
+        assert_eq!(loaded(), 0, "released, it idles out like any other");
     }
 
     #[tokio::test]

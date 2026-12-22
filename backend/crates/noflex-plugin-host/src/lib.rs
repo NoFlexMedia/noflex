@@ -48,6 +48,7 @@ pub mod requests;
 pub mod resource_limits;
 mod scheduler;
 mod scrobbler;
+pub mod search_model;
 pub mod secrets;
 pub mod segment_providers;
 mod settings;
@@ -144,6 +145,7 @@ pub use registry::{
 };
 pub use remote_embedder::{RemoteEmbedError, RemoteEmbedder};
 pub use resource_limits::{MemoryGauge, PluginLimitState, PluginLimits};
+pub use search_model::spawn_search_model_keeper;
 pub use secrets::SecretStore;
 pub use settings::{
     ConfigStanzas, PluginConnection, PluginConnectionSchema, PluginSetting, SettingSource,

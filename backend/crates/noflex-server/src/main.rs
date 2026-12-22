@@ -445,6 +445,8 @@ async fn run(
             ..Default::default()
         },
     );
+    let _search_model_keeper =
+        noflex_plugin_host::spawn_search_model_keeper(plugin_registry.clone(), storage.clone());
     match plugin_registry.embedder_claim() {
         Some(claim) => info!(
             namespace = %claim.namespace,

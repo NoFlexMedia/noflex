@@ -773,6 +773,7 @@ impl PluginRegistry {
                 .map_err(|e| HostError::Wasm(format!("{}: read settings: {e}", plugin.id)))?;
             self.load_from_matching(&plugin.path, &plugin.binary_sha256, config)?;
         }
+        self.inference().drop_loaded(crate::SEARCH_WORKLOAD.id);
         self.embedder_changed.notify_one();
         Ok(())
     }
@@ -1453,7 +1454,17 @@ impl PluginRegistry {
             .remote_embedder
             .write()
             .expect("registry mutex poisoned") = embedder;
+        self.inference().drop_loaded(crate::SEARCH_WORKLOAD.id);
         self.embedder_changed.notify_one();
+    }
+
+    /// Whether works' searches are embedded by a model this server runs, rather
+    /// than by an embeddings API or a plugin that calls one.
+    pub(crate) fn embeds_searches_here(&self) -> bool {
+        self.remote_embedder().is_none()
+            && self.embedder_plugin().is_some_and(|plugin| {
+                crate::dispatch::has_capability(&plugin.manifest.capabilities, "inference.run")
+            })
     }
 
     /// The embeddings API in use, if one is configured.

@@ -158,6 +158,19 @@ pub struct Readings {
     pub playing: u32,
 }
 
+impl Readings {
+    /// Whether `bytes` more could be in use without raising memory's level. Not
+    /// before memory is first measured.
+    pub fn can_spare(&self, bytes: u64) -> bool {
+        match (self.mem_available_bytes, self.mem_limit_bytes) {
+            (Some(available), Some(limit)) => {
+                available.saturating_sub(bytes) as f64 >= limit as f64 * MEM_ELEVATED_AVAILABLE
+            }
+            _ => false,
+        }
+    }
+}
+
 /// TCP segment counts over one sample interval.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct TcpSegments {
@@ -688,6 +701,21 @@ mod tests {
                 handle.overall()
             })
             .collect()
+    }
+
+    #[test]
+    fn memory_is_spared_only_down_to_the_elevated_level() {
+        const GIB: u64 = 1 << 30;
+        let host = |available: u64| Readings {
+            mem_available_bytes: Some(available * GIB),
+            mem_limit_bytes: Some(16 * GIB),
+            ..Readings::default()
+        };
+        // 15% of 16 GiB is 2.4.
+        assert!(host(5).can_spare(2 * GIB));
+        assert!(!host(4).can_spare(2 * GIB));
+        assert!(!host(1).can_spare(2 * GIB));
+        assert!(!Readings::default().can_spare(0));
     }
 
     #[test]

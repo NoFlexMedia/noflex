@@ -3,8 +3,11 @@
 // Gives memory back while host memory is critical. A plugin's linear memory
 // never shrinks, so what a plugin grew for one large call it keeps until its
 // instance is rebuilt; and a loaded model holds a gigabyte or more until the
-// inference reaper's next round. While memory is critical this asks every idle
-// plugin that has grown worthwhile to recycle, and unloads models not in use.
+// inference reaper's next round, or for good if it's kept loaded. While memory
+// is critical this asks every idle plugin that has grown worthwhile to recycle,
+// and unloads models not in use. While it's elevated only the models go, once
+// they've idled as long as any would: a small server mustn't sit elevated, its
+// background work held back, over a model kept for the next search.
 //
 // "Worthwhile" scales with the machine: a few megabytes matter on a 1 GiB
 // board and are noise on a 64 GiB server, so the bar is a share of the memory
@@ -26,7 +29,7 @@ use crate::{
     pressure::{Level, Resource},
 };
 
-/// How often reclaiming runs while memory stays critical.
+/// How often reclaiming runs while memory stays above normal.
 const ROUND: Duration = Duration::from_secs(10);
 
 /// How long a recycled plugin is left alone, so one that grows straight back
@@ -63,17 +66,33 @@ async fn run(
 ) {
     let mut reclaimer = Reclaimer::default();
     loop {
-        while rx.borrow_and_update().level(Resource::Memory) != Level::Critical {
+        let level = rx.borrow_and_update().level(Resource::Memory);
+        if level == Level::Normal {
             if rx.changed().await.is_err() {
                 return;
             }
+            continue;
         }
         let Some(registry) = weak.upgrade() else {
             return;
         };
-        reclaimer.round(&registry);
+        unload_models(&registry, level);
+        if level == Level::Critical {
+            reclaimer.round(&registry);
+        }
         drop(registry);
         sleep(ROUND).await;
+    }
+}
+
+fn unload_models(registry: &PluginRegistry, level: Level) {
+    let idle_for = match level {
+        Level::Critical => MODEL_IDLE,
+        _ => noflex_inference::IDLE_UNLOAD,
+    };
+    let unloaded = registry.inference().unload_idle(idle_for);
+    if unloaded > 0 {
+        tracing::info!(unloaded, %level, "memory short: unloaded idle models");
     }
 }
 
@@ -86,10 +105,6 @@ struct Reclaimer {
 
 impl Reclaimer {
     fn round(&mut self, registry: &PluginRegistry) {
-        let unloaded = registry.inference().unload_idle(MODEL_IDLE);
-        if unloaded > 0 {
-            tracing::info!(unloaded, "memory critical: unloaded idle models");
-        }
         let limit = registry
             .pressure()
             .current()

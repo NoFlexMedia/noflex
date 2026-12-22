@@ -313,7 +313,7 @@ A model whose license doesn't allow redistributing it (Photos' face model) downl
 
 Auto picks the first device that can load the model. It doesn't benchmark them. If no requested accelerator can load it, search falls back to the CPU and logs a warning.
 
-A GPU can index batches much faster but take longer to load the model for the first search after it's been idle. The server unloads models after about 15 minutes without use, sooner under [memory pressure](#host-pressure). Check Administration → Acceleration for the provider in use and the server log's `inference: model loaded` entry for the load time (`elapsed_ms`).
+A GPU can index batches much faster but take longer to load the model: around ten seconds on an Arc A380, against a second or two on a CPU. So the server loads search's model soon after it starts, and again when its device changes, and keeps it loaded. The model holds about 1.2 GB of RAM, on a GPU as well as its VRAM, so it's loaded ahead of a search only on a host that can spare 2 GiB, and unloaded like any other when [memory runs short](#host-pressure). Every other model loads when first needed and unloads after about 15 minutes without use. Check Administration → Acceleration for the provider in use and the server log's `inference: model loaded` entry for the load time (`elapsed_ms`).
 
 ## Accelerators
 
@@ -360,12 +360,12 @@ A running optimized version continues. Work someone is waiting on (searches, ide
 - Network pressure is congestion, since a link's capacity can't be known without testing it: retransmissions, once at least 500 TCP segments went out in the sample.
 - CPU, disk and network rise after two samples in a row, memory at once. A level drops after 30 seconds below it.
 - PSI and TCP counters are Linux-only. Elsewhere memory is judged by what's available, and network never raises pressure.
-- While memory is critical, each plugin runs at most 8 calls at once, idle plugins that have grown are recycled (`pressure.reclaim`), and search models unused for a minute are unloaded.
+- While memory is critical, each plugin runs at most 8 calls at once, idle plugins that have grown are recycled (`pressure.reclaim`), and models unused for a minute are unloaded, search's included. While it's elevated, search's model unloads after 15 minutes without use, as the others always do.
 
 | Key                       | Default | Description                                                                                                                                                                                                                                                                                                            |
 | ------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pressure.max_defer_secs` | `600`   | Longest background work waits for an elevated host before running anyway, one task at a time; six times this while critical. An administrator's choice of what the server prioritizes, in Administration, overrides it.                                                                                                |
-| `pressure.reclaim`        | `true`  | While memory is critical, recycle plugins idle for 30 seconds whose memory grew by 0.5% of the host's (at least 8 MiB, always at 128 MiB), and unload idle search models. A plugin's memory never shrinks while it runs, so recycling is the only way to get it back. A recycled plugin is left alone for ten minutes. |
+| `pressure.reclaim`        | `true`  | While memory is critical, recycle plugins idle for 30 seconds whose memory grew by 0.5% of the host's (at least 8 MiB, always at 128 MiB), and unload idle models. Without it, search's model stays loaded however short memory runs. A plugin's memory never shrinks while it runs, so recycling is the only way to get it back. A recycled plugin is left alone for ten minutes. |
 
 ### Taking turns
 

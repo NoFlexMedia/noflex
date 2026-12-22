@@ -10,7 +10,7 @@ A release bundle includes it. Without one, the server downloads it into `pinned/
 cargo xtask model-fetch <assets_dir>
 ```
 
-Set `[plugin] assets_dir` to the same directory; dropping the files in takes effect on the next call. The model unloads after 15 idle minutes and reloads in about a second.
+Set `[plugin] assets_dir` to the same directory; dropping the files in takes effect on the next call. The server keeps the model loaded while the host has memory to spare.
 
 ## Your own model
 

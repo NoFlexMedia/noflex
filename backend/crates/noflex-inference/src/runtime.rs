@@ -315,6 +315,7 @@ impl Runtime {
                         hardware: Some(hardware),
                         how: How::Plugin(device, options),
                         static_tokens: (kind == DeviceKind::Npu).then_some(STATIC_TOKENS),
+                        keeps_int8: false,
                         pool,
                     },
                 ));
@@ -473,6 +474,8 @@ pub(crate) struct Candidate {
     pub hardware: Option<String>,
     pub how: How,
     pub static_tokens: Option<usize>,
+    /// Takes a model's int8 weights as they are, and expands them itself.
+    pub keeps_int8: bool,
     /// The memory it would use, for a model that needs some free.
     pub pool: MemoryPool,
 }
@@ -564,6 +567,7 @@ fn builtin(
         hardware: None,
         how: How::Builtin(provider),
         static_tokens,
+        keeps_int8: false,
         pool,
     }
 }
@@ -609,7 +613,10 @@ fn builtin_gpus(scanned: &[Hardware], full_precision: bool) -> Vec<Candidate> {
             None,
             MemoryPool::Unknown,
         ),
-        builtin("OpenVINO", openvino.build(), None, MemoryPool::Unknown),
+        Candidate {
+            keeps_int8: true,
+            ..builtin("OpenVINO", openvino.build(), None, MemoryPool::Unknown)
+        },
         // Apple's GPU shares the system's memory.
         builtin(
             "Core ML",

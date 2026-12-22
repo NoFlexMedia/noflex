@@ -45,8 +45,8 @@ pub use workload::{GIB, InUse, Needs, Workload, WorkloadError, WorkloadStatus, g
 use crate::embed::{Batch, Graph};
 
 /// How long a model stays loaded with nothing to do, unless its workload is
-/// kept loaded ([`Inference::keep_loaded`]). One holds over a gigabyte, on a GPU
-/// too: search's took 1.1 GB of an Arc A380 host's RAM besides the VRAM.
+/// kept loaded ([`Inference::keep_loaded`]). One can hold over a gigabyte, on a
+/// GPU too: search's takes 1.7 GB of an RTX 4090 host's RAM besides the VRAM.
 pub const IDLE_UNLOAD: Duration = Duration::from_secs(15 * 60);
 const MAX_PINNED_MODEL_BYTES: u64 = 512 * 1024 * 1024;
 /// Plugins' named runs at once, server-wide.
@@ -838,6 +838,7 @@ impl Inference {
                 hardware,
                 how,
                 static_tokens,
+                keeps_int8,
                 pool,
             } = candidate;
             let free = pool.free();
@@ -855,7 +856,14 @@ impl Inference {
                 (Some(_), None) => static_graph(model),
                 _ => model.to_path_buf(),
             };
-            match session_on(runtime, &path, pinned_bytes, &self.config, Some(how)) {
+            match session_on(
+                runtime,
+                &path,
+                pinned_bytes,
+                &self.config,
+                Some(how),
+                keeps_int8,
+            ) {
                 Ok(session) => {
                     let in_use = InUse {
                         backend,
@@ -898,7 +906,7 @@ impl Inference {
         if let Some(control) = control {
             control.check()?;
         }
-        let session = session_on(runtime, model, pinned_bytes, &self.config, None)?;
+        let session = session_on(runtime, model, pinned_bytes, &self.config, None, false)?;
         let in_use = InUse {
             backend: "CPU".to_string(),
             hardware: None,
@@ -1183,6 +1191,7 @@ fn session_on(
     pinned_bytes: Option<&[u8]>,
     config: &InferenceConfig,
     how: Option<How>,
+    keeps_int8: bool,
 ) -> Result<Session, InferenceError> {
     let load = |e: ort::Error| InferenceError::Load(e.to_string());
     let threads = if config.threads == 0 {
@@ -1203,6 +1212,14 @@ fn session_on(
         // with it unset and 29ms set, and memory falls by 800MB.
         .with_config_entry("session.disable_quant_qdq", "1")
         .map_err(|e| load(e.into()))?;
+    if keeps_int8 {
+        // The setting above also hands every provider fp32 weights. OpenVINO expands
+        // int8 ones itself: on an Arc A380, EmbeddingGemma then holds 0.26GB of host
+        // memory rather than 1.4GB and loads in 5s rather than 8s, with equal vectors.
+        builder = builder
+            .with_config_entry("session.disable_qdq_constant_folding", "1")
+            .map_err(|e| load(e.into()))?;
+    }
     match how {
         Some(How::Builtin(provider)) => {
             builder = builder

@@ -1760,13 +1760,13 @@
   .tick { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: rgb(0 0 0 / 0.65); }
   /* The rail is a container so the bubble can clamp to it by its own animated width. */
   .rail { container-type: inline-size; }
-  .knob { position: absolute; top: 50%; left: calc(var(--at) * 1%); width: 15px; height: 15px; translate: -50% -50%; overflow: hidden; border-radius: 99px; background: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 0.5); transform: scale(0); transition: transform 200ms var(--ease-spring); }
-  .scrub.active .knob, .scrub:focus-visible .knob { transform: scale(1); }
+  .knob { position: absolute; top: 50%; left: calc(var(--at) * 1%); width: 15px; height: 15px; translate: -50% -50%; overflow: hidden; border-radius: 99px; background: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 0.5); scale: 0; transition: scale 200ms var(--ease-spring); }
+  .scrub.active .knob, .scrub:focus-visible .knob { scale: 1; }
   /* The seek bubble: the knob grown round a run of skips' total, on the spring, then the label
      fades and it shrinks back on the ease-out. Centred on the playhead, it stays on the rail. */
-  .scrub .knob.bubble { width: calc(var(--label) + 20px); height: 30px; transform: scale(1); transition: width var(--t-slow) var(--ease-spring), height var(--t-slow) var(--ease-spring), transform var(--t-slow) var(--ease-spring); }
+  .scrub .knob.bubble { width: calc(var(--label) + 20px); height: 30px; scale: 1; transition: width var(--t-slow) var(--ease-spring), height var(--t-slow) var(--ease-spring), scale var(--t-slow) var(--ease-spring); }
   .knob:is(.bubble, .settling) { translate: clamp(calc(var(--at) * -1cqw), -50%, calc((100 - var(--at)) * 1cqw - 100%)) -50%; }
-  .knob.settling { transition: width var(--t) var(--ease-out) var(--t-fast), height var(--t) var(--ease-out) var(--t-fast), transform var(--t) var(--ease-out) var(--t-fast); }
+  .knob.settling { transition: width var(--t) var(--ease-out) var(--t-fast), height var(--t) var(--ease-out) var(--t-fast), scale var(--t) var(--ease-out) var(--t-fast); }
   .knob .label { position: absolute; top: 50%; left: 50%; translate: -50% -50%; color: var(--bg); font-size: 0.78rem; font-weight: 600; line-height: 1; white-space: nowrap; opacity: 0; transition: opacity var(--t-fast) var(--ease-out); }
   .knob.bubble .label { opacity: 1; transition-delay: 60ms; }
   @media (prefers-reduced-motion: reduce) {

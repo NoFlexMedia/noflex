@@ -35,6 +35,9 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+# Puts the loaders' batch timers on Tokio's clock, which a test can pause. Not in
+# the server, where it doubles each batch's 1 ms wait.
+async-graphql = { workspace = true, features = ["tokio-timer"] }
 noflex-storage-turso = { workspace = true }
 axum = { workspace = true }
 tempfile = { workspace = true }

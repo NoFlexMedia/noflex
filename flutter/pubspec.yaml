@@ -52,7 +52,7 @@ dependencies:
   workmanager: ^0.10.10
   connectivity_plus: ^7.3.2
   file_picker: ^13.4.1
-  path_provider: ^2.1.5
+  path_provider: ^2.1.7
   path: ^1.9.1
 
   # Storage.

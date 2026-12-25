@@ -86,7 +86,7 @@ tower = "0.5"
 tower-http = { version = "0.7", features = ["trace", "cors", "compression-gzip", "fs"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "stream"] }
 url = "2"
-quick-xml = "0.42"
+quick-xml = "0.43"
 imagesize = "0.15"
 kamadak-exif = "0.6"
 thumbhash = "0.1"

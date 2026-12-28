@@ -117,7 +117,7 @@ pub mod workloads {
         id: "photos.face-identity",
         label: "Photos: face recognition",
         description: "Tells faces apart, to group them into people (KP-RPE).",
-        needs: Needs::ANY,
+        needs: Needs::ANY.one_at_a_time(),
     };
     pub const OBJECTS: Workload = Workload {
         id: "photos.objects",
@@ -129,7 +129,7 @@ pub mod workloads {
         id: "photos.pet-identity",
         label: "Photos: pet recognition",
         description: "Tells pets apart, to group them by animal.",
-        needs: Needs::ANY,
+        needs: Needs::ANY.one_at_a_time(),
     };
     pub const TEXT: Workload = Workload {
         id: "photos.text",

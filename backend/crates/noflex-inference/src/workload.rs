@@ -34,6 +34,10 @@ pub struct Needs {
     /// it for speed: OpenVINO's built-in provider runs a GPU at f16 unless
     /// asked not to.
     pub full_precision: bool,
+    /// It's only ever given one input at a time, so its graph's `batch`
+    /// dimension can be fixed at 1 and the shapes that hang on it worked out
+    /// at load.
+    pub one_at_a_time: bool,
 }
 
 pub const GIB: u64 = 1 << 30;
@@ -44,6 +48,7 @@ impl Needs {
         gpu_only: false,
         min_memory: 0,
         full_precision: false,
+        one_at_a_time: false,
     };
 
     /// Runs only on a GPU.
@@ -51,6 +56,7 @@ impl Needs {
         gpu_only: true,
         min_memory: 0,
         full_precision: false,
+        one_at_a_time: false,
     };
 
     /// These needs, and at least `gib` GiB free where it runs.
@@ -61,12 +67,21 @@ impl Needs {
         }
     }
 
+    /// These needs, for a model that's only ever given one input at a time.
+    pub const fn one_at_a_time(self) -> Self {
+        Needs {
+            one_at_a_time: true,
+            ..self
+        }
+    }
+
     /// The stricter of `self` and `other` in each respect.
     pub fn and(self, other: Needs) -> Self {
         Needs {
             gpu_only: self.gpu_only || other.gpu_only,
             min_memory: self.min_memory.max(other.min_memory),
             full_precision: self.full_precision || other.full_precision,
+            one_at_a_time: self.one_at_a_time || other.one_at_a_time,
         }
     }
 

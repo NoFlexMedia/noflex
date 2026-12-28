@@ -863,6 +863,7 @@ impl Inference {
                 &self.config,
                 Some(how),
                 keeps_int8,
+                needs.one_at_a_time,
             ) {
                 Ok(session) => {
                     let in_use = InUse {
@@ -906,7 +907,15 @@ impl Inference {
         if let Some(control) = control {
             control.check()?;
         }
-        let session = session_on(runtime, model, pinned_bytes, &self.config, None, false)?;
+        let session = session_on(
+            runtime,
+            model,
+            pinned_bytes,
+            &self.config,
+            None,
+            false,
+            needs.one_at_a_time,
+        )?;
         let in_use = InUse {
             backend: "CPU".to_string(),
             hardware: None,
@@ -1192,6 +1201,7 @@ fn session_on(
     config: &InferenceConfig,
     how: Option<How>,
     keeps_int8: bool,
+    one_at_a_time: bool,
 ) -> Result<Session, InferenceError> {
     let load = |e: ort::Error| InferenceError::Load(e.to_string());
     let threads = if config.threads == 0 {
@@ -1218,6 +1228,14 @@ fn session_on(
         // memory rather than 1.4GB and loads in 5s rather than 8s, with equal vectors.
         builder = builder
             .with_config_entry("session.disable_qdq_constant_folding", "1")
+            .map_err(|e| load(e.into()))?;
+    }
+    if one_at_a_time {
+        // KP-RPE otherwise builds its position tables on the CPU and copies them to
+        // the GPU on every run: 77ms on an RTX 4090's WebGPU, against 11ms with this.
+        // OpenVINO on an Arc A380 can't run it at all without.
+        builder = builder
+            .with_dimension_override("batch", 1)
             .map_err(|e| load(e.into()))?;
     }
     match how {
@@ -1439,6 +1457,41 @@ mod tests {
         "08083a370a100a017812017922084964656e746974791201675a0f0a0178120a0a08080112040a02",
         "0802620f0a0179120a0a08080112040a0208024202100d",
     );
+
+    #[tokio::test]
+    async fn only_a_model_run_one_at_a_time_loses_its_batches() {
+        let Some(library) = std::env::var_os("ORT_DYLIB_PATH") else {
+            eprintln!("skipping: set ORT_DYLIB_PATH to an ONNX Runtime shared library");
+            return;
+        };
+        // y = Identity(x), f32 of [batch, 1].
+        const BATCHED_GRAPH: &str = "080812003a490a100a017812017922084964656e746974791201675a180a017812130a110801120d0a07120562617463680a02080162180a017912130a110801120d0a07120562617463680a02080142040a00100d";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("batched.onnx");
+        std::fs::write(&path, hex::decode(BATCHED_GRAPH).unwrap()).unwrap();
+        let inference = Arc::new(Inference::new(InferenceConfig {
+            library: Some(library.into()),
+            ..InferenceConfig::default()
+        }));
+        let single = Workload {
+            id: "photos.face-identity",
+            needs: Needs::ANY.one_at_a_time(),
+            ..SEARCH
+        };
+        inference.register_workload(SEARCH, None);
+        inference.register_workload(single, None);
+        let run = async |workload: Workload, rows: usize| {
+            let x = Tensor::f32([rows, 1], vec![1.; rows]);
+            inference
+                .run(workload.id, Needs::ANY, &path, vec![("x".into(), x)])
+                .await
+                .is_ok()
+        };
+
+        assert!(run(SEARCH, 2).await);
+        assert!(run(single, 1).await);
+        assert!(!run(single, 2).await);
+    }
 
     #[tokio::test]
     async fn a_kept_workload_outlasts_idling_until_memory_is_wanted_back() {

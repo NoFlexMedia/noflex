@@ -95,7 +95,7 @@ dependencies:
   # The stream audio_service's browser API answers with (Android Auto).
   rxdart: ^0.28.0
   audio_service_mpris: ^1.0.0-beta.4
-  audio_service_win: ^0.1.0
+  audio_service_win: ^0.1.1
   # The OS's audio focus for a book and a video alike: a call or another
   # app pauses either, and either pauses other apps' audio.
   audio_session: ^0.2.4

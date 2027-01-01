@@ -78,7 +78,7 @@ dependencies:
   bonsoir: ^7.1.6
 
   # Photos: the camera roll, and hashing what's sent.
-  photo_manager: ^3.12.0
+  photo_manager: ^3.13.0
   photo_manager_image_provider: ^2.2.0
   crypto: ^3.0.8
 

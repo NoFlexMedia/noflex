@@ -49,7 +49,7 @@ dependencies:
 
   # Downloads. URLSession and WorkManager underneath; see lib/features/downloads/AGENTS.md.
   background_downloader: ^9.7.1
-  workmanager: ^0.10.10
+  workmanager: ^0.10.11
   connectivity_plus: ^7.3.2
   file_picker: ^13.4.1
   path_provider: ^2.1.5

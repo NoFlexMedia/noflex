@@ -85,7 +85,7 @@ dependencies:
   # Books: PDFs through pdfrx's PDFium (recorded in packaging/third-party);
   # EPUBs and comic archives are unpacked and laid out in Dart.
   pdfrx: ^3.0.0
-  archive: ^4.7.1
+  archive: ^4.8.3
   xml: ^7.1.0
 
   # Audiobooks in the background, with the lock screen's, the notification's
